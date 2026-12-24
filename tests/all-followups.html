@@ -1,0 +1,1410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>All follow-ups browser check</title>
+<!--
+  Browser check for the 13 follow-up features:
+  movement edit/delete and animal sync, withdrawal warnings, offline capture,
+  quick field actions, restore preview, token limits and webhook secret
+  rotation, paging, medicine report, role gating, alert channel status/retry
+  and accessibility basics.
+  The page mocks the API, so it reads no farm data and writes nothing.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom file:///.../tests/all-followups.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .ab-panel,dialog.aurorabox .fe-dialog-card,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-allfollowups"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 10000) => {
+  const start = Date.now();
+  let lastError = null;
+  while (Date.now() - start < ms) {
+    try {
+      const value = fn();
+      if (value) return value;
+    } catch (error) { lastError = error; }
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label + (lastError ? ' :: ' + lastError.message : ''));
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+const HEADERS = {
+  'Content-Type': 'application/json',
+  'X-Farm-CSRF': 'csrf-check',
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+};
+const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
+  status, headers: { ...HEADERS, ...extra },
+});
+const noContent = () => new Response(null, { status: 204, headers: HEADERS });
+const toastText = () => [...document.querySelectorAll('.aurora-toasts-live, .aurora-toast')]
+  .map((node) => node.textContent || '').join(' ');
+
+const today = new Date().toISOString().slice(0, 10);
+const addDays = (iso, days) => {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+const meatUntil = addDays(today, 10);
+const milkUntil = addDays(today, 5);
+const tokenExpiry = addDays(today, 30);
+const oldExpiry = addDays(today, -2);
+const newExpiry = addDays(today, 7);
+
+function square(lat, lng, metres = 80) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function makeFeature(id, name, category, extra = {}) {
+  const points = extra.points || square(-37.65 - id * 0.002, 144.75 + id * 0.002);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    planted_on: '', harvest_on: '', fence_type: '', asset_type: '',
+    irrigation_type: '', water_supply_type: '', color: '#8a9a5b', notes: '',
+    points, area_sqm: polygonAreaSqm(points), length_m: 0, svg: '', gates: [],
+    grazing_days: null, rest_days: null, rest_since: null,
+    version: 1, created_at: '', updated_at: '', ...extra,
+  };
+}
+function makeAnimal(id, eid, name, species, extra = {}) {
+  return {
+    id, farm_id: 1, eid, name, species, sex: 'female', dob: '', weight_kg: 450,
+    health: 'healthy', health_notes: '', area_id: 2, lat: -37.649, lng: 144.751,
+    area_since: addDays(today, -5), move_on: '', status: 'active', status_date: null,
+    status_note: '', dam_id: null, sire_id: null, version: 1, created_at: '',
+    withdrawal: { active: false, meat_until: null, milk_until: null, until: null, medicines: [] },
+    ...extra,
+  };
+}
+const noWithdrawal = { active: false, meat_until: null, milk_until: null, until: null, medicines: [] };
+const activeWithdrawal = {
+  active: true, meat_until: meatUntil, milk_until: milkUntil, until: meatUntil,
+  medicines: ['Penicillin'],
+};
+const paged = (items, page, perPage, total, pages) => ({
+  items, page, per_page: perPage, total, pages,
+});
+
+const farms = [{
+  id: 1, farm_id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [],
+  version: 1, created_at: '',
+}];
+const features = [
+  makeFeature(1, 'North Paddock', 'pasture', { points: square(-37.65, 144.75, 200) }),
+  makeFeature(2, 'Resting Paddock', 'pasture', { points: square(-37.65, 144.752, 100) }),
+];
+const animals = [
+  makeAnimal(1, 'CHECK-A1', 'Bess', 'Cattle', { area_id: 2, withdrawal: activeWithdrawal }),
+  makeAnimal(2, 'CHECK-A2', 'Moss', 'Sheep', { area_id: 2, withdrawal: noWithdrawal }),
+  makeAnimal(3, 'CHECK-A3', 'Coco', 'Cattle', { area_id: 1, withdrawal: noWithdrawal }),
+];
+const animalRecords = [{
+  id: 60, farm_id: 1, animal_id: 1, animal_eid: 'CHECK-A1', animal_name: 'Bess',
+  kind: 'treatment', record_date: today, weight_kg: null,
+  medicine: 'Penicillin', dose: '10 ml', withdrawal_until: meatUntil,
+  meat_withdrawal_until: meatUntil, milk_withdrawal_until: milkUntil,
+  note: 'Check treatment', version: 1, created_at: '',
+}];
+const movements = [{
+  id: 30, farm_id: 1, animal_id: 1, animal_eid: 'CHECK-A1', animal_name: 'Bess',
+  move_date: addDays(today, -2), kind: 'move', from_area_id: 1, to_area_id: 2,
+  from_area_name: 'North Paddock', to_area_name: 'Resting Paddock',
+  note: 'Seed move', created_at: '',
+}];
+const rainfall = [
+  { id: 20, farm_id: 1, rain_date: today, amount_mm: 12.5, area_id: null, area_name: '', note: 'Seed rain', version: 1, created_at: '' },
+  { id: 19, farm_id: 1, rain_date: addDays(today, -3), amount_mm: 8, area_id: null, area_name: '', note: 'Older rain', version: 1, created_at: '' },
+];
+const reminders = [{
+  id: 70, farm_id: 1, title: 'Check trough', kind: 'other', due_on: today,
+  repeat_days: null, note: '', entity_type: '', entity_id: null, done: false,
+  version: 1, created_at: '',
+}];
+const records = [
+  { id: 91, farm_id: 1, feature_id: 1, feature_name: 'North Paddock', kind: 'grazing', record_date: today, note: 'Seed grazing', version: 1, created_at: '' },
+  { id: 90, farm_id: 1, feature_id: 1, feature_name: 'North Paddock', kind: 'crop', record_date: addDays(today, -1), note: 'Older crop', version: 1, created_at: '' },
+];
+const photos = [
+  { id: 72, farm_id: 1, entity_type: 'animal', entity_id: 2, entity_name: 'Moss', caption: 'Trough photo', data_url: 'data:image/png;base64,AA==', thumb_url: '', version: 1, created_at: '' },
+  { id: 71, farm_id: 1, entity_type: 'animal', entity_id: 2, entity_name: 'Moss', caption: 'Older trough photo', data_url: 'data:image/png;base64,AA==', thumb_url: '', version: 1, created_at: '' },
+  { id: 70, farm_id: 1, entity_type: 'feature', entity_id: 1, entity_name: 'North Paddock', caption: 'Seed photo', data_url: 'data:image/png;base64,AA==', thumb_url: '', version: 1, created_at: '' },
+  { id: 69, farm_id: 1, entity_type: 'feature', entity_id: 1, entity_name: 'North Paddock', caption: 'Older photo', data_url: 'data:image/png;base64,AA==', thumb_url: '', version: 1, created_at: '' },
+];
+const treatmentRules = [{
+  id: 10, farm_id: 1, species: 'Cattle', medicine: 'Oxytetracycline',
+  meat_days: 28, milk_days: 7, note: 'Long acting', created_at: '',
+}];
+const trash = { features: [], animals: [], records: [], animal_records: [], reminders: [], photos: [] };
+const apiTokens = [
+  {
+    id: 40, label: 'Weather app', scope: 'read', expires_at: tokenExpiry, expired: false,
+    created_at: '2026-12-01 10:00:00', last_used_at: '2026-12-18 09:00:00',
+    last_used_ip: '203.0.113.5', revoked_at: null,
+  },
+  {
+    id: 41, label: 'Old sync', scope: 'write', expires_at: oldExpiry, expired: true,
+    created_at: '2026-11-01 10:00:00', last_used_at: null,
+    last_used_ip: '', revoked_at: null,
+  },
+];
+const webhooks = [{
+  id: 50, label: 'Farm hook', url: 'https://example.com/hook', secret: 'hook_secret_seed_123',
+  active: true, last_status: 200, last_error: '', created_at: '2026-12-01 10:00:00',
+  secret_rotated_at: null,
+}];
+const calls = [];
+const errors = [];
+let offline = false;
+let confirmResult = true;
+const confirms = [];
+const force409Animals = new Set();
+let alertWebhookFailed = true;
+let nextAnimalRecordId = 61;
+let nextMovementId = 31;
+let nextRainId = 21;
+let nextTokenId = 42;
+let nextPhotoId = 80;
+let nextDeliveryId = 2;
+
+window.confirm = (message) => {
+  confirms.push(String(message));
+  return confirmResult;
+};
+Object.defineProperty(navigator, 'geolocation', {
+  configurable: true,
+  value: { getCurrentPosition: (success) => success({ coords: { latitude: -37.65, longitude: 144.75 } }) },
+});
+
+const featureName = (id) => features.find((item) => Number(item.id) === Number(id))?.name || '';
+const animalById = (id) => animals.find((item) => Number(item.id) === Number(id));
+const withdrawalFor = (body) => ({
+  error: `This animal is still in a meat withdrawal until ${meatUntil}.`,
+  code: 'withdrawal_active',
+  details: { withdrawal: { ...activeWithdrawal } },
+});
+const medicineGroup = (species = 'Cattle', medicine = 'Penicillin') => ({
+  medicine, species,
+  treatment_count: 2, animals_treated: 1,
+  first_date: addDays(today, -5), last_date: today,
+  latest_meat_withdrawal: meatUntil, latest_milk_withdrawal: milkUntil,
+  latest_withdrawal: meatUntil,
+  treatments: [{
+    animal_id: 1, animal_eid: 'CHECK-A1', animal_name: 'Bess', record_date: today,
+    dose: '10 ml', note: 'Check treatment', withdrawal_until: meatUntil,
+    meat_withdrawal_until: meatUntil, milk_withdrawal_until: milkUntil, version: 1,
+  }],
+});
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  if (!url.pathname.endsWith('/api.php')) {
+    return new Response('tile', {
+      status: 200, headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+  if (offline) throw new TypeError('Failed to fetch');
+  const resource = url.searchParams.get('resource') || '';
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const params = Object.fromEntries(url.searchParams.entries());
+  let body = {};
+  if (init.body && typeof init.body === 'string') {
+    try { body = JSON.parse(init.body); } catch { body = {}; }
+  }
+  calls.push({ resource, method, id, body, params });
+
+  if (resource === 'changes') {
+    return json({ revision: 'all-rev-1', changed: false, latest_history_id: 0, presence: [] });
+  }
+  if (resource === 'auth') {
+    return json({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager' } });
+  }
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') return json(features);
+  if (resource === 'share' || resource === 'history') return json([]);
+  if (resource === 'trash') return json(trash);
+  if (resource === 'treatment-rules') return json(treatmentRules);
+  if (resource === 'storage') {
+    return json({ photos: { count: photos.length, bytes: 0, quota_bytes: 52428800 } });
+  }
+  if (resource === 'records') {
+    if (method === 'GET') {
+      const rows = params.feature
+        ? records.filter((row) => Number(row.feature_id) === Number(params.feature))
+        : records;
+      if (params.page) {
+        const page = Number(params.page) || 1;
+        const perPage = Number(params.per_page) || 100;
+        if (rows.length > 1 && page === 1) return json(paged(rows.slice(0, 1), 1, perPage, rows.length, 2));
+        if (rows.length > 1) return json(paged(rows.slice(1), 2, perPage, rows.length, 2));
+        return json(paged(rows, page, perPage, rows.length, rows.length ? 1 : 0));
+      }
+      return json(rows);
+    }
+  }
+
+  if (resource === 'reminders') {
+    if (method === 'GET') return json(reminders);
+    if (method === 'PATCH') {
+      const row = reminders.find((item) => Number(item.id) === id);
+      if (!row) return json({ error: 'Reminder not found.' }, 404);
+      for (const key of ['title', 'kind', 'due_on', 'repeat_days', 'note', 'entity_type', 'entity_id', 'done']) {
+        if (key in body) row[key] = body[key];
+      }
+      row.version = Number(row.version) + 1;
+      return json(row);
+    }
+  }
+
+  if (resource === 'photos') {
+    if (method === 'GET') {
+      const pageOf = (rows, page, perPage) => {
+        if (rows.length > 1 && page === 1) return json(paged(rows.slice(0, 1), 1, perPage, rows.length, 2));
+        if (rows.length > 1) return json(paged(rows.slice(1), 2, perPage, rows.length, 2));
+        return json(paged(rows, page, perPage, rows.length, rows.length ? 1 : 0));
+      };
+      if (params.entity_type) {
+        const rows = photos.filter((row) => row.entity_type === params.entity_type
+          && Number(row.entity_id) === Number(params.entity));
+        if (params.page) return pageOf(rows, Number(params.page) || 1, Number(params.per_page) || 50);
+        return json(rows);
+      }
+      if (params.page) return pageOf(photos, Number(params.page) || 1, Number(params.per_page) || 100);
+      return json(photos);
+    }
+    if (method === 'POST') {
+      const created = {
+        id: nextPhotoId++, farm_id: 1, entity_type: body.entity_type || 'animal',
+        entity_id: Number(body.entity_id) || 0, caption: body.caption || '',
+        data_url: body.data_url || '', thumb_url: body.thumb_url || '',
+        version: 1, created_at: '',
+      };
+      photos.unshift(created);
+      return json(created, 201);
+    }
+  }
+
+  if (resource === 'livestock') {
+    if (method === 'GET') {
+      if (params.page) {
+        const page = Number(params.page) || 1;
+        const perPage = Number(params.per_page) || 200;
+        if (page === 1) return json(paged(animals.slice(0, 2), 1, perPage, animals.length, 2));
+        return json(paged(animals.slice(2), 2, perPage, animals.length, 2));
+      }
+      return json(animals);
+    }
+    if (method === 'PATCH') {
+      const animal = animalById(id);
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      const statusChange = ['sold', 'dead', 'transferred'].includes(body.status) && body.status !== animal.status;
+      if (statusChange && animal.withdrawal?.active && !body.confirm_withdrawal) return json(withdrawalFor(body), 409);
+      for (const key of ['name', 'eid', 'species', 'sex', 'dob', 'weight_kg', 'health', 'health_notes', 'lat', 'lng', 'area_id', 'area_since', 'move_on', 'status', 'status_date', 'status_note', 'dam_id', 'sire_id']) {
+        if (key in body) animal[key] = body[key];
+      }
+      animal.version = Number(animal.version) + 1;
+      return json(animal);
+    }
+  }
+
+  if (resource === 'animal-records') {
+    if (method === 'GET') {
+      const rows = params.animal
+        ? animalRecords.filter((row) => Number(row.animal_id) === Number(params.animal))
+        : animalRecords;
+      if (params.page) {
+        const perPage = Number(params.per_page) || (params.animal ? 50 : 100);
+        return json(paged(rows, Number(params.page) || 1, perPage, rows.length, rows.length ? 1 : 0));
+      }
+      return json(rows);
+    }
+    if (method === 'POST') {
+      const animal = animalById(Number(body.animal_id));
+      const created = {
+        id: nextAnimalRecordId++, farm_id: 1, animal_id: Number(body.animal_id),
+        animal_eid: animal?.eid || '', animal_name: animal?.name || '',
+        kind: body.kind || 'treatment', record_date: body.record_date || today,
+        weight_kg: body.weight_kg === null || body.weight_kg === undefined || body.weight_kg === '' ? null : Number(body.weight_kg),
+        medicine: body.medicine || '', dose: body.dose || '',
+        withdrawal_until: body.withdrawal_until || null,
+        meat_withdrawal_until: body.meat_withdrawal_until || null,
+        milk_withdrawal_until: body.milk_withdrawal_until || null,
+        note: body.note || '', version: 1, created_at: '',
+      };
+      animalRecords.unshift(created);
+      return json(created, 201);
+    }
+  }
+
+  if (resource === 'animal-movements') {
+    if (method === 'GET') {
+      const rows = (params.animal
+        ? movements.filter((row) => Number(row.animal_id) === Number(params.animal))
+        : movements.slice())
+        .sort((a, b) => String(b.move_date || '').localeCompare(String(a.move_date || '')) || Number(b.id) - Number(a.id));
+      if (params.page) {
+        const perPage = Number(params.per_page) || 50;
+        return json(paged(rows, Number(params.page) || 1, perPage, rows.length, rows.length ? 1 : 0));
+      }
+      return json(rows);
+    }
+    if (method === 'POST') {
+      const animal = animalById(Number(body.animal_id));
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      const kind = body.kind || 'move';
+      const statusKind = ['sale', 'death', 'transfer'].includes(kind);
+      const blocked = statusKind && (animal.withdrawal?.active || force409Animals.has(Number(animal.id)));
+      if (blocked && !body.confirm_withdrawal) return json(withdrawalFor(body), 409);
+      const fromArea = animal.area_id ?? null;
+      const toArea = body.to_area_id === null || body.to_area_id === undefined || body.to_area_id === '' ? null : Number(body.to_area_id);
+      const created = {
+        id: nextMovementId++, farm_id: 1, animal_id: Number(body.animal_id),
+        animal_eid: animal.eid || '', animal_name: animal.name || '',
+        move_date: body.move_date || today, kind, from_area_id: fromArea, to_area_id: toArea,
+        from_area_name: featureName(fromArea), to_area_name: featureName(toArea),
+        note: body.note || '', created_at: '',
+      };
+      movements.unshift(created);
+      if (kind === 'move' && toArea !== null && Number(toArea) !== Number(fromArea)) {
+        animal.area_id = toArea;
+        animal.area_since = created.move_date;
+        animal.version = Number(animal.version) + 1;
+      }
+      const statusMap = { sale: 'sold', death: 'dead', transfer: 'transferred' };
+      if (statusMap[kind]) {
+        animal.status = statusMap[kind];
+        animal.status_date = created.move_date;
+        animal.status_note = created.note;
+        animal.version = Number(animal.version) + 1;
+      }
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const row = movements.find((item) => Number(item.id) === id);
+      if (!row) return json({ error: 'Movement not found.' }, 404);
+      for (const key of ['move_date', 'kind', 'from_area_id', 'to_area_id', 'note']) {
+        if (key in body) row[key] = body[key];
+      }
+      row.from_area_name = featureName(row.from_area_id);
+      row.to_area_name = featureName(row.to_area_id);
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      const index = movements.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return json({ error: 'Movement not found.' }, 404);
+      movements.splice(index, 1);
+      const animal = animalById(1);
+      if (animal && id === 30) {
+        animal.area_id = 1;
+        animal.status = 'active';
+        animal.version = Number(animal.version) + 1;
+      }
+      return noContent();
+    }
+  }
+
+  if (resource === 'rainfall') {
+    if (method === 'GET') {
+      if (params.page) {
+        const page = Number(params.page) || 1;
+        const perPage = Number(params.per_page) || 100;
+        if (page === 1) return json(paged(rainfall.filter((row) => row.id >= 20), 1, perPage, rainfall.length, 2));
+        return json(paged(rainfall.filter((row) => row.id < 20), 2, perPage, rainfall.length, 2));
+      }
+      return json(rainfall);
+    }
+    if (method === 'POST') {
+      const areaId = body.area_id === null || body.area_id === undefined || body.area_id === '' ? null : Number(body.area_id);
+      const created = {
+        id: nextRainId++, farm_id: 1, rain_date: body.rain_date || today,
+        amount_mm: Number(body.amount_mm) || 0, area_id: areaId,
+        area_name: areaId ? featureName(areaId) : '', note: body.note || '',
+        version: 1, created_at: '',
+      };
+      rainfall.unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      const index = rainfall.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return json({ error: 'Rain record not found.' }, 404);
+      rainfall.splice(index, 1);
+      return noContent();
+    }
+  }
+
+  if (resource === 'backup') {
+    if (method === 'GET') {
+      return json({
+        snapshots: [],
+        automatic: {
+          available: true, created_at: `${today} 06:00:00`,
+          filename: `farm-auto-backup-${today}.json`, encrypted: true,
+          remote_configured: false, remote_uploaded_at: null,
+          last_verified_at: `${today} 06:02:00`, last_error: '', remote_error: '', legacy_files: 0,
+        },
+        migration: { schema_version: 20, target_version: 20 },
+      });
+    }
+    if (method === 'POST') {
+      if (params.preview === '1') {
+        return json({
+          features: 1, animals: 1, records: 0, photos: 0, reminders: 0,
+          animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0,
+          saved_views: 0, has_farm_settings: false, name: 'Check farm', version: 20,
+          current: { features: 2, animals: 3, records: 0, photos: 0, reminders: 1, animal_records: 1, animal_movements: 1, rainfall: 2, treatment_rules: 1, saved_views: 0 },
+          changes: {
+            features: { backup: 1, current: 2, delta: -1 },
+            animals: { backup: 1, current: 3, delta: -2 },
+          },
+          removed: { features: 1, animals: 2 },
+        });
+      }
+      if (body.verify || body.move_legacy) return json({ ok: true });
+      return json({ features, animals });
+    }
+  }
+
+  if (resource === 'notifications') {
+    if (method === 'GET') {
+      return json({
+        configured: true, email: 'farm@example.com', webhook: true, count: 2,
+        last_sent_at: `${addDays(today, -1)} 07:00:00`, last_error: '',
+        channels: {
+          webhook: alertWebhookFailed
+            ? { status: 'failed', error: 'HTTP 500', at: `${today} 07:00:00` }
+            : { status: 'sent', error: '', at: `${today} 09:00:00` },
+          email: { status: 'sent', error: '', at: `${today} 07:00:00` },
+        },
+        recent_deliveries: [
+          { id: 1, channel: 'webhook', status: alertWebhookFailed ? 'failed' : 'sent', error: alertWebhookFailed ? 'HTTP 500' : '', item_count: 2, created_at: `${today} 07:00:00` },
+        ],
+      });
+    }
+    if (method === 'POST') {
+      if (body.retry_failed || body.channels) {
+        alertWebhookFailed = false;
+        nextDeliveryId += 1;
+      }
+      return json({
+        sent: true, skipped: false, count: 2, errors: [],
+        channels: { webhook: { status: 'sent', error: '' }, email: { status: 'sent', error: '' } },
+      });
+    }
+  }
+
+  if (resource === 'api-tokens') {
+    if (method === 'GET') return json(apiTokens);
+    if (method === 'POST') {
+      const created = {
+        id: nextTokenId++, label: body.label || '', scope: body.scope || 'read',
+        expires_at: body.expires_at || null, expired: false,
+        created_at: `${today} 10:00:00`, last_used_at: null, last_used_ip: '', revoked_at: null,
+      };
+      apiTokens.push(created);
+      return json({ ...created, token: 'farm_tok_secret_123' }, 201);
+    }
+    if (method === 'DELETE') {
+      const token = apiTokens.find((row) => Number(row.id) === id);
+      if (!token) return json({ error: 'API token not found.' }, 404);
+      token.revoked_at = `${today} 10:05:00`;
+      return noContent();
+    }
+  }
+
+  if (resource === 'webhooks') {
+    if (method === 'GET') return json(webhooks);
+    if (method === 'POST') {
+      const created = {
+        id: 51, label: body.label || '', url: body.url || '', secret: 'hook_secret_new_456',
+        active: true, last_status: 0, last_error: '', created_at: `${today} 10:00:00`, secret_rotated_at: null,
+      };
+      webhooks.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const hook = webhooks.find((row) => Number(row.id) === id);
+      if (!hook) return json({ error: 'Webhook not found.' }, 404);
+      if ('active' in body) hook.active = Boolean(body.active);
+      if (body.rotate_secret) {
+        hook.secret = 'hook_secret_rotated_789';
+        hook.secret_rotated_at = `${today} 12:00:00`;
+      }
+      return json(hook);
+    }
+    if (method === 'DELETE') {
+      const index = webhooks.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return json({ error: 'Webhook not found.' }, 404);
+      webhooks.splice(index, 1);
+      return noContent();
+    }
+  }
+
+  if (resource === 'medicine-report') {
+    if (method === 'GET') {
+      const medicine = params.medicine || 'Penicillin';
+      const species = params.species || 'Cattle';
+      const group = medicineGroup(species, medicine);
+      if (medicine === 'Single') group.treatment_count = 1;
+      const groups = medicine === 'Nothing' ? [] : [group];
+      return json({
+        from: params.from || '', to: params.to || '', species: params.species || '',
+        medicine: params.medicine || '', total_treatments: groups.reduce((sum, group) => sum + group.treatment_count, 0),
+        groups,
+      });
+    }
+  }
+
+  return json({ error: 'Unknown check route: ' + resource }, 404);
+};
+
+const log = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason?.message || event.reason)));
+const check = (name, ok, detail = '') => {
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+
+for (const key of Object.keys(window.localStorage)) {
+  if (key.startsWith('check-allfollowups')) window.localStorage.removeItem(key);
+}
+
+let editor = null;
+try {
+  editor = createFarmEditor(document.getElementById('farm'), { storageKey: 'check-allfollowups' });
+  await until(() => document.querySelectorAll('.fe-feature-row').length === 2
+    && document.querySelectorAll('.fe-animal-row').length === 2, 'initial farm loaded');
+  const root = document.getElementById('farm');
+  const inspector = () => root.querySelector('[data-el="inspector"]');
+  const layersChip = root.querySelector('[data-action="toggle-layers"]');
+  const openLayers = async () => {
+    const panel = document.querySelector('[data-el="layers-panel"]');
+    if (panel.hidden) click(layersChip);
+    await until(() => !panel.hidden, 'layers panel open');
+    return panel;
+  };
+  const closeLayers = async () => {
+    const panel = document.querySelector('[data-el="layers-panel"]');
+    if (!panel.hidden) click(layersChip);
+    await until(() => panel.hidden, 'layers panel closed');
+  };
+  const openQuick = async () => {
+    click(root.querySelector('[data-action="quick-capture"]'));
+    return until(() => {
+      const form = document.querySelector('form[data-form="quick-capture"]');
+      const box = document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]');
+      const plain = document.querySelector('[data-el="quick-dialog"]');
+      return form && ((box && box.open) || (plain && plain.open)) ? form : null;
+    }, 'quick dialog open');
+  };
+  const quickClosed = () => until(() => !document.querySelector('dialog[open]'), 'quick dialog closed');
+  const chooseAnimal = (form, id) => change(form.querySelector('[data-quick-animal]'), String(id));
+
+  /* --------------------- Movement edit, delete and sync -------------------- */
+  click(root.querySelector('[data-animal-row="1"]'));
+  await until(() => inspector().querySelector('[data-animal-movements]'), 'movements block');
+  await until(() => inspector().textContent.includes('Seed move')
+    && inspector().textContent.includes('Check treatment'), 'animal extras loaded');
+
+  const editButton = inspector().querySelector('[data-edit-movement="30"]');
+  check(
+    'movement Edit button names the movement for assistive tech',
+    Boolean(editButton) && editButton.getAttribute('aria-label') === `Edit move movement on ${addDays(today, -2)}`,
+    editButton?.getAttribute('aria-label') || 'no edit button',
+  );
+  click(editButton);
+  const editForm = await until(() => inspector().querySelector('form[data-form="animal-movement-edit"]'), 'movement edit form');
+  check(
+    'movement edit form is prefilled from the movement',
+    editForm.querySelector('[name="note"]').value === 'Seed move'
+      && Number(editForm.querySelector('[name="to_area_id"]').value) === 2
+      && Number(editForm.querySelector('[name="from_area_id"]').value) === 1
+      && editForm.querySelector('[name="kind"]').value === 'move',
+  );
+  change(editForm.querySelector('[name="note"]'), 'Edited move');
+  submit(editForm);
+  const patchCall = await until(() => calls.find((call) => call.resource === 'animal-movements'
+    && call.method === 'PATCH' && call.id === 30), 'movement patch');
+  await until(() => inspector().textContent.includes('Edited move')
+    && !inspector().querySelector('form[data-form="animal-movement-edit"]'), 'movement edit saved');
+  check(
+    'movement edit sends PATCH with the movement id and changed fields',
+    patchCall.body.note === 'Edited move' && Number(patchCall.body.from_area_id) === 1
+      && Number(patchCall.body.to_area_id) === 2 && patchCall.body.kind === 'move',
+  );
+  await until(() => /Movement updated/.test(toastText()), 'movement update toast');
+
+  const deleteButton = await until(() => inspector().querySelector('[data-delete-movement="30"]'), 'movement delete button');
+  check(
+    'movement Delete button names the movement for assistive tech',
+    (deleteButton.getAttribute('aria-label') || '').startsWith('Delete move movement on'),
+    deleteButton.getAttribute('aria-label') || '',
+  );
+  click(deleteButton);
+  const deleteCall = await until(() => calls.find((call) => call.resource === 'animal-movements'
+    && call.method === 'DELETE' && call.id === 30), 'movement delete');
+  await until(() => !inspector().textContent.includes('Edited move'), 'movement removed from list');
+  await until(() => editor.getState().animals.find((animal) => animal.id === 1)?.area_id === 1, 'animal area rebuilt');
+  check(
+    'movement delete sends DELETE and rebuilds the animal area',
+    deleteCall.id === 30 && editor.getState().animals.find((animal) => animal.id === 1).area_id === 1,
+  );
+  await until(() => /Movement deleted/.test(toastText()), 'movement delete toast');
+
+  const animalForm = () => inspector().querySelector('form[data-form="animal"]');
+  const animalPatchCount = () => calls.filter((call) => call.resource === 'livestock' && call.method === 'PATCH').length;
+  const animalPatchesBefore = animalPatchCount();
+  change(animalForm().querySelector('[name="status"]'), 'sold');
+  confirmResult = false;
+  submit(animalForm());
+  await until(() => /cancelled/.test(toastText()), 'animal status cancelled');
+  await wait(120);
+  check(
+    'an animal status change to sold asks first and cancels without a request',
+    animalPatchCount() === animalPatchesBefore && confirms.some((message) => message.includes('Record the sale anyway')),
+    `patches ${animalPatchCount() - animalPatchesBefore}`,
+  );
+  confirmResult = true;
+  submit(animalForm());
+  const statusPatch = await until(() => calls.find((call) => call.resource === 'livestock'
+    && call.method === 'PATCH' && call.id === 1 && call.body.status === 'sold'), 'animal status patch');
+  await until(() => /Animal record saved/.test(toastText())
+    && editor.getState().animals.find((animal) => animal.id === 1)?.status === 'sold', 'animal status saved');
+  check(
+    'a confirmed animal status change sends confirm_withdrawal and saves',
+    statusPatch.body.confirm_withdrawal === true
+      && editor.getState().animals.find((animal) => animal.id === 1)?.status === 'sold',
+  );
+
+  /* ------------------------------ Withdrawals ------------------------------ */
+  const badge = root.querySelector('[data-animal-row="1"] [data-withdrawal-badge]');
+  check(
+    'animal list shows the active withdrawal badge with dates and medicine',
+    Boolean(badge) && badge.textContent.includes(`Withdrawal until ${meatUntil}`)
+      && badge.textContent.includes(`milk ${milkUntil}`) && badge.textContent.includes('Penicillin'),
+    badge?.textContent || 'no badge',
+  );
+  check(
+    'animal inspector header shows the active withdrawal badge',
+    inspector().textContent.includes(`Withdrawal until ${meatUntil}`),
+  );
+
+  const movementForm = () => inspector().querySelector('form[data-form="animal-movement"]');
+  change(movementForm().querySelector('[name="kind"]'), 'sale');
+  change(movementForm().querySelector('[name="note"]'), 'Sale test');
+  const postCount = () => calls.filter((call) => call.resource === 'animal-movements' && call.method === 'POST').length;
+  const postsBefore = postCount();
+  confirmResult = false;
+  submit(movementForm());
+  await until(() => confirms.some((message) => message.includes('still in withdrawal'))
+    && /cancelled/.test(toastText()), 'sale cancelled by user');
+  await wait(120);
+  check(
+    'sale while in withdrawal asks first and cancels without a request',
+    postCount() === postsBefore && confirms.some((message) => message.includes('Record the sale anyway')),
+  );
+  confirmResult = true;
+  submit(movementForm());
+  const saleCall = await until(() => calls.find((call) => call.resource === 'animal-movements'
+    && call.method === 'POST' && call.body.note === 'Sale test'), 'sale post');
+  await until(() => /Movement added/.test(toastText()), 'sale saved toast');
+  check(
+    'confirmed sale sends confirm_withdrawal and records the sale',
+    saleCall.body.kind === 'sale' && saleCall.body.confirm_withdrawal === true,
+  );
+
+  click(root.querySelector('[data-animal-row="2"]'));
+  await until(() => inspector().textContent.includes('Moss')
+    && inspector().querySelector('form[data-form="animal-movement"]'), 'animal 2 selected');
+  force409Animals.add(2);
+  change(movementForm().querySelector('[name="kind"]'), 'sale');
+  change(movementForm().querySelector('[name="note"]'), 'Server block sale');
+  const confirmsBefore = confirms.length;
+  submit(movementForm());
+  const retryCall = await until(() => {
+    const rows = calls.filter((call) => call.resource === 'animal-movements'
+      && call.method === 'POST' && call.body.note === 'Server block sale');
+    return rows.length >= 2 ? rows[1] : null;
+  }, '409 retry sale');
+  await until(() => /Movement added/.test(toastText()), '409 sale saved toast');
+  const firstSaleCall = calls.filter((call) => call.resource === 'animal-movements'
+    && call.method === 'POST' && call.body.note === 'Server block sale')[0];
+  check(
+    'server 409 withdrawal block asks the user and retries with confirm_withdrawal',
+    !firstSaleCall.body.confirm_withdrawal && retryCall.body.confirm_withdrawal === true
+      && confirms.length > confirmsBefore,
+  );
+
+  /* --------------------------- Quick entry (online) ------------------------ */
+  let quickForm = await openQuick();
+  const quickKinds = [...quickForm.querySelectorAll('[data-quick-kind]')];
+  check(
+    'quick entry has weight, treatment, rainfall, move, reminder and photo actions with styling and aria-pressed',
+    quickKinds.map((button) => button.dataset.quickKind).join(',') === 'weight,treatment,rainfall,move,reminder,photo'
+      && quickKinds.every((button) => button.classList.contains('fe-ghost') && button.hasAttribute('aria-pressed')),
+    quickKinds.map((button) => `${button.dataset.quickKind}:${button.className}`).join(' | '),
+  );
+  check(
+    'quick entry status and error areas are announced',
+    document.querySelector('[data-el="quick-status"]')?.getAttribute('aria-live') === 'polite'
+      && quickForm.querySelector('[data-el="quick-error"]')?.getAttribute('role') === 'alert',
+  );
+  click(quickForm.querySelector('[data-quick-kind="rainfall"]'));
+  check(
+    'quick entry kind toggle updates aria-pressed and the shown panel',
+    quickForm.querySelector('[data-quick-kind="rainfall"]').getAttribute('aria-pressed') === 'true'
+      && quickForm.querySelector('[data-quick-kind="weight"]').getAttribute('aria-pressed') === 'false'
+      && !quickForm.querySelector('[data-quick-rainfall]').hidden,
+  );
+  const quickAnimal = quickForm.querySelector('[data-quick-animal]');
+  quickAnimal.value = '';
+  check(
+    'quick rainfall does not need an animal',
+    !quickAnimal.required && quickForm.querySelector('[data-quick-animal-field]').hidden && quickAnimal.value === '',
+    `required ${quickAnimal.required}, hidden ${quickForm.querySelector('[data-quick-animal-field]').hidden}`,
+  );
+  change(quickForm.querySelector('[name="amount_mm"]'), '6.5');
+  change(quickForm.querySelector('[name="rain_note"]'), 'Quick rain');
+  submit(quickForm);
+  const quickRainCall = await until(() => calls.find((call) => call.resource === 'rainfall'
+    && call.method === 'POST' && call.body.note === 'Quick rain'), 'quick rainfall post');
+  await quickClosed();
+  check(
+    'quick rainfall saves to the rainfall log',
+    Number(quickRainCall.body.amount_mm) === 6.5 && quickRainCall.body.rain_date === today,
+  );
+
+  quickForm = await openQuick();
+  chooseAnimal(quickForm, 1);
+  click(quickForm.querySelector('[data-quick-kind="move"]'));
+  change(quickForm.querySelector('[name="to_area_id"]'), '2');
+  change(quickForm.querySelector('[name="move_note"]'), 'Quick move');
+  submit(quickForm);
+  const quickMoveCall = await until(() => calls.find((call) => call.resource === 'animal-movements'
+    && call.method === 'POST' && call.body.note === 'Quick move'), 'quick move post');
+  await quickClosed();
+  check(
+    'quick area move posts a move movement',
+    quickMoveCall.body.kind === 'move' && Number(quickMoveCall.body.animal_id) === 1
+      && Number(quickMoveCall.body.to_area_id) === 2,
+  );
+
+  quickForm = await openQuick();
+  click(quickForm.querySelector('[data-quick-kind="reminder"]'));
+  const reminderAnimal = quickForm.querySelector('[data-quick-animal]');
+  reminderAnimal.value = '';
+  check(
+    'quick reminder does not need an animal',
+    !reminderAnimal.required && quickForm.querySelector('[data-quick-animal-field]').hidden && reminderAnimal.value === '',
+    `required ${reminderAnimal.required}, hidden ${quickForm.querySelector('[data-quick-animal-field]').hidden}`,
+  );
+  const reminderSelect = quickForm.querySelector('[data-quick-reminder-select]');
+  await until(() => [...reminderSelect.options].some((option) => option.value === '70'), 'open reminder option');
+  change(reminderSelect, '70');
+  submit(quickForm);
+  const reminderPatch = await until(() => calls.find((call) => call.resource === 'reminders'
+    && call.method === 'PATCH' && call.id === 70), 'quick reminder patch');
+  await quickClosed();
+  check(
+    'quick entry completes a reminder',
+    reminderPatch.body.done === true && editor.getState().reminders.some((reminder) => reminder.id === 70 && reminder.done === true),
+  );
+
+  quickForm = await openQuick();
+  chooseAnimal(quickForm, 1);
+  click(quickForm.querySelector('[data-quick-kind="photo"]'));
+  check(
+    'quick photo caption field shows for the photo action',
+    !quickForm.querySelector('[data-quick-photo-caption]').hidden
+      && Boolean(quickForm.querySelector('[name="photo_caption"]')),
+  );
+  const pngBytes = Uint8Array.from(
+    atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
+    (char) => char.charCodeAt(0),
+  );
+  const photoInput = quickForm.querySelector('[data-quick-photo-input]');
+  const photoTransfer = new DataTransfer();
+  photoTransfer.items.add(new File([pngBytes], 'dot.png', { type: 'image/png' }));
+  Object.defineProperty(photoInput, 'files', { configurable: true, value: photoTransfer.files });
+  photoInput.dispatchEvent(new Event('change', { bubbles: true }));
+  await until(() => document.querySelector('[data-el="quick-status"]')?.textContent.includes('Photo ready'), 'quick photo ready');
+  change(quickForm.querySelector('[name="photo_caption"]'), 'Gate check');
+  submit(quickForm);
+  const photoPost = await until(() => calls.find((call) => call.resource === 'photos'
+    && call.method === 'POST' && call.body.caption === 'Gate check'), 'quick photo post');
+  await quickClosed();
+  check(
+    'quick photo caption is sent with the photo',
+    photoPost.body.caption === 'Gate check' && photoPost.body.entity_type === 'animal'
+      && Number(photoPost.body.entity_id) === 1 && photoPost.body.data_url.startsWith('data:image'),
+  );
+
+  /* ----------------------- Layers: tokens, alerts, paging ------------------ */
+  let panel = await openLayers();
+  await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app'), 'token list loaded');
+  await until(() => panel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'alert status loaded');
+  await until(() => panel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook'), 'webhook list loaded');
+  const tokenList = panel.querySelector('[data-api-token-list]');
+  const webhookList = panel.querySelector('[data-webhook-list]');
+  check(
+    'token and webhook lists have named list semantics',
+    tokenList.getAttribute('role') === 'list' && tokenList.getAttribute('aria-label') === 'API tokens'
+      && tokenList.querySelectorAll('[role="listitem"]').length === apiTokens.length
+      && webhookList.getAttribute('role') === 'list' && webhookList.getAttribute('aria-label') === 'Webhooks'
+      && webhookList.querySelectorAll('[role="listitem"]').length === webhooks.length,
+    `${tokenList.getAttribute('role')}/${tokenList.querySelectorAll('[role="listitem"]').length}, ${webhookList.getAttribute('role')}/${webhookList.querySelectorAll('[role="listitem"]').length}`,
+  );
+  const tokenText = panel.querySelector('[data-api-token-list]').textContent;
+  check(
+    'token list shows scope, expiry state and last use address',
+    tokenText.includes(`Weather app · active · read only · expires ${tokenExpiry} · used`)
+      && tokenText.includes('from 203.0.113.5')
+      && tokenText.includes(`Old sync · expired · read and write · expires ${oldExpiry} · never used`),
+    tokenText.replace(/\s+/g, ' ').slice(0, 260),
+  );
+
+  const tokenForm = panel.querySelector('form[data-form="api-token"]');
+  change(tokenForm.querySelector('[name="label"]'), 'Write bot');
+  change(tokenForm.querySelector('[name="scope"]'), 'write');
+  change(tokenForm.querySelector('[name="expires_at"]'), newExpiry);
+  submit(tokenForm);
+  const tokenPost = await until(() => calls.find((call) => call.resource === 'api-tokens'
+    && call.method === 'POST' && call.body.label === 'Write bot'), 'token post');
+  await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Write bot'), 'token list updated');
+  check(
+    'new token sends scope and expiry and shows the one-time token',
+    tokenPost.body.scope === 'write' && tokenPost.body.expires_at === newExpiry
+      && panel.textContent.includes('farm_tok_secret_123')
+      && panel.querySelector('[data-api-token-list]').textContent.includes(`Write bot · active · read and write · expires ${newExpiry} · never used`),
+  );
+
+  confirmResult = true;
+  click(panel.querySelector('[data-rotate-webhook="50"]'));
+  const rotateCall = await until(() => calls.find((call) => call.resource === 'webhooks'
+    && call.method === 'PATCH' && call.id === 50 && call.body.rotate_secret === true), 'webhook rotate');
+  await until(() => panel.querySelector('[data-webhook-list]')?.textContent.includes('New signing secret'), 'rotated secret shown');
+  const webhookText = panel.querySelector('[data-webhook-list]').textContent;
+  check(
+    'webhook secret rotation shows the new secret and rotated time',
+    rotateCall.body.rotate_secret === true && webhookText.includes('hook_secret_rotated_789')
+      && webhookText.includes('secret rotated'),
+    webhookText.replace(/\s+/g, ' ').slice(0, 240),
+  );
+
+  const pauseButton = panel.querySelector('[data-toggle-webhook="50"]');
+  pauseButton.focus();
+  click(pauseButton);
+  await until(() => calls.some((call) => call.resource === 'webhooks' && call.method === 'PATCH'
+    && call.id === 50 && call.body.active === false), 'webhook pause');
+  await until(() => panel.querySelector('[data-webhook-list]')?.textContent.includes('paused'), 'webhook paused');
+  const resumeButton = panel.querySelector('[data-toggle-webhook="50"]');
+  check(
+    'pausing a webhook keeps focus on the restored row button',
+    document.activeElement === resumeButton
+      && resumeButton?.getAttribute('aria-label') === 'Resume webhook Farm hook',
+    document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName,
+  );
+  resumeButton.focus();
+  click(resumeButton);
+  await until(() => calls.some((call) => call.resource === 'webhooks' && call.method === 'PATCH'
+    && call.id === 50 && call.body.active === true), 'webhook resume');
+  await until(() => panel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook · active'), 'webhook resumed');
+
+  const moreAnimals = root.querySelector('[data-action="load-more-animals"]');
+  check(
+    'animal list shows Load more animals with the loaded count',
+    Boolean(moreAnimals) && moreAnimals.textContent.includes('Load more animals')
+      && moreAnimals.textContent.includes('of 3'),
+    moreAnimals?.textContent || 'no load more button',
+  );
+  click(moreAnimals);
+  const animalPageCall = await until(() => calls.find((call) => call.resource === 'livestock'
+    && call.method === 'GET' && call.params.page === '2'), 'animals page 2');
+  await until(() => root.querySelectorAll('.fe-animal-row').length === 3, 'third animal appended');
+  check(
+    'Load more animals requests page 2 and appends the row',
+    animalPageCall.params.page === '2' && root.querySelectorAll('.fe-animal-row').length === 3
+      && !root.querySelector('[data-action="load-more-animals"]'),
+  );
+
+  const moreRain = panel.querySelector('[data-action="load-more-rainfall"]');
+  check(
+    'rainfall log shows Load more rain records with the loaded count',
+    Boolean(moreRain) && moreRain.textContent.includes('Load more rain records')
+      && moreRain.textContent.includes('of 2'),
+    moreRain?.textContent || 'no rain load more button',
+  );
+  click(moreRain);
+  const rainPageCall = await until(() => calls.find((call) => call.resource === 'rainfall'
+    && call.method === 'GET' && call.params.page === '2'), 'rainfall page 2');
+  await until(() => panel.textContent.includes('Older rain'), 'older rain row appended');
+  check(
+    'Load more rain requests page 2 and appends the row',
+    rainPageCall.params.page === '2' && panel.textContent.includes('Older rain'),
+  );
+  const rainDelete = panel.querySelector('[data-delete-rain="20"]');
+  rainDelete.focus();
+  click(rainDelete);
+  await until(() => calls.some((call) => call.resource === 'rainfall' && call.method === 'DELETE' && call.id === 20), 'rain delete');
+  await until(() => !panel.querySelector('[data-delete-rain="20"]'), 'rain row removed');
+  check(
+    'deleting a rain row moves focus to the rainfall form',
+    document.activeElement === panel.querySelector('form[data-form="rainfall"] input'),
+    document.activeElement?.name || document.activeElement?.tagName,
+  );
+
+  const alertBox = panel.querySelector('[data-alert-status]');
+  check(
+    'alert box shows per-channel status and recent deliveries',
+    alertBox.textContent.includes('Webhook: failed') && alertBox.textContent.includes('HTTP 500')
+      && alertBox.textContent.includes('Email: sent')
+      && panel.querySelector('.fe-alert-deliveries')?.textContent.includes('failed')
+      && panel.querySelector('.fe-alert-deliveries')?.textContent.includes('Webhook'),
+    alertBox.textContent.replace(/\s+/g, ' ').slice(0, 220),
+  );
+  const retryButton = panel.querySelector('[data-action="alerts-retry"]');
+  check(
+    'Retry failed shows when a channel failed',
+    Boolean(retryButton) && !retryButton.hidden && !retryButton.disabled,
+  );
+  retryButton.focus();
+  click(retryButton);
+  const retryAlert = await until(() => calls.find((call) => call.resource === 'notifications'
+    && call.method === 'POST' && call.body.retry_failed === true), 'alert retry post');
+  await until(() => panel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: sent'), 'alert status updated');
+  check(
+    'Retry failed posts retry_failed, updates per-channel status and keeps focus in the alerts tools',
+    retryAlert.body.force === true
+      && panel.querySelector('[data-alert-status]').textContent.includes('Webhook: sent')
+      && panel.querySelector('[data-action="alerts-retry"]').hidden
+      && document.activeElement === panel.querySelector('[data-action="alerts-send"]'),
+  );
+
+  /* ---------------------------- Medicine report ---------------------------- */
+  const medicineButton = panel.querySelector('[data-action="medicine-report"]');
+  medicineButton.focus();
+  click(medicineButton);
+  const reportBox = await until(() => {
+    const box = document.querySelector('[data-el="report"]');
+    return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]') ? box : null;
+  }, 'medicine report open');
+  await until(() => reportBox.textContent.includes('Check treatment'), 'medicine report data');
+  await until(() => document.activeElement === reportBox.querySelector('[data-report-print]'), 'medicine report focus');
+  const medRequest = calls.filter((call) => call.resource === 'medicine-report' && call.method === 'GET').pop();
+  check(
+    'medicine report loads and renders groups and treatments',
+    Boolean(medRequest) && reportBox.textContent.includes('Penicillin') && reportBox.textContent.includes('Cattle')
+      && reportBox.textContent.includes('Bess') && reportBox.textContent.includes('2 treatments')
+      && Boolean(reportBox.querySelector('[data-report-print]'))
+      && Boolean(reportBox.querySelector('[data-action="medicine-export"]')),
+    reportBox.textContent.replace(/\s+/g, ' ').slice(0, 220),
+  );
+  check(
+    'medicine report is a labelled modal dialog that keeps focus and makes the editor background inert',
+    reportBox.getAttribute('role') === 'dialog' && reportBox.getAttribute('aria-modal') === 'true'
+      && reportBox.getAttribute('aria-labelledby') === 'fe-report-title'
+      && reportBox.querySelector('#fe-report-title')?.textContent.includes('Medicine')
+      && reportBox.contains(document.activeElement)
+      && document.activeElement?.matches('[data-report-print]')
+      && root.querySelector('.fe-workspace').inert === true,
+    document.activeElement?.outerHTML?.slice(0, 100) || '',
+  );
+  check(
+    'medicine report tables have captions, column scopes and row labels',
+    Boolean(reportBox.querySelector('[data-report-kind="medicine"] section table caption.fe-sr'))
+      && Boolean(reportBox.querySelector('th[scope="col"]'))
+      && Boolean(reportBox.querySelector('td[data-label="Date"]'))
+      && Boolean(reportBox.querySelector('td[data-label="Latest meat withdrawal"]')),
+  );
+  change(reportBox.querySelector('[data-medicine-species]'), 'Cattle');
+  await until(() => calls.some((call) => call.resource === 'medicine-report' && call.params.species === 'Cattle'), 'medicine species filter');
+  const medicineInput = reportBox.querySelector('[data-medicine-medicine]');
+  medicineInput.focus();
+  change(medicineInput, 'Penicillin');
+  await until(() => calls.some((call) => call.resource === 'medicine-report'
+    && call.params.species === 'Cattle' && call.params.medicine === 'Penicillin'), 'medicine name filter');
+  await until(() => reportBox.querySelector('[data-medicine-medicine]') === document.activeElement, 'medicine filter focus');
+  check(
+    'medicine report filters send from, species and medicine and keep focus across reloads',
+    calls.some((call) => call.resource === 'medicine-report' && call.params.species === 'Cattle'
+      && call.params.medicine === 'Penicillin')
+      && document.activeElement?.value === 'Penicillin',
+    document.activeElement?.outerHTML?.slice(0, 100) || '',
+  );
+  const tabInput = reportBox.querySelector('[data-medicine-medicine]');
+  tabInput.focus();
+  tabInput.select();
+  const inserted = document.execCommand('insertText', false, 'Tabbed');
+  reportBox.querySelector('.fe-medicine-group summary').focus();
+  await until(() => calls.some((call) => call.resource === 'medicine-report'
+    && call.params.medicine === 'Tabbed'), 'medicine tab-away request');
+  await until(() => reportBox.querySelector('.fe-medicine-group summary') === document.activeElement, 'medicine tab-away focus');
+  check(
+    'real Tab-away from the medicine name filter keeps focus on the next control',
+    inserted && reportBox.querySelector('[data-medicine-medicine]')?.value === 'Tabbed'
+      && reportBox.querySelector('.fe-medicine-group summary') === document.activeElement
+      && reportBox.querySelector('.fe-medicine-group summary')?.textContent.includes('Tabbed'),
+    `inserted ${inserted}, active ${document.activeElement?.textContent?.replace(/\s+/g, ' ').slice(0, 60)}`,
+  );
+  const reportTabbables = [...reportBox.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]')]
+    .filter((node) => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length > 0
+      && !node.closest('[hidden], [inert], [aria-hidden="true"]'));
+  const reportFirst = reportTabbables[0];
+  const reportLast = reportTabbables[reportTabbables.length - 1];
+  reportLast.focus();
+  const reportTabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  reportLast.dispatchEvent(reportTabEvent);
+  const reportWrapped = document.activeElement === reportFirst && reportTabEvent.defaultPrevented;
+  reportFirst.focus();
+  const reportShiftEvent = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+  reportFirst.dispatchEvent(reportShiftEvent);
+  check(
+    'Tab and Shift+Tab wrap at both ends of the medicine report',
+    reportTabbables.length >= 5 && reportWrapped
+      && document.activeElement === reportLast && reportShiftEvent.defaultPrevented,
+    `${reportTabbables.length} controls, forward ${reportWrapped}, active ${document.activeElement?.tagName}`,
+  );
+  const singleInput = reportBox.querySelector('[data-medicine-medicine]');
+  singleInput.focus();
+  change(singleInput, 'Single');
+  await until(() => reportBox.querySelector('.fe-medicine-group summary')?.textContent.includes('Single · Cattle · 1 treatment')
+    && !reportBox.querySelector('.fe-medicine-group summary')?.textContent.includes('1 treatments'), 'medicine singular count');
+  check(
+    'medicine report writes one treatment in the singular and keeps filter focus',
+    reportBox.querySelector('.fe-medicine-group summary')?.textContent.includes('1 treatment')
+      && reportBox.querySelector('#fe-report-title')?.parentElement?.textContent.includes('Check farm · 1 treatment')
+      && reportBox.querySelector('[data-medicine-medicine]') === document.activeElement,
+  );
+  reportBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await until(() => document.querySelector('[data-el="report"]').hidden, 'medicine report closed by Escape');
+  const focusAfterReport = document.activeElement;
+  check(
+    'Escape closes the report, restores background controls and returns focus to the opener',
+    Boolean(focusAfterReport) && focusAfterReport !== document.body
+      && ['medicine-report', 'toggle-layers'].includes(focusAfterReport.dataset?.action || '')
+      && root.querySelector('.fe-workspace').inert === false,
+    focusAfterReport?.dataset?.action || focusAfterReport?.tagName || 'none',
+  );
+
+  /* ---------------------------- Restore preview ---------------------------- */
+  const backupInput = document.querySelector('[data-el="backup-input"]');
+  const backupPayload = { features: [features[0]], animals: [animals[0]] };
+  const triggerBackup = (name) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify(backupPayload)], name, { type: 'application/json' }));
+    Object.defineProperty(backupInput, 'files', { configurable: true, value: transfer.files });
+    backupInput.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const restoreCalls = () => calls.filter((call) => call.resource === 'backup' && call.method === 'POST'
+    && !call.params.preview && !call.body.verify && !call.body.move_legacy);
+  triggerBackup('check-backup.json');
+  const previewBody = await until(() => {
+    const body = document.querySelector('[data-el="restore-preview-body"]');
+    return body && body.textContent.includes('On the farm now') ? body : null;
+  }, 'restore preview open');
+  const previewCall = calls.find((call) => call.resource === 'backup' && call.method === 'POST' && call.params.preview === '1');
+  check(
+    'restore preview loads first and shows before/after counts and removed total',
+    Boolean(previewCall)
+      && previewBody.querySelector('[data-restore-row="features"]')?.textContent.includes('1 (-1)')
+      && previewBody.textContent.includes('This removes 3 items'),
+    previewBody.textContent.replace(/\s+/g, ' ').slice(0, 220),
+  );
+  check('restore preview does not change live data before confirm', restoreCalls().length === 0);
+  const previewCard = previewBody.closest('.fe-dialog-card');
+  click(previewCard.querySelector('[data-action="close-dialog"]'));
+  await until(() => !document.querySelector('dialog[open]'), 'restore preview cancelled');
+  await wait(150);
+  check('cancelling the preview sends no restore request', restoreCalls().length === 0);
+
+  triggerBackup('check-backup.json');
+  await until(() => {
+    const box = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+    return box && box.open && document.querySelector('[data-el="restore-preview-body"]')?.textContent.includes('On the farm now');
+  }, 'restore preview reopened');
+  await until(() => document.activeElement === document.getElementById('fe-restore-preview-title'), 'restore preview heading focus');
+  const restoreBox = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+  const restoreHeading = document.getElementById('fe-restore-preview-title');
+  check(
+    'the restore preview dialog is named and described by its heading and summary',
+    restoreBox?.getAttribute('aria-labelledby') === 'fe-restore-preview-title'
+      && restoreBox?.getAttribute('aria-label') === null
+      && restoreBox?.getAttribute('aria-describedby') === 'fe-restore-preview-summary'
+      && Boolean(document.getElementById('fe-restore-preview-summary')?.textContent.includes('removes 3 items'))
+      && document.activeElement === restoreHeading,
+    `${restoreBox?.getAttribute('aria-label')} / ${restoreBox?.getAttribute('aria-describedby')} / ${document.activeElement?.id || document.activeElement?.tagName}`,
+  );
+  const restoreConfirm = document.querySelector('[data-el="restore-preview-confirm"]');
+  const restoreClose = restoreBox?.querySelector('.ab-close');
+  restoreHeading.focus();
+  restoreHeading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  const shiftWrap = document.activeElement === restoreClose;
+  restoreConfirm.focus();
+  restoreConfirm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  check(
+    'Tab wraps at both ends of the restore preview dialog',
+    shiftWrap && document.activeElement === restoreClose,
+    document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName,
+  );
+  click(document.querySelector('[data-el="restore-preview-confirm"]'));
+  const restoreCall = await until(() => restoreCalls().find((call) => Array.isArray(call.body.features)), 'restore post');
+  await until(() => /Backup restored/.test(toastText()), 'restore toast');
+  check(
+    'confirming the preview posts the backup restore and shows the result',
+    restoreCall.body.features.length === 1 && restoreCall.body.animals.length === 1
+      && /Backup restored: 2 areas and 3 animals/.test(toastText()),
+    `${restoreCall.body.features.length}/${restoreCall.body.animals.length} :: ${toastText().slice(-160)}`,
+  );
+  await openLayers();
+  const layerPanel = document.querySelector('[data-el="layers-panel"]');
+  const snapshotButton = await until(() => {
+    const node = layerPanel.querySelector('[data-action="backup-snapshots"]');
+    return node && node.getClientRects().length ? node : null;
+  }, 'snapshot button');
+  click(snapshotButton);
+  const snapshotDialog = await until(() => {
+    const box = document.querySelector('dialog.aurorabox[data-fe-modal="snapshot-dialog"]');
+    return box && box.open ? box : null;
+  }, 'snapshot dialog open');
+  check(
+    'a later dialog gets its own name and no stale restore description',
+    snapshotDialog.getAttribute('aria-label') === 'Backup snapshots'
+      && snapshotDialog.getAttribute('aria-labelledby') === null
+      && snapshotDialog.getAttribute('aria-describedby') === null,
+    `${snapshotDialog.getAttribute('aria-label')} / ${snapshotDialog.getAttribute('aria-labelledby')} / ${snapshotDialog.getAttribute('aria-describedby')}`,
+  );
+  click(snapshotDialog.querySelector('[data-action="close-dialog"]'));
+  await until(() => !document.querySelector('dialog[open]'), 'snapshot dialog closed');
+
+  /* ------------------------------ Role gating ------------------------------ */
+  await closeLayers();
+  editor.setPermissions({ role: 'editor' });
+  await wait(80);
+  panel = await openLayers();
+  await until(() => panel.querySelector('[data-manager-hint]') && panel.querySelector('[data-action="backup-restore"]'), 'editor layers');
+  const restoreButton = panel.querySelector('[data-action="backup-restore"]');
+  check(
+    'editor role cannot restore a backup and sees a hint',
+    restoreButton.disabled && panel.querySelector('[data-manager-hint]').textContent.includes('Only a manager'),
+  );
+  check(
+    'editor role cannot export or import data',
+    panel.querySelector('[data-action="export-csv"]').disabled && panel.querySelector('[data-action="import-csv"]').disabled,
+  );
+  check(
+    'editor role has no token or webhook forms',
+    !panel.querySelector('[data-form="api-token"]') && !panel.querySelector('[data-form="webhook"]'),
+  );
+  check('editor role keeps daily edit rights', editor.getState().permissions.edit === true);
+  editor.setPermissions({ role: 'manager' });
+  await closeLayers();
+  panel = await openLayers();
+  await until(() => panel.querySelector('[data-form="api-token"]') && panel.querySelector('[data-action="backup-restore"]'), 'manager layers');
+  check(
+    'manager role shows token, webhook and restore controls',
+    Boolean(panel.querySelector('[data-form="api-token"]')) && Boolean(panel.querySelector('[data-form="webhook"]'))
+      && !panel.querySelector('[data-action="backup-restore"]').disabled
+      && !panel.querySelector('[data-manager-hint]'),
+  );
+  await closeLayers();
+
+  /* --------------- Paged photos and area records in lists ----------------- */
+  click(root.querySelector('[data-feature-row="1"]'));
+  const featurePhotosMore = await until(() => root.querySelector('.fe-inspector [data-more-photos="1"]'), 'feature photo load more');
+  check(
+    'feature photo grid shows Load more photos with loaded count',
+    featurePhotosMore.textContent.includes('Load more photos') && featurePhotosMore.textContent.includes('of 2')
+      && root.querySelectorAll('.fe-inspector .fe-photo').length === 1,
+    featurePhotosMore.textContent,
+  );
+  click(featurePhotosMore);
+  const featurePhotoPage = await until(() => calls.find((call) => call.resource === 'photos'
+    && call.method === 'GET' && call.params.entity === '1' && call.params.page === '2'), 'feature photo page 2');
+  await until(() => root.querySelectorAll('.fe-inspector .fe-photo').length === 2, 'second feature photo appended');
+  check(
+    'Load more photos requests page 2 with the entity and hides at the last page',
+    featurePhotoPage.params.entity_type === 'feature'
+      && [...root.querySelectorAll('.fe-inspector .fe-photo-caption')].some((input) => input.value === 'Older photo')
+      && !root.querySelector('.fe-inspector [data-more-photos="1"]'),
+  );
+
+  const recordsMore = await until(() => root.querySelector('.fe-inspector [data-more-records="1"]'), 'area records load more');
+  check(
+    'area records list shows Load more area records with loaded count',
+    recordsMore.textContent.includes('Load more area records') && recordsMore.textContent.includes('of 2')
+      && !root.querySelector('.fe-inspector').textContent.includes('Older crop'),
+    recordsMore.textContent,
+  );
+  click(recordsMore);
+  const featureRecordPage = await until(() => calls.find((call) => call.resource === 'records'
+    && call.method === 'GET' && call.params.feature === '1' && call.params.page === '2'), 'area record page 2');
+  await until(() => root.querySelector('.fe-inspector').textContent.includes('Older crop'), 'second area record appended');
+  check(
+    'Load more area records requests page 2 and appends the older record',
+    featureRecordPage.params.page === '2' && !root.querySelector('.fe-inspector [data-more-records="1"]'),
+  );
+
+  click(root.querySelector('[data-animal-row="2"]'));
+  const animalPhotosMore = await until(() => root.querySelector('.fe-inspector [data-more-photos="2"]'), 'animal photo load more');
+  check(
+    'animal photo grid shows Load more photos with loaded count',
+    animalPhotosMore.textContent.includes('Load more photos') && animalPhotosMore.textContent.includes('of 2')
+      && root.querySelectorAll('.fe-inspector .fe-photo').length === 1,
+    animalPhotosMore.textContent,
+  );
+  click(animalPhotosMore);
+  const animalPhotoPage = await until(() => calls.find((call) => call.resource === 'photos'
+    && call.method === 'GET' && call.params.entity === '2' && call.params.page === '2'), 'animal photo page 2');
+  await until(() => root.querySelectorAll('.fe-inspector .fe-photo').length === 2, 'second animal photo appended');
+  check(
+    'Load more animal photos requests page 2 with entity_type animal',
+    animalPhotoPage.params.entity_type === 'animal'
+      && [...root.querySelectorAll('.fe-inspector .fe-photo-caption')].some((input) => input.value === 'Older trough photo')
+      && !root.querySelector('.fe-inspector [data-more-photos="2"]'),
+  );
+
+  const searchInput = root.querySelector('[data-el="global-search"]');
+  change(searchInput, 'e');
+  const searchRecordsMore = await until(() => root.querySelector('[data-action="more-search-records"]'), 'search area records load more');
+  check(
+    'global search shows Load more area records with the loaded count',
+    searchRecordsMore.textContent.includes('Load more area records') && searchRecordsMore.textContent.includes('of 2'),
+    searchRecordsMore.textContent,
+  );
+  click(searchRecordsMore);
+  await until(() => calls.some((call) => call.resource === 'records' && call.method === 'GET'
+    && call.params.page === '2' && !call.params.feature), 'search record page 2');
+  await until(() => root.querySelector('[data-el="global-results"]').textContent.includes('Older crop'), 'older area record in search');
+  check(
+    'Load more area records in search loads page 2 and shows the older record',
+    root.querySelector('[data-el="global-results"]').textContent.includes('Older crop')
+      && !root.querySelector('[data-action="more-search-records"]'),
+  );
+  const searchPhotosMore = await until(() => root.querySelector('[data-action="more-search-photos"]'), 'search photos load more');
+  check(
+    'global search shows Load more photos with the loaded count',
+    Boolean(searchPhotosMore) && searchPhotosMore.textContent.includes('of 5'),
+    searchPhotosMore.textContent,
+  );
+  click(searchPhotosMore);
+  await until(() => !root.querySelector('[data-action="more-search-photos"]'), 'search photos all loaded');
+  check(
+    'Load more photos in search loads the next page',
+    calls.some((call) => call.resource === 'photos' && call.method === 'GET'
+      && call.params.all === '1' && call.params.page === '2')
+      && root.querySelector('[data-el="global-results"]').textContent.includes('Older photo'),
+  );
+  change(searchInput, '');
+
+  /* ----------------------------- Offline capture --------------------------- */
+  offline = true;
+  const queueItems = () => {
+    try { return JSON.parse(window.localStorage.getItem('check-allfollowups-offline-queue') || '{}').items || []; }
+    catch { return []; }
+  };
+  quickForm = await openQuick();
+  chooseAnimal(quickForm, 1);
+  click(quickForm.querySelector('[data-quick-kind="rainfall"]'));
+  change(quickForm.querySelector('[name="amount_mm"]'), '4.2');
+  change(quickForm.querySelector('[name="rain_note"]'), 'Offline rain');
+  submit(quickForm);
+  await until(() => queueItems().some((item) => item.resource === 'rainfall' && item.body?.note === 'Offline rain'), 'offline rain queued');
+  await quickClosed();
+
+  quickForm = await openQuick();
+  chooseAnimal(quickForm, 1);
+  click(quickForm.querySelector('[data-quick-kind="weight"]'));
+  change(quickForm.querySelector('[name="weight_kg"]'), '88');
+  submit(quickForm);
+  await until(() => queueItems().some((item) => item.resource === 'animal-records'
+    && item.body?.kind === 'weight' && Number(item.body?.weight_kg) === 88), 'offline weight queued');
+  await quickClosed();
+
+  quickForm = await openQuick();
+  chooseAnimal(quickForm, 1);
+  click(quickForm.querySelector('[data-quick-kind="treatment"]'));
+  change(quickForm.querySelector('[name="medicine"]'), 'Offline med');
+  submit(quickForm);
+  await until(() => queueItems().some((item) => item.resource === 'animal-records'
+    && item.body?.kind === 'treatment' && item.body?.medicine === 'Offline med'), 'offline treatment queued');
+  await quickClosed();
+
+  quickForm = await openQuick();
+  chooseAnimal(quickForm, 2);
+  click(quickForm.querySelector('[data-quick-kind="move"]'));
+  change(quickForm.querySelector('[name="to_area_id"]'), '1');
+  change(quickForm.querySelector('[name="move_note"]'), 'Offline move');
+  submit(quickForm);
+  await until(() => queueItems().some((item) => item.resource === 'animal-movements'
+    && item.body?.note === 'Offline move'), 'offline move queued');
+  await quickClosed();
+
+  const queued = queueItems();
+  check(
+    'offline queue covers rainfall, treatment, weight and movement',
+    queued.some((item) => item.resource === 'rainfall')
+      && queued.filter((item) => item.resource === 'animal-records').length >= 2
+      && queued.some((item) => item.resource === 'animal-movements' && item.body?.kind === 'move')
+      && queued.every((item) => item.state === 'pending'),
+    queued.map((item) => `${item.resource}:${item.body?.kind || item.body?.note || ''}`).join(', '),
+  );
+  const offlineBanner = root.querySelector('[data-el="offline-banner"]');
+  check(
+    'offline mode shows the waiting-changes banner',
+    Boolean(offlineBanner) && !offlineBanner.hidden && /waits|wait/.test(offlineBanner.textContent),
+    offlineBanner?.textContent || '',
+  );
+
+  offline = false;
+  window.dispatchEvent(new Event('online'));
+  await until(() => queueItems().length === 0, 'offline queue flushed');
+  await until(() => calls.some((call) => call.resource === 'rainfall' && call.method === 'POST' && call.body.note === 'Offline rain')
+    && calls.some((call) => call.resource === 'animal-records' && call.method === 'POST' && Number(call.body.weight_kg) === 88)
+    && calls.some((call) => call.resource === 'animal-records' && call.method === 'POST' && call.body.medicine === 'Offline med')
+    && calls.some((call) => call.resource === 'animal-movements' && call.method === 'POST' && call.body.note === 'Offline move'),
+  'offline queue posted after online');
+  check(
+    'queued field entries sync when the connection returns',
+    queueItems().length === 0
+      && calls.some((call) => call.resource === 'animal-movements' && call.method === 'POST' && call.body.note === 'Offline move')
+      && calls.some((call) => call.resource === 'animal-records' && call.method === 'POST' && call.body.medicine === 'Offline med'),
+  );
+
+  check('the check page had no script errors', errors.length === 0, errors.join('; '));
+} catch (error) {
+  check('the browser checks complete', false, `${error?.message || String(error)} ${String(error?.stack || '').slice(0, 300)}`);
+}
+
+const failed = log.filter((line) => line.startsWith('FAIL')).length;
+document.title = `ALL FOLLOWUPS BROWSER ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+const out = document.createElement('pre');
+out.id = 'check-output';
+out.textContent = log.join('\n');
+document.body.appendChild(out);
+try { editor?.destroy(); } catch { /* drop test page */ }
+</script>
+</body>
+</html>

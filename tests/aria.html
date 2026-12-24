@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ARIA check</title>
+<!--
+  Check the ARIA fixes: row controls, map menu keys, light-theme code
+  contrast, one h1, and the mobile list toggle state.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/aria.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:900px}
+dialog.aurorabox,dialog.aurorabox .ab-panel{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-aria"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+const square = (lat, lng, acres) => {
+  const side = Math.sqrt(acres * 4046.8564224);
+  const dLat = side / 110574;
+  const dLng = side / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+};
+const points = square(-37.65, 144.75, 1);
+const features = [{
+  id: 1, farm_id: 1, name: 'Check paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: 'Electric', color: '#8a9a5b', notes: '', points,
+  gates: [], area_sqm: polygonAreaSqm(points), length_m: 0, svg: '', version: 1,
+}];
+const animals = [{
+  id: 50, farm_id: 1, eid: '982000012345699', name: 'Daisy', species: 'Cattle',
+  sex: 'female', dob: '', weight_kg: 450, health: 'healthy', health_notes: '',
+  area_id: 1, lat: -37.65 + 8 / 110574, lng: 144.75 + 8 / perLng(-37.65), version: 1,
+}];
+const farms = [{
+  id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm',
+  created_at: '', feature_count: 1, animal_count: 1,
+}];
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  if (resource === 'farms') return json(method === 'PATCH' ? farms[0] : farms);
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const id = Number(url.searchParams.get('id'));
+      const body = init.body ? JSON.parse(init.body) : {};
+      const index = features.findIndex((item) => item.id === id);
+      if (index >= 0) {
+        features[index] = { ...features[index], ...body, id, version: (features[index].version || 1) + 1 };
+        return json(features[index]);
+      }
+      return json(features[0]);
+    }
+    return json(features);
+  }
+  if (resource === 'medicine-report') {
+    const medicine = url.searchParams.get('medicine') || '';
+    return json({
+      from: '', to: '', species: url.searchParams.get('species') || '', medicine,
+      total_treatments: 1,
+      groups: [{
+        medicine: medicine || 'Penicillin', species: 'Cattle', treatment_count: 1, animals_treated: 1,
+        first_date: '2026-12-18', last_date: '2026-12-18',
+        latest_meat_withdrawal: '2026-12-28', latest_milk_withdrawal: '2026-12-23',
+        treatments: [{
+          animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699',
+          record_date: '2026-12-18', dose: '10 ml', withdrawal_until: '2026-12-28',
+          meat_withdrawal_until: '2026-12-28', milk_withdrawal_until: '2026-12-23', note: 'Check treatment',
+        }],
+      }],
+    });
+  }
+  if (resource === 'livestock') return json(method === 'PATCH' ? animals[0] : animals);
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (['records', 'photos', 'history'].includes(resource)) return json([]);
+  return json({});
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+
+const parseRgb = (value) => {
+  const match = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+};
+const luminance = ([r, g, b]) => {
+  const linear = [r, g, b].map((channel) => {
+    const value = channel / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+};
+const contrast = (a, b) => {
+  const first = luminance(a);
+  const second = luminance(b);
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+};
+const interactive = 'button, a[href], input, select, textarea, [role="button"]';
+
+(async () => {
+  try {
+    createFarmEditor(document.getElementById('farm'), { storageKey: 'check-aria' });
+    await until(() => document.querySelector('[data-feature-row="1"]')
+      && document.querySelector('.fe-animal-row [data-animal-row]'), 'rows');
+
+    const headings = [...document.querySelectorAll('h1')];
+    check('the editor has one main heading', headings.length === 1
+      && headings[0].textContent.trim().length > 0
+      && document.querySelector('.fe-app main h1') === headings[0],
+      `${headings.length} h1: ${headings.map((node) => node.textContent.trim()).join(', ')}`);
+
+    const featureRows = [...document.querySelectorAll('.fe-feature-row')];
+    const animalRows = [...document.querySelectorAll('.fe-animal-row')];
+    const featureButton = featureRows[0].querySelector('[data-feature-row]');
+    const animalButton = animalRows[0].querySelector('[data-animal-row]');
+    const zoomButton = featureRows[0].querySelector('[data-focus-feature]');
+    const animalBox = animalRows[0].querySelector('[data-select-animal]');
+    const nested = [...featureRows, ...animalRows].flatMap((row) => (
+      [...row.querySelectorAll(interactive)].filter((node) => node.parentElement?.closest(interactive))
+    ));
+    const structure = featureRows.length > 0 && animalRows.length > 0
+      && featureRows.every((row) => row.tagName === 'DIV' && !row.hasAttribute('role') && !row.hasAttribute('tabindex')
+        && row.querySelector('[data-feature-row]')?.tagName === 'BUTTON'
+        && !row.querySelector('[data-feature-row]')?.querySelector(interactive)
+        && row.querySelector('[data-focus-feature]')?.tagName === 'BUTTON')
+      && animalRows.every((row) => row.tagName === 'DIV' && !row.hasAttribute('role') && !row.hasAttribute('tabindex')
+        && row.querySelector('[data-animal-row]')?.tagName === 'BUTTON'
+        && !row.querySelector('[data-animal-row]')?.querySelector(interactive)
+        && row.querySelector('[data-select-animal]')?.tagName === 'INPUT');
+    check('the area and animal rows have no nested interactive controls',
+      nested.length === 0 && structure,
+      `${nested.length} nested, ${featureButton?.tagName}/${animalButton?.tagName}/${zoomButton?.tagName}/${animalBox?.tagName}`);
+    check('the row controls have clear names',
+      featureButton?.textContent.includes('Check paddock')
+        && animalButton?.textContent.includes('Daisy')
+        && zoomButton?.getAttribute('aria-label') === 'Zoom to Check paddock'
+        && animalBox?.getAttribute('aria-label') === 'Select Daisy',
+      `${featureButton?.textContent.trim().replace(/\s+/g, ' ')} | ${animalButton?.textContent.trim().replace(/\s+/g, ' ')} | ${zoomButton?.getAttribute('aria-label')} | ${animalBox?.getAttribute('aria-label')}`);
+
+    click(featureButton);
+    const code = await until(() => document.querySelector('form[data-form="feature"] code'), 'code example');
+    const codeStyle = getComputedStyle(code);
+    const codeForeground = parseRgb(codeStyle.color);
+    const codeBackground = parseRgb(codeStyle.backgroundColor);
+    const codeRatio = codeForeground && codeBackground ? contrast(codeForeground, codeBackground) : 0;
+    check('light-theme code text has enough contrast',
+      document.body.dataset.theme === 'light' && codeRatio >= 4.5,
+      `${codeStyle.color} on ${codeStyle.backgroundColor} = ${codeRatio.toFixed(2)}`);
+
+    click(document.querySelector('[data-action="zoom-selection"]'));
+    await wait(450);
+    const canvas = document.querySelector('[data-el="canvas"]');
+    const canvasBox = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      button: 2,
+      clientX: canvasBox.left + canvasBox.width / 2,
+      clientY: canvasBox.top + canvasBox.height / 2,
+    }));
+    const menu = await until(() => {
+      const node = document.querySelector('[data-el="map-menu"]');
+      return node && !node.hidden && node.querySelector('[role="menuitem"]') ? node : null;
+    }, 'map menu');
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    check('the map menu opens on its first item', document.activeElement === items[0],
+      document.activeElement?.textContent?.trim() || document.activeElement?.tagName || '');
+    const press = (key) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      document.activeElement.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const steps = [
+      ['ArrowDown', items[1]],
+      ['ArrowDown', items[2]],
+      ['ArrowUp', items[1]],
+      ['End', items[items.length - 1]],
+      ['ArrowDown', items[0]],
+      ['ArrowUp', items[items.length - 1]],
+      ['Home', items[0]],
+    ];
+    const missed = [];
+    steps.forEach(([key, want]) => {
+      const prevented = press(key);
+      if (document.activeElement !== want || !prevented) {
+        missed.push(`${key}->${document.activeElement?.textContent?.trim() || document.activeElement?.tagName}`);
+      }
+    });
+    check('the map menu moves with arrow, Home and End keys', missed.length === 0, missed.join(', '));
+    press('Escape');
+
+    const toggle = document.querySelector('.fe-left-toggle');
+    const close = document.querySelector('.fe-left-close');
+    const panel = document.querySelector('#fe-left-panel');
+    const initial = toggle?.tagName === 'BUTTON'
+      && toggle.getAttribute('aria-expanded') === 'false'
+      && toggle.getAttribute('aria-controls') === 'fe-left-panel'
+      && !toggle.hasAttribute('aria-pressed')
+      && panel?.classList.contains('fe-left')
+      && close?.getAttribute('aria-controls') === 'fe-left-panel';
+    click(toggle);
+    await until(() => toggle.getAttribute('aria-expanded') === 'true'
+      && document.querySelector('.fe-app').classList.contains('show-left'), 'list open');
+    const opened = toggle.getAttribute('aria-expanded') === 'true' && !toggle.hasAttribute('aria-pressed');
+    click(close);
+    await until(() => toggle.getAttribute('aria-expanded') === 'false'
+      && !document.querySelector('.fe-app').classList.contains('show-left'), 'list closed');
+    const closed = toggle.getAttribute('aria-expanded') === 'false' && !toggle.hasAttribute('aria-pressed');
+    check('the mobile list toggle shows its expanded state',
+      initial && opened && closed,
+      `start ${initial}, open ${opened}, closed ${closed}, pressed ${toggle.hasAttribute('aria-pressed')}`);
+
+    const liveRegion = document.querySelector('[data-el="sr-status"]');
+    const changeBanner = document.querySelector('[data-el="change-banner"]');
+    check('the live status region and change banner are polite status regions',
+      liveRegion?.getAttribute('role') === 'status'
+        && liveRegion?.getAttribute('aria-live') === 'polite'
+        && liveRegion?.getAttribute('aria-atomic') === 'true'
+        && changeBanner?.getAttribute('role') === 'status'
+        && changeBanner?.getAttribute('aria-live') === 'polite',
+      `live ${liveRegion?.getAttribute('role')}/${liveRegion?.getAttribute('aria-live')}, banner ${changeBanner?.getAttribute('role')}/${changeBanner?.getAttribute('aria-live')}`);
+
+    click(document.querySelector('[data-feature-row="1"]'));
+    const featureForm = await until(() => document.querySelector('form[data-form="feature"]'), 'feature form');
+    const nameInput = featureForm.querySelector('input[name="name"]');
+    nameInput.value = '';
+    featureForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const formError = await until(() => {
+      const node = featureForm.querySelector('.fe-form-error');
+      return node && !node.hidden && node.textContent ? node : null;
+    }, 'field error shown');
+    check('a failed save marks the field, moves focus to it and alerts the error once',
+      formError.getAttribute('role') === 'alert'
+        && nameInput.getAttribute('aria-invalid') === 'true'
+        && nameInput.getAttribute('aria-describedby') === formError.id
+        && document.activeElement === nameInput
+        && formError.textContent.includes('Give the feature a name')
+        && !liveRegion.textContent.includes('Give the feature a name'),
+      `focus ${document.activeElement === nameInput}, invalid ${nameInput.getAttribute('aria-invalid')}, described ${nameInput.getAttribute('aria-describedby')}, error "${formError.textContent}", status "${liveRegion.textContent}"`);
+    const toastLiveText = () => [...document.querySelectorAll('.aurora-toasts-live')]
+      .map((node) => node.textContent || '').join(' ');
+    nameInput.value = 'Check paddock';
+    featureForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    let savedOk = null;
+    try {
+      savedOk = await until(() => {
+        const nextForm = document.querySelector('form[data-form="feature"]');
+        const nextInput = nextForm?.querySelector('input[name="name"]');
+        const nextError = nextForm?.querySelector('.fe-form-error');
+        return toastLiveText().includes('Saved.') && nextInput
+          && !nextInput.hasAttribute('aria-invalid') && nextError?.hidden ? nextForm : null;
+      }, 'save announced and error cleared', 3000);
+    } catch { /* reported below */ }
+    const nextFormForDetail = document.querySelector('form[data-form="feature"]');
+    const nextInputForDetail = nextFormForDetail?.querySelector('input[name="name"]');
+    const nextErrorForDetail = nextFormForDetail?.querySelector('.fe-form-error');
+    check('a successful save clears the field error and announces Saved',
+      Boolean(savedOk) && toastLiveText().includes('Saved.'),
+      `toast "${toastLiveText()}", form ${Boolean(nextFormForDetail)}, input ${Boolean(nextInputForDetail)}, invalid ${nextInputForDetail?.getAttribute('aria-invalid')}, errorHidden ${nextErrorForDetail?.hidden}, error "${nextErrorForDetail?.textContent || ''}"`);
+
+    const layersToggle = document.querySelector('[data-action="toggle-layers"]');
+    const layersPanel = document.querySelector('[data-el="layers-panel"]');
+    if (layersPanel?.hidden) click(layersToggle);
+    const medicineButton = await until(() => layersPanel?.querySelector('[data-action="medicine-report"]'), 'medicine report button');
+    click(medicineButton);
+    const medicineReport = await until(() => {
+      const node = document.querySelector('[data-el="report"]');
+      return node && !node.hidden && node.querySelector('.fe-medicine-group')
+        && node.querySelector('[data-medicine-medicine]') ? node : null;
+    }, 'medicine report open');
+    const medicineFilter = medicineReport.querySelector('[data-medicine-medicine]');
+    medicineFilter.value = 'Penicillin';
+    medicineFilter.dispatchEvent(new Event('change', { bubbles: true }));
+    const reportAnnounced = await until(() => {
+      const text = liveRegion.textContent;
+      return text.startsWith('Medicine report updated.') && text.includes('Penicillin') ? text : null;
+    }, 'medicine report update announced');
+    check('a medicine report refresh announces the update',
+      Boolean(reportAnnounced) && reportAnnounced.includes('1 treatment'),
+      `status "${liveRegion.textContent}"`);
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `ARIA ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

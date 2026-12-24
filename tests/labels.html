@@ -1,0 +1,908 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Labels check</title>
+<!--
+  Check the label option on the map: a name shows on hover by default, or
+  always, or never. Also check the compact names, the per-layer label buttons,
+  the gate widths, the edge clamp, the keyboard key L and the screen-reader text.
+  The page fakes the API, so it reads and writes no farm data.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/labels.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}#farm2{height:600px}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Label farm" data-storage-key="check-labels"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { MapEngine } from '../assets/map.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const setCheck = (node, checked) => {
+  node.checked = checked;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+/* Fixtures: one area 40 m by 30 m with a gate, and a fence line just north of it. */
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+function box(lat, lng, widthM, heightM) {
+  const dLat = heightM / 110574;
+  const dLng = widthM / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function areaSqm(points) {
+  const [lat0, lng0] = points[0];
+  const xy = points.map(([lat, lng]) => [(lng - lng0) * perLng(lat0), (lat - lat0) * 110574]);
+  let sum = 0;
+  for (let i = 0; i < xy.length; i += 1) {
+    const [x1, y1] = xy[i];
+    const [x2, y2] = xy[(i + 1) % xy.length];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum / 2);
+}
+
+const points = box(-37.65, 144.75, 40, 30);
+const linePoints = [[-37.64970, 144.74995], [-37.64970, 144.75050]];
+const features = [
+  {
+    id: 1,
+    farm_id: 1,
+    name: 'North paddock',
+    category: 'pasture',
+    geometry_type: 'polygon',
+    crop_type: '',
+    fence_type: 'Electric',
+    color: '#8a9a5b',
+    notes: '',
+    points,
+    gates: [{ at: 0.14, width: 2.4, swing: 'in', hinge: 'left' }],
+    area_sqm: areaSqm(points),
+    length_m: 0,
+    svg: '',
+    version: 1,
+  },
+  {
+    id: 2,
+    farm_id: 1,
+    name: 'East fence',
+    category: 'fence',
+    geometry_type: 'line',
+    crop_type: '',
+    fence_type: 'Electric',
+    color: '#b06a2c',
+    notes: '',
+    points: linePoints,
+    gates: [{ at: 0.5, width: 3.6, swing: 'in', hinge: 'left' }],
+    area_sqm: 0,
+    length_m: 48,
+    svg: '',
+    version: 1,
+  },
+];
+const animalLat = -37.65 + 6 / 110574;
+const animalLng = 144.75 + 6 / perLng(-37.65);
+const animals = [{
+  id: 50, farm_id: 1, eid: '982000012345699', name: 'Daisy', species: 'Cattle',
+  sex: 'female', dob: '2021-01-01', weight_kg: 455, health: 'healthy', health_notes: '',
+  area_id: 1, lat: animalLat, lng: animalLng,
+}];
+const farms = [{
+  id: 1, name: 'Label farm', area_unit: 'sqm', distance_unit: 'm',
+  created_at: '', feature_count: 2, animal_count: 1,
+}];
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+const farmPatches = [];
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const id = Number(url.searchParams.get('id'));
+      const body = JSON.parse(init.body || '{}');
+      const farm = farms.find((item) => item.id === id);
+      if (!farm) return json({ error: 'Farm not found.' }, 404);
+      Object.assign(farm, body);
+      farmPatches.push(body);
+      return json(farm);
+    }
+    return json(farms);
+  }
+  if (resource === 'features') return json(features);
+  if (resource === 'livestock') return json(animals);
+  if (['records', 'photos', 'history', 'trash'].includes(resource)) return json([]);
+  return json({});
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + (event.reason?.message || event.reason)));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+// The names the map writes on the canvas.
+const NAMES = ['North paddock', 'East fence', 'Daisy'];
+let drawn = [];
+let drawnAt = [];
+
+(async () => {
+  try {
+    // Headless Chrome stops making frames once the page is idle, so a queued
+    // map draw would wait for ever. Run each frame callback as a timer here.
+    window.requestAnimationFrame = (fn) => window.setTimeout(() => fn(performance.now()), 0);
+    window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+    const editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 2, 'feature list');
+
+    const srStatus = () => document.querySelector('#farm [data-el="sr-status"]')?.textContent || '';
+    click(await until(() => document.querySelector('[data-action="toggle-layers"]'), 'layers button'));
+    const picker = await until(() => document.querySelector('[data-label-mode]'), 'labels picker');
+    check('the layers panel offers the three label choices',
+      [...picker.options].map((option) => option.value).join(',') === 'hover,always,off',
+      [...picker.options].map((option) => option.value).join(','));
+    check('labels start on hover in the editor and picker',
+      editor.getState().labelMode === 'hover' && picker.value === 'hover',
+      `${editor.getState().labelMode} / ${picker.value}`);
+    check('each layer row has a labels button',
+      document.querySelectorAll('[data-layer-labels]').length === 10
+        && Boolean(document.querySelector('[data-layer-labels="irrigator"]')),
+      String(document.querySelectorAll('[data-layer-labels]').length));
+    // A redraw of the panel replaces the picker node, so ask for it each time.
+    const labelPicker = () => document.querySelector('[data-label-mode]');
+    const hint = document.querySelector('.fe-layer-hint');
+    check('the layers panel tells how to show a name on touch and by key',
+      Boolean(hint) && /press and hold/i.test(hint.textContent) && /Press L/.test(hint.textContent),
+      hint?.textContent || 'no hint');
+    check('the layers panel has a read labels button',
+      Boolean(document.querySelector('[data-action="read-labels"]')), 'no button');
+
+    // Fit the area to the map, then clear the selection so no label is held.
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'area row'));
+    click(await until(() => document.querySelector('[data-action="zoom-selection"]'), 'zoom button'));
+    await wait(400);
+    const canvas = await until(() => document.querySelector('[data-el="canvas"]'), 'canvas');
+    const rect = canvas.getBoundingClientRect();
+    // Escape clears the selection, so no label is held by it.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => editor.getState().selectedFeatureId === null, 'selection cleared');
+    await wait(200);
+
+    const screenOf = (lat, lng) => {
+      const { view } = editor.getState();
+      const tile = 256;
+      const zoom = view.zoom;
+      const lonToX = (value) => ((value + 180) / 360) * 2 ** zoom * tile;
+      const latToY = (value) => {
+        const sin = Math.sin((value * Math.PI) / 180);
+        return (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 2 ** zoom * tile;
+      };
+      return {
+        x: rect.left + lonToX(lng) - lonToX(view.lng) + rect.width / 2,
+        y: rect.top + latToY(lat) - latToY(view.lat) + rect.height / 2,
+      };
+    };
+    const move = (x, y) => canvas.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, pointerId: 7, clientX: x, clientY: y,
+    }));
+
+    const originalFillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+      drawn.push(String(text));
+      drawnAt.push({ text: String(text), x, y });
+      return originalFillText.call(this, text, x, y);
+    };
+    const names = () => drawn.filter((text) => NAMES.includes(text));
+    const shown = () => drawn.slice(0, 10).join(' | ') || 'nothing drawn';
+    const atOf = (text) => drawnAt.find((item) => item.text === text);
+
+    // Nothing is under the pointer, so no name is drawn.
+    drawn = []; drawnAt = [];
+    move(rect.left + 4, rect.top + 4);
+    await wait(400);
+    check('no name shows when the pointer is off the items', names().length === 0, shown());
+
+    // Over the area, its name shows, and its gate width shows too.
+    // The gate width of the fence line stays away, because that item is not named.
+    const middle = screenOf(-37.649865, 144.750215);
+    drawn = []; drawnAt = [];
+    move(middle.x, middle.y);
+    await wait(400);
+    check('a name shows when the pointer is over the area', names().includes('North paddock'), shown());
+    check('hovering an area shows its gate width', drawn.includes('2.4 m'), shown());
+    check('hovering an area hides the gate width of another item', !drawn.includes('3.6 m'), shown());
+    check('a screen reader hears the hovered name',
+      srStatus().includes('North paddock'), srStatus());
+
+    // Many moves in one frame cost one hover lookup, and the same item draws nothing.
+    const originalFeatureAt = MapEngine.prototype.featureAt;
+    let featureAtCalls = 0;
+    MapEngine.prototype.featureAt = function (...args) {
+      featureAtCalls += 1;
+      return originalFeatureAt.apply(this, args);
+    };
+    drawn = []; drawnAt = [];
+    move(middle.x + 3, middle.y + 3);
+    move(middle.x + 6, middle.y + 6);
+    move(middle.x + 9, middle.y + 9);
+    move(middle.x + 12, middle.y + 12);
+    move(middle.x + 15, middle.y + 15);
+    await wait(400);
+    check('a move inside the same item draws nothing again', names().length === 0, shown());
+    check('many moves in one frame cost one hover lookup', featureAtCalls === 1, `calls ${featureAtCalls}`);
+    MapEngine.prototype.featureAt = originalFeatureAt;
+
+    // Moving off the items clears the hover label and the spoken name.
+    drawn = []; drawnAt = [];
+    move(rect.left + 4, rect.top + 4);
+    await wait(400);
+    check('moving off the items clears the hover name', names().length === 0, shown());
+    check('the spoken name clears with the hover', srStatus() === '', srStatus());
+
+    // Over the fence line, its name shows instead, and so does its gate width.
+    const onLine = screenOf(-37.64970, 144.75005);
+    drawn = []; drawnAt = [];
+    move(onLine.x, onLine.y);
+    await wait(400);
+    check('the hovered fence line names itself', names().includes('East fence'), shown());
+    check('hovering the fence shows its gate width', drawn.includes('3.6 m'), shown());
+    check('hovering the fence hides the gate width of the area', !drawn.includes('2.4 m'), shown());
+    check('a screen reader hears the hovered fence name',
+      srStatus().includes('East fence'), srStatus());
+
+    // Leaving the map drops the hover.
+    drawn = []; drawnAt = [];
+    canvas.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false, pointerId: 7 }));
+    await wait(400);
+    check('the name goes when the pointer leaves the map', names().length === 0, shown());
+
+    // A hovered animal shows its name and detail, like a hovered area or fence.
+    const animalAt = screenOf(animalLat, animalLng);
+    drawn = []; drawnAt = [];
+    move(animalAt.x, animalAt.y);
+    await wait(400);
+    check('the hovered animal shows its name on the map',
+      names().includes('Daisy') && drawn.includes('Cattle') && !names().includes('North paddock'),
+      shown());
+    check('a screen reader hears the hovered animal name',
+      srStatus() === 'Daisy, Cattle', srStatus());
+    click(document.querySelector('[data-action="read-labels"]'));
+    await wait(50);
+    check('read labels names the hovered animal',
+      srStatus() === 'Labels: On hover. Under the pointer: Daisy, Cattle.', srStatus());
+    drawn = []; drawnAt = [];
+    change(labelPicker(), 'off');
+    await wait(400);
+    check('a hovered animal shows no name when labels are off', names().length === 0, shown());
+    change(labelPicker(), 'hover');
+    await wait(200);
+    move(rect.left + 4, rect.top + 4);
+    await wait(250);
+
+    // The selected item shows its gate width under On hover, without a hover.
+    drawn = []; drawnAt = [];
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'area row for gate'));
+    await until(() => editor.getState().selectedFeatureId === 1, 'area selected for gate');
+    await wait(300);
+    check('the selected area shows its gate width under hover',
+      drawn.includes('2.4 m') && !drawn.includes('3.6 m'), shown());
+    click(document.querySelector('[data-action="read-labels"]'));
+    await wait(50);
+    check('read labels tells the selected name and its gate width',
+      srStatus().includes('Selected: North paddock') && srStatus().includes('2.4 m'), srStatus());
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => editor.getState().selectedFeatureId === null, 'selection cleared again');
+    await wait(150);
+    click(document.querySelector('[data-action="read-labels"]'));
+    await wait(50);
+    check('read labels with no selection speaks cleanly',
+      srStatus() === 'Labels: On hover. No item selected.', srStatus());
+
+    // A hovered label wins over a selected label, and the selected label moves
+    // so it stays on the map when the two would sit on the same spot.
+    const centre = [-37.65 + 15 / 110574, 144.75 + 20 / perLng(-37.65)];
+    const innerPoints = box(centre[0] - 4 / 110574, centre[1] - 5 / perLng(centre[0]), 10, 8);
+    features.push({
+      id: 3, farm_id: 1, name: 'Inner bed', category: 'garden', geometry_type: 'polygon',
+      crop_type: '', fence_type: '', color: '#a47148', notes: '', points: innerPoints,
+      gates: [], area_sqm: areaSqm(innerPoints), length_m: 0, svg: '', version: 1,
+    });
+    await editor.refresh();
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 3, 'third row');
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'area row again'));
+    await until(() => editor.getState().selectedFeatureId === 1, 'area selected again');
+    await wait(200);
+    const innerAt = screenOf(centre[0], centre[1]);
+    drawn = []; drawnAt = [];
+    move(innerAt.x, innerAt.y);
+    await wait(400);
+    const innerY = atOf('Inner bed')?.y;
+    const outerY = atOf('North paddock')?.y;
+    check('the hovered label wins over a selected label that overlaps it',
+      drawn.includes('Inner bed') && drawn.includes('North paddock'), shown());
+    check('the selected label moves away from the hovered label',
+      Number.isFinite(innerY) && Number.isFinite(outerY) && Math.abs(innerY - outerY) >= 20,
+      `${innerY} / ${outerY}`);
+    features.pop();
+    await editor.refresh();
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 2, 'two rows again');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => editor.getState().selectedFeatureId === null, 'selection cleared once more');
+    await wait(150);
+
+    // Panning the map moves the hover to the new place under the pointer.
+    move(rect.left + 4, rect.top + 4);
+    await wait(300);
+    drawn = []; drawnAt = [];
+    move(middle.x, middle.y);
+    await wait(300);
+    check('the area name shows before the pan', names().includes('North paddock'), shown());
+    const press = (type, x, y, target = window) => target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+      pointerId: 9, clientX: x, clientY: y,
+    }));
+    const empty = { x: rect.left + 12, y: rect.top + 12 };
+    drawn = []; drawnAt = [];
+    press('pointerdown', empty.x, empty.y, canvas);
+    press('pointermove', empty.x + 120, empty.y);
+    press('pointerup', empty.x + 120, empty.y);
+    await wait(400);
+    check('the hover name clears after the map pans', !names().includes('North paddock'), shown());
+
+    // A zoom also clears the hover until the pointer moves again.
+    const afterPan = screenOf(centre[0], centre[1]);
+    drawn = []; drawnAt = [];
+    move(afterPan.x, afterPan.y);
+    await wait(300);
+    check('the hover name shows again after the pan', names().includes('North paddock'), shown());
+    drawn = []; drawnAt = [];
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true }));
+    await wait(300);
+    check('the hover name clears after a zoom', !names().includes('North paddock'), shown());
+
+    // Always: every item with room for a label names itself, and every gate
+    // shows its width. Fit the map first so the items are at a normal size.
+    click(document.querySelector('[data-action="fit"]'));
+    await wait(300);
+    drawn = []; drawnAt = [];
+    change(labelPicker(), 'always');
+    await wait(400);
+    check('always shows the names without a hover',
+      names().includes('North paddock') && names().includes('East fence'),
+      shown());
+    check('always shows the gate width',
+      drawn.includes('2.4 m') && drawn.includes('3.6 m'), shown());
+    check('always names show the detail line',
+      drawn.some((text) => text.includes(' · ')), shown());
+    check('the always choice is the editor setting', editor.getState().labelMode === 'always', editor.getState().labelMode);
+    check('the choice is kept for the next visit',
+      localStorage.getItem('check-labels-label-mode') === 'always',
+      String(localStorage.getItem('check-labels-label-mode')));
+    check('the farm keeps the choice, as it keeps the units',
+      farmPatches.some((body) => body.label_mode === 'always'),
+      JSON.stringify(farmPatches.slice(-1)));
+
+    // Names only: in Always each label is one short line with the name.
+    const namesOnly = document.querySelector('[data-label-names-only]');
+    drawn = []; drawnAt = [];
+    setCheck(namesOnly, true);
+    await wait(400);
+    check('names only keeps the names on the map',
+      names().includes('North paddock') && names().includes('East fence'), shown());
+    check('names only drops the detail line',
+      !drawn.some((text) => text.includes(' · ')), shown());
+    check('names only is kept for the next visit',
+      localStorage.getItem('check-labels-label-names-only') === '1',
+      String(localStorage.getItem('check-labels-label-names-only')));
+    check('names only is the editor setting', editor.getState().labelNamesOnly === true,
+      String(editor.getState().labelNamesOnly));
+    check('the farm keeps the names-only choice',
+      farmPatches.some((body) => body.label_names_only === true), JSON.stringify(farmPatches.slice(-1)));
+    // The name of the fence and its gate width share the middle of the line.
+    // The name moves away, so the two boxes do not cover each other.
+    const fenceText = atOf('East fence');
+    const gateText = atOf('3.6 m');
+    check('a name label and a gate width stay apart',
+      Boolean(fenceText) && Boolean(gateText) && Math.abs(fenceText.y - gateText.y) >= 20,
+      `${fenceText?.y} / ${gateText?.y}`);
+    setCheck(namesOnly, false);
+    await wait(400);
+    check('the detail line comes back when names only is off',
+      drawn.some((text) => text.includes(' · ')), shown());
+
+    // Names only also works for a hovered label.
+    change(labelPicker(), 'hover');
+    await wait(200);
+    move(rect.left + 2, rect.top + 2);
+    await wait(200);
+    setCheck(namesOnly, true);
+    const hoverMid = screenOf(-37.649865, 144.750215);
+    drawn = []; drawnAt = [];
+    move(hoverMid.x, hoverMid.y);
+    await wait(400);
+    check('names only works on a hovered label',
+      names().includes('North paddock') && !drawn.some((text) => text.includes(' · ')), shown());
+    setCheck(namesOnly, false);
+    change(labelPicker(), 'always');
+    await wait(300);
+
+    // Each layer can turn its own labels off.
+    drawn = []; drawnAt = [];
+    click(await until(() => document.querySelector('[data-layer-labels="fence"]'), 'fence labels button'));
+    await wait(400);
+    check('a layer with its labels off shows no names',
+      names().includes('North paddock') && !names().includes('East fence'), shown());
+    check('the layer label choice is the editor setting',
+      editor.getState().layerLabels.fence === false, String(editor.getState().layerLabels.fence));
+    let storedLayers = null;
+    try { storedLayers = JSON.parse(localStorage.getItem('check-labels-layer-labels') || 'null'); } catch { storedLayers = null; }
+    check('the layer label choice is kept for the next visit',
+      storedLayers?.fence === false, String(localStorage.getItem('check-labels-layer-labels')));
+    check('the farm keeps the layer label choice',
+      farmPatches.some((body) => body.layer_labels?.fence === false), JSON.stringify(farmPatches.slice(-1)));
+    click(document.querySelector('[data-layer-labels="fence"]'));
+    await wait(400);
+    check('the layer labels come back', names().includes('East fence'), shown());
+
+    // Off: no name at all, and no gate width.
+    drawn = []; drawnAt = [];
+    change(labelPicker(), 'off');
+    await wait(400);
+    check('off hides every name, even under the pointer', names().length === 0, shown());
+    check('off hides the gate width', !drawn.includes('2.4 m') && !drawn.includes('3.6 m'), shown());
+
+    // Hover again: the name follows the pointer once more.
+    change(labelPicker(), 'hover');
+    await wait(200);
+    move(rect.left + 2, rect.top + 2);
+    await wait(200);
+    const middleNow = screenOf(-37.649865, 144.750215);
+    drawn = []; drawnAt = [];
+    move(middleNow.x, middleNow.y);
+    await wait(400);
+    check('the hover choice works again after off', names().includes('North paddock'), shown());
+
+    // Names stay inside the edge of the map when the item is near or past it.
+    drawn = []; drawnAt = [];
+    change(labelPicker(), 'always');
+    await wait(200);
+    for (let i = 0; i < 40; i += 1) {
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    }
+    await wait(300);
+    const edgeName = atOf('North paddock');
+    check('a name label stays inside the map edge',
+      Boolean(edgeName) && edgeName.x > 0 && edgeName.x < rect.width && edgeName.y > 0 && edgeName.y < rect.height,
+      `${edgeName?.x}, ${edgeName?.y} of ${rect.width}x${rect.height}`);
+    click(document.querySelector('[data-action="fit"]'));
+    await wait(300);
+    change(labelPicker(), 'hover');
+    await wait(200);
+
+    // The L key steps through the three label choices on the map, and a screen
+    // reader hears the choice.
+    canvas.focus();
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+    await until(() => editor.getState().labelMode === 'always', 'L to always');
+    check('L changes the labels to always', editor.getState().labelMode === 'always', editor.getState().labelMode);
+    check('a screen reader hears the label choice', srStatus() === 'Labels: Always', srStatus());
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+    await until(() => editor.getState().labelMode === 'off', 'L to off');
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+    await until(() => editor.getState().labelMode === 'hover', 'L to hover');
+    check('L steps on to off and back to hover', editor.getState().labelMode === 'hover', editor.getState().labelMode);
+
+    // A touch tap selects the item at once and shows its name.
+    move(rect.left + 4, rect.top + 4);
+    drawn = []; drawnAt = [];
+    const touchAt = screenOf(-37.64970, 144.75005);
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, pointerType: 'touch', pointerId: 33,
+      clientX: touchAt.x, clientY: touchAt.y,
+    }));
+    window.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, button: 0, pointerType: 'touch', pointerId: 33,
+      clientX: touchAt.x, clientY: touchAt.y,
+    }));
+    await until(() => editor.getState().selectedFeatureId === 2, 'touch selects the fence');
+    await wait(300);
+    check('a touch tap selects at once and shows the name',
+      editor.getState().selectedFeatureId === 2 && names().includes('East fence'), shown());
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => editor.getState().selectedFeatureId === null, 'touch selection cleared');
+    await wait(150);
+
+    CanvasRenderingContext2D.prototype.fillText = originalFillText;
+
+    // A new visit reads the farm record first, then the stored choice.
+    farms[0].label_mode = 'off';
+    farms[0].label_names_only = true;
+    farms[0].layer_labels = { pasture: true, fence: false };
+    const mount2 = document.createElement('div');
+    mount2.id = 'farm2';
+    document.body.appendChild(mount2);
+    const editor2 = createFarmEditor(mount2, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Label farm', storageKey: 'check-labels-2',
+    });
+    await until(() => editor2.getState().labelMode === 'off', 'second visit label mode');
+    check('a new visit starts with the saved choice', editor2.getState().labelMode === 'off', editor2.getState().labelMode);
+    check('a new visit starts with the saved names-only and layer choices',
+      editor2.getState().labelNamesOnly === true && editor2.getState().layerLabels.fence === false,
+      `${editor2.getState().labelNamesOnly} / ${editor2.getState().layerLabels.fence}`);
+
+    // Without a label choice on the farm row, the browser choice is used.
+    delete farms[0].label_mode;
+    delete farms[0].label_names_only;
+    delete farms[0].layer_labels;
+    localStorage.setItem('check-labels-3-label-mode', 'always');
+    const mount3 = document.createElement('div');
+    mount3.id = 'farm3';
+    document.body.appendChild(mount3);
+    const editor3 = createFarmEditor(mount3, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Label farm', storageKey: 'check-labels-3',
+    });
+    await until(() => editor3.getState().labelMode === 'always', 'browser only label mode');
+    check('a farm row without a label choice falls back to the browser choice',
+      editor3.getState().labelMode === 'always', editor3.getState().labelMode);
+
+    // A stored value that is not a label choice falls back to the default.
+    localStorage.setItem('check-labels-4-label-mode', 'sideways');
+    const mount4 = document.createElement('div');
+    mount4.id = 'farm4';
+    document.body.appendChild(mount4);
+    const editor4 = createFarmEditor(mount4, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Label farm', storageKey: 'check-labels-4',
+    });
+    await until(() => editor4.getState().labelMode === 'hover', 'bad stored label mode');
+    check('a bad stored label choice falls back to hover',
+      editor4.getState().labelMode === 'hover', editor4.getState().labelMode);
+
+    // A small map engine of its own checks the hover lookup cache, the hover
+    // after a drag, and the long press on a touch screen.
+    const lat0 = -37.66;
+    const lng0 = 144.76;
+    const makeFeature = (id, name, lngStart, widthM, heightM) => {
+      const shape = box(lat0, lngStart, widthM, heightM);
+      return {
+        id, farm_id: 1, name, category: 'pasture', geometry_type: 'polygon',
+        crop_type: '', fence_type: '', color: '#8a9a5b', notes: '', points: shape,
+        gates: [], area_sqm: areaSqm(shape), length_m: 0, svg: '', version: 1,
+      };
+    };
+    const featA = makeFeature(91, 'Probe A', lng0, 40, 30);
+    const featB = makeFeature(92, 'Probe B', lng0 + 60 / perLng(lat0), 40, 30);
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:-1;opacity:0';
+    const probeCanvas = document.createElement('canvas');
+    probe.appendChild(probeCanvas);
+    document.body.appendChild(probe);
+    const map = new MapEngine(probeCanvas, { basemaps: {} });
+    map.setView({ lat: lat0 + 15 / 110574, lng: lng0 + 50 / perLng(lat0), zoom: 19 });
+    map.setState({
+      features: [featA, featB],
+      selectedFeatureId: null, selectedFeatureIds: [], shapeEditing: false,
+      tool: 'edit', labelMode: 'hover',
+    });
+    await wait(80);
+    const probeRect = probeCanvas.getBoundingClientRect();
+    const probeAt = (lat, lng) => {
+      const p = map.toScreen([lat, lng]);
+      return { x: probeRect.left + p.x, y: probeRect.top + p.y };
+    };
+    const probeDown = (x, y, type = 'mouse') => probeCanvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, pointerId: 41, pointerType: type, clientX: x, clientY: y,
+    }));
+    const probeMove = (x, y) => window.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, button: 0, buttons: 1, pointerId: 41, clientX: x, clientY: y,
+    }));
+    const probeUp = (x, y, type = 'mouse') => window.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, button: 0, buttons: 0, pointerId: 41, pointerType: type, clientX: x, clientY: y,
+    }));
+
+    const centreA = [lat0 + 15 / 110574, lng0 + 20 / perLng(lat0)];
+    let projectCalls = 0;
+    const originalToScreen = MapEngine.prototype.toScreen;
+    MapEngine.prototype.toScreen = function (...args) {
+      projectCalls += 1;
+      return originalToScreen.apply(this, args);
+    };
+    map.featureAt(centreA[0], centreA[1]);
+    const firstLookup = projectCalls;
+    projectCalls = 0;
+    map.featureAt(centreA[0], centreA[1]);
+    const secondLookup = projectCalls;
+    MapEngine.prototype.toScreen = originalToScreen;
+    check('the next hover lookup reuses the screen positions',
+      firstLookup > 3 && secondLookup === 1, `first ${firstLookup}, second ${secondLookup}`);
+
+    // Hover follows a moved vertex after the drag ends.
+    map.setState({ selectedFeatureId: 91, selectedFeatureIds: [91], shapeEditing: true });
+    const startAt = probeAt(centreA[0], centreA[1]);
+    probeMove(startAt.x, startAt.y);
+    await wait(80);
+    const dragStart = probeAt(lat0 + 30 / 110574, lng0 + 40 / perLng(lat0));
+    const dragEnd = probeAt(lat0 + 20 / 110574, lng0 + 80 / perLng(lat0));
+    probeDown(dragStart.x, dragStart.y);
+    probeMove(dragEnd.x, dragEnd.y);
+    await wait(30);
+    probeMove(dragEnd.x + 1, dragEnd.y);
+    probeUp(dragEnd.x + 1, dragEnd.y);
+    await wait(120);
+    check('the hover is looked up again after a vertex drag', map.hoverId === 92, String(map.hoverId));
+
+    // A long press on a touch screen shows the name under the finger.
+    map.setState({ selectedFeatureId: null, selectedFeatureIds: [], shapeEditing: false });
+    map.clearHover();
+    map.pointer = null;
+    const touchPoint = probeAt(centreA[0], centreA[1]);
+    probeDown(touchPoint.x, touchPoint.y, 'touch');
+    await wait(700);
+    check('a long press shows the name under the finger', map.hoverId === 91, String(map.hoverId));
+    probeUp(touchPoint.x, touchPoint.y, 'touch');
+    await wait(80);
+    check('lifting the finger clears the long press name', map.hoverId === null, String(map.hoverId));
+
+    // The hover lookup follows the shape in hand while a vertex moves.
+    map.setState({ selectedFeatureId: 91, selectedFeatureIds: [91], shapeEditing: true, labelMode: 'hover' });
+    const liveStart = probeAt(lat0 + 30 / 110574, lng0 + 40 / perLng(lat0));
+    const liveEnd = probeAt(lat0 + 40 / 110574, lng0 + 50 / perLng(lat0));
+    probeDown(liveStart.x, liveStart.y);
+    probeMove(liveEnd.x, liveEnd.y);
+    await wait(40);
+    const liveHit = map.featureAt(lat0 + 35 / 110574, lng0 + 45 / perLng(lat0));
+    check('the hover lookup follows the shape while a vertex moves',
+      Boolean(liveHit) && liveHit.id === 91, String(liveHit?.id));
+    probeUp(liveEnd.x + 1, liveEnd.y);
+    await wait(100);
+
+    const drawNow = () => {
+      const texts = [];
+      const original = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+        texts.push(String(text));
+        return original.call(this, text, x, y);
+      };
+      map.draw();
+      CanvasRenderingContext2D.prototype.fillText = original;
+      return texts;
+    };
+
+    // A label text size is measured once.
+    let measureCalls = 0;
+    const originalMeasure = CanvasRenderingContext2D.prototype.measureText;
+    CanvasRenderingContext2D.prototype.measureText = function (...args) {
+      measureCalls += 1;
+      return originalMeasure.apply(this, args);
+    };
+    map.measureFeatureLabel(map.ctx, 'Cache name', 'Pasture');
+    const firstMeasure = measureCalls;
+    measureCalls = 0;
+    map.measureFeatureLabel(map.ctx, 'Cache name', 'Pasture');
+    const secondMeasure = measureCalls;
+    CanvasRenderingContext2D.prototype.measureText = originalMeasure;
+    check('a label text size is measured once',
+      firstMeasure > 0 && secondMeasure === 0, `first ${firstMeasure}, second ${secondMeasure}`);
+
+    // Crowded labels use the side spots, and the map says how many had no room.
+    const crowd = Array.from({ length: 6 }, (_, index) => makeFeature(110 + index, `Crowd ${index + 1}`, lng0, 40, 30));
+    map.setView({ lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0), zoom: 19 });
+    map.setState({ features: crowd, animals: [], selectedFeatureId: null, selectedFeatureIds: [], labelMode: 'always', shapeEditing: false });
+    const crowdTexts = drawNow();
+    check('labels move to the side spots before one is dropped',
+      crowdTexts.includes('Crowd 1') && crowdTexts.includes('Crowd 5') && map.hiddenLabelCount === 1,
+      `${map.hiddenLabelCount} hidden; ${crowdTexts.filter((text) => text.startsWith('Crowd')).join(',')}`);
+    check('the map says when a name has no room',
+      crowdTexts.includes('+1 name'), crowdTexts.join(' | '));
+
+    // A small item still names itself on hover under Always.
+    const tiny = makeFeature(200, 'Tiny plot', lng0 + 80 / perLng(lat0), 4, 3);
+    map.setView({ lat: lat0 + 1.5 / 110574, lng: lng0 + 82 / perLng(lat0), zoom: 19 });
+    map.setState({ features: [tiny], animals: [], selectedFeatureId: null, selectedFeatureIds: [], labelMode: 'always', shapeEditing: false });
+    map.clearHover();
+    map.pointer = null;
+    const tinyOff = drawNow();
+    map.pointer = [lat0 + 1.5 / 110574, lng0 + 82 / perLng(lat0)];
+    map.checkHover();
+    const tinyOn = drawNow();
+    check('always lets a small item show its name on hover',
+      !tinyOff.includes('Tiny plot') && map.hoverId === 200 && tinyOn.includes('Tiny plot'),
+      `${map.hoverId} / ${tinyOn.join('|')}`);
+
+    // An animal shows its name under Always.
+    map.setView({ lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0), zoom: 19 });
+    map.setState({
+      features: [],
+      animals: [{ id: 7, name: 'Daisy', eid: 'E1', species: 'Cow', health: 'healthy',
+        lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0) }],
+      selectedFeatureId: null, selectedFeatureIds: [], labelMode: 'always', showAnimals: true, shapeEditing: false,
+    });
+    map.clearHover();
+    map.pointer = null;
+    const animalTexts = drawNow();
+    check('an animal shows its name under always', animalTexts.includes('Daisy'), animalTexts.join('|'));
+
+    // A hovered animal names itself under On hover, over the area below it.
+    map.setState({
+      features: [featA],
+      animals: [{ id: 7, name: 'Daisy', eid: 'E1', species: 'Cow', health: 'healthy',
+        lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0) }],
+      selectedFeatureId: null, selectedFeatureIds: [], selectedAnimalIds: [],
+      labelMode: 'hover', showAnimals: true, shapeEditing: false,
+    });
+    map.clearHover();
+    map.pointer = null;
+    const noAnimalHover = drawNow();
+    let hoveredItem = null;
+    const originalHoverLabel = map.cb.onHoverLabel;
+    map.cb.onHoverLabel = (item) => { hoveredItem = item; };
+    map.pointer = [lat0 + 15 / 110574, lng0 + 20 / perLng(lat0)];
+    map.checkHover();
+    const animalHover = drawNow();
+    check('a hovered animal shows its name on hover',
+      !noAnimalHover.includes('Daisy') && animalHover.includes('Daisy')
+        && animalHover.includes('Cow') && hoveredItem?.id === 7
+        && map.hoverAnimalId === 7 && map.hoverId === null
+        && !animalHover.includes('Probe A'),
+      `${map.hoverAnimalId} / ${map.hoverId} / ${animalHover.join('|')}`);
+    map.setState({ labelNamesOnly: true });
+    const animalHoverShort = drawNow();
+    check('names only keeps a hovered animal to one line',
+      animalHoverShort.includes('Daisy') && !animalHoverShort.includes('Cow'),
+      animalHoverShort.join('|'));
+    map.cb.onHoverLabel = originalHoverLabel;
+    map.setState({ labelNamesOnly: false });
+
+    // A long press on a touch screen shows the animal name and detail, then clears on lift.
+    map.clearHover();
+    map.pointer = null;
+    const animalTouch = probeAt(lat0 + 15 / 110574, lng0 + 20 / perLng(lat0));
+    probeDown(animalTouch.x, animalTouch.y, 'touch');
+    await wait(700);
+    const longAnimal = drawNow();
+    const longShown = longAnimal.includes('Daisy') && longAnimal.includes('Cow')
+      && map.hoverAnimalId === 7 && map.hoverId === null;
+    probeUp(animalTouch.x, animalTouch.y, 'touch');
+    await wait(80);
+    const longAnimalOff = drawNow();
+    check('a long press on a touch screen shows the animal name and detail, then clears on lift',
+      longShown && map.hoverAnimalId === null && map.hoverId === null
+        && !longAnimalOff.includes('Daisy') && !longAnimalOff.includes('Cow'),
+      `${longShown} / ${map.hoverAnimalId} / ${map.hoverId} / ${longAnimal.join('|')} / ${longAnimalOff.join('|')}`);
+    map.pointer = null;
+
+    // A name label moves clear of an animal marker, and the marker draws under it.
+    map.setState({
+      features: [featA],
+      animals: [{ id: 7, name: 'Daisy', eid: 'E1', species: 'Cow', health: 'healthy',
+        lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0) }],
+      selectedFeatureId: null, selectedFeatureIds: [], selectedAnimalIds: [],
+      labelMode: 'always', showAnimals: true, shapeEditing: false,
+    });
+    const paintOrder = [];
+    let labelPoint = null;
+    const originalArc = CanvasRenderingContext2D.prototype.arc;
+    const originalFill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.arc = function (x, y, radius, ...rest) {
+      if (radius === 6) paintOrder.push('marker');
+      return originalArc.call(this, x, y, radius, ...rest);
+    };
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+      if (String(text) === 'Probe A') {
+        paintOrder.push('name');
+        labelPoint = { x, y };
+      }
+      return originalFill.call(this, text, x, y);
+    };
+    map.draw();
+    CanvasRenderingContext2D.prototype.arc = originalArc;
+    CanvasRenderingContext2D.prototype.fillText = originalFill;
+    const marker = map.toScreen([lat0 + 15 / 110574, lng0 + 20 / perLng(lat0)]);
+    const labelBoxSize = map.measureFeatureLabel(map.ctx, 'Probe A', 'Pasture');
+    const labelBox = labelPoint && {
+      left: labelPoint.x - labelBoxSize.width / 2,
+      top: labelPoint.y - labelBoxSize.height / 2,
+      width: labelBoxSize.width,
+      height: labelBoxSize.height,
+    };
+    const markerBox = { left: marker.x - 10, top: marker.y - 10, width: 20, height: 20 };
+    check('an animal marker draws under the map label',
+      paintOrder.join(',') === 'marker,name', paintOrder.join(','));
+    check('a map label moves clear of an animal marker',
+      Boolean(labelBox) && !map.rectsOverlap(labelBox, markerBox, 0),
+      labelBox ? JSON.stringify({ labelBox, markerBox }) : 'no label');
+
+    // An animal name keeps clear of a nearby marker, and a hidden one counts.
+    map.setState({
+      features: [],
+      animals: [
+        { id: 7, name: 'Daisy', eid: 'E1', species: 'Cow', health: 'healthy',
+          lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0) },
+        { id: 8, name: 'Bella', eid: 'E2', species: 'Cow', health: 'healthy',
+          lat: lat0 + 10.5 / 110574, lng: lng0 + 20 / perLng(lat0) },
+      ],
+      selectedFeatureId: null, selectedFeatureIds: [], selectedAnimalIds: [],
+      labelMode: 'always', showAnimals: true, shapeEditing: false,
+    });
+    map.clearHover();
+    map.pointer = null;
+    const crowdedAnimals = drawNow();
+    check('an animal name keeps clear of a marker and counts when hidden',
+      crowdedAnimals.includes('Bella') && !crowdedAnimals.includes('Daisy')
+        && crowdedAnimals.includes('+1 name') && map.hiddenLabelCount === 1,
+      `${map.hiddenLabelCount} / ${crowdedAnimals.join('|')}`);
+
+    // Under Always, a feature change under a resting pointer updates the hover.
+    map.setView({ lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0), zoom: 19 });
+    map.setState({ features: [featA], animals: [], selectedFeatureId: null, selectedFeatureIds: [],
+      labelMode: 'always', showAnimals: true, shapeEditing: false });
+    map.pointer = [lat0 + 15 / 110574, lng0 + 20 / perLng(lat0)];
+    map.checkHover();
+    const peekBefore = map.hoverId;
+    map.setState({ features: [featB] });
+    check('always hover follows a feature change under the pointer',
+      peekBefore === 91 && map.hoverId === null, `${peekBefore} / ${map.hoverId}`);
+
+    // Labels wait for the map to stop moving, while panning and zooming.
+    map.setState({ features: [featA, featB], animals: [], selectedFeatureId: null, selectedFeatureIds: [], labelMode: 'always', shapeEditing: false });
+    map.setView({ lat: lat0 + 15 / 110574, lng: lng0 + 50 / perLng(lat0), zoom: 19 });
+    const beforeMove = drawNow();
+    const panStart = { x: probeRect.left + 6, y: probeRect.top + 6 };
+    probeDown(panStart.x, panStart.y);
+    probeMove(panStart.x + 30, panStart.y);
+    await wait(30);
+    const duringPan = drawNow();
+    probeUp(panStart.x + 30, panStart.y);
+    await wait(80);
+    const settledPan = drawNow();
+    check('labels hide while the map pans',
+      beforeMove.includes('Probe A') && !duringPan.includes('Probe A') && settledPan.includes('Probe A'),
+      `${beforeMove.includes('Probe A')} / ${duringPan.includes('Probe A')} / ${settledPan.includes('Probe A')}`);
+    map.zoomAt(250, 200, 1);
+    const duringZoom = drawNow();
+    await wait(250);
+    const settledZoom = drawNow();
+    check('labels wait while the map zooms',
+      !duringZoom.includes('Probe A') && settledZoom.includes('Probe A'),
+      `${duringZoom.includes('Probe A')} / ${settledZoom.includes('Probe A')}`);
+
+    map.destroy();
+    probe.remove();
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `LABELS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

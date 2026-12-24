@@ -1,0 +1,1142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ten follow-ups browser check</title>
+<!--
+  Focused browser check for the ten new follow-ups: automatic backup download,
+  share passcode limits and edits, treatment fields, record edit conflicts,
+  browser reminder notices, grazing rotation, herd report, global search,
+  Bin restore for every type and farm archive/restore.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom http://127.0.0.1:8790/tests/ten-followups.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-ten-followups"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 10000) => {
+  const start = Date.now();
+  let lastError = null;
+  while (Date.now() - start < ms) {
+    try {
+      const value = fn();
+      if (value) return value;
+    } catch (error) { lastError = error; }
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label + (lastError ? ' :: ' + lastError.message : ''));
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+};
+const setValue = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+};
+const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json', ...headers },
+});
+const noContent = () => new Response(null, { status: 204 });
+const toastText = () => [...document.querySelectorAll('.aurora-toasts-live, .aurora-toast')]
+  .map((node) => node.textContent || '').join(' ');
+
+for (const key of Object.keys(window.localStorage)) {
+  if (key.startsWith('check-ten-followups')) window.localStorage.removeItem(key);
+}
+
+const today = new Date().toISOString().slice(0, 10);
+const addDays = (iso, days) => {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+const oldDate = addDays(today, -20);
+const newDate = addDays(today, -5);
+const withdrawalWide = addDays(today, 10);
+const futureTreatment = addDays(today, 12);
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+function square(lat, lng, metres = 80) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function makeFeature(id, name, category, extra = {}) {
+  const points = extra.points || square(-37.65 - id * 0.002, 144.75 + id * 0.002);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    planted_on: '', harvest_on: '', fence_type: '', asset_type: '',
+    irrigation_type: '', water_supply_type: '', color: '#8a9a5b', notes: '',
+    points, area_sqm: polygonAreaSqm(points), length_m: 0, svg: '', gates: [],
+    version: 1, grazing_days: null, rest_days: null, rest_since: null,
+    created_at: '', updated_at: '', ...extra,
+  };
+}
+
+let farms = [
+  { id: 1, name: 'Home Farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [], version: 4, created_at: '', feature_count: 3, animal_count: 2 },
+  { id: 2, name: 'Hill Farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [], version: 2, created_at: '', feature_count: 0, animal_count: 0 },
+];
+let archivedFarms = [];
+let features = [
+  makeFeature(1, 'River Paddock', 'pasture', { notes: 'Paddock by the river', version: 2 }),
+  makeFeature(2, 'Hill Paddock', 'pasture', {
+    grazing_days: 5, rest_days: 10, rest_since: null, version: 1,
+  }),
+  makeFeature(3, 'Resting Paddock', 'pasture', {
+    grazing_days: 6, rest_days: 10, rest_since: today, version: 1,
+  }),
+];
+let animals = [
+  { id: 1, farm_id: 1, eid: 'TEN-1', name: 'Bess', species: 'Cattle', sex: 'female', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: 2, lat: null, lng: null, area_since: oldDate, move_on: '', version: 1, created_at: '' },
+  { id: 2, farm_id: 1, eid: 'TEN-2', name: 'Moss', species: 'Sheep', sex: 'female', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: 2, lat: null, lng: null, area_since: addDays(today, -12), move_on: '', version: 1, created_at: '' },
+];
+let reminders = [
+  { id: 1, farm_id: 1, title: 'Notice dose now', kind: 'dose', due_on: today, note: '', done: false, repeat_days: null, version: 1, created_at: '' },
+];
+let records = [
+  { id: 101, feature_id: 1, feature_name: 'River Paddock', kind: 'spray', record_date: today, note: 'thistlecheck spray note', version: 2, created_at: '' },
+];
+let animalRecords = [
+  { id: 201, animal_id: 1, animal_name: 'Bess', animal_eid: 'TEN-1', kind: 'treatment', record_date: today, weight_kg: null, medicine: 'Cloxacillin', dose: '20 ml', withdrawal_until: withdrawalWide, note: 'Mastitis check', version: 1, created_at: '' },
+  { id: 203, animal_id: 1, animal_name: 'Bess', animal_eid: 'TEN-1', kind: 'weight', record_date: newDate, weight_kg: 500.5, medicine: '', dose: '', withdrawal_until: '', note: 'Second weigh', version: 1, created_at: '' },
+  { id: 202, animal_id: 1, animal_name: 'Bess', animal_eid: 'TEN-1', kind: 'weight', record_date: oldDate, weight_kg: 480, medicine: '', dose: '', withdrawal_until: '', note: 'First weigh', version: 1, created_at: '' },
+];
+let photos = [
+  { id: 301, entity_type: 'feature', entity_id: 1, caption: 'Trough captionspring', data_url: 'uploads/photos/1/trough.jpg', thumb_url: pixel, version: 1, created_at: '' },
+];
+let trash = {
+  features: [{ ...makeFeature(901, 'Bin paddock', 'pasture'), deleted_at: '2026-12-18 10:00:00' }],
+  animals: [{ id: 902, farm_id: 1, eid: 'BIN-1', name: 'Bin cow', species: 'Cattle', area_id: null, deleted_at: '2026-12-18 10:00:00' }],
+  records: [{ id: 102, feature_id: 1, feature_name: 'River Paddock', kind: 'other', record_date: today, note: 'Bin seeded record', version: 1, deleted_at: '2026-12-18 10:00:00' }],
+  animal_records: [{ id: 204, animal_id: 1, animal_name: 'Bess', animal_eid: 'TEN-1', kind: 'treatment', record_date: today, weight_kg: null, medicine: 'Bin med', dose: '5 ml', withdrawal_until: '', note: 'Bin seeded animal record', version: 1, deleted_at: '2026-12-18 10:00:00' }],
+  reminders: [{ id: 3, farm_id: 1, title: 'Bin seeded reminder', kind: 'other', due_on: addDays(today, 5), note: '', done: false, version: 1, deleted_at: '2026-12-18 10:00:00' }],
+  photos: [{ id: 302, entity_type: 'feature', entity_id: 1, entity_name: 'River Paddock', caption: 'Bin seeded photo', data_url: 'uploads/photos/1/bin.jpg', thumb_url: pixel, version: 1, deleted_at: '2026-12-18 10:00:00' }],
+};
+let shareLinks = [{
+  id: 7, farm_id: 1, label: 'Vet visit', view_name: '', layers: [], hide_notes: false,
+  has_passcode: true, expires_at: null, active: true, revoked_at: null,
+  open_count: 2, last_used_at: '2026-12-18 10:00:00', last_ip: '127.0.0.1',
+  created_by: 'owner', token: 'share-old-token',
+}];
+let nextFeatureId = 950;
+let nextAnimalId = 960;
+let nextRecordId = 970;
+let nextAnimalRecordId = 980;
+let nextReminderId = 990;
+let nextPhotoId = 995;
+let shareEditSeq = 0;
+
+const calls = [];
+const recordPatches = [];
+const animalRecordPatches = [];
+const prompts = [];
+window.prompt = () => (prompts.length ? prompts.shift() : '');
+window.confirm = () => true;
+
+class MockNotification {
+  static permission = 'default';
+  static requestPermission = async () => {
+    MockNotification.permission = 'granted';
+    return 'granted';
+  };
+  constructor(title, options = {}) {
+    this.title = title;
+    this.options = options;
+    this.closed = false;
+    notifications.push(this);
+  }
+  close() { this.closed = true; }
+}
+const notifications = [];
+window.Notification = MockNotification;
+
+const downloads = [];
+const blobUrls = new Map();
+let blobSeq = 0;
+window.URL.createObjectURL = (blob) => {
+  const url = `blob:ten-followups-${++blobSeq}`;
+  blobUrls.set(url, blob);
+  return url;
+};
+window.URL.revokeObjectURL = () => {};
+HTMLAnchorElement.prototype.click = function onDownloadClick() {
+  if (!this.download) return;
+  downloads.push({ filename: this.download, blob: blobUrls.get(this.href) });
+};
+
+const entityName = (type, id) => {
+  if (type === 'animal') {
+    const animal = animals.find((item) => Number(item.id) === Number(id));
+    return animal ? animal.name || animal.eid : '';
+  }
+  const feature = features.find((item) => Number(item.id) === Number(id));
+  return feature ? feature.name : '';
+};
+
+const csvValue = (value) => {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+};
+const herdCsv = () => {
+  const sorted = animals.slice().sort((a, b) => String(a.name || a.eid).localeCompare(String(b.name || b.eid)));
+  const lines = ['eid,name,species,health,latest_weight_kg,weight_change_kg,treatments,last_treatment,medicine,withdrawal_until'];
+  for (const animal of sorted) {
+    const own = animalRecords.filter((record) => Number(record.animal_id) === Number(animal.id));
+    const weights = own.filter((record) => record.kind === 'weight' && Number.isFinite(Number(record.weight_kg)))
+      .slice().sort((a, b) => String(a.record_date || '').localeCompare(String(b.record_date || '')) || Number(a.id) - Number(b.id));
+    const latest = weights.length ? weights[weights.length - 1] : null;
+    const change = weights.length >= 2 ? Number(latest.weight_kg) - Number(weights[0].weight_kg) : null;
+    const treatments = own.filter((record) => record.kind === 'treatment')
+      .slice().sort((a, b) => String(b.record_date || '').localeCompare(String(a.record_date || '')) || Number(b.id) - Number(a.id));
+    const last = treatments[0] || null;
+    const lastDetail = last ? [last.record_date, last.medicine, last.dose].filter(Boolean).join(' · ') : '—';
+    const withdrawal = treatments.map((record) => record.withdrawal_until).filter(Boolean).sort().pop() || '';
+    const row = [
+      animal.eid, animal.name || '', animal.species || '', animal.health === 'healthy' ? 'Healthy' : animal.health || '',
+      latest ? Number(latest.weight_kg).toFixed(1) : '', change === null ? '' : change.toFixed(1),
+      treatments.length, lastDetail, last?.medicine || '', withdrawal,
+    ];
+    lines.push(row.map(csvValue).join(','));
+  }
+  return lines.join('\r\n') + '\r\n';
+};
+
+const backupPayload = () => ({
+  format: 'farm-map-backup',
+  version: 2,
+  exported: `${today}T00:00:00+00:00`,
+  farm: farms.find((farm) => Number(farm.id) === 1) || { id: 1, name: 'Home Farm' },
+  features, animals, records, reminders,
+  animal_records: animalRecords, photos,
+});
+
+const restoreFromTrash = (type, id) => {
+  const key = {
+    feature: 'features', animal: 'animals', record: 'records',
+    animal_record: 'animal_records', reminder: 'reminders', photo: 'photos',
+  }[type];
+  if (!key) return { error: 'Unknown Bin type.' };
+  const list = trash[key];
+  const index = list.findIndex((item) => Number(item.id) === Number(id));
+  if (index < 0) return { error: 'That item is not in the bin.' };
+  const [item] = list.splice(index, 1);
+  delete item.deleted_at;
+  if (type === 'feature') {
+    const restored = { ...makeFeature(Number(item.id), item.name, item.category || 'pasture'), ...item, id: Number(item.id) };
+    features.push(restored);
+    return { item: restored };
+  }
+  if (type === 'animal') {
+    const restored = { id: Number(item.id), farm_id: 1, eid: item.eid || '', name: item.name || '', species: item.species || 'Cattle', sex: '', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: null, lat: null, lng: null, area_since: null, move_on: '', version: 1, ...item };
+    animals.push(restored);
+    return { item: restored };
+  }
+  if (type === 'record') {
+    const restored = { ...item, id: Number(item.id), version: Number(item.version) || 1 };
+    records.push(restored);
+    return { item: restored };
+  }
+  if (type === 'animal_record') {
+    const restored = { ...item, id: Number(item.id), version: Number(item.version) || 1 };
+    animalRecords.push(restored);
+    return { item: restored };
+  }
+  if (type === 'reminder') {
+    const restored = { ...item, id: Number(item.id), version: Number(item.version) || 1 };
+    reminders.push(restored);
+    return { item: restored };
+  }
+  const restored = { ...item, id: Number(item.id), version: Number(item.version) || 1, data_url: item.data_url || 'uploads/photos/1/bin.jpg', thumb_url: pixel };
+  photos.push(restored);
+  return { item: restored };
+};
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource') || '';
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const params = Object.fromEntries(url.searchParams.entries());
+  let body = {};
+  if (init.body && typeof init.body === 'string') {
+    try { body = JSON.parse(init.body); } catch { body = {}; }
+  }
+  calls.push({ resource, method, id, body, params });
+
+  if (method !== 'GET' && resource !== 'changes') {
+    // Keep the change revision stable so polling does not reload mid-check.
+  }
+
+  if (resource === 'changes') {
+    return json({ revision: 'ten-rev-1', changed: false, latest_history_id: 0, presence: [] });
+  }
+  if (resource === 'storage') {
+    return json({ photos: { count: photos.length, bytes: 2048, quota_bytes: 52428800 } });
+  }
+  if (resource === 'history') return json([]);
+  if (resource === 'auth-log') return json({ entries: [], total: 0, actors: [] });
+
+  if (resource === 'share') {
+    if (method === 'GET') return json(shareLinks);
+    if (method === 'PATCH') {
+      const link = shareLinks.find((row) => Number(row.id) === id);
+      if (!link) return json({ error: 'Share link not found.' }, 404);
+      if ('passcode' in body) {
+        link.has_passcode = String(body.passcode || '').trim() !== '';
+      }
+      if ('expires_days' in body) {
+        const days = Number(body.expires_days);
+        link.expires_at = days > 0 ? `${addDays(today, days)} 23:59:59` : null;
+        shareEditSeq += 1;
+        link.token = `share-edit-${shareEditSeq}`;
+      }
+      return json({ ...link, token: link.token });
+    }
+    if (method === 'DELETE') {
+      shareLinks = [];
+      return noContent();
+    }
+    if (method === 'POST') {
+      shareEditSeq += 1;
+      return json({ token: `share-new-${shareEditSeq}`, expires_at: null }, 201);
+    }
+  }
+
+  if (resource === 'backup') {
+    if (method === 'GET') {
+      if (params.latest === '1') return json(backupPayload());
+      if (params.list === '1') {
+        return json({
+          snapshots: [],
+          automatic: { available: true, created_at: `${today}T00:00:00+00:00`, filename: `farm-auto-backup-${today}.json` },
+        });
+      }
+      return json(backupPayload());
+    }
+    if (method === 'POST') return json(backupPayload());
+  }
+
+  if (resource === 'farms') {
+    if (method === 'GET') {
+      if (params.archived === '1') {
+        return json(archivedFarms.map((farm) => ({
+          ...farm,
+          feature_count: features.length,
+          animal_count: animals.length,
+        })));
+      }
+      return json(farms);
+    }
+    if (method === 'POST') {
+      const created = {
+        id: 3, name: body.name || 'New Farm', area_unit: 'acres', distance_unit: 'm',
+        label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [],
+        version: 1, archived: false, archived_at: null, created_at: '', feature_count: 0, animal_count: 0,
+      };
+      farms.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const activeFarm = farms.find((farm) => Number(farm.id) === id);
+      const archivedFarm = archivedFarms.find((farm) => Number(farm.id) === id);
+      const farm = activeFarm || archivedFarm;
+      if (!farm) return json({ error: 'Farm not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(farm.version)) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...farm } }, 409);
+      }
+      if ('archived' in body) {
+        if (body.archived) {
+          if (String(body.confirm_name || '').trim() !== farm.name) {
+            return json({ error: 'Type the farm name to archive it.' }, 400);
+          }
+          if (farms.length <= 1) {
+            return json({ error: 'Keep at least one active farm. Archive another farm first.' }, 400);
+          }
+          farms = farms.filter((row) => Number(row.id) !== id);
+          const archived = { ...farm, archived: true, archived_at: '2026-12-19 10:00:00', version: Number(farm.version) + 1 };
+          archivedFarms.push(archived);
+          return json(archived);
+        }
+        if (!archivedFarm) return json({ error: 'Archived farm not found.' }, 404);
+        archivedFarms = archivedFarms.filter((row) => Number(row.id) !== id);
+        const restored = { ...farm, archived: false, archived_at: null, version: Number(farm.version) + 1 };
+        farms.push(restored);
+        return json(restored);
+      }
+      const { base_version: ignoredBase, ...patch } = body;
+      for (const key of ['name', 'area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels']) {
+        if (key in patch) farm[key] = patch[key];
+      }
+      farm.version = Number(farm.version) + 1;
+      return json(farm);
+    }
+  }
+
+  if (resource === 'features') {
+    if (method === 'GET') return json(features);
+    if (method === 'POST') {
+      const created = makeFeature(nextFeatureId++, body.name || 'Area', body.category || 'pasture', body);
+      features.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const feature = features.find((item) => Number(item.id) === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(feature.version)) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...feature } }, 409);
+      }
+      for (const key of ['name', 'category', 'crop_type', 'fence_type', 'asset_type', 'irrigation_type', 'water_supply_type', 'color', 'notes', 'planted_on', 'harvest_on', 'points', 'gates', 'grazing_days', 'rest_days']) {
+        if (key in body) feature[key] = body[key];
+      }
+      if (Array.isArray(feature.points)) feature.area_sqm = polygonAreaSqm(feature.points);
+      feature.version = Number(feature.version) + 1;
+      return json(feature);
+    }
+    if (method === 'DELETE') {
+      const index = features.findIndex((item) => Number(item.id) === id);
+      if (index < 0) return json({ error: 'Area or feature not found.' }, 404);
+      const [removed] = features.splice(index, 1);
+      removed.deleted_at = '2026-12-19 10:00:00';
+      trash.features.push(removed);
+      animals = animals.map((animal) => (Number(animal.area_id) === id ? { ...animal, area_id: null } : animal));
+      return noContent();
+    }
+  }
+
+  if (resource === 'livestock') {
+    if (method === 'GET') return json(animals);
+    if (method === 'POST') {
+      const created = { id: nextAnimalId++, farm_id: 1, eid: body.eid || '', name: body.name || '', species: body.species || 'Cattle', sex: '', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: null, lat: null, lng: null, area_since: null, move_on: '', version: 1, ...body };
+      animals.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const animal = animals.find((item) => Number(item.id) === id);
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(animal.version)) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...animal } }, 409);
+      }
+      for (const key of ['name', 'eid', 'species', 'sex', 'dob', 'weight_kg', 'health', 'health_notes', 'area_id', 'lat', 'lng', 'area_since', 'move_on']) {
+        if (key in body) animal[key] = body[key];
+      }
+      animal.version = Number(animal.version) + 1;
+      return json(animal);
+    }
+    if (method === 'DELETE') {
+      const index = animals.findIndex((item) => Number(item.id) === id);
+      if (index < 0) return json({ error: 'Animal not found.' }, 404);
+      const [removed] = animals.splice(index, 1);
+      removed.deleted_at = '2026-12-19 10:00:00';
+      trash.animals.push(removed);
+      return noContent();
+    }
+  }
+
+  if (resource === 'reminders') {
+    if (method === 'GET') return json(reminders);
+    if (method === 'POST') {
+      const created = { id: nextReminderId++, farm_id: 1, done: false, note: '', repeat_days: null, version: 1, ...body };
+      reminders.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const reminder = reminders.find((item) => Number(item.id) === id);
+      if (!reminder) return json({ error: 'Reminder not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(reminder.version || 1)) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...reminder } }, 409);
+      }
+      const { base_version: ignoredBase, ...patch } = body;
+      Object.assign(reminder, patch);
+      reminder.version = Number(reminder.version || 1) + 1;
+      return json(reminder);
+    }
+    if (method === 'DELETE') {
+      const index = reminders.findIndex((item) => Number(item.id) === id);
+      if (index < 0) return json({ error: 'Reminder not found.' }, 404);
+      const [removed] = reminders.splice(index, 1);
+      removed.deleted_at = '2026-12-19 10:00:00';
+      trash.reminders.push(removed);
+      return noContent();
+    }
+  }
+
+  if (resource === 'records') {
+    if (method === 'GET') {
+      if (params.feature) return json(records.filter((record) => Number(record.feature_id) === Number(params.feature)));
+      return json(records);
+    }
+    if (method === 'POST') {
+      const featureId = Number(body.feature_id);
+      const feature = features.find((item) => Number(item.id) === featureId);
+      const created = { id: nextRecordId++, feature_id: featureId, feature_name: feature?.name || '', kind: body.kind || 'grazing', record_date: body.record_date || '', note: body.note || '', version: 1, created_at: '' };
+      records.unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const record = records.find((item) => Number(item.id) === id);
+      if (!record) return json({ error: 'Record not found.' }, 404);
+      const stale = body.base_version !== undefined && Number(body.base_version) !== Number(record.version || 1);
+      recordPatches.push({ id, body, status: stale ? 409 : 200 });
+      if (stale) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...record } }, 409);
+      }
+      record.kind = body.kind || record.kind;
+      record.record_date = body.record_date || '';
+      record.note = body.note || '';
+      record.version = Number(record.version || 1) + 1;
+      return json(record);
+    }
+    if (method === 'DELETE') {
+      const index = records.findIndex((item) => Number(item.id) === id);
+      if (index < 0) return json({ error: 'Record not found.' }, 404);
+      const [removed] = records.splice(index, 1);
+      removed.deleted_at = '2026-12-19 10:00:00';
+      trash.records.push(removed);
+      return noContent();
+    }
+  }
+
+  if (resource === 'animal-records') {
+    if (method === 'GET') {
+      if (params.animal) return json(animalRecords.filter((record) => Number(record.animal_id) === Number(params.animal)));
+      return json(animalRecords);
+    }
+    if (method === 'POST') {
+      const animal = animals.find((item) => Number(item.id) === Number(body.animal_id));
+      const created = {
+        id: nextAnimalRecordId++, animal_id: Number(body.animal_id), animal_eid: animal?.eid || '',
+        animal_name: animal?.name || '', kind: body.kind || 'treatment',
+        record_date: body.record_date || today, weight_kg: body.weight_kg ?? null,
+        medicine: body.medicine || '', dose: body.dose || '', withdrawal_until: body.withdrawal_until || '',
+        note: body.note || '', version: 1, created_at: '',
+      };
+      animalRecords.unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const record = animalRecords.find((item) => Number(item.id) === id);
+      if (!record) return json({ error: 'Animal record not found.' }, 404);
+      const stale = body.base_version !== undefined && Number(body.base_version) !== Number(record.version || 1);
+      animalRecordPatches.push({ id, body, status: stale ? 409 : 200 });
+      if (stale) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...record } }, 409);
+      }
+      record.kind = body.kind || record.kind;
+      record.record_date = body.record_date || '';
+      record.weight_kg = body.weight_kg ?? null;
+      record.medicine = body.medicine || '';
+      record.dose = body.dose || '';
+      record.withdrawal_until = body.withdrawal_until || '';
+      record.note = body.note || '';
+      record.version = Number(record.version || 1) + 1;
+      return json(record);
+    }
+    if (method === 'DELETE') {
+      const index = animalRecords.findIndex((item) => Number(item.id) === id);
+      if (index < 0) return json({ error: 'Animal record not found.' }, 404);
+      const [removed] = animalRecords.splice(index, 1);
+      removed.deleted_at = '2026-12-19 10:00:00';
+      trash.animal_records.push(removed);
+      return noContent();
+    }
+  }
+
+  if (resource === 'photos') {
+    if (method === 'GET') {
+      if (params.all === '1') {
+        return json(photos.map((photo) => ({
+          id: photo.id, entity_type: photo.entity_type, entity_id: photo.entity_id,
+          entity_name: entityName(photo.entity_type, photo.entity_id),
+          caption: photo.caption || '', version: photo.version || 1,
+        })));
+      }
+      const type = params.entity_type || 'feature';
+      const entityId = Number(params.entity || 0);
+      return json(photos.filter((photo) => photo.entity_type === type && Number(photo.entity_id) === entityId));
+    }
+    if (method === 'POST') {
+      const created = {
+        id: nextPhotoId++, entity_type: body.entity_type || 'feature', entity_id: Number(body.entity_id),
+        caption: body.caption || '', data_url: body.data_url || '', thumb_url: body.thumb_url || pixel, version: 1, created_at: '',
+      };
+      photos.unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const photo = photos.find((item) => Number(item.id) === id);
+      if (!photo) return json({ error: 'Photo not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(photo.version || 1)) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...photo } }, 409);
+      }
+      photo.caption = body.caption || '';
+      photo.version = Number(photo.version || 1) + 1;
+      return json(photo);
+    }
+    if (method === 'DELETE') {
+      const index = photos.findIndex((item) => Number(item.id) === id);
+      if (index < 0) return json({ error: 'Photo not found.' }, 404);
+      const [removed] = photos.splice(index, 1);
+      removed.deleted_at = '2026-12-19 10:00:00';
+      removed.entity_name = entityName(removed.entity_type, removed.entity_id);
+      trash.photos.push(removed);
+      return noContent();
+    }
+  }
+
+  if (resource === 'trash') {
+    if (method === 'GET') return json(trash);
+    if (method === 'POST') {
+      const result = restoreFromTrash(body.entity_type, Number(body.id || body.entity_id));
+      if (result.error) return json({ error: result.error }, 404);
+      return json(result.item);
+    }
+    if (method === 'DELETE') {
+      const type = params.entity_type || body.entity_type;
+      const targetId = Number(params.id || body.id || url.searchParams.get('entity_id') || 0);
+      const key = {
+        feature: 'features', animal: 'animals', record: 'records',
+        animal_record: 'animal_records', reminder: 'reminders', photo: 'photos',
+      }[type];
+      if (key) {
+        trash[key] = trash[key].filter((item) => Number(item.id) !== targetId);
+      }
+      return noContent();
+    }
+  }
+
+  if (resource === 'export') {
+    if (params.type === 'herd') {
+      const filename = `farm-herd-${today}.csv`;
+      return new Response(herdCsv(), {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"` },
+      });
+    }
+    return new Response('date,title\r\n', { status: 200, headers: { 'Content-Type': 'text/csv' } });
+  }
+
+  if (resource === 'share') return json(shareLinks);
+  return json({ error: 'Unknown check route: ' + resource }, 404);
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason?.message || event.reason)));
+const check = (name, ok, detail = '') => {
+  document.body.dataset.lastCheck = name;
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+
+(async () => {
+  let editor = null;
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length >= 3, 'initial farm loaded');
+    await until(() => editor.getState().features.length === 3 && editor.getState().animals.length === 2, 'initial state');
+
+    /* -------------------- worklist rotation and rest alerts ----------------- */
+    const initialWorklist = document.querySelector('[data-el="worklist"]')?.textContent || '';
+    check(
+      'the worklist flags a resting paddock and animals over their grazing days',
+      /Resting Paddock is resting/.test(initialWorklist)
+        && !/Hill Paddock is resting/.test(initialWorklist)
+        && initialWorklist.includes(`Rest until ${addDays(today, 10)}`)
+        && /Move Bess from Hill Paddock/.test(initialWorklist)
+        && /Move Moss from Hill Paddock/.test(initialWorklist)
+        && /Grazing 20 of 5 days/.test(initialWorklist),
+      initialWorklist.slice(0, 240),
+    );
+
+    /* -------------------- layers: backups, share, herd, Bin ----------------- */
+    click(document.querySelector('[data-action="toggle-layers"]'));
+    const layers = await until(() => {
+      const panel = document.querySelector('[data-el="layers-panel"]');
+      return panel && !panel.hidden ? panel : null;
+    }, 'layers panel open');
+    await until(() => layers.querySelector('[data-share-id="7"]') && layers.querySelector('[data-bin-row="photo:302"]'), 'layers lists loaded');
+
+    const seededBin = ['feature:901', 'animal:902', 'record:102', 'animal_record:204', 'reminder:3', 'photo:302'];
+    check(
+      'the Bin lists deleted areas, animals, records, animal records, reminders and photos',
+      seededBin.every((key) => layers.querySelector(`[data-bin-row="${key}"]`))
+        && /6 items/.test(layers.querySelector('[data-bin-count]')?.textContent || ''),
+      layers.querySelector('[data-bin-list]')?.textContent?.slice(0, 220) || '',
+    );
+
+    /* ------------------------- automatic backup download -------------------- */
+    const backupCountBefore = calls.filter((call) => call.resource === 'backup' && call.params.latest === '1').length;
+    const downloadsBeforeAuto = downloads.length;
+    click(layers.querySelector('[data-action="backup-latest"]'));
+    await until(() => calls.filter((call) => call.resource === 'backup' && call.params.latest === '1').length > backupCountBefore
+      && downloads.length > downloadsBeforeAuto
+      && /Automatic backup downloaded/.test(toastText()), 'automatic backup downloaded');
+    const autoDownload = downloads[downloads.length - 1];
+    const autoText = await autoDownload.blob.text();
+    let autoPayload = null;
+    try { autoPayload = JSON.parse(autoText); } catch { autoPayload = null; }
+    check(
+      'Newest automatic backup downloads a dated JSON file with farm data',
+      autoDownload.filename === `farm-auto-backup-${today}.json`
+        && autoPayload?.format === 'farm-map-backup'
+        && autoPayload.features?.some((item) => item.name === 'River Paddock')
+        && /Automatic backup downloaded/.test(toastText()),
+      `${autoDownload.filename} :: ${toastText().slice(0, 120)}`,
+    );
+
+    /* ------------------------ share passcode and expiry --------------------- */
+    const shareRow = () => layers.querySelector('[data-share-id="7"]');
+    const shareScope = () => shareRow()?.querySelector('[data-share-scope]')?.textContent || '';
+    check(
+      'the share link row shows its passcode lock state',
+      /passcode/.test(shareScope()),
+      shareScope(),
+    );
+    prompts.push('');
+    click(shareRow().querySelector('[data-share-edit-passcode="7"]'));
+    await until(() => shareLinks[0].has_passcode === false
+      && !/passcode/.test(shareScope())
+      && /Passcode removed/.test(toastText()), 'share passcode removed');
+    const sharePatchCalls = () => calls.filter((call) => call.resource === 'share' && call.method === 'PATCH');
+    check(
+      'an empty passcode edit removes the share passcode',
+      shareLinks[0].has_passcode === false
+        && sharePatchCalls().at(-1)?.body?.passcode === ''
+        && !/passcode/.test(shareScope()),
+      JSON.stringify(sharePatchCalls().at(-1)?.body || {}),
+    );
+    prompts.push('second-pass');
+    click(shareRow().querySelector('[data-share-edit-passcode="7"]'));
+    await until(() => shareLinks[0].has_passcode === true
+      && /passcode/.test(shareScope())
+      && /Passcode changed/.test(toastText()), 'share passcode set');
+    check(
+      'a passcode edit locks the share link again',
+      shareLinks[0].has_passcode === true
+        && sharePatchCalls().at(-1)?.body?.passcode === 'second-pass'
+        && /passcode/.test(shareScope()),
+      JSON.stringify(sharePatchCalls().at(-1)?.body || {}),
+    );
+    prompts.push('14');
+    click(shareRow().querySelector('[data-share-edit-expiry="7"]'));
+    await until(() => String(shareLinks[0].expires_at || '').startsWith(addDays(today, 14))
+      && shareRow().textContent.includes(`Expires ${addDays(today, 14)}`)
+      && /Expiry changed/.test(toastText()), 'share expiry edited');
+    check(
+      'an expiry edit sends days and shows the new expiry and token',
+      sharePatchCalls().at(-1)?.body?.expires_days === 14
+        && shareLinks[0].token === 'share-edit-1'
+        && shareRow().textContent.includes(`Expires ${addDays(today, 14)}`),
+      `${JSON.stringify(sharePatchCalls().at(-1)?.body || {})} :: ${shareRow().textContent.slice(0, 120)}`,
+    );
+
+    /* ---------------------------- herd report UI ---------------------------- */
+    click(layers.querySelector('[data-action="herd-report"]'));
+    const report = await until(() => {
+      const box = document.querySelector('[data-el="report"]');
+      return box && !box.hidden && box.querySelector('[data-report-kind="herd"]') ? box : null;
+    }, 'herd report open');
+    const bessReportRow = await until(() => {
+      const row = report.querySelector('tr[data-report-animal="1"]');
+      return row && row.textContent.includes('Cloxacillin') ? row : null;
+    }, 'herd report row');
+    check(
+      'the herd report shows latest weight, weight change, treatment and withdrawal',
+      /Herd health and weight report/.test(report.textContent)
+        && /500\.5 kg/.test(bessReportRow.textContent)
+        && /\+20\.5 kg/.test(bessReportRow.textContent)
+        && /Cloxacillin/.test(bessReportRow.textContent)
+        && bessReportRow.textContent.includes(withdrawalWide),
+      bessReportRow.textContent.replace(/\s+/g, ' ').trim().slice(0, 220),
+    );
+    const downloadsBeforeHerd = downloads.length;
+    click(report.querySelector('[data-action="herd-export"]'));
+    await until(() => downloads.length > downloadsBeforeHerd, 'herd CSV downloaded');
+    const herdDownload = downloads[downloads.length - 1];
+    const herdText = await herdDownload.blob.text();
+    check(
+      'the herd report Export CSV downloads the herd CSV',
+      herdDownload.filename === `farm-herd-${today}.csv`
+        && herdText.includes('Bess,Cattle,Healthy,500.5,20.5,1')
+        && herdText.includes('Cloxacillin')
+        && herdText.includes(withdrawalWide),
+      `${herdDownload.filename} :: ${herdText.slice(0, 180)}`,
+    );
+    click(report.querySelector('[data-report-close]'));
+    await until(() => document.querySelector('[data-el="report"]')?.hidden, 'herd report closed');
+
+    /* ---------------------------- Bin restore all --------------------------- */
+    for (const [type, id, liveArray] of [
+      ['feature', 901, 'features'],
+      ['animal', 902, 'animals'],
+      ['record', 102, null],
+      ['animal_record', 204, null],
+      ['reminder', 3, null],
+      ['photo', 302, null],
+    ]) {
+      const button = await until(() => layers.querySelector(`[data-bin-row="${type}:${id}"] [data-restore]`), `restore button ${type}:${id}`);
+      click(button);
+      await until(() => !layers.querySelector(`[data-bin-row="${type}:${id}"]`), `Bin row removed ${type}:${id}`);
+      if (liveArray) {
+        await until(() => editor.getState()[liveArray].some((item) => Number(item.id) === id), `live list has ${type}:${id}`);
+      }
+    }
+    await until(() => /The bin is empty/.test(layers.querySelector('[data-bin-list]')?.textContent || ''), 'Bin empty after restores');
+    check(
+      'Restore in the Bin returns every deleted type to its live list',
+      editor.getState().features.some((item) => Number(item.id) === 901)
+        && editor.getState().animals.some((item) => Number(item.id) === 902)
+        && records.some((item) => Number(item.id) === 102)
+        && animalRecords.some((item) => Number(item.id) === 204)
+        && reminders.some((item) => Number(item.id) === 3)
+        && photos.some((item) => Number(item.id) === 302)
+        && /The bin is empty/.test(layers.querySelector('[data-bin-list]')?.textContent || ''),
+      layers.querySelector('[data-bin-list]')?.textContent || '',
+    );
+    click(layers.querySelector('.fe-layer-close'));
+    await until(() => layers.hidden, 'layers panel closed');
+
+    /* ------------------------- treatment fields UI -------------------------- */
+    click(document.querySelector('[data-animal-row="1"]'));
+    const animalForm = await until(() => document.querySelector('.fe-inspector form[data-form="animal"]'), 'animal 1 form');
+    check(
+      'an animal shows its area stay length and planned move field',
+      /In Hill Paddock since /.test(document.querySelector('.fe-inspector')?.textContent || '')
+        && /\(20 days\)/.test(document.querySelector('.fe-inspector')?.textContent || '')
+        && Boolean(animalForm.querySelector('input[name="move_on"]')),
+      document.querySelector('.fe-inspector')?.textContent?.replace(/\s+/g, ' ').slice(0, 220) || '',
+    );
+    await until(() => document.querySelector('[data-edit-animal-record="201"]')
+      && document.querySelector('.fe-inspector form[data-form="animal-record"]'), 'animal extras loaded');
+    const treatmentForm = await until(() => document.querySelector('.fe-inspector form[data-form="animal-record"]'), 'treatment form');
+    const kindSelect = treatmentForm.querySelector('[name="kind"]');
+    const medicineInput = treatmentForm.querySelector('[name="medicine"]');
+    const doseInput = treatmentForm.querySelector('[name="dose"]');
+    const withdrawalInput = treatmentForm.querySelector('[name="withdrawal_until"]');
+    const treatmentNote = treatmentForm.querySelector('[name="note"]');
+    change(kindSelect, 'weight');
+    await until(() => medicineInput.hidden && doseInput.hidden && withdrawalInput.closest('label')?.hidden, 'weight hides treatment fields');
+    change(kindSelect, 'treatment');
+    await until(() => !medicineInput.hidden && !doseInput.hidden && !withdrawalInput.closest('label')?.hidden, 'treatment shows treatment fields');
+    check(
+      'the animal record form shows treatment fields and hides them for weights',
+      !medicineInput.hidden && !doseInput.hidden && !withdrawalInput.closest('label')?.hidden && kindSelect.value === 'treatment',
+    );
+    change(treatmentForm.querySelector('[name="record_date"]'), today);
+    change(medicineInput, 'Penicillin-Browser');
+    change(doseInput, '12 ml');
+    change(withdrawalInput, futureTreatment);
+    change(treatmentNote, 'Browser treatment note');
+    submit(treatmentForm);
+    const createdTreatment = await until(() => animalRecords.find((item) => item.medicine === 'Penicillin-Browser'), 'treatment saved');
+    await until(() => /Penicillin-Browser/.test(document.querySelector('.fe-inspector')?.textContent || '')
+      && (document.querySelector('.fe-inspector')?.textContent || '').includes(`Withdrawal until ${futureTreatment}`), 'treatment shown in inspector');
+    await until(() => (document.querySelector('[data-el="worklist"]')?.textContent || '').includes(`Bess withdrawal ends ${futureTreatment}`), 'withdrawal alert in worklist');
+    check(
+      'a browser treatment saves medicine, dose and withdrawal date and raises an alert',
+      createdTreatment.kind === 'treatment'
+        && createdTreatment.dose === '12 ml'
+        && createdTreatment.withdrawal_until === futureTreatment
+        && (document.querySelector('.fe-inspector')?.textContent || '').includes('Penicillin-Browser')
+        && (document.querySelector('.fe-inspector')?.textContent || '').includes(`Withdrawal until ${futureTreatment}`)
+        && (document.querySelector('[data-el="worklist"]')?.textContent || '').includes(`Bess withdrawal ends ${futureTreatment}`),
+      document.querySelector('.fe-inspector')?.textContent?.replace(/\s+/g, ' ').slice(0, 220) || '',
+    );
+
+    /* ------------------------------ global search --------------------------- */
+    const searchInput = document.querySelector('[data-el="global-search"]');
+    change(searchInput, 'thistlecheck');
+    const recordResult = await until(() => {
+      const results = [...document.querySelectorAll('.fe-global-result')];
+      return results.find((node) => node.textContent.includes('River Paddock') && /Record/.test(node.textContent));
+    }, 'search finds area record note');
+    check(
+      'global search finds an area record note and labels it as a record',
+      recordResult.textContent.includes('thistlecheck spray note') && recordResult.textContent.includes('Spraying'),
+      recordResult.textContent.replace(/\s+/g, ' '),
+    );
+    click(recordResult);
+    await until(() => editor.getState().selectedFeatureId === 1, 'record search opens its area');
+    check('a record search result opens the linked area', editor.getState().selectedFeatureId === 1);
+
+    change(searchInput, 'Cloxacillin');
+    const treatmentResult = await until(() => {
+      const results = [...document.querySelectorAll('.fe-global-result')];
+      return results.find((node) => node.textContent.includes('Bess') && node.textContent.includes('Cloxacillin'));
+    }, 'search finds treatment medicine');
+    check(
+      'global search finds treatment medicine and withdrawal details',
+      /Treatment/.test(treatmentResult.textContent)
+        && treatmentResult.textContent.includes('20 ml')
+        && treatmentResult.textContent.includes(`Withdrawal until ${withdrawalWide}`),
+      treatmentResult.textContent.replace(/\s+/g, ' '),
+    );
+    click(treatmentResult);
+    await until(() => editor.getState().selectedAnimalIds.includes(1), 'treatment search opens its animal');
+    check('a treatment search result opens the linked animal', editor.getState().selectedAnimalIds.includes(1));
+
+    change(searchInput, 'captionspring');
+    const photoResult = await until(() => {
+      const results = [...document.querySelectorAll('.fe-global-result')];
+      return results.find((node) => node.textContent.includes('River Paddock') && node.textContent.includes('Trough captionspring'));
+    }, 'search finds photo caption');
+    check(
+      'global search finds a photo caption',
+      /Photo/.test(photoResult.textContent) && photoResult.textContent.includes('Trough captionspring'),
+      photoResult.textContent.replace(/\s+/g, ' '),
+    );
+    click(photoResult);
+    await until(() => editor.getState().selectedFeatureId === 1, 'photo search opens its area');
+    check('a photo search result opens the linked area', editor.getState().selectedFeatureId === 1);
+
+    /* -------------------------- rotation and rest UI ------------------------ */
+    click(document.querySelector('[data-feature-row="3"]'));
+    const rotationForm = await until(() => {
+      const form = document.querySelector('.fe-inspector form[data-form="feature"]');
+      return form?.dataset.id === '3' ? form : null;
+    }, 'feature 3 form');
+    const grazingInput = rotationForm.querySelector('input[name="grazing_days"]');
+    const restInput = rotationForm.querySelector('input[name="rest_days"]');
+    check(
+      'an area form shows its grazing days, rest days and rest hint',
+      grazingInput?.value === '6' && restInput?.value === '10'
+        && (document.querySelector('.fe-inspector')?.textContent || '').includes(`Resting since ${today} · rest until ${addDays(today, 10)}`),
+      `grazing=${grazingInput?.value}, rest=${restInput?.value} :: ${document.querySelector('.fe-inspector')?.textContent?.replace(/\s+/g, ' ').slice(0, 180) || ''}`,
+    );
+    change(grazingInput, '7');
+    change(restInput, '14');
+    submit(rotationForm);
+    await until(() => features.find((item) => Number(item.id) === 3)?.grazing_days === 7
+      && features.find((item) => Number(item.id) === 3)?.rest_days === 14, 'rotation settings saved');
+    const rotationPatch = calls.filter((call) => call.resource === 'features' && call.method === 'PATCH' && call.id === 3).at(-1);
+    await until(() => (document.querySelector('.fe-inspector')?.textContent || '').includes(`rest until ${addDays(today, 14)}`)
+      && (document.querySelector('[data-el="worklist"]')?.textContent || '').includes(`Rest until ${addDays(today, 14)}`), 'rotation hint updated');
+    check(
+      'saving grazing and rest days sends both values and updates the hint and worklist',
+      rotationPatch?.body?.grazing_days === 7
+        && rotationPatch?.body?.rest_days === 14
+        && (document.querySelector('.fe-inspector')?.textContent || '').includes(`rest until ${addDays(today, 14)}`)
+        && /Move Bess from Hill Paddock/.test(document.querySelector('[data-el="worklist"]')?.textContent || ''),
+      JSON.stringify(rotationPatch?.body || {}),
+    );
+
+    /* ------------------------- record edit conflicts UI --------------------- */
+    click(document.querySelector('[data-feature-row="1"]'));
+    await until(() => document.querySelector('.fe-inspector form[data-form="feature"]')?.dataset.id === '1', 'feature 1 form');
+    const editAreaRecord = await until(() => document.querySelector('[data-edit-record="101"]'), 'area record edit button');
+    click(editAreaRecord);
+    const areaEditForm = await until(() => document.querySelector('form[data-edit-form="record"][data-id="101"]'), 'area record edit form');
+    change(areaEditForm.querySelector('[name="note"]'), 'Edited in browser');
+    submit(areaEditForm);
+    await until(() => records.find((item) => Number(item.id) === 101)?.note === 'Edited in browser'
+      && records.find((item) => Number(item.id) === 101)?.version === 3, 'area record edit saved');
+    await until(() => (document.querySelector('.fe-inspector')?.textContent || '').includes('Edited in browser'), 'area record edit shown');
+    check(
+      'an area record edit saves through the API and shows the new note',
+      recordPatches.at(-1)?.status === 200
+        && recordPatches.at(-1)?.body?.note === 'Edited in browser'
+        && recordPatches.at(-1)?.body?.base_version === 2,
+      JSON.stringify(recordPatches.at(-1) || {}),
+    );
+    click(await until(() => document.querySelector('[data-edit-record="101"]'), 'area record edit again'));
+    const staleAreaForm = await until(() => document.querySelector('form[data-edit-form="record"][data-id="101"]'), 'stale area edit form');
+    change(staleAreaForm.querySelector('[name="note"]'), 'Stale browser edit');
+    const serverRecord = records.find((item) => Number(item.id) === 101);
+    serverRecord.version += 1;
+    serverRecord.note = 'Server kept note';
+    submit(staleAreaForm);
+    await until(() => recordPatches.at(-1)?.status === 409, 'stale area record refused');
+    await until(() => (document.querySelector('.fe-inspector')?.textContent || '').includes('Server kept note')
+      && !document.querySelector('form[data-edit-form="record"][data-id="101"]'), 'area record reloaded from server');
+    check(
+      'a stale area record edit gets a conflict and reloads the server copy',
+      recordPatches.at(-1)?.status === 409
+        && recordPatches.at(-1)?.body?.base_version === 3
+        && serverRecord.note === 'Server kept note'
+        && /changed in another tab/.test(toastText())
+        && (document.querySelector('.fe-inspector')?.textContent || '').includes('Server kept note')
+        && !(document.querySelector('.fe-inspector')?.textContent || '').includes('Stale browser edit'),
+      `${JSON.stringify(recordPatches.at(-1) || {})} :: ${toastText().slice(0, 140)}`,
+    );
+
+    click(document.querySelector('[data-animal-row="1"]'));
+    await until(() => document.querySelector('.fe-inspector form[data-form="animal"]')?.dataset.id === '1', 'animal 1 form again');
+    const editAnimalRecord = await until(() => document.querySelector('[data-edit-animal-record="201"]'), 'animal record edit button');
+    click(editAnimalRecord);
+    const animalEditForm = await until(() => document.querySelector('form[data-edit-form="animal-record"][data-id="201"]'), 'animal record edit form');
+    check(
+      'editing a treatment shows its medicine, dose and withdrawal fields',
+      animalEditForm.querySelector('[name="medicine"]')?.value === 'Cloxacillin'
+        && animalEditForm.querySelector('[name="dose"]')?.value === '20 ml'
+        && animalEditForm.querySelector('[name="withdrawal_until"]')?.value === withdrawalWide,
+      animalEditForm.textContent.replace(/\s+/g, ' ').slice(0, 120),
+    );
+    change(animalEditForm.querySelector('[name="medicine"]'), 'Stale animal medicine');
+    const serverAnimalRecord = animalRecords.find((item) => Number(item.id) === 201);
+    serverAnimalRecord.version += 1;
+    serverAnimalRecord.medicine = 'Server medicine';
+    submit(animalEditForm);
+    await until(() => animalRecordPatches.at(-1)?.status === 409, 'stale animal record refused');
+    await until(() => (document.querySelector('.fe-inspector')?.textContent || '').includes('Server medicine')
+      && !document.querySelector('form[data-edit-form="animal-record"][data-id="201"]')
+      && !(document.querySelector('.fe-inspector')?.textContent || '').includes('Stale animal medicine'), 'animal record reloaded from server');
+    check(
+      'a stale animal record edit gets a conflict and reloads the server copy',
+      animalRecordPatches.at(-1)?.status === 409
+        && animalRecordPatches.at(-1)?.body?.base_version === 1
+        && serverAnimalRecord.medicine === 'Server medicine'
+        && (document.querySelector('.fe-inspector')?.textContent || '').includes('Server medicine')
+        && !(document.querySelector('.fe-inspector')?.textContent || '').includes('Stale animal medicine'),
+      JSON.stringify(animalRecordPatches.at(-1) || {}),
+    );
+
+    /* ----------------------- browser reminder notices ----------------------- */
+    const notifyButton = document.querySelector('[data-action="toggle-reminder-notify"]');
+    check(
+      'the reminder notify button starts off',
+      notifyButton?.getAttribute('aria-pressed') === 'false',
+      String(notifyButton?.getAttribute('aria-pressed')),
+    );
+    click(notifyButton);
+    await until(() => notifyButton.getAttribute('aria-pressed') === 'true'
+      && notifications.some((notice) => notice.title === 'Farm reminder'
+        && notice.options.body.includes('Notice dose now')
+        && notice.options.body.includes('Due today')), 'reminder notice shown');
+    check(
+      'turning reminder notices on shows a browser notice for a due reminder',
+      notifyButton.getAttribute('aria-pressed') === 'true'
+        && notifications.length === 1
+        && notifications[0].title === 'Farm reminder'
+        && /Notice dose now/.test(notifications[0].options.body)
+        && /Due today/.test(notifications[0].options.body)
+        && window.localStorage.getItem('check-ten-followups-reminder-notify') === '1',
+      JSON.stringify(notifications.map((notice) => ({ title: notice.title, body: notice.options.body }))),
+    );
+    const noticeCount = notifications.length;
+    click(notifyButton);
+    await until(() => notifyButton.getAttribute('aria-pressed') === 'false'
+      && /notices are off/.test(toastText()), 'reminder notices off');
+    check(
+      'turning reminder notices off sets the button state and stops new notices',
+      notifyButton.getAttribute('aria-pressed') === 'false'
+        && notifications.length === noticeCount
+        && window.localStorage.getItem('check-ten-followups-reminder-notify') === '0',
+      `${notifyButton.getAttribute('aria-pressed')} / ${notifications.length} :: ${toastText().slice(0, 100)}`,
+    );
+    MockNotification.permission = 'denied';
+    click(notifyButton);
+    await until(() => /blocked in this browser/.test(toastText()), 'blocked reminder notice message');
+    check(
+      'a blocked browser notice permission shows an error and leaves notices off',
+      notifyButton.getAttribute('aria-pressed') === 'false'
+        && /blocked in this browser/.test(toastText())
+        && window.localStorage.getItem('check-ten-followups-reminder-notify') === '0',
+      toastText().slice(0, 140),
+    );
+
+    /* --------------------------- farm archive/restore ----------------------- */
+    click(document.querySelector('[data-action="archive-farm"]'));
+    let archiveForm = await until(() => document.querySelector('form[data-form="archive-farm"]'), 'archive dialog form');
+    const archiveBackupBox = archiveForm.querySelector('input[name="download_backup"]');
+    const confirmName = archiveForm.querySelector('input[name="confirm_name"]');
+    check(
+      'the archive dialog asks for the farm name and offers a backup first',
+      Boolean(confirmName) && Boolean(archiveBackupBox) && archiveBackupBox.checked === true,
+      `backup checked=${archiveBackupBox?.checked}`,
+    );
+    change(confirmName, 'Wrong Farm');
+    submit(archiveForm);
+    const archiveError = await until(() => {
+      const error = document.querySelector('[data-el="archive-error"]');
+      return error && !error.hidden && /Type the farm name/.test(error.textContent) ? error : null;
+    }, 'archive name error');
+    check(
+      'archiving with the wrong farm name stops and shows an error',
+      /Type the farm name/.test(archiveError.textContent)
+        && !calls.some((call) => call.resource === 'farms' && call.method === 'PATCH' && call.body?.archived === true),
+      archiveError.textContent,
+    );
+    change(confirmName, 'Home Farm');
+    const downloadsBeforeArchive = downloads.length;
+    submit(archiveForm);
+    await until(() => editor.getState().farmId === 2 && !farms.some((farm) => Number(farm.id) === 1), 'farm archived and switched');
+    const archiveDownload = downloads.slice(downloadsBeforeArchive).find((file) => file.filename === `farm-backup-${today}.json`);
+    const archivePayload = archiveDownload ? JSON.parse(await archiveDownload.blob.text()) : null;
+    const archiveBackupCallIndex = calls.findIndex((call) => call.resource === 'backup' && call.method === 'GET' && !call.params.latest && !call.params.list);
+    const archivePatchCallIndex = calls.findIndex((call) => call.resource === 'farms' && call.method === 'PATCH' && call.body?.archived === true);
+    const archivePatchCall = calls[archivePatchCallIndex];
+    check(
+      'archiving downloads the backup first, then archives with the typed name',
+      Boolean(archiveDownload)
+        && archivePayload?.format === 'farm-map-backup'
+        && archivePayload.features?.some((item) => item.name === 'River Paddock')
+        && archiveBackupCallIndex >= 0
+        && archivePatchCallIndex > archiveBackupCallIndex
+        && archivePatchCall?.id === 1
+        && archivePatchCall?.body?.confirm_name === 'Home Farm'
+        && archivePatchCall?.body?.base_version === 4
+        && archivedFarms.some((farm) => Number(farm.id) === 1),
+      `download=${archiveDownload?.filename || 'none'}, backup@${archiveBackupCallIndex}, patch@${archivePatchCallIndex}, body=${JSON.stringify(archivePatchCall?.body || {})}`,
+    );
+
+    click(document.querySelector('[data-action="archived-farms"]'));
+    const archivedRow = await until(() => {
+      const row = document.querySelector('[data-archived-farm="1"]');
+      return row && /Home Farm/.test(row.textContent) ? row : null;
+    }, 'archived farm row');
+    const restoreFarmButton = archivedRow.querySelector('[data-restore-farm="1"]');
+    check(
+      'the Archived dialog lists the archived farm with a Restore button',
+      /Home Farm/.test(archivedRow.textContent)
+        && restoreFarmButton?.dataset.farmVersion === '5',
+      archivedRow.textContent.replace(/\s+/g, ' ').trim(),
+    );
+    click(restoreFarmButton);
+    await until(() => farms.some((farm) => Number(farm.id) === 1)
+      && archivedFarms.length === 0
+      && document.querySelector('[data-el="farm-select"] option[value="1"]'), 'farm restored to active list');
+    check(
+      'Restore puts the archived farm back in the active farm list',
+      farms.some((farm) => Number(farm.id) === 1)
+        && archivedFarms.length === 0
+        && (document.querySelector('[data-el="farm-select"]')?.textContent || '').includes('Home Farm')
+        && calls.some((call) => call.resource === 'farms' && call.method === 'PATCH' && call.body?.archived === false && call.id === 1),
+      document.querySelector('[data-el="farm-select"]')?.textContent || '',
+    );
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `TEN FOLLOWUPS BROWSER ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+  try { editor?.destroy(); } catch { /* drop test page */ }
+})();
+</script>
+</body>
+</html>

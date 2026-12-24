@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Undo check</title>
+<!--
+  Check undo after reload, after queued sync, after conflict resolution,
+  after divide and merge, and for deletes of areas, animals, reminders,
+  records and photos. Also check that undo uses the server copy, not a
+  stale local snapshot. The page fakes the API and changes no farm data.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/undo.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Undo farm" data-storage-key="check-undo"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+};
+const abOpen = () => document.querySelector('dialog.aurorabox[open]');
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+const noContent = () => new Response(null, { status: 204 });
+window.confirm = () => true;
+
+function box(lat, lng, widthM, heightM) {
+  const dLat = heightM / 110574;
+  const dLng = widthM / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function splitBox(lat, lng, widthM, heightM) {
+  const dLat = heightM / 110574;
+  const dLng = widthM / (111320 * Math.cos((lat * Math.PI) / 180));
+  const mid = lng + dLng / 2;
+  return [
+    [[lat, lng], [lat, mid], [lat + dLat, mid], [lat + dLat, lng]],
+    [[lat, mid], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, mid]],
+  ];
+}
+function makeFeature(id, name, points, extra = {}) {
+  return {
+    id, farm_id: 1, name, category: 'pasture', geometry_type: 'polygon',
+    crop_type: '', planted_on: '', harvest_on: '', fence_type: '', asset_type: '',
+    irrigation_type: '', water_supply_type: '', color: '#8a9a5b', notes: '',
+    points, gates: [], area_sqm: polygonAreaSqm(points), length_m: 0, svg: '',
+    version: 1, deleted_at: null, created_at: '', updated_at: '', ...extra,
+  };
+}
+const pairA = splitBox(-37.64, 144.75, 100, 80);
+const pairB = splitBox(-37.642, 144.753, 100, 80);
+let features = [
+  makeFeature(1, 'North paddock', pairA[0]),
+  makeFeature(2, 'South paddock', pairA[1]),
+  makeFeature(3, 'East paddock', pairB[0]),
+  makeFeature(4, 'West paddock', pairB[1]),
+];
+let animals = [
+  { id: 1, eid: 'UNDO-1', name: 'Bess', species: 'Cattle', sex: 'female', dob: '', weight_kg: null,
+    health: 'healthy', health_notes: '', area_id: 1, lat: -37.64 + 20 / 110574, lng: 144.75 + 20 / (111320 * Math.cos(-37.64 * Math.PI / 180)), version: 1 },
+  { id: 2, eid: 'UNDO-2', name: 'Moss', species: 'Sheep', sex: 'female', dob: '', weight_kg: null,
+    health: 'healthy', health_notes: '', area_id: 3, lat: -37.642 + 20 / 110574, lng: 144.753 + 20 / (111320 * Math.cos(-37.642 * Math.PI / 180)), version: 1 },
+];
+const farms = [{ id: 1, name: 'Undo farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, version: 1, created_at: '' }];
+let reminders = [
+  { id: 1, farm_id: 1, title: 'Check trough', kind: 'other', due_on: '2026-12-20', repeat_days: null,
+    note: '', entity_type: '', entity_id: null, done: false, version: 1 },
+];
+const records = { 1: [{ id: 1, feature_id: 1, feature_name: 'North paddock', kind: 'crop', record_date: '2026-09-01', note: 'Soil test', created_at: '' }] };
+const animalRecords = { 1: [{ id: 1, animal_id: 1, animal_eid: 'UNDO-1', animal_name: 'Bess', kind: 'treatment',
+  record_date: '2026-09-02', weight_kg: null, note: 'Hoof check', created_at: '' }] };
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const photos = { 'feature:1': [{ id: 11, entity_type: 'feature', entity_id: 1, caption: 'Trough photo',
+  data_url: pixel, thumb_url: pixel, version: 1, created_at: '' }] };
+const trashFeatures = [];
+const trashAnimals = [];
+let nextFeatureId = 100;
+let nextAnimalId = 100;
+let nextReminderId = 100;
+let nextRecordId = 100;
+let nextPhotoId = 100;
+let serverOffline = false;
+const calls = [];
+
+const bodyOf = (init) => (init.body ? JSON.parse(init.body) : {});
+window.fetch = async (input, init = {}) => {
+  if (serverOffline) throw new TypeError('Failed to fetch');
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const body = bodyOf(init);
+  calls.push({ resource, method, id });
+
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const farm = farms.find((item) => item.id === id) || farms[0];
+      const { base_version: _base, ...patch } = body;
+      Object.assign(farm, patch);
+      farm.version += 1;
+      return json(farm);
+    }
+    return json(farms);
+  }
+  if (resource === 'features') {
+    if (method === 'GET') return json(features);
+    if (method === 'PATCH') {
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== feature.version) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.',
+          code: 'stale_version', current: { ...feature } }, 409);
+      }
+      const { base_version: _base, ...patch } = body;
+      const next = { ...feature, ...patch, version: feature.version + 1, updated_at: '' };
+      if (Array.isArray(patch.points)) next.area_sqm = polygonAreaSqm(patch.points);
+      Object.assign(feature, next);
+      return json(feature);
+    }
+    if (method === 'DELETE') {
+      const index = features.findIndex((item) => item.id === id);
+      if (index < 0) return json({ error: 'Area or feature not found.' }, 404);
+      const [removed] = features.splice(index, 1);
+      if (url.searchParams.get('purge') !== '1') {
+        removed.deleted_at = '2026-12-16 10:00:00';
+        trashFeatures.push(removed);
+      }
+      animals.forEach((animal) => { if (animal.area_id === id) animal.area_id = null; });
+      return noContent();
+    }
+    return json({ error: 'Unknown method.' }, 405);
+  }
+  if (resource === 'livestock') {
+    if (method === 'GET') return json(animals);
+    if (method === 'PATCH') {
+      const animal = animals.find((item) => item.id === id);
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== animal.version) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.',
+          code: 'stale_version', current: { ...animal } }, 409);
+      }
+      const { base_version: _base, ...patch } = body;
+      Object.assign(animal, patch, { version: animal.version + 1 });
+      return json(animal);
+    }
+    if (method === 'DELETE') {
+      const index = animals.findIndex((item) => item.id === id);
+      if (index < 0) return json({ error: 'Animal not found.' }, 404);
+      const [removed] = animals.splice(index, 1);
+      removed.deleted_at = '2026-12-16 10:00:00';
+      trashAnimals.push(removed);
+      return noContent();
+    }
+    return json({ error: 'Unknown method.' }, 405);
+  }
+  if (resource === 'reminders') {
+    if (method === 'GET') return json(reminders);
+    if (method === 'POST') {
+      const created = { id: nextReminderId++, farm_id: 1, done: false, note: '', repeat_days: null,
+        entity_type: '', entity_id: null, version: 1, ...body };
+      reminders.push(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      reminders = reminders.filter((item) => item.id !== id);
+      return noContent();
+    }
+    return json({ error: 'Unknown method.' }, 405);
+  }
+  if (resource === 'records') {
+    if (method === 'GET') return json(records[Number(url.searchParams.get('feature'))] || []);
+    if (method === 'POST') {
+      const featureId = Number(body.feature_id);
+      const created = { id: nextRecordId++, feature_id: featureId,
+        feature_name: features.find((item) => item.id === featureId)?.name || '',
+        kind: body.kind || 'other', record_date: body.record_date || null, note: body.note || '', created_at: '' };
+      (records[featureId] ||= []).unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      for (const list of Object.values(records)) {
+        const index = list.findIndex((item) => item.id === id);
+        if (index >= 0) list.splice(index, 1);
+      }
+      return noContent();
+    }
+    return json({});
+  }
+  if (resource === 'animal-records') {
+    if (method === 'GET') return json(animalRecords[Number(url.searchParams.get('animal'))] || []);
+    if (method === 'POST') {
+      const animalId = Number(body.animal_id);
+      const created = { id: nextRecordId++, animal_id: animalId,
+        animal_eid: animals.find((item) => item.id === animalId)?.eid || '', animal_name: '',
+        kind: body.kind || 'treatment', record_date: body.record_date || '', weight_kg: body.weight_kg ?? null,
+        note: body.note || '', created_at: '' };
+      (animalRecords[animalId] ||= []).unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      for (const list of Object.values(animalRecords)) {
+        const index = list.findIndex((item) => item.id === id);
+        if (index >= 0) list.splice(index, 1);
+      }
+      return noContent();
+    }
+    return json({});
+  }
+  if (resource === 'photos') {
+    if (method === 'GET') {
+      const key = `${url.searchParams.get('entity_type')}:${url.searchParams.get('entity')}`;
+      return json(photos[key] || []);
+    }
+    if (method === 'POST') {
+      const key = `${body.entity_type || 'feature'}:${Number(body.entity_id)}`;
+      const created = { id: nextPhotoId++, entity_type: body.entity_type || 'feature',
+        entity_id: Number(body.entity_id), caption: body.caption || '', data_url: body.data_url || '',
+        thumb_url: body.thumb_url || '', version: 1, created_at: '' };
+      (photos[key] ||= []).unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      for (const list of Object.values(photos)) {
+        const photo = list.find((item) => item.id === id);
+        if (photo) { photo.caption = body.caption || ''; photo.version += 1; return json(photo); }
+      }
+      return json({ error: 'Photo not found.' }, 404);
+    }
+    if (method === 'DELETE') {
+      for (const [key, list] of Object.entries(photos)) {
+        const index = list.findIndex((item) => item.id === id);
+        if (index >= 0) list.splice(index, 1);
+        if (!list.length) photos[key] = [];
+      }
+      return noContent();
+    }
+    return json({});
+  }
+  if (resource === 'trash') {
+    if (method === 'POST') {
+      const collection = body.entity_type === 'animal' ? trashAnimals : trashFeatures;
+      const live = body.entity_type === 'animal' ? animals : features;
+      const index = collection.findIndex((item) => item.id === Number(body.id));
+      if (index < 0) return json({ error: 'That item is not in the bin.' }, 404);
+      const [restored] = collection.splice(index, 1);
+      delete restored.deleted_at;
+      live.push(restored);
+      return json(restored);
+    }
+    return json({
+      features: trashFeatures.map((item) => ({ id: item.id, name: item.name, category: item.category,
+        geometry_type: item.geometry_type, deleted_at: item.deleted_at })),
+      animals: trashAnimals.map((item) => ({ id: item.id, eid: item.eid, name: item.name,
+        species: item.species, deleted_at: item.deleted_at })),
+    });
+  }
+  if (resource === 'divide') {
+    const original = features.find((item) => item.id === Number(body.feature_id));
+    if (!original || !Array.isArray(body.pieces)) return json({ error: 'Area not found.' }, 404);
+    const created = body.pieces.map((piece) => makeFeature(nextFeatureId++, piece.name || original.name, piece.points, {
+      category: original.category, crop_type: original.crop_type || '', fence_type: original.fence_type || '',
+      notes: original.notes || '', color: original.color,
+    }));
+    features = features.filter((item) => item.id !== original.id);
+    original.deleted_at = '2026-12-16 10:00:00';
+    trashFeatures.push(original);
+    const first = created[0];
+    animals.forEach((animal) => {
+      if (animal.area_id !== original.id) return;
+      const piece = created.find((item) => pointInPolygon(animal.lat, animal.lng, item.points)) || null;
+      animal.area_id = piece ? piece.id : null;
+      animal.version += 1;
+    });
+    features.push(...created);
+    return json({ original_id: original.id, features: created }, 201);
+  }
+  if (resource === 'merge') {
+    const ids = (body.feature_ids || []).map(Number);
+    const sources = features.filter((item) => ids.includes(item.id));
+    if (sources.length !== ids.length) return json({ error: 'Area or feature not found.' }, 404);
+    const created = makeFeature(nextFeatureId++, body.name || sources[0].name, body.points || sources[0].points, {
+      category: sources[0].category, color: sources[0].color, notes: sources[0].notes || '',
+    });
+    features = features.filter((item) => !ids.includes(item.id));
+    for (const source of sources) {
+      source.deleted_at = '2026-12-16 10:00:00';
+      trashFeatures.push(source);
+    }
+    features.push(created);
+    animals.forEach((animal) => {
+      if (ids.includes(animal.area_id)) { animal.area_id = created.id; animal.version += 1; }
+    });
+    return json({ feature: created }, 201);
+  }
+  if (resource === 'history') return json([]);
+  return json({});
+};
+
+function pointInPolygon(lat, lng, points) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
+    const [latI, lngI] = points[i];
+    const [latJ, lngJ] = points[j];
+    const crosses = (lngI > lng) !== (lngJ > lng);
+    if (crosses && lat < ((latJ - latI) * (lng - lngI)) / (lngJ - lngI) + latI) inside = !inside;
+  }
+  return inside;
+}
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+
+function mountEditor() {
+  return createFarmEditor(document.getElementById('farm'), {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Undo farm', storageKey: 'check-undo',
+  });
+}
+const row = (id) => document.querySelector(`[data-feature-row="${id}"]`);
+const animalRow = (id) => document.querySelector(`[data-animal-row="${id}"]`);
+const clickUndoToast = async () => {
+  const button = await until(() => {
+    const toast = [...document.querySelectorAll('.aurora-toast')].reverse()
+      .find((node) => /Undo/.test(node.textContent || ''));
+    return toast?.querySelector('.aurora-toast-action') || null;
+  }, 'undo toast');
+  click(button);
+};
+const keyUndo = () => document.querySelector('[data-el="canvas"]').dispatchEvent(
+  new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }),
+);
+async function selectFeature(id) {
+  click(await until(() => row(id), `feature row ${id}`));
+  await until(() => document.querySelector('form[data-form="feature"]'), `feature form ${id}`);
+}
+
+(async () => {
+  let editor = null;
+  try {
+    try {
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith('check-undo')) window.localStorage.removeItem(key);
+      }
+    } catch { /* storage may be blocked */ }
+    editor = mountEditor();
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 4
+      && document.querySelectorAll('.fe-animal-row').length === 2, 'initial list');
+
+    /* --------------------------- undo after reload -------------------------- */
+    click(row(3));
+    click(await until(() => document.querySelector('[data-delete-feature="3"]'), 'delete area 3'));
+    await until(() => !features.some((item) => item.id === 3)
+      && trashFeatures.some((item) => item.id === 3), 'area 3 deleted');
+    click(await until(() => document.querySelector('[data-delete-reminder="1"]'), 'delete reminder 1'));
+    await until(() => !reminders.some((item) => item.id === 1), 'reminder 1 deleted');
+    editor.destroy();
+    editor = mountEditor();
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 3
+      && !document.querySelector('[data-feature-row="3"]'), 'reloaded after delete');
+    keyUndo();
+    await until(() => reminders.some((item) => item.title === 'Check trough')
+      && [...document.querySelectorAll('.fe-reminder-row')].some((node) => node.textContent.includes('Check trough')),
+    'reminder restored after reload');
+    keyUndo();
+    await until(() => features.some((item) => item.id === 3) && Boolean(row(3)), 'area restored after reload');
+    check(
+      'Undo steps back through earlier deletes after a page reload',
+      reminders.some((item) => item.title === 'Check trough')
+        && features.some((item) => item.id === 3) && !trashFeatures.some((item) => item.id === 3)
+        && Boolean(row(3)),
+      JSON.stringify({ reminders: reminders.map((item) => item.title), features: features.map((item) => item.id) }),
+    );
+
+    /* --------------------------- undo after queue sync ---------------------- */
+    serverOffline = true;
+    click(row(2));
+    click(await until(() => document.querySelector('[data-delete-feature="2"]'), 'delete area 2 offline'));
+    await until(() => !editor.getState().features.some((item) => item.id === 2)
+      && editor.getState().offlineQueue.some((item) => item.resource === 'features' && item.method === 'DELETE'),
+    'offline delete queued');
+    await clickUndoToast();
+    await until(() => editor.getState().features.some((item) => item.id === 2)
+      && editor.getState().offlineQueue.length === 2, 'offline undo queued');
+    serverOffline = false;
+    click(await until(() => document.querySelector('[data-action="sync-offline"]'), 'sync button'));
+    await until(() => editor.getState().offlineQueue.length === 0
+      && editor.getState().offline === false
+      && features.some((item) => item.id === 2), 'queue sync finished');
+    const restoredTwice = editor.getState().features.filter((item) => item.id === 2).length;
+    check(
+      'Undo works after a queued delete syncs and keeps one copy of the area',
+      restoredTwice === 1 && features.filter((item) => item.id === 2).length === 1
+        && !trashFeatures.some((item) => item.id === 2)
+        && editor.getState().offlineQueue.length === 0,
+      JSON.stringify({ state: restoredTwice, server: features.filter((item) => item.id === 2).length }),
+    );
+
+    /* ---------------------- undo after conflict resolution ----------------- */
+    serverOffline = true;
+    click(row(3));
+    click(await until(() => document.querySelector('[data-delete-feature="3"]'), 'conflict delete area 3'));
+    await until(() => !editor.getState().features.some((item) => item.id === 3)
+      && editor.getState().offlineQueue.length === 1, 'area 3 queued for delete');
+    await selectFeature(1);
+    const conflictForm = document.querySelector('form[data-form="feature"]');
+    conflictForm.querySelector('textarea[name="notes"]').value = 'My conflict note';
+    conflictForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => editor.getState().offlineQueue.length === 2, 'conflict edit queued');
+    features.find((item) => item.id === 1).notes = 'Server newer note';
+    features.find((item) => item.id === 1).version += 2;
+    serverOffline = false;
+    click(await until(() => document.querySelector('[data-action="sync-offline"]'), 'conflict sync button'));
+    await until(() => editor.getState().offlineQueue[0]?.state === 'conflict'
+      && editor.getState().offlineQueue.length === 1, 'conflict shows');
+    click(await until(() => document.querySelector('[data-action="resolve-offline-discard"]'), 'use server'));
+    await until(() => editor.getState().offlineQueue.length === 0
+      && editor.getState().features.find((item) => item.id === 1)?.notes === 'Server newer note', 'conflict resolved');
+    keyUndo();
+    await until(() => editor.getState().features.some((item) => item.id === 3) && Boolean(row(3)), 'undo after conflict');
+    check(
+      'Undo after resolving a conflict restores the deleted area and keeps the server edit',
+      editor.getState().features.some((item) => item.id === 3)
+        && editor.getState().features.find((item) => item.id === 1)?.notes === 'Server newer note'
+        && editor.getState().offlineQueue.length === 0 && !trashFeatures.some((item) => item.id === 3),
+      JSON.stringify({
+        area3: editor.getState().features.some((item) => item.id === 3),
+        note: editor.getState().features.find((item) => item.id === 1)?.notes,
+      }),
+    );
+
+    /* ------------------------------ undo divide ----------------------------- */
+    await selectFeature(1);
+    click(await until(() => document.querySelector('[data-divide-area="1"]'), 'divide button'));
+    const divideDialog = await until(() => abOpen()?.querySelector('form[data-form="divide"]') && abOpen(), 'divide dialog');
+    click(divideDialog.querySelector('[data-form="divide"] button[type="submit"]'));
+    await until(() => !features.some((item) => item.id === 1)
+      && features.filter((item) => item.id >= 100 && item.id < 200).length === 2, 'divide saved');
+    const partIds = features.filter((item) => item.id >= 100 && item.id < 200).map((item) => item.id);
+    await clickUndoToast();
+    await until(() => features.some((item) => item.id === 1)
+      && partIds.every((id) => !features.some((item) => item.id === id)), 'divide undone');
+    check(
+      'Undo removes the divide parts, restores the original and returns its animal',
+      features.some((item) => item.id === 1) && partIds.every((id) => !features.some((item) => item.id === id))
+        && !trashFeatures.some((item) => item.id === 1)
+        && animals.find((item) => item.id === 1)?.area_id === 1
+        && Boolean(row(1)),
+      JSON.stringify({ parts: partIds, animalArea: animals.find((item) => item.id === 1)?.area_id }),
+    );
+
+    /* ------------------------------ undo merge ------------------------------ */
+    const mergeAnimal = animals.find((item) => item.id === 2);
+    mergeAnimal.area_id = 3;
+    mergeAnimal.version += 1;
+    await editor.refresh();
+    await until(() => editor.getState().animals.find((item) => item.id === 2)?.area_id === 3, 'animal back in area 3');
+    await selectFeature(3);
+    const mergeChoice = await until(() => document.querySelector('[data-merge-target][value="4"]'), 'merge choice');
+    click(mergeChoice);
+    await until(() => {
+      const button = document.querySelector('[data-merge-area="3"]');
+      return button && !button.disabled;
+    }, 'merge ready');
+    click(document.querySelector('[data-merge-area="3"]'));
+    await until(() => !features.some((item) => item.id === 3) && !features.some((item) => item.id === 4)
+      && features.some((item) => item.id >= 100 && item.id < 200), 'merge saved');
+    const mergedId = features.find((item) => item.id >= 100 && item.id < 200)?.id;
+    await clickUndoToast();
+    await until(() => features.some((item) => item.id === 3) && features.some((item) => item.id === 4)
+      && !features.some((item) => item.id === mergedId), 'merge undone');
+    check(
+      'Undo removes the merged area, brings both sources back and returns the animals',
+      features.some((item) => item.id === 3) && features.some((item) => item.id === 4)
+        && !features.some((item) => item.id === mergedId)
+        && !trashFeatures.some((item) => item.id === 3 || item.id === 4)
+        && animals.find((item) => item.id === 2)?.area_id === 3
+        && Boolean(row(3)) && Boolean(row(4)),
+      JSON.stringify({ mergedId, trash: trashFeatures.map((item) => item.id), animal2: animals.find((item) => item.id === 2)?.area_id }),
+    );
+
+    /* ----------------------- delete and undo each type ---------------------- */
+    await selectFeature(2);
+    click(await until(() => document.querySelector('[data-delete-feature="2"]'), 'delete area 2'));
+    await until(() => !features.some((item) => item.id === 2), 'area 2 deleted again');
+    await clickUndoToast();
+    await until(() => features.some((item) => item.id === 2) && Boolean(row(2)), 'area 2 restored');
+    check('Undo restores a deleted area', features.some((item) => item.id === 2) && Boolean(row(2)));
+
+    click(await until(() => animalRow(1), 'animal row'));
+    click(await until(() => document.querySelector('[data-delete-animal="1"]'), 'delete animal 1'));
+    await until(() => !animals.some((item) => item.id === 1) && !animalRow(1), 'animal 1 deleted');
+    await clickUndoToast();
+    await until(() => animals.some((item) => item.id === 1) && Boolean(animalRow(1)), 'animal 1 restored');
+    check('Undo restores a deleted animal', animals.some((item) => item.id === 1) && Boolean(animalRow(1)));
+
+    click(await until(() => document.querySelector('[data-delete-reminder]'), 'delete reminder again'));
+    await until(() => !reminders.some((item) => item.title === 'Check trough'), 'reminder deleted again');
+    await clickUndoToast();
+    await until(() => reminders.some((item) => item.title === 'Check trough')
+      && [...document.querySelectorAll('.fe-reminder-row')].some((node) => node.textContent.includes('Check trough')),
+    'reminder restored again');
+    check('Undo restores a deleted reminder',
+      reminders.filter((item) => item.title === 'Check trough').length === 1);
+
+    await selectFeature(1);
+    click(await until(() => document.querySelector('[data-delete-record="1"]'), 'delete record 1'));
+    await until(() => !(records[1] || []).some((item) => item.id === 1), 'record 1 deleted');
+    await clickUndoToast();
+    await until(() => (records[1] || []).some((item) => item.note === 'Soil test')
+      && document.querySelector('[data-maintenance-block], .fe-record-list')?.textContent.includes('Soil test'),
+    'record restored');
+    check('Undo restores a deleted area record',
+      (records[1] || []).filter((item) => item.note === 'Soil test').length === 1);
+
+    await selectFeature(1);
+    click(await until(() => document.querySelector('[data-delete-photo="11"]'), 'delete photo 11'));
+    await until(() => !(photos['feature:1'] || []).some((item) => item.id === 11), 'photo 11 deleted');
+    await clickUndoToast();
+    await until(() => (photos['feature:1'] || []).length === 1
+      && document.querySelector('[data-delete-photo]'), 'photo restored');
+    check('Undo restores a deleted photo',
+      (photos['feature:1'] || []).length === 1 && Boolean(document.querySelector('[data-delete-photo]')));
+
+    /* ------------------- undo does not restore stale data ------------------- */
+    click(row(2));
+    click(await until(() => document.querySelector('[data-delete-feature="2"]'), 'removed elsewhere delete'));
+    await until(() => !features.some((item) => item.id === 2)
+      && trashFeatures.some((item) => item.id === 2), 'area 2 in trash');
+    trashFeatures.splice(trashFeatures.findIndex((item) => item.id === 2), 1);
+    await clickUndoToast();
+    await until(() => /Not everything came back/.test(document.querySelector('.aurora-toasts-live')?.textContent || '')
+      || [...document.querySelectorAll('.aurora-toast')].some((node) => /Not everything came back/.test(node.textContent || '')),
+    'undo reports missing item');
+    check(
+      'Undo does not bring back an item another session removed from the bin',
+      !editor.getState().features.some((item) => item.id === 2)
+        && !features.some((item) => item.id === 2) && !row(2)
+        && !trashFeatures.some((item) => item.id === 2),
+      JSON.stringify(editor.getState().features.map((item) => item.id)),
+    );
+
+    await selectFeature(4);
+    click(await until(() => document.querySelector('[data-delete-feature="4"]'), 'changed elsewhere delete'));
+    await until(() => !features.some((item) => item.id === 4)
+      && trashFeatures.some((item) => item.id === 4), 'area 4 in trash');
+    const changedTrash = trashFeatures.find((item) => item.id === 4);
+    changedTrash.name = 'Renamed elsewhere';
+    changedTrash.version += 1;
+    await clickUndoToast();
+    await until(() => editor.getState().features.find((item) => item.id === 4)?.name === 'Renamed elsewhere'
+      && row(4)?.textContent.includes('Renamed elsewhere'), 'undo loads server copy');
+    check(
+      'Undo uses the server copy when the item changed elsewhere',
+      editor.getState().features.find((item) => item.id === 4)?.name === 'Renamed elsewhere'
+        && row(4)?.textContent.includes('Renamed elsewhere')
+        && !row(4)?.textContent.includes('West paddock'),
+      row(4)?.textContent || 'no row',
+    );
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+  } finally {
+    try { editor?.destroy(); } catch { /* ignore */ }
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `UNDO ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

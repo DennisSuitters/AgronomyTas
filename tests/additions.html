@@ -1,0 +1,1122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CMS additions check</title>
+<!--
+  Focused check for CMS role permissions, farm history, saved views,
+  GeoJSON import/export and the area stocking report.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/additions.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:900px}dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-additions"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+import {
+  wait, until, click, change, json, installFetch, makeHost, featureRow,
+  openLayers, clearKeys,
+} from './mock-api.js';
+
+function square(lat, lng, acres) {
+  const side = Math.sqrt(acres * 4046.8564224);
+  const dLat = side / 110574;
+  const dLng = side / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+function makeFeature(id, name, points, geometryType = 'polygon', category = 'pasture') {
+  return {
+    id, farm_id: 1, name, category, geometry_type: geometryType,
+    crop_type: category === 'crop' ? 'Oats' : '', fence_type: geometryType === 'line' ? 'Electric' : '',
+    asset_type: '', irrigation_type: '', water_supply_type: '', color: '#8a9a5b', notes: '',
+    planted_on: null, harvest_on: null, gates: [], points,
+    area_sqm: geometryType === 'line' ? 0 : polygonAreaSqm(points),
+    length_m: 0, svg: '', version: 1,
+  };
+}
+
+let features = [
+  makeFeature(1, 'Paddock A', square(-37.65, 144.75, 1)),
+  makeFeature(2, 'Paddock B', square(-37.66, 144.76, 2)),
+  makeFeature(3, 'Boundary fence', [[-37.67, 144.77], [-37.67, 144.78]], 'line', 'fence'),
+];
+let animals = [
+  { id: 1, eid: 'A1', name: 'Bess', species: 'Cattle', sex: 'female', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: 1, lat: -37.65, lng: 144.75, version: 1 },
+  { id: 2, eid: 'A2', name: 'Moss', species: 'Cattle', sex: 'female', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: 1, lat: -37.6501, lng: 144.7501, version: 1 },
+  { id: 3, eid: 'A3', name: 'Una', species: 'Cattle', sex: 'female', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: null, lat: null, lng: null, version: 1 },
+];
+let farms = [{
+  id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, saved_views: [], version: 1,
+  feature_count: 3, animal_count: 3, created_at: '',
+}];
+let historyRows = [
+  { id: 1, entity_type: 'feature', entity_id: 1, action: 'update', summary: 'Changed notes on Paddock A', actor: 'Maya', can_restore: true, created_at: '2026-12-18 10:00:00' },
+  { id: 2, entity_type: 'animal', entity_id: 1, action: 'update', summary: 'Changed health on Bess', actor: 'Sam', can_restore: false, created_at: '2026-12-17 09:00:00' },
+  { id: 3, entity_type: 'farm', entity_id: 1, action: 'update', summary: 'Changed settings for Check farm.', actor: 'Maya', can_restore: false, created_at: '2026-12-16 08:00:00' },
+  ...Array.from({ length: 49 }, (_, index) => ({
+    id: 4 + index, entity_type: 'feature', entity_id: 1, action: 'update',
+    summary: `Older note change ${index + 1}`, actor: 'Maya', can_restore: true,
+    created_at: '2026-12-15 08:00:00',
+  })),
+];
+let nextId = 100;
+let historyCalls = [];
+let historyActorsCalls = 0;
+let historyPreviewCalls = [];
+let historyRestoreCalls = [];
+let historyExportCalls = [];
+let geojsonExportCalls = 0;
+let geojsonPreviewCalls = [];
+let geojsonUndoCalls = [];
+const geojsonImports = new Map();
+let authRequired = false;
+let currentUser = null;
+let missingCsrf = 0;
+let failedAttempts = 0;
+let shareTokens = 0;
+let shareRevokes = 0;
+let lastShareParam = '';
+let authLogCalls = 0;
+let authLogRows = [];
+const serverUsers = {
+  maya: { password: 'secret', name: 'Maya Chen', role: 'editor' },
+  morgan: { password: 'boss', name: 'Morgan Lee', role: 'manager' },
+};
+const authHeaders = () => (authRequired && currentUser
+  ? { 'X-Farm-User-Role': currentUser.role, 'X-Farm-User-Name': encodeURIComponent(currentUser.name) }
+  : {});
+let confirmAnswer = true;
+window.confirm = () => confirmAnswer;
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+
+installFetch(async ({ url, resource, method, params, body, init }) => {
+  if (params.share) lastShareParam = params.share;
+  const headers = init?.headers || {};
+  if (!Object.entries(headers).some(([key, value]) => key.toLowerCase() === 'x-farm-request' && value === '1')) {
+    missingCsrf += 1;
+  }
+  if (resource === 'auth') {
+    if (method === 'GET') {
+      if (!authRequired) return json({ mode: 'open' });
+      if (!currentUser) return json({ error: 'Sign in is required.', code: 'auth_required' }, 401);
+      return json({ mode: 'login', user: currentUser }, 200, authHeaders());
+    }
+    if (method === 'POST') {
+      if (failedAttempts >= 3) {
+        return json({ error: 'Too many sign-in tries. Try again in 30 seconds.', code: 'login_locked', retry_after: 30 }, 429, { 'Retry-After': '30' });
+      }
+      const entry = serverUsers[body?.username];
+      if (!entry || entry.password !== body?.password) {
+        failedAttempts += 1;
+        authLogRows.unshift({ id: authLogRows.length + 1, farm_id: 1, actor: body?.username || '', action: 'login_failed', detail: 'Wrong username or password', ip: '127.0.0.1', created_at: '2026-12-18 10:00:00' });
+        return json({ error: 'That username or password is not right.', code: 'invalid_login' }, 401);
+      }
+      failedAttempts = 0;
+      currentUser = { username: body.username, name: entry.name, role: entry.role, farms: '*' };
+      authLogRows.unshift({ id: authLogRows.length + 1, farm_id: 1, actor: body.username, action: 'login', detail: 'Signed in', ip: '127.0.0.1', created_at: '2026-12-18 10:01:00' });
+      return json({ user: currentUser }, 200, authHeaders());
+    }
+    if (method === 'DELETE') {
+      if (currentUser) authLogRows.unshift({ id: authLogRows.length + 1, farm_id: 1, actor: currentUser.username, action: 'logout', detail: 'Signed out', ip: '127.0.0.1', created_at: '2026-12-18 10:02:00' });
+      currentUser = null;
+      failedAttempts = 0;
+      return new Response(null, { status: 204 });
+    }
+  }
+  if (resource === 'share') {
+    if (method === 'POST') {
+      shareTokens += 1;
+      return json({ token: `share-token-${shareTokens}`, farm_id: 1, expires_at: null }, 201);
+    }
+    if (method === 'DELETE') {
+      shareRevokes += 1;
+      return new Response(null, { status: 204 });
+    }
+  }
+  if (resource === 'changes') {
+    const revision = `rev-${shareTokens}-${shareRevokes}-${features.length}`;
+    const since = url.searchParams.get('since') || '';
+    return json({ revision, changed: since !== '' && since !== revision, latest_history_id: historyRows[0]?.id || 0 });
+  }
+  if (resource === 'storage') return json({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 } });
+  if (resource === 'auth-log') {
+    authLogCalls += 1;
+    if (currentUser?.role !== 'manager') return json({ error: 'Your role cannot open the sign-in log.', code: 'forbidden_role' }, 403);
+    return json(authLogRows);
+  }
+  if (authRequired && !currentUser) {
+    return json({ error: 'Sign in is required.', code: 'auth_required' }, 401);
+  }
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const id = Number(params.id);
+      const payload = body || {};
+      const farm = farms.find((item) => item.id === id);
+      if (!farm) return json({ error: 'Farm not found.' }, 404);
+      for (const key of ['area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views']) {
+        if (key in payload) farm[key] = payload[key];
+      }
+      farm.version = (Number(farm.version) || 1) + 1;
+      return json({ ...farm });
+    }
+    return json(farms, 200, authHeaders());
+  }
+  if (resource === 'features') {
+    if (method === 'GET') return json(features);
+    if (method === 'DELETE') {
+      const id = Number(params.id);
+      features = features.filter((item) => item.id !== id);
+      return new Response(null, { status: 204 });
+    }
+    return json({});
+  }
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'reminders' || resource === 'records' || resource === 'animal-records' || resource === 'photos') return json([]);
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'history-actors') {
+    historyActorsCalls += 1;
+    return json([...new Set(historyRows.map((row) => row.actor).filter(Boolean))]);
+  }
+  if (resource === 'history') {
+    if (method === 'POST') {
+      historyRestoreCalls.push(Number(body?.id));
+      if (features[0]) features[0].notes = 'Restored note';
+      return json({ entity_type: 'feature', entity: features[0] || null, undo_entry_id: 999 });
+    }
+    if (params.preview === '1') {
+      const id = Number(params.id);
+      historyPreviewCalls.push(id);
+      const row = historyRows.find((item) => item.id === id);
+      if (!row) return json({ error: 'History entry not found.' }, 404);
+      if (id === 1) {
+        return json({
+          ...row, entity_label: 'Paddock A', can_restore: true, reason: '',
+          changes: [{ label: 'Notes', from: 'Restored note', to: 'Earlier note' }],
+        });
+      }
+      return json({ ...row, entity_label: 'Paddock A', can_restore: false, reason: 'The current data already matches this earlier change.', changes: [] });
+    }
+    historyCalls.push(params);
+    let rows = historyRows.slice();
+    if (params.entity_type) rows = rows.filter((row) => row.entity_type === params.entity_type);
+    if (params.entity) rows = rows.filter((row) => row.entity_id === Number(params.entity));
+    if (params.from) rows = rows.filter((row) => row.created_at.slice(0, 10) >= params.from);
+    if (params.to) rows = rows.filter((row) => row.created_at.slice(0, 10) <= params.to);
+    if (params.actor) rows = rows.filter((row) => row.actor === params.actor);
+    if (params.before) {
+      const index = rows.findIndex((row) => row.id === Number(params.before));
+      if (index >= 0) rows = rows.slice(index + 1);
+    }
+    const limit = Number(params.limit || 50);
+    return json(rows.slice(0, limit));
+  }
+  if (resource === 'export') {
+    if (params.type === 'history') {
+      historyExportCalls.push(params);
+      return new Response('date,type,action,summary,user\r\n2026-12-17,animal,update,Changed health on Bess,Sam\r\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="farm-history-2026-12-18.csv"' },
+      });
+    }
+    return new Response('name\r\n', { status: 200, headers: { 'Content-Type': 'text/csv' } });
+  }
+  if (resource === 'geojson-undo') {
+    const historyId = Number(body?.history_id || body?.import_id || 0);
+    geojsonUndoCalls.push(historyId);
+    const ids = geojsonImports.get(historyId) || [];
+    const before = features.length;
+    features = features.filter((item) => !ids.includes(item.id));
+    return json({ features: before - features.length, history_id: 5002 });
+  }
+  if (resource === 'geojson') {
+    if (method === 'GET') {
+      geojsonExportCalls += 1;
+      return json({
+        type: 'FeatureCollection',
+        name: 'Check farm',
+        features: features.map((feature) => ({
+          type: 'Feature',
+          id: feature.id,
+          geometry: feature.geometry_type === 'line'
+            ? { type: 'LineString', coordinates: feature.points.map(([lat, lng]) => [lng, lat]) }
+            : { type: 'Polygon', coordinates: [feature.points.concat([feature.points[0]]).map(([lat, lng]) => [lng, lat])] },
+          properties: { name: feature.name, category: feature.category, geometry_type: feature.geometry_type },
+        })),
+      });
+    }
+    if (method === 'POST') {
+      const payload = body || {};
+      const items = (payload.features || []).map((item, index) => {
+        const geometry = item.geometry || {};
+        const line = geometry.type === 'LineString';
+        const ring = line ? geometry.coordinates : geometry.coordinates?.[0];
+        if (!Array.isArray(ring)) {
+          return { valid: false, name: '', error: 'Feature has no valid geometry.' };
+        }
+        const props = item.properties || {};
+        return { valid: true, name: String(props.name || `Feature ${index + 1}`), category: props.category || 'pasture', geometry_type: line ? 'line' : 'polygon' };
+      });
+      if (params.preview === '1') {
+        geojsonPreviewCalls.push(payload);
+        const errors = items.map((item, index) => (item.valid ? null : `Feature ${index + 1}: ${item.error}`)).filter(Boolean);
+        return json({
+          total: items.length,
+          features: items.filter((item) => item.valid).length,
+          skipped: errors.length,
+          items,
+          errors,
+        });
+      }
+      const added = [];
+      for (const [index, item] of (payload.features || []).entries()) {
+        if (!items[index]?.valid) continue;
+        const geometry = item.geometry || {};
+        const line = geometry.type === 'LineString';
+        const ring = line ? geometry.coordinates : geometry.coordinates?.[0];
+        let points = ring.map(([lng, lat]) => [lat, lng]);
+        if (!line && points.length > 3) points = points.slice(0, -1);
+        const props = item.properties || {};
+        const feature = makeFeature(
+          nextId++, String(props.name || 'Imported'), points,
+          line ? 'line' : 'polygon', line ? 'fence' : (props.category || 'pasture'),
+        );
+        features.push(feature);
+        added.push(feature);
+      }
+      const importId = 5000 + geojsonImports.size + 1;
+      geojsonImports.set(importId, added.map((item) => item.id));
+      const errors = items.map((item, index) => (item.valid ? null : `Feature ${index + 1}: ${item.error}`)).filter(Boolean);
+      return json({
+        features: added.length, skipped: errors.length, errors,
+        feature_ids: added.map((item) => item.id), import_id: importId,
+      }, 201);
+    }
+  }
+  return json({});
+});
+
+const log = [];
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+
+(async () => {
+  try {
+    const mainKey = 'check-additions-main';
+    clearKeys(mainKey);
+    const events = [];
+    let copiedLink = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { copiedLink = text; } },
+    });
+    const mainHost = makeHost();
+    for (const name of ['ready', 'viewchange', 'dirtychange', 'permissionschange']) {
+      mainHost.addEventListener(`farm-editor:${name}`, (event) => events.push({ name, detail: event.detail }));
+    }
+    const editor = createFarmEditor(mainHost, {
+      storageKey: mainKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => featureRow(mainHost, 'Paddock A'), 'main rows');
+      await until(() => editor.getState().farmId === 1 && editor.getState().features.length >= 3, 'main loaded');
+      check(
+        'the default editor has edit, delete and bulk permission',
+        editor.getState().permissions.edit && editor.getState().permissions.delete
+          && editor.getState().permissions.bulk && editor.getState().readOnly === false,
+        JSON.stringify(editor.getState().permissions),
+      );
+      await until(() => events.some((event) => event.name === 'ready'), 'ready event');
+      await until(() => events.some((event) => event.name === 'dirtychange'), 'dirty event');
+      check(
+        'mount events report ready and pending state',
+        events.find((event) => event.name === 'ready')?.detail.farmId === 1
+          && events.some((event) => event.name === 'dirtychange' && event.detail.dirty === false),
+        JSON.stringify(events.map((event) => event.name)),
+      );
+
+      /* ------------------------------ saved views ---------------------------- */
+      let layers = await openLayers(mainHost);
+      const viewName = layers.querySelector('[data-view-name]');
+      change(viewName, 'North gate');
+      click(layers.querySelector('[data-action="save-view"]'));
+      await until(() => editor.getState().savedViews.length === 1
+        && farms[0].saved_views.length === 1, 'saved view stored');
+      const savedView = editor.getState().savedViews[0];
+      check(
+        'Saved views stores the current map view on the farm',
+        savedView.name === 'North gate' && Math.abs(savedView.lat - editor.getState().view.lat) < 1e-9
+          && Math.abs(savedView.lng - editor.getState().view.lng) < 1e-9
+          && savedView.zoom === editor.getState().view.zoom
+          && (layers.querySelector('[data-view-list]')?.textContent || '').includes('North gate'),
+        JSON.stringify(savedView),
+      );
+      click(mainHost.querySelector('[data-zoom="in"]'));
+      await until(() => editor.getState().view.zoom > savedView.zoom, 'map zoomed in');
+      const zoomedIn = editor.getState().view.zoom;
+      await until(() => events.some((event) => event.name === 'viewchange'), 'viewchange event');
+      click(layers.querySelector(`[data-open-view="${savedView.id}"]`));
+      await until(() => editor.getState().view.zoom === savedView.zoom
+        && Math.abs(editor.getState().view.lat - savedView.lat) < 1e-9, 'saved view opened');
+      check(
+        'Open view restores the saved position and zoom',
+        zoomedIn > savedView.zoom && editor.getState().view.zoom === savedView.zoom
+          && mainHost.querySelector('[data-el="layers-panel"]')?.hidden === true,
+        `zoom ${zoomedIn} -> ${editor.getState().view.zoom}`,
+      );
+      const barViews = mainHost.querySelector('.fe-basemap-switch [data-action="toggle-views"]');
+      click(barViews);
+      const quickPanel = await until(() => {
+        const node = mainHost.querySelector('[data-el="views-panel"]');
+        return node && !node.hidden && node.textContent.includes('North gate') ? node : null;
+      }, 'quick views panel');
+      copiedLink = '';
+      click(quickPanel.querySelector(`[data-share-view="${savedView.id}"]`));
+      await until(() => copiedLink.includes('readonly=1'), 'view share link copied');
+      const sharedUrl = new URL(copiedLink);
+      check(
+        'Saved views quick menu copies a link with view, farm and layers',
+        sharedUrl.searchParams.get('farm') === '1'
+          && sharedUrl.searchParams.get('readonly') === '1'
+          && sharedUrl.searchParams.get('share') === 'share-token-1'
+          && sharedUrl.searchParams.get('lat') === Number(savedView.lat).toFixed(6)
+          && sharedUrl.searchParams.get('lng') === Number(savedView.lng).toFixed(6)
+          && sharedUrl.searchParams.get('zoom') === Number(savedView.zoom).toFixed(2)
+          && sharedUrl.searchParams.get('layers') === Object.entries(editor.getState().layers)
+            .filter(([, on]) => on).map(([key]) => key).join(','),
+        copiedLink,
+      );
+      const quickName = quickPanel.querySelector('[data-view-name]');
+      check(
+        'Quick views has a save form and a delete control',
+        Boolean(quickName) && Boolean(quickPanel.querySelector('[data-action="save-quick-view"]'))
+          && Boolean(quickPanel.querySelector(`[data-delete-view="${savedView.id}"]`)),
+        quickPanel.textContent.replace(/\s+/g, ' ').slice(0, 160),
+      );
+      change(quickName, 'Quick paddock');
+      click(quickPanel.querySelector('[data-action="save-quick-view"]'));
+      await until(() => editor.getState().savedViews.some((view) => view.name === 'Quick paddock'), 'quick saved view');
+      check(
+        'Quick views saves the current map view',
+        farms[0].saved_views.some((view) => view.name === 'Quick paddock'),
+        JSON.stringify(editor.getState().savedViews.map((view) => view.name)),
+      );
+      const quickAdded = editor.getState().savedViews.find((view) => view.name === 'Quick paddock');
+      click(quickPanel.querySelector(`[data-delete-view="${quickAdded.id}"]`));
+      await until(() => !editor.getState().savedViews.some((view) => view.name === 'Quick paddock'), 'quick view deleted');
+      check(
+        'Quick views deletes a saved view',
+        !farms[0].saved_views.some((view) => view.name === 'Quick paddock'),
+        JSON.stringify(editor.getState().savedViews.map((view) => view.name)),
+      );
+      click(quickPanel.querySelector('[data-action="revoke-share"]'));
+      await until(() => shareRevokes === 1, 'share links revoked');
+      check('Revoke share links calls the server', shareRevokes === 1, String(shareRevokes));
+      click(barViews);
+      await until(() => mainHost.querySelector('[data-el="views-panel"]')?.hidden === true, 'quick views closed');
+      layers = await openLayers(mainHost);
+      click(layers.querySelector(`[data-delete-view="${savedView.id}"]`));
+      await until(() => editor.getState().savedViews.length === 0 && farms[0].saved_views.length === 0, 'saved view deleted');
+      check(
+        'Delete view removes the saved view from the farm',
+        editor.getState().savedViews.length === 0
+          && (layers.querySelector('[data-view-list]')?.textContent || '').includes('No saved views yet.'),
+        layers.querySelector('[data-view-list]')?.textContent || '',
+      );
+
+      /* ------------------------------- GeoJSON ------------------------------- */
+      const originalCreate = URL.createObjectURL;
+      const originalRevoke = URL.revokeObjectURL;
+      const originalAnchorClick = HTMLAnchorElement.prototype.click;
+      let exportedBlob = null;
+      let anchorClicks = 0;
+      URL.createObjectURL = (blob) => { exportedBlob = blob; return 'blob:check-geojson'; };
+      URL.revokeObjectURL = () => {};
+      HTMLAnchorElement.prototype.click = () => { anchorClicks += 1; };
+      try {
+        click(layers.querySelector('[data-action="export-geojson"]'));
+        await until(() => exportedBlob && anchorClicks === 1 && geojsonExportCalls > 0, 'geojson exported');
+        const exported = JSON.parse(await exportedBlob.text());
+        check(
+          'Export GeoJSON downloads areas and fences as a FeatureCollection',
+          exported.type === 'FeatureCollection' && exported.features.length === features.length
+            && exported.features.some((item) => item.geometry.type === 'Polygon')
+            && exported.features.some((item) => item.geometry.type === 'LineString'),
+          JSON.stringify({ type: exported.type, count: exported.features.length }),
+        );
+      } finally {
+        URL.createObjectURL = originalCreate;
+        URL.revokeObjectURL = originalRevoke;
+        HTMLAnchorElement.prototype.click = originalAnchorClick;
+      }
+      let importClicked = 0;
+      const importInput = mainHost.querySelector('[data-el="geojson-input"]');
+      const originalInputClick = importInput.click;
+      importInput.click = () => { importClicked += 1; };
+      click(layers.querySelector('[data-action="import-geojson"]'));
+      importInput.click = originalInputClick;
+      check(
+        'Import GeoJSON opens the map file picker',
+        importClicked === 1,
+        String(importClicked),
+      );
+      const beforeImport = features.length;
+      const geoFile = new File([JSON.stringify({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: { type: 'Polygon', coordinates: [[[144.70, -37.60], [144.701, -37.60], [144.701, -37.601], [144.70, -37.60]]] },
+            properties: { name: 'Geo crop block', category: 'crop' },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: [[144.70, -37.60], [144.71, -37.60]] },
+            properties: { name: 'Geo fence' },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [144.70, -37.60] },
+            properties: {},
+          },
+        ],
+      })], 'map.geojson', { type: 'application/geo+json' });
+      const transfer = new DataTransfer();
+      transfer.items.add(geoFile);
+      Object.defineProperty(importInput, 'files', { configurable: true, value: transfer.files });
+      importInput.dispatchEvent(new Event('change', { bubbles: true }));
+      const geoPreview = await until(() => {
+        const box = document.querySelector('[data-el="geojson-preview"]');
+        return box && box.textContent.includes('Geo crop block') ? box : null;
+      }, 'geojson preview');
+      check(
+        'GeoJSON import shows a preview before it writes data',
+        geojsonPreviewCalls.length === 1 && features.length === beforeImport
+          && geoPreview.textContent.includes('2 ready, 1 skipped.')
+          && geoPreview.textContent.includes('Feature 3')
+          && document.querySelector('[data-action="confirm-geojson"]')?.disabled === false,
+        geoPreview.textContent.replace(/\s+/g, ' ').slice(0, 180),
+      );
+      click(document.querySelector('[data-action="confirm-geojson"]'));
+      await until(() => features.length === beforeImport + 2
+        && editor.getState().features.some((item) => item.name === 'Geo crop block'), 'geojson imported');
+      await until(() => [...document.querySelectorAll('.aurora-toast')]
+        .some((node) => (node.textContent || '').includes('Imported 2 map features.')), 'geojson toast');
+      check(
+        'Import GeoJSON adds the areas and fences to the farm',
+        features.length === beforeImport + 2
+          && editor.getState().features.some((item) => item.name === 'Geo fence' && item.geometry_type === 'line')
+          && editor.getState().features.some((item) => item.name === 'Geo crop block' && item.category === 'crop')
+          && [...document.querySelectorAll('.aurora-toast')].some((node) => (node.textContent || '').includes('Imported 2 map features.')),
+        editor.getState().features.map((item) => item.name).join(', '),
+      );
+      const geoUndo = await until(() => document.querySelector('.aurora-toast-action'), 'geojson undo action');
+      click(geoUndo);
+      await until(() => features.length === beforeImport && geojsonUndoCalls.length === 1
+        && !editor.getState().features.some((item) => item.name === 'Geo crop block'), 'geojson undone');
+      check(
+        'Undo from the GeoJSON import toast moves imported features to the bin',
+        geojsonUndoCalls[0] === 5001 && features.length === beforeImport
+          && !editor.getState().features.some((item) => item.name === 'Geo fence'),
+        JSON.stringify(geojsonUndoCalls),
+      );
+
+      /* ----------------------------- farm history ----------------------------- */
+      historyCalls = [];
+      click(layers.querySelector('[data-action="farm-history"]'));
+      await until(() => document.querySelector('[data-el="history-list"]')?.textContent.includes('Changed notes on Paddock A'), 'history rows');
+      const historyList = document.querySelector('[data-el="history-list"]');
+      check(
+        'Farm history opens a filterable log with restore controls',
+        historyList.textContent.includes('Changed health on Bess')
+          && historyList.textContent.includes('Maya')
+          && Boolean(historyList.querySelector('[data-restore-history="1"]')),
+        historyList.textContent.replace(/\s+/g, ' ').slice(0, 120),
+      );
+      const historyTypeOptions = [...document.querySelector('[data-history-type]').options].map((option) => option.value);
+      check(
+        'Farm history type filter includes reminders and photos',
+        historyTypeOptions.includes('reminder') && historyTypeOptions.includes('photo'),
+        historyTypeOptions.join(','),
+      );
+      await until(() => document.querySelectorAll('[data-history-row]').length === 50
+        && document.querySelector('[data-action="history-more"]'), 'history first page');
+      click(document.querySelector('[data-action="history-more"]'));
+      await until(() => document.querySelectorAll('[data-history-row]').length === 52, 'history load more');
+      check(
+        'Farm history loads the next page with the before cursor',
+        document.querySelectorAll('[data-history-row]').length === 52
+          && historyCalls.some((call) => String(call.before) === '50'),
+        JSON.stringify(historyCalls.map((call) => call.before)),
+      );
+      const filterBox = document.querySelector('[data-el="history-filters"]');
+      const actorSelect = filterBox.querySelector('[data-history-actor]');
+      await until(() => [...actorSelect.options].some((option) => option.textContent === 'Maya'), 'history actors');
+      check(
+        'Farm history user filter lists the actors in the log',
+        historyActorsCalls > 0 && [...actorSelect.options].some((option) => option.textContent === 'Sam')
+          && [...actorSelect.options].some((option) => option.textContent === 'Maya'),
+        [...actorSelect.options].map((option) => option.textContent).join(','),
+      );
+      const restoreButton = document.querySelector('[data-el="history-list"] [data-restore-history="1"]');
+      click(restoreButton);
+      const previewBox = await until(() => {
+        const box = document.querySelector('[data-el="history-preview"]');
+        return box && box.textContent.includes('Notes') ? box : null;
+      }, 'history preview');
+      const previewConfirm = document.querySelector('[data-action="confirm-history-restore"]');
+      check(
+        'Restore shows a field preview before it runs',
+        historyPreviewCalls.includes(1) && previewBox.textContent.includes('Current')
+          && previewBox.textContent.includes('After restore') && previewConfirm?.disabled === false,
+        previewBox.textContent.replace(/\s+/g, ' ').slice(0, 160),
+      );
+      click(previewConfirm);
+      await until(() => historyRestoreCalls.includes(1) && features[0].notes === 'Restored note', 'history restored');
+      const restoreUndo = await until(() => document.querySelector('.aurora-toast-action'), 'restore undo action');
+      click(restoreUndo);
+      await until(() => historyRestoreCalls.includes(999), 'history restore undone');
+      check(
+        'Restore confirm and the toast Undo use the server undo entry',
+        historyRestoreCalls.includes(1) && historyRestoreCalls.includes(999),
+        JSON.stringify(historyRestoreCalls),
+      );
+      await until(() => document.querySelector('[data-el="history-list"]')?.textContent.includes('Changed notes on Paddock A'), 'history reloaded');
+
+      change(actorSelect, 'Sam');
+      await until(() => historyCalls.some((call) => call.actor === 'Sam'), 'history actor filter');
+      await until(() => (document.querySelector('[data-el="history-list"]')?.textContent || '').includes('Changed health on Bess')
+        && !(document.querySelector('[data-el="history-list"]')?.textContent || '').includes('Changed notes on Paddock A'), 'history actor filtered');
+      check(
+        'Farm history filters by user',
+        historyCalls.some((call) => call.actor === 'Sam')
+          && !(document.querySelector('[data-el="history-list"]')?.textContent || '').includes('Changed notes on Paddock A'),
+        JSON.stringify(historyCalls.slice(-1)[0] || {}),
+      );
+      const csvCreate = URL.createObjectURL;
+      const csvRevoke = URL.revokeObjectURL;
+      const csvAnchor = HTMLAnchorElement.prototype.click;
+      let csvBlob = null;
+      let csvClicks = 0;
+      URL.createObjectURL = (blob) => { csvBlob = blob; return 'blob:history-csv'; };
+      URL.revokeObjectURL = () => {};
+      HTMLAnchorElement.prototype.click = () => { csvClicks += 1; };
+      try {
+        click(document.querySelector('[data-action="history-export"]'));
+        await until(() => csvBlob && csvClicks === 1 && historyExportCalls.length === 1, 'history csv exported');
+        const csvText = await csvBlob.text();
+        check(
+          'History Export CSV downloads the filtered log',
+          historyExportCalls[0].actor === 'Sam' && csvClicks === 1
+            && csvText.includes('Changed health on Bess'),
+          JSON.stringify(historyExportCalls[0]),
+        );
+      } finally {
+        URL.createObjectURL = csvCreate;
+        URL.revokeObjectURL = csvRevoke;
+        HTMLAnchorElement.prototype.click = csvAnchor;
+      }
+      change(actorSelect, '');
+      await until(() => (document.querySelector('[data-el="history-list"]')?.textContent || '').includes('Changed notes on Paddock A'), 'history actor cleared');
+      change(filterBox.querySelector('[data-history-type]'), 'feature');
+      await until(() => historyCalls.some((call) => call.entity_type === 'feature'), 'history type filter');
+      const entitySelect = filterBox.querySelector('[data-history-entity]');
+      check(
+        'Farm history filter lists the areas for the chosen type',
+        !entitySelect.disabled && [...entitySelect.options].some((option) => option.textContent === 'Paddock A'),
+        [...entitySelect.options].map((option) => option.textContent).join(','),
+      );
+      change(entitySelect, '1');
+      change(filterBox.querySelector('[data-history-from]'), '2026-12-01');
+      change(filterBox.querySelector('[data-history-to]'), '2026-12-31');
+      await until(() => historyCalls.some((call) => call.entity === '1' && call.from === '2026-12-01' && call.to === '2026-12-31'), 'history filters sent');
+      check(
+        'Farm history filters by area, type and date',
+        historyCalls.some((call) => call.entity_type === 'feature' && call.entity === '1'
+          && call.from === '2026-12-01' && call.to === '2026-12-31'),
+        JSON.stringify(historyCalls.slice(-1)[0] || {}),
+      );
+      change(filterBox.querySelector('[data-history-type]'), 'record');
+      await until(() => historyCalls.some((call) => call.entity_type === 'record'), 'history record filter');
+      check(
+        'Farm history lists areas for record filters',
+        !entitySelect.disabled && [...entitySelect.options].some((option) => option.textContent === 'Paddock A'),
+        [...entitySelect.options].map((option) => option.textContent).join(','),
+      );
+      change(entitySelect, '1');
+      await until(() => historyCalls.some((call) => call.entity_type === 'record' && call.entity === '1'), 'record entity sent');
+      check(
+        'Record history filters send the area id',
+        historyCalls.some((call) => call.entity_type === 'record' && call.entity === '1'),
+        JSON.stringify(historyCalls.slice(-1)[0] || {}),
+      );
+      click(document.querySelector('dialog[open] [data-action="close-dialog"]') || document.querySelector('[data-el="history-filters"]')?.closest('.fe-dialog-card')?.querySelector('[data-action="close-dialog"]'));
+      await until(() => !document.querySelector('dialog.aurorabox[open]') && !document.querySelector('dialog[open]'), 'history dialog closed');
+
+      /* ----------------------------- stocking report -------------------------- */
+      click(layers.querySelector('[data-action="summary"]'));
+      const report = await until(() => {
+        const node = mainHost.querySelector('[data-el="report"]');
+        return node && !node.hidden && node.querySelector('[data-report-stocking]') ? node : null;
+      }, 'stocking report');
+      const paddock = features.find((item) => item.id === 1);
+      const expectedRate = `${(2 / (Number(paddock.area_sqm) / 4046.8564224)).toFixed(2)} animals/ac`;
+      const reportText = report.textContent.replace(/\s+/g, ' ');
+      check(
+        'Farm summary shows animal count and stocking rate by area',
+        reportText.includes('Animal count and stocking rate by area')
+          && reportText.includes('Paddock A') && reportText.includes('Paddock B')
+          && reportText.includes('Unassigned')
+          && (report.querySelector('[data-report-area="1"]')?.textContent || '').includes('2')
+          && (report.querySelector('[data-report-area="1"]')?.textContent || '').includes(expectedRate)
+          && reportText.includes('Stocking rate is animals per acre.'),
+        report.querySelector('[data-report-area="1"]')?.textContent || 'no row',
+      );
+      check(
+        'Farm summary marks unassigned animals without a rate',
+        (report.querySelector('[data-report-area="unassigned"]')?.textContent || '').includes('1')
+          && !(report.querySelector('[data-report-area="unassigned"]')?.textContent || '').includes('animals/ac'),
+        report.querySelector('[data-report-area="unassigned"]')?.textContent || '',
+      );
+      const reportCss = [...document.styleSheets].flatMap((sheet) => {
+        try { return [...sheet.cssRules].map((rule) => rule.cssText); } catch { return []; }
+      }).join('\n');
+      const printHead = document.documentElement.style.getPropertyValue('--fe-print-head');
+      const printFoot = document.documentElement.style.getPropertyValue('--fe-print-foot');
+      check(
+        'Farm summary lists animals by species and sets print header and page counters',
+        (report.querySelector('[data-report-species]')?.textContent || '').includes('Cattle')
+          && (report.querySelector('[data-report-species]')?.textContent || '').includes('3')
+          && printHead.includes('Check farm') && printFoot.includes('Generated')
+          && /@top-right/.test(reportCss) && /@bottom-right/.test(reportCss)
+          && /counter\(page\)/.test(reportCss) && /counter\(pages\)/.test(reportCss),
+        `${printHead} | ${printFoot}`,
+      );
+      check(
+        'Narrow report keeps table headers for assistive tech',
+        Boolean(report.querySelector('[data-report-stocking] caption'))
+          && Boolean(report.querySelector('[data-report-stocking] thead th[scope="col"]'))
+          && /data-report-stocking[^}]*thead/.test(reportCss)
+          && /clip-path:\s*inset\(50%\)/.test(reportCss)
+          && !/data-report-stocking[^}]*thead\s*\{[^}]*display:\s*none/.test(reportCss),
+        'caption and thead markup present',
+      );
+      click(report.querySelector('[data-report-close]'));
+      await until(() => report.hidden, 'report closed');
+
+      /* --------------------------- host permissions --------------------------- */
+      const permEventsBefore = events.filter((event) => event.name === 'permissionschange').length;
+      const viewerPerms = editor.setPermissions({ role: 'viewer' });
+      await until(() => editor.getState().readOnly && events.some((event) => event.name === 'permissionschange'
+        && event.detail.readOnly === true), 'host viewer permission');
+      check(
+        'setPermissions updates permissions and emits permissionschange without remount',
+        viewerPerms.edit === false && viewerPerms.delete === false && viewerPerms.bulk === false
+          && editor.getState().serverRole === ''
+          && events.filter((event) => event.name === 'permissionschange').length > permEventsBefore
+          && mainHost.isConnected,
+        JSON.stringify(viewerPerms),
+      );
+      editor.setPermissions({ role: 'manager' });
+      await until(() => editor.getState().permissions.edit && !editor.getState().readOnly, 'host manager permission');
+      check(
+        'setPermissions can restore the host role',
+        editor.getState().permissions.edit && editor.getState().permissions.delete
+          && editor.getState().permissions.bulk && !editor.getState().readOnly,
+        JSON.stringify(editor.getState().permissions),
+      );
+    } finally {
+      editor.destroy();
+      mainHost.remove();
+      clearKeys(mainKey);
+    }
+
+    /* ------------------------------ server login ----------------------------- */
+    authRequired = true;
+    currentUser = null;
+    const authKey = 'check-additions-auth';
+    clearKeys(authKey);
+    const authHost = makeHost('', { storageKey: authKey });
+    const authEditor = createFarmEditor(authHost, {
+      storageKey: authKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      const loginForm = await until(() => document.querySelector('form[data-form="login"]'), 'login dialog');
+      loginForm.querySelector('[name="username"]').value = 'maya';
+      loginForm.querySelector('[name="password"]').value = 'wrong';
+      loginForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => {
+        const errorNode = document.querySelector('[data-el="login-error"]');
+        return errorNode && !errorNode.hidden ? errorNode : null;
+      }, 'login error');
+      check(
+        'server login shows a message for a wrong password',
+        (document.querySelector('[data-el="login-error"]')?.textContent || '').includes('not right')
+          && authEditor.getState().farmId === null,
+        document.querySelector('[data-el="login-error"]')?.textContent || '',
+      );
+      loginForm.querySelector('[name="username"]').value = 'maya';
+      loginForm.querySelector('[name="password"]').value = 'secret';
+      loginForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => authEditor.getState().farmId === 1 && authEditor.getState().features.length >= 3, 'signed in');
+      const authState = authEditor.getState();
+      check(
+        'server login applies the server role to the editor',
+        authState.serverRole === 'editor' && authState.serverUserName === 'Maya Chen'
+          && authState.permissions.edit && !authState.permissions.delete
+          && authState.permissions.bulk === false && authState.readOnly === false
+          && authHost.querySelector('[data-el="user-row"]')?.hidden === false
+          && authHost.querySelector('[data-el="user-name"]')?.textContent === 'Maya Chen'
+          && authHost.querySelector('.fe-app')?.classList.contains('is-no-delete'),
+        JSON.stringify({ role: authState.serverRole, perms: authState.permissions }),
+      );
+      const editorLayers = await openLayers(authHost);
+      check(
+        'An editor does not see the manager sign-in log button',
+        !editorLayers.querySelector('[data-action="auth-log"]'),
+        'auth-log button present',
+      );
+      const signOutPoints = square(-37.65, 144.75, 1);
+      const signOutDraft = {
+        farmId: 1, id: 1, name: 'Paddock A', label: 'Draft move', baseVersion: 1,
+        points: signOutPoints, gates: [], previousPoints: signOutPoints, previousGates: [],
+        gatesChanged: false,
+      };
+      localStorage.setItem(`${authKey}-offline-data`, JSON.stringify({ farmId: 1, features: [], animals: [] }));
+      localStorage.setItem(`${authKey}-offline-queue`, JSON.stringify({ farmId: 1, items: [] }));
+      localStorage.setItem(`${authKey}-offline-base`, JSON.stringify({ farmId: 1, features: [], animals: [] }));
+      localStorage.setItem(`${authKey}-offline-extras-1-records`, JSON.stringify({ records: [] }));
+      localStorage.setItem(`${authKey}-offline-view`, JSON.stringify({ lat: -37.65, lng: 144.75, zoom: 14 }));
+      localStorage.setItem(`${authKey}-shape-drafts`, JSON.stringify({
+        version: 2, farmId: 1, farms: { 1: [signOutDraft] }, items: [signOutDraft],
+      }));
+      localStorage.setItem(`${authKey}-shape-edits`, JSON.stringify({
+        version: 2, farmId: 1, farms: { 1: [{ id: 1, version: 2 }] }, items: [{ id: 1, version: 2 }],
+      }));
+      localStorage.setItem(`${authKey}-warning-ignores`, JSON.stringify({
+        version: 2, farmId: 1, farms: { 1: ['1:1'] }, items: ['1:1'],
+      }));
+      localStorage.setItem(`${authKey}-undo`, JSON.stringify({ version: 2, farm: 1, farms: { 1: [{ kind: 'edit' }] }, list: [{ kind: 'edit' }] }));
+      localStorage.setItem(`${authKey}-redo`, JSON.stringify({ version: 2, farm: 1, farms: { 1: [{ kind: 'edit' }] }, list: [{ kind: 'edit' }] }));
+      localStorage.setItem(`${authKey}-shapes`, JSON.stringify([{ name: 'Bed 1', points: signOutPoints }]));
+      localStorage.setItem(`${authKey}-farm`, '1');
+      localStorage.setItem(`${authKey}-area-unit`, 'hectares');
+      sessionStorage.setItem(`${authKey}-selection`, JSON.stringify({ farmId: 1, features: [1], animals: [] }));
+      const savedConfirm = window.confirm;
+      let signOutConfirm = '';
+      window.confirm = (message) => { signOutConfirm = String(message); return true; };
+      click(authHost.querySelector('[data-action="sign-out"]'));
+      window.confirm = savedConfirm;
+      await until(() => authEditor.getState().serverRole === ''
+        && authHost.querySelector('[data-el="user-row"]')?.hidden === true
+        && Boolean(document.querySelector('dialog[open] form[data-form="login"]')), 'signed out');
+      const signOutState = authEditor.getState();
+      check(
+        'Sign out clears the server user, farm data, offline cache and asks for login again',
+        signOutState.serverUserName === '' && signOutState.farmId === null
+          && signOutState.features.length === 0 && signOutState.animals.length === 0
+          && localStorage.getItem(`${authKey}-offline-data`) === null
+          && localStorage.getItem(`${authKey}-offline-queue`) === null
+          && Boolean(document.querySelector('dialog[open] form[data-form="login"]')),
+        JSON.stringify({ user: signOutState.serverUserName, farm: signOutState.farmId, features: signOutState.features.length }),
+      );
+      const signOutFarmKeys = [
+        'offline-data', 'offline-queue', 'offline-base', 'offline-extras-1-records', 'offline-view',
+        'shape-drafts', 'shape-edits', 'warning-ignores', 'undo', 'redo', 'shapes', 'farm',
+      ];
+      const leftFarmKeys = signOutFarmKeys.filter((name) => localStorage.getItem(`${authKey}-${name}`) !== null);
+      check(
+        'Sign out warns about shape drafts and clears all farm-scoped browser data',
+        signOutConfirm.includes('1 unsaved shape edit')
+          && leftFarmKeys.length === 0
+          && sessionStorage.getItem(`${authKey}-selection`) === null
+          && localStorage.getItem(`${authKey}-area-unit`) === 'hectares',
+        JSON.stringify({ confirm: signOutConfirm, leftFarmKeys, selection: sessionStorage.getItem(`${authKey}-selection`), setting: localStorage.getItem(`${authKey}-area-unit`) }),
+      );
+
+      const lockedForm = document.querySelector('dialog[open] form[data-form="login"]');
+      failedAttempts = 0;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        lockedForm.querySelector('[name="username"]').value = 'maya';
+        lockedForm.querySelector('[name="password"]').value = 'wrong';
+        lockedForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => !document.querySelector('[data-el="login-error"]')?.hidden, `login fail ${attempt}`);
+        await wait(60);
+      }
+      lockedForm.querySelector('[name="username"]').value = 'maya';
+      lockedForm.querySelector('[name="password"]').value = 'wrong';
+      lockedForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => /Too many sign-in tries/.test(document.querySelector('[data-el="login-error"]')?.textContent || ''), 'login locked message');
+      check(
+        'Locked sign-in shows the wait message and disables the button',
+        /Try again in 30 seconds/.test(document.querySelector('[data-el="login-error"]')?.textContent || '')
+          && document.querySelector('[data-el="login-submit"]')?.disabled === true,
+        document.querySelector('[data-el="login-error"]')?.textContent || '',
+      );
+    } finally {
+      authRequired = false;
+      currentUser = null;
+      authEditor.destroy();
+      authHost.remove();
+      clearKeys(authKey);
+    }
+
+    /* --------------------------- manager sign-in log ------------------------- */
+    const managerKey = 'check-additions-manager';
+    clearKeys(managerKey);
+    authRequired = true;
+    currentUser = null;
+    failedAttempts = 0;
+    authLogRows = [{ id: 1, farm_id: 1, actor: 'morgan', action: 'login', detail: 'Signed in', ip: '127.0.0.1', created_at: '2026-12-18 11:00:00' }];
+    const managerHost = makeHost('', { storageKey: managerKey });
+    const managerEditor = createFarmEditor(managerHost, {
+      storageKey: managerKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      const managerLogin = await until(() => document.querySelector('form[data-form="login"]'), 'manager login dialog');
+      managerLogin.querySelector('[name="username"]').value = 'morgan';
+      managerLogin.querySelector('[name="password"]').value = 'boss';
+      managerLogin.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => managerEditor.getState().farmId === 1 && managerEditor.getState().serverRole === 'manager', 'manager signed in');
+      const managerLayers = await openLayers(managerHost);
+      const authLogButton = await until(() => managerLayers.querySelector('[data-action="auth-log"]'), 'manager sign-in log button');
+      click(authLogButton);
+      await until(() => document.querySelector('[data-auth-log-row="1"]'), 'sign-in log row');
+      const authLogDialog = document.querySelector('[data-el="auth-log-list"]')?.closest('.fe-dialog-card')
+        || document.querySelector('[data-el="auth-log-dialog"]');
+      check(
+        'A manager opens the sign-in log and sees audit rows',
+        authLogCalls > 0 && (authLogDialog?.textContent || '').includes('Signed in')
+          && (authLogDialog?.textContent || '').includes('127.0.0.1'),
+        authLogDialog?.textContent?.replace(/\s+/g, ' ').slice(0, 160) || '',
+      );
+      click(authLogDialog.querySelector('[data-action="close-dialog"]'));
+    } finally {
+      authRequired = false;
+      currentUser = null;
+      managerEditor.destroy();
+      managerHost.remove();
+      clearKeys(managerKey);
+    }
+
+    /* ------------------------------- shared URL ------------------------------ */
+    const urlKey = 'check-additions-url';
+    clearKeys(urlKey);
+    lastShareParam = '';
+    window.history.replaceState(null, '', '?share=share-token-1&farm=1&lat=-37.610000&lng=144.720000&zoom=17&layers=pasture');
+    const urlHost = makeHost('', { storageKey: urlKey });
+    const urlEditor = createFarmEditor(urlHost, {
+      storageKey: urlKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => urlEditor.getState().farmId === 1 && urlEditor.getState().features.length >= 3, 'shared URL loaded');
+      await wait(200);
+      const urlState = urlEditor.getState();
+      check(
+        'A signed share link opens its farm, view, layers and read-only state',
+        urlState.readOnly && urlState.farmId === 1
+          && Math.abs(urlState.view.lat + 37.61) < 1e-6
+          && Math.abs(urlState.view.lng - 144.72) < 1e-6
+          && urlState.view.zoom === 17 && urlState.layers.pasture === true
+          && urlState.layers.crop === false && urlState.layers.water === false
+          && lastShareParam === 'share-token-1',
+        JSON.stringify({ view: urlState.view, layers: urlState.layers, share: lastShareParam }),
+      );
+    } finally {
+      urlEditor.destroy();
+      urlHost.remove();
+      clearKeys(urlKey);
+      window.history.replaceState(null, '', location.pathname);
+    }
+
+    /* ------------------------------ editor role ------------------------------ */
+    const editorKey = 'check-additions-editor';
+    clearKeys(editorKey);
+    const editorHost = makeHost('data-role="editor"');
+    const editorRole = createFarmEditor(editorHost, {
+      storageKey: editorKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => featureRow(editorHost, 'Paddock A'), 'editor role rows');
+      await until(() => editorRole.getState().farmId === 1 && editorRole.getState().features.length >= 3, 'editor role loaded');
+      const row = featureRow(editorHost, 'Paddock A');
+      click(row);
+      await until(() => editorHost.querySelector('form[data-form="feature"]'), 'editor role feature form');
+      const deleteButton = editorHost.querySelector('[data-delete-feature="1"]');
+      const selectKindButton = editorHost.querySelector('[data-select-kind="1"]');
+      check(
+        'the editor role can edit but cannot delete or use bulk actions',
+        editorRole.getState().permissions.edit && !editorRole.getState().permissions.delete
+          && !editorRole.getState().permissions.bulk
+          && editorHost.querySelector('form[data-form="feature"] input[name="name"]')?.disabled === false
+          && deleteButton?.disabled === true && selectKindButton?.disabled === true
+          && editorHost.querySelector('[data-divide-area]')?.disabled === true
+          && editorHost.querySelector('.fe-app')?.classList.contains('is-no-delete')
+          && editorHost.querySelector('.fe-app')?.classList.contains('is-no-bulk'),
+        JSON.stringify(editorRole.getState().permissions),
+      );
+    } finally {
+      editorRole.destroy();
+      editorHost.remove();
+      clearKeys(editorKey);
+    }
+
+    /* --------------------------- custom permissions -------------------------- */
+    const customKey = 'check-additions-custom';
+    clearKeys(customKey);
+    const customHost = makeHost('data-permissions=\'{"edit":false,"delete":true,"bulk":false}\'');
+    const customEditor = createFarmEditor(customHost, {
+      storageKey: customKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => featureRow(customHost, 'Paddock B'), 'custom role rows');
+      await until(() => customEditor.getState().farmId === 1 && customEditor.getState().features.length >= 3, 'custom role loaded');
+      click(featureRow(customHost, 'Paddock B'));
+      await until(() => customHost.querySelector('form[data-form="feature"]'), 'custom role feature form');
+      const nameInput = customHost.querySelector('form[data-form="feature"] input[name="name"]');
+      const deleteButton = customHost.querySelector('[data-delete-feature="2"]');
+      check(
+        'custom permissions turn off edits and keep delete on',
+        customEditor.getState().permissions.edit === false
+          && customEditor.getState().permissions.delete === true
+          && customEditor.getState().permissions.bulk === false
+          && customEditor.getState().readOnly === false
+          && nameInput?.disabled === true && deleteButton?.disabled === false,
+        JSON.stringify(customEditor.getState().permissions),
+      );
+      confirmAnswer = true;
+      click(deleteButton);
+      await until(() => !features.some((item) => item.id === 2)
+        && !customEditor.getState().features.some((item) => item.id === 2), 'delete allowed');
+      check(
+        'a delete permission removes the chosen feature',
+        !features.some((item) => item.id === 2),
+        features.map((item) => item.id).join(','),
+      );
+      const farmVersionBefore = farms[0].version;
+      const stateBefore = customEditor.getState();
+      const labelsBefore = JSON.stringify(stateBefore.layerLabels);
+      const modeBefore = stateBefore.labelMode;
+      const unitBefore = stateBefore.areaUnit;
+      const customLayers = await openLayers(customHost);
+      const saveViewButton = customLayers.querySelector('[data-action="save-view"]');
+      const importGeoButton = customLayers.querySelector('[data-action="import-geojson"]');
+      const labelButton = customLayers.querySelector('[data-layer-labels="pasture"]');
+      const unitSelect = customHost.querySelector('[data-el="area-unit"]');
+      check(
+        'no-edit disables saved view, GeoJSON import and farm setting controls',
+        saveViewButton?.disabled === true && importGeoButton?.disabled === true
+          && labelButton?.disabled === true && unitSelect?.disabled === true
+          && customLayers.querySelector('[data-view-name]')?.disabled === true,
+        JSON.stringify({ save: saveViewButton?.disabled, geo: importGeoButton?.disabled, label: labelButton?.disabled, unit: unitSelect?.disabled }),
+      );
+      click(labelButton);
+      change(customHost.querySelector('[data-el="area-unit"]'), 'hectares');
+      await wait(80);
+      const stateAfter = customEditor.getState();
+      check(
+        'an edit with edit permission off changes no local setting or farm version',
+        farms[0].version === farmVersionBefore
+          && JSON.stringify(stateAfter.layerLabels) === labelsBefore
+          && stateAfter.labelMode === modeBefore && stateAfter.areaUnit === unitBefore
+          && customHost.querySelector('[data-el="area-unit"]')?.value === unitBefore
+          && stateAfter.savedViews.length === 0,
+        JSON.stringify({ version: farms[0].version, before: farmVersionBefore, labels: stateAfter.layerLabels, mode: stateAfter.labelMode, unit: stateAfter.areaUnit }),
+      );
+    } finally {
+      confirmAnswer = true;
+      customEditor.destroy();
+      customHost.remove();
+      clearKeys(customKey);
+    }
+
+    /* ------------------------------- viewer role ------------------------------ */
+    const viewerKey = 'check-additions-viewer';
+    clearKeys(viewerKey);
+    const viewerHost = makeHost('data-role="viewer"');
+    const viewerEditor = createFarmEditor(viewerHost, {
+      storageKey: viewerKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => featureRow(viewerHost, 'Paddock A'), 'viewer rows');
+      await until(() => viewerEditor.getState().farmId === 1 && viewerEditor.getState().features.length >= 2, 'viewer loaded');
+      const viewerLayers = await openLayers(viewerHost);
+      const viewerBanner = viewerHost.querySelector('[data-el="readonly-banner"]');
+      check(
+        'the viewer role is read-only and turns off write controls',
+        viewerEditor.getState().readOnly
+          && !viewerEditor.getState().permissions.edit
+          && !viewerEditor.getState().permissions.delete
+          && !viewerEditor.getState().permissions.bulk
+          && viewerBanner && !viewerBanner.hidden
+          && viewerLayers.querySelector('[data-action="save-view"]')?.disabled === true
+          && viewerLayers.querySelector('[data-action="import-geojson"]')?.disabled === true
+          && viewerLayers.querySelector('[data-layer-labels="pasture"]')?.disabled === true
+          && viewerHost.querySelector('[data-el="area-unit"]')?.disabled === true,
+        JSON.stringify(viewerEditor.getState().permissions),
+      );
+      click(viewerLayers.querySelector('[data-action="farm-history"]'));
+      await until(() => document.querySelector('[data-el="history-list"]')?.textContent.includes('Changed notes on Paddock A'), 'viewer history');
+      check(
+        'a viewer cannot restore history entries',
+        !document.querySelector('[data-el="history-list"] [data-restore-history]'),
+        document.querySelector('[data-el="history-list"]')?.innerHTML || '',
+      );
+      click(document.querySelector('[data-el="history-filters"]')?.closest('.fe-dialog-card')?.querySelector('[data-action="close-dialog"]'));
+      await until(() => !document.querySelector('dialog.aurorabox[open]') && !document.querySelector('dialog[open]'), 'viewer history closed');
+    } finally {
+      viewerEditor.destroy();
+      viewerHost.remove();
+      clearKeys(viewerKey);
+    }
+
+    /* ------------------------- fail-closed role parsing ----------------------- */
+    for (const [label, attrs] of [
+      ['an unknown role', 'data-role="owner"'],
+      ['bad permission JSON', 'data-permissions="{bad"'],
+    ]) {
+      const fallbackKey = 'check-additions-fallback';
+      clearKeys(fallbackKey);
+      const fallbackHost = makeHost(attrs);
+      const fallbackEditor = createFarmEditor(fallbackHost, {
+        storageKey: fallbackKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+      });
+      try {
+        await until(() => fallbackEditor.getState().farmId === 1 && fallbackEditor.getState().features.length >= 2, 'fallback loaded');
+        const permissions = fallbackEditor.getState().permissions;
+        check(
+          `${label} falls back to read-only`,
+          fallbackEditor.getState().readOnly && !permissions.edit && !permissions.delete && !permissions.bulk,
+          JSON.stringify(permissions),
+        );
+      } finally {
+        fallbackEditor.destroy();
+        fallbackHost.remove();
+        clearKeys(fallbackKey);
+      }
+    }
+
+    check('all editor requests send the farm request header', missingCsrf === 0, String(missingCsrf));
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `CMS ADDITIONS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

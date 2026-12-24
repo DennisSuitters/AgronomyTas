@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Next follow-ups check</title>
+<!--
+  Repeatable check for the next follow-up features:
+  share link list and per-link revoke, batch history undo, overlap warnings,
+  global farm search, animal outside assigned area alerts, offline auto-retry
+  status, generic conflict review, CSRF header capture and per-farm tile caches.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom http://127.0.0.1:8790/tests/next-followups.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-next-followups"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (label, pass, detail = '') => log.push(`${pass ? 'PASS' : 'FAIL'} ${label}${pass || !detail ? '' : ` :: ${detail}`}`);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = await fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const setValue = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const CHROME_HEADERS = {
+  'Content-Type': 'application/json',
+  'X-Farm-CSRF': 'csrf-check',
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+};
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: CHROME_HEADERS });
+const noContent = () => new Response(null, { status: 204, headers: CHROME_HEADERS });
+
+function square(lat, lng, metres = 60) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function makeFeature(id, name, category, extra = {}) {
+  const points = extra.points || square(-37.65 - id * 0.002, 144.75 + id * 0.002);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    planted_on: '', harvest_on: '', fence_type: '', asset_type: '', irrigation_type: '',
+    water_supply_type: '', color: '#8a9a5b', notes: '', points, area_sqm: polygonAreaSqm(points),
+    length_m: 0, svg: '', gates: [], version: 1, created_at: '', updated_at: '', ...extra,
+  };
+}
+
+const features = [
+  makeFeature(1, 'North Paddock', 'pasture', { points: square(-37.65, 144.75, 200), notes: 'Good grass' }),
+  makeFeature(2, 'North Crop', 'crop', { points: square(-37.65, 144.752, 100), crop_type: 'Oats' }),
+  makeFeature(3, 'South Garden', 'garden', { points: square(-37.70, 144.80, 60), crop_type: 'Tomatoes' }),
+  makeFeature(4, 'East Paddock', 'pasture', { points: square(-37.70, 144.85, 60) }),
+];
+const farms = [{
+  id: 1, farm_id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {},
+  saved_views: [{ id: 'view-1', name: 'Dam view', lat: -37.65, lng: 144.75, zoom: 18 }],
+  version: 1, created_at: '',
+}];
+const animals = [
+  { id: 1, eid: 'CHECK-A1', name: 'Bess', species: 'Cattle', sex: 'female', dob: '', weight_kg: null, health: 'healthy', health_notes: 'Hoof trim due', area_id: 1, lat: -37.649, lng: 144.751, version: 1 },
+  { id: 2, eid: 'CHECK-A2', name: 'Moss', species: 'Sheep', sex: 'female', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: 3, lat: -37.65, lng: 144.75, version: 1 },
+];
+let reminders = [{ id: 1, farm_id: 1, title: 'Check water troughs', kind: 'check', due_on: '2026-12-25', note: 'West side', done: false, version: 1 }];
+const historyRows = [
+  { id: 101, entity_type: 'feature', entity_id: 1, action: 'bulk', summary: 'Changed 2 areas', actor: 'Morgan', batch_id: 'batch-abc', can_restore: false, batch_restorable: true, created_at: '2026-12-01 10:00:00' },
+  { id: 102, entity_type: 'feature', entity_id: 4, action: 'bulk', summary: 'Changed 2 areas', actor: 'Morgan', batch_id: 'batch-abc', can_restore: false, batch_restorable: true, created_at: '2026-12-01 09:59:00' },
+  { id: 100, entity_type: 'feature', entity_id: 1, action: 'update', summary: 'Renamed an area', actor: 'Morgan', batch_id: '', can_restore: true, created_at: '2026-11-30 08:00:00' },
+];
+let shareLinks = [{
+  id: 7, farm_id: 1, label: 'Old link', view_name: '', expires_at: '2027-01-01T00:00:00Z',
+  created_by: 'Morgan', revoked_at: null, created_at: '2026-12-01 10:00:00', active: true,
+}];
+let nextShareId = 8;
+const writes = [];
+const sharePosts = [];
+const shareDeletes = [];
+const historyPosts = [];
+const animalPatchBodies = [];
+let staleNextAnimalPatch = false;
+let mockApiOffline = false;
+window.confirm = () => true;
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const method = (init.method || 'GET').toUpperCase();
+  const resource = url.searchParams.get('resource') || '';
+  const id = Number(url.searchParams.get('id') || 0);
+  const body = init.body ? JSON.parse(init.body) : {};
+  const headers = init.headers || {};
+  const csrfHeader = headers['X-Farm-CSRF'] || headers['x-farm-csrf'] || '';
+  if (method !== 'GET' && resource !== '') {
+    writes.push({ resource, method, csrf: csrfHeader });
+  }
+  if (mockApiOffline) throw new Error('Failed to fetch');
+  if (!url.pathname.endsWith('/api.php')) {
+    return new Response('tile', { status: 200, headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' } });
+  }
+  if (resource === 'auth') {
+    if (method === 'DELETE') return noContent();
+    if (method === 'POST') return json({ username: 'morgan', name: 'Morgan Lee', role: 'manager' });
+    return json({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager' } });
+  }
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const farm = farms[0];
+      if (body.base_version !== undefined && Number(body.base_version) !== farm.version) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...farm } }, 409);
+      }
+      for (const key of ['name', 'area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views']) {
+        if (key in body) farm[key] = body[key];
+      }
+      farm.version += 1;
+      return json(farm);
+    }
+    return json(farms);
+  }
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Area not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== feature.version) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...feature } }, 409);
+      }
+      for (const key of ['name', 'category', 'notes', 'points', 'color', 'crop_type', 'fence_type', 'asset_type', 'irrigation_type', 'water_supply_type', 'planted_on', 'harvest_on']) {
+        if (key in body) feature[key] = body[key];
+      }
+      feature.version += 1;
+      return json(feature);
+    }
+    return json(features.filter((feature) => !feature.deleted_at));
+  }
+  if (resource === 'livestock') {
+    if (method === 'PATCH') {
+      const animal = animals.find((item) => item.id === id);
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      animalPatchBodies.push({ ...body });
+      if (staleNextAnimalPatch) {
+        staleNextAnimalPatch = false;
+        animal.name = 'Server Copy';
+        animal.version += 1;
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...animal } }, 409);
+      }
+      if (body.base_version !== undefined && Number(body.base_version) !== animal.version) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...animal } }, 409);
+      }
+      for (const key of ['name', 'eid', 'species', 'sex', 'dob', 'weight_kg', 'health', 'health_notes', 'area_id', 'lat', 'lng']) {
+        if (key in body) animal[key] = body[key];
+      }
+      animal.version += 1;
+      return json(animal);
+    }
+    return json(animals.filter((animal) => !animal.deleted_at));
+  }
+  if (resource === 'reminders') return json(reminders);
+  if (resource === 'storage') return json({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 } });
+  if (resource === 'changes') return json({ revision: 'next-rev-1', changed: false, latest_history_id: 100 });
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'history-actors') return json(['Morgan']);
+  if (resource === 'history') {
+    if (method === 'POST') {
+      historyPosts.push({ ...body });
+      if (body.batch_id) return json({ entity_type: 'batch', batch_id: body.batch_id, restored: 2, skipped: 0 });
+      return json({ entity_type: 'feature', restored: true, undo_entry_id: 0 });
+    }
+    if (url.searchParams.get('preview') === '1') {
+      return json({ id, entity_type: 'feature', entity_id: 1, action: 'update', summary: 'Renamed an area', entity_label: 'North Paddock', can_restore: true, changes: [] });
+    }
+    return json(historyRows);
+  }
+  if (resource === 'share') {
+    if (method === 'GET') return json(shareLinks);
+    if (method === 'POST') {
+      sharePosts.push({ ...body });
+      const created = {
+        token: `share-token-${nextShareId}`, id: nextShareId, farm_id: 1,
+        label: body.label || '', view_name: body.view_name || '', expires_at: null,
+        created_at: '2026-12-18 10:00:00',
+      };
+      shareLinks = [...shareLinks, { ...created, created_by: 'Morgan', active: true, revoked_at: null }];
+      nextShareId += 1;
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      shareDeletes.push(id);
+      if (id > 0) {
+        shareLinks = shareLinks.map((link) => (link.id === id ? { ...link, active: false, revoked_at: '2026-12-18 10:01:00' } : link));
+      } else {
+        shareLinks = [];
+      }
+      return noContent();
+    }
+  }
+  if (resource === 'records' || resource === 'animal-records' || resource === 'photos') return json([]);
+  return json({});
+};
+
+const editor = createFarmEditor(document.getElementById('farm'), {
+  apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+  storageKey: 'check-next-followups', role: 'manager',
+});
+
+try {
+  await until(() => document.querySelectorAll('.fe-feature-row').length === 4, 'farm load');
+  await until(() => document.querySelector('[data-el="user-row"]') && !document.querySelector('[data-el="user-row"]').hidden, 'user row');
+
+  /* ------------------------- overlaps and outside alert ------------------- */
+  click(document.querySelector('.fe-basemap-switch [data-action="toggle-layers"]'));
+  const layers = await until(() => {
+    const panel = document.querySelector('[data-el="layers-panel"]');
+    return panel && !panel.hidden ? panel : null;
+  }, 'layers open');
+  await until(() => layers.querySelector('[data-share-id="7"]'), 'share list loaded');
+
+  const overlapRows = layers.querySelectorAll('[data-overlap-warning]');
+  check(
+    'overlapping grazing or crop areas show a warning',
+    overlapRows.length === 1 && overlapRows[0].textContent.includes('North Paddock') && overlapRows[0].textContent.includes('North Crop'),
+    `${overlapRows.length}: ${overlapRows[0]?.textContent?.trim() || ''}`,
+  );
+  check(
+    'an animal outside its assigned area appears in the worklist',
+    document.querySelector('[data-el="worklist"]').textContent.includes('Moss is outside South Garden'),
+    document.querySelector('[data-el="worklist"]').textContent,
+  );
+
+  /* --------------------------- share link management ---------------------- */
+  const labelInput = layers.querySelector('[data-share-label]');
+  setValue(labelInput, 'Vet visit');
+  click(layers.querySelector('[data-action="share-current"]'));
+  await until(() => sharePosts.length === 1, 'share post');
+  check(
+    'a share link post sends its label and view name',
+    sharePosts[0].label === 'Vet visit' && sharePosts[0].view_name === '' && Number.isFinite(Number(sharePosts[0].expires_days)),
+    JSON.stringify(sharePosts[0]),
+  );
+  await until(() => layers.querySelector('[data-share-id="8"]'), 'new share row');
+  check(
+    'a new share link appears in the link list',
+    layers.querySelector('[data-share-id="8"]').textContent.includes('Vet visit')
+      && layers.querySelectorAll('[data-revoke-share-link]').length === 2,
+    layers.querySelector('[data-share-links]').textContent,
+  );
+  click(layers.querySelector('[data-revoke-share-link="7"]'));
+  await until(() => shareDeletes.includes(7), 'share delete');
+  check(
+    'a single share link can be revoked by id',
+    shareDeletes.length === 1 && shareDeletes[0] === 7 && !layers.querySelector('[data-share-id="7"]'),
+    JSON.stringify(shareDeletes),
+  );
+
+  /* ------------------------------- bulk undo ------------------------------ */
+  click(layers.querySelector('[data-action="farm-history"]'));
+  await until(() => document.querySelectorAll('[data-history-row]').length === 3, 'history rows');
+  const batchButtons = document.querySelectorAll('[data-restore-history-batch]');
+  check(
+    'a bulk history batch shows one Undo batch button',
+    batchButtons.length === 1 && batchButtons[0].textContent.includes('Undo batch')
+      && batchButtons[0].dataset.batchCount === '2'
+      && document.querySelectorAll('[data-restore-history]').length === 1,
+    `${batchButtons.length} batch, ${document.querySelectorAll('[data-restore-history]').length} single`,
+  );
+  click(batchButtons[0]);
+  await until(() => historyPosts.some((row) => row.batch_id === 'batch-abc'), 'history batch post');
+  await until(() => document.body.textContent.includes('Undid 2 changes in this batch.'), 'batch toast');
+  check('Undo batch restores the whole batch in one request', historyPosts.some((row) => row.batch_id === 'batch-abc'), JSON.stringify(historyPosts));
+  click(document.querySelector('dialog[open] [data-action="close-dialog"]') || document.querySelector('[data-el="history-filters"]')?.closest('.fe-dialog-card')?.querySelector('[data-action="close-dialog"]'));
+  await until(() => !document.querySelector('dialog[open]'), 'history close');
+
+  /* ------------------------------ global search --------------------------- */
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  const searchInput = document.querySelector('[data-el="global-search"]');
+  await until(() => document.activeElement === searchInput, 'Ctrl+K focuses global search');
+  check('Ctrl+K opens and focuses global search', document.activeElement === searchInput);
+  setValue(searchInput, 'North');
+  await until(() => document.querySelectorAll('[data-global-result]').length === 2, 'feature search results');
+  const featureResult = [...document.querySelectorAll('[data-global-result]')].find((button) => button.textContent.includes('North Paddock'));
+  check('global search finds matching areas', Boolean(featureResult), document.querySelector('[data-el="global-results"]').textContent);
+  click(featureResult);
+  await until(() => document.querySelector('.fe-inspector form[data-form="feature"]')?.dataset.id === '1', 'feature result opens');
+  check('a search result opens the area', document.querySelector('.fe-inspector form[data-form="feature"]')?.dataset.id === '1');
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  setValue(searchInput, 'Hoof');
+  await until(() => [...document.querySelectorAll('[data-global-result]')].some((button) => button.textContent.includes('Bess')), 'animal search');
+  const animalResult = [...document.querySelectorAll('[data-global-result]')].find((button) => button.textContent.includes('Bess'));
+  click(animalResult);
+  await until(() => document.querySelector('.fe-inspector form[data-form="animal"]')?.dataset.id === '1', 'animal result opens');
+  check('global search finds animals by health notes and opens them', document.querySelector('.fe-inspector form[data-form="animal"]')?.dataset.id === '1');
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  setValue(searchInput, 'troughs');
+  await until(() => [...document.querySelectorAll('[data-global-result]')].some((button) => button.textContent.includes('Check water troughs')), 'reminder search');
+  click([...document.querySelectorAll('[data-global-result]')].find((button) => button.textContent.includes('Check water troughs')));
+  await until(() => document.activeElement?.dataset?.reminderRow === '1', 'reminder row focused');
+  check('global search finds reminders and focuses the row', document.activeElement?.dataset?.reminderRow === '1');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  setValue(searchInput, 'Dam view');
+  await until(() => [...document.querySelectorAll('[data-global-result]')].some((button) => button.textContent.includes('Saved view')), 'view search');
+  check('global search finds saved views', document.querySelector('[data-el="global-results"]').textContent.includes('Dam view'));
+  searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  check('Escape closes the search results', document.querySelector('[data-el="global-results"]').hidden);
+
+  /* ------------------------- generic conflict review ---------------------- */
+  click(document.querySelector('[data-animal-row="2"]'));
+  await until(() => document.querySelector('.fe-inspector form[data-form="animal"]')?.dataset.id === '2', 'animal 2 form');
+  staleNextAnimalPatch = true;
+  setValue(document.querySelector('.fe-inspector form[data-form="animal"] input[name="name"]'), 'Moss New');
+  document.querySelector('.fe-inspector form[data-form="animal"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  const conflictDialog = await until(() => document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"]'), 'entity conflict dialog');
+  check(
+    'a stale animal save opens the conflict review',
+    conflictDialog.textContent.includes('Keep my changes')
+      && conflictDialog.textContent.includes('Use server copy')
+      && conflictDialog.textContent.includes('Server Copy'),
+    conflictDialog.textContent.slice(0, 160),
+  );
+  click(conflictDialog.querySelector('[data-action="close-dialog"]'));
+  await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"]')
+    && !document.querySelector('.fe-inspector form[data-form="animal"] button[type="submit"]')?.disabled, 'conflict close');
+  check('closing the conflict review unlocks the form', !document.querySelector('.fe-inspector form[data-form="animal"] button[type="submit"]')?.disabled);
+  staleNextAnimalPatch = true;
+  setValue(document.querySelector('.fe-inspector form[data-form="animal"] input[name="name"]'), 'Moss New');
+  document.querySelector('.fe-inspector form[data-form="animal"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"]'), 'second keep conflict dialog');
+  click(document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"] [data-action="entity-conflict-keep"]'));
+  await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"]') && animals[1].name === 'Moss New', 'keep mine');
+  const retryBody = animalPatchBodies[animalPatchBodies.length - 1];
+  check(
+    'Keep my changes retries without the stale base version',
+    animals[1].name === 'Moss New' && !Object.hasOwn(retryBody, 'base_version'),
+    JSON.stringify(retryBody),
+  );
+
+  staleNextAnimalPatch = true;
+  setValue(document.querySelector('.fe-inspector form[data-form="animal"] input[name="name"]'), 'Temporary Name');
+  document.querySelector('.fe-inspector form[data-form="animal"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"]'), 'second conflict dialog');
+  click(document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"] [data-action="entity-conflict-reload"]'));
+  await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"]') && animals[1].name === 'Server Copy', 'use server copy');
+  await until(() => editor.getState().animals.find((animal) => animal.id === 2)?.name === 'Server Copy', 'server copy loaded');
+  check('Use server copy reloads the latest record', editor.getState().animals.find((animal) => animal.id === 2)?.name === 'Server Copy');
+
+  /* -------------------- offline retry status and automatic retry ---------- */
+  if (layers.hidden) click(document.querySelector('.fe-basemap-switch [data-action="toggle-layers"]'));
+  click(document.querySelector('[data-feature-row="1"]'));
+  await until(() => document.querySelector('.fe-inspector form[data-form="feature"]')?.dataset.id === '1', 'feature 1 form');
+  mockApiOffline = true;
+  setValue(document.querySelector('.fe-inspector form[data-form="feature"] input[name="name"]'), 'Offline Area');
+  document.querySelector('.fe-inspector form[data-form="feature"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => editor.getState().offlineQueue.length === 1, 'offline queue item');
+  const retryText = await until(() => document.querySelector('[data-queue-retry]')?.textContent, 'retry status');
+  check(
+    'a waiting offline change shows retry status',
+    /Next automatic try|Automatic retry|Syncing|Offline/.test(retryText) && Boolean(document.querySelector('[data-queue-row]')),
+    retryText,
+  );
+  mockApiOffline = false;
+  await until(() => editor.getState().offlineQueue.length === 0, 'automatic retry flush', 9000);
+  check(
+    'the offline queue retries automatically and saves',
+    editor.getState().offlineQueue.length === 0 && features[0].name === 'Offline Area',
+    `${editor.getState().offlineQueue.length} ${features[0].name}`,
+  );
+
+  /* -------------------------- per-farm tile cache ------------------------- */
+  click(document.querySelector('[data-el="layers-panel"] [data-action="offline"]'));
+  const cacheName = 'aurora-map-tiles-v1-1';
+  await until(async () => {
+    if (!('caches' in window)) return false;
+    return (await caches.keys()).includes(cacheName);
+  }, 'farm tile cache created');
+  const cacheKeys = await caches.keys();
+  check('offline map save uses a per-farm tile cache', cacheKeys.includes(cacheName) && !cacheKeys.includes('aurora-map-tiles-v1'), JSON.stringify(cacheKeys));
+
+  /* ---------------------------- CSRF and sign out ------------------------- */
+  const writeRows = writes.filter((row) => row.resource !== '');
+  check(
+    'every farm write sends the captured CSRF header',
+    writeRows.length >= 5 && writeRows.every((row) => row.csrf === 'csrf-check'),
+    JSON.stringify(writeRows.filter((row) => row.csrf !== 'csrf-check')),
+  );
+  click(document.querySelector('[data-action="sign-out"]'));
+  await until(() => document.querySelector('dialog.aurorabox[data-fe-modal="login-dialog"]'), 'login dialog after sign-out');
+  await until(async () => !(await caches.keys()).some((key) => key.startsWith('aurora-map-tiles-v1')), 'tile caches cleared on sign-out');
+  check('sign-out clears all per-farm tile caches', !(await caches.keys()).some((key) => key.startsWith('aurora-map-tiles-v1')));
+  const signOutWrite = writes.find((row) => row.resource === 'auth' && row.method === 'DELETE');
+  check('sign-out also sends the CSRF header', signOutWrite?.csrf === 'csrf-check', JSON.stringify(signOutWrite));
+
+  check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+} catch (error) {
+  log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+}
+
+const failed = log.filter((line) => line.startsWith('FAIL')).length;
+document.title = `NEXT FOLLOWUPS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+const out = document.createElement('pre');
+out.id = 'check-output';
+out.textContent = log.join('\n');
+document.body.appendChild(out);
+editor.destroy();
+</script>
+</body>
+</html>

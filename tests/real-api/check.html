@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Real API browser check</title>
+<!--
+  Browser check against the real PHP API and a temporary database.
+  Start it with tests/real-api/run.php. It never uses the farm database.
+-->
+<link rel="stylesheet" href="../../assets/style.css">
+<link rel="stylesheet" href="../../vendor/aurorabox.min.css">
+<style>
+html, body { height: 100%; margin: 0; }
+#farm { height: 1000px; }
+dialog.aurorabox, dialog.aurorabox .panel, ab-dialog { transition: none !important; animation: none !important; }
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../../api.php" data-icons="../../icons" data-farm-name="Real API check" data-storage-key="real-api-browser-check"></div>
+<script src="../../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../../assets/editor.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 12000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+const suffix = Math.random().toString(36).slice(2, 8);
+window.confirm = () => true;
+
+function square(lat, lng, metres = 60) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+async function api(resource, { method = 'GET', id = null, farm = null, params = {}, body = null, op = '' } = {}) {
+  const url = new URL('../../api.php', location.href);
+  url.searchParams.set('resource', resource);
+  if (id !== null) url.searchParams.set('id', String(id));
+  if (farm !== null) url.searchParams.set('farm', String(farm));
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== null && value !== undefined && value !== '') url.searchParams.set(key, String(value));
+  }
+  const headers = { 'Content-Type': 'application/json' };
+  if (op) headers['X-Farm-Op'] = op;
+  const response = await fetch(url, {
+    method,
+    headers,
+    body: body === null ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  return { status: response.status, data, text, headers: response.headers };
+}
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, ok, detail = '') => {
+  document.body.dataset.lastCheck = name;
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+
+(async () => {
+  let editor = null;
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length > 0, 'real API farm load');
+    const state = editor.getState();
+    const farmId = state.farmId;
+    const initialReload = await api('features', { farm: farmId });
+    const initialRows = document.querySelectorAll('.fe-feature-row').length;
+    check(
+      'the editor loads areas from the real PHP API',
+      farmId > 0 && Array.isArray(initialReload.data) && initialReload.data.length >= state.features.length
+        && initialRows >= state.features.length && Boolean(document.querySelector('[data-el="farm-select"] option')),
+      `farm ${farmId}, state ${state.features.length}, api ${Array.isArray(initialReload.data) ? initialReload.data.length : 'bad'}, rows ${initialRows}`,
+    );
+
+    /* ------------------------------- edit area ------------------------------ */
+    const northRow = [...document.querySelectorAll('[data-feature-row]')]
+      .find((row) => /North Pasture/.test(row.textContent || ''));
+    click(northRow || document.querySelector('[data-feature-row]'));
+    const featureForm = await until(() => document.querySelector('form[data-form="feature"]'), 'feature form');
+    const featureId = Number(featureForm.dataset.id);
+    const noteText = `Real API note ${suffix}`;
+    featureForm.querySelector('textarea[name="notes"]').value = noteText;
+    submit(featureForm);
+    await until(() => editor.getState().features.find((item) => item.id === featureId)?.notes === noteText, 'area saved');
+    const featureAfterSave = await api('features', { farm: farmId });
+    const savedFeature = (featureAfterSave.data || []).find((item) => Number(item.id) === featureId);
+    check(
+      'a browser edit saves to the real PHP API',
+      featureAfterSave.status === 200 && savedFeature?.notes === noteText,
+      `status ${featureAfterSave.status}, notes ${savedFeature?.notes ?? 'missing'}`,
+    );
+
+    /* ----------------------------- create area ------------------------------ */
+    const areaName = `Real API paddock ${suffix}`;
+    const created = await api('features', {
+      method: 'POST',
+      farm: farmId,
+      body: { name: areaName, category: 'pasture', notes: 'Created from the browser', points: square(-37.64, 144.76) },
+    });
+    const areaId = Number(created.data?.id || 0);
+    await editor.refresh();
+    await until(() => document.querySelector(`[data-feature-row="${areaId}"]`), 'created area shown');
+    check(
+      'an API create shows in the browser after reload from the real PHP API',
+      created.status === 201 && areaId > 0
+        && editor.getState().features.some((item) => item.id === areaId && item.name === areaName)
+        && Boolean(document.querySelector(`[data-feature-row="${areaId}"]`)),
+      `status ${created.status}, id ${areaId}`,
+    );
+
+    /* ------------------------- delete and Bin restore ----------------------- */
+    click(document.querySelector(`[data-feature-row="${areaId}"]`));
+    await until(() => document.querySelector(`[data-delete-feature="${areaId}"]`), 'delete button');
+    click(document.querySelector(`[data-delete-feature="${areaId}"]`));
+    await until(() => !editor.getState().features.some((item) => item.id === areaId)
+      && !document.querySelector(`[data-feature-row="${areaId}"]`), 'area moved to bin');
+    const trashAfterDelete = await api('trash', { farm: farmId });
+    const liveAfterDelete = await api('features', { farm: farmId });
+    check(
+      'a browser delete moves the area to the real Bin',
+      trashAfterDelete.status === 200
+        && (trashAfterDelete.data?.features || []).some((item) => Number(item.id) === areaId)
+        && !(liveAfterDelete.data || []).some((item) => Number(item.id) === areaId),
+      `trash ${JSON.stringify((trashAfterDelete.data?.features || []).map((item) => item.id))}`,
+    );
+    click(document.querySelector('[data-action="toggle-layers"]'));
+    const binPanel = await until(() => {
+      const panel = document.querySelector('[data-el="layers-panel"]');
+      return panel && !panel.hidden && panel.querySelector(`[data-bin-list] [data-restore="${areaId}"]`) ? panel : null;
+    }, 'real Bin restore button');
+    click(binPanel.querySelector(`[data-bin-list] [data-restore="${areaId}"]`));
+    await until(() => editor.getState().features.some((item) => item.id === areaId)
+      && Boolean(document.querySelector(`[data-feature-row="${areaId}"]`)), 'area restored from bin');
+    const liveAfterRestore = await api('features', { farm: farmId });
+    const trashAfterRestore = await api('trash', { farm: farmId });
+    check(
+      'Restore in the Bin returns the area on the real PHP API',
+      (liveAfterRestore.data || []).some((item) => Number(item.id) === areaId)
+        && !(trashAfterRestore.data?.features || []).some((item) => Number(item.id) === areaId),
+      `live ${liveAfterRestore.status}, trash ${trashAfterRestore.status}`,
+    );
+    click(binPanel.querySelector('.fe-layer-close'));
+    await until(() => binPanel.hidden, 'layers panel closed');
+
+    /* -------------------------------- animal -------------------------------- */
+    const animalEid = `REAL-${suffix}`;
+    click(document.querySelector('[data-action="add-animal"]'));
+    const animalForm = await until(() => document.querySelector('form[data-form="animal"]'), 'animal form');
+    animalForm.querySelector('[name="eid"]').value = animalEid;
+    animalForm.querySelector('[name="name"]').value = 'Real API calf';
+    submit(animalForm);
+    await until(() => editor.getState().animals.some((item) => item.eid === animalEid), 'animal saved');
+    const animalsApi = await api('livestock', { farm: farmId });
+    check(
+      'a browser animal saves to the real PHP API',
+      (animalsApi.data || []).some((item) => item.eid === animalEid && item.name === 'Real API calf'),
+      `status ${animalsApi.status}`,
+    );
+
+    /* ------------------------------- reminder ------------------------------- */
+    const reminderTitle = `Real API reminder ${suffix}`;
+    click(document.querySelector('[data-action="add-reminder"]'));
+    const reminderForm = await until(() => document.querySelector('form[data-form="reminder"]'), 'reminder form');
+    reminderForm.querySelector('[name="title"]').value = reminderTitle;
+    reminderForm.querySelector('[name="kind"]').value = 'other';
+    reminderForm.querySelector('[name="due_on"]').value = '2026-12-24';
+    reminderForm.querySelector('[name="note"]').value = 'Browser to real server';
+    submit(reminderForm);
+    await until(() => editor.getState().reminders.some((item) => item.title === reminderTitle)
+      && (document.querySelector('[data-el="reminder-list"]')?.textContent || '').includes(reminderTitle), 'reminder saved');
+    const remindersApi = await api('reminders', { farm: farmId });
+    check(
+      'a browser reminder saves to the real PHP API',
+      (remindersApi.data || []).some((item) => item.title === reminderTitle && item.due_on === '2026-12-24'),
+      `status ${remindersApi.status}`,
+    );
+
+    /* ------------------------------ CSV export ------------------------------ */
+    const csvAreas = await api('export', { farm: farmId, params: { type: 'areas' } });
+    const csvAnimals = await api('export', { farm: farmId, params: { type: 'animals' } });
+    check(
+      'the real API exports CSV for areas and animals',
+      csvAreas.status === 200 && /text\/csv/.test(csvAreas.headers.get('content-type') || '')
+        && /attachment; filename=/.test(csvAreas.headers.get('content-disposition') || '')
+        && csvAreas.text.includes('name,category') && csvAreas.text.includes(areaName)
+        && csvAnimals.status === 200 && csvAnimals.text.includes('eid,name') && csvAnimals.text.includes(animalEid),
+      `areas ${csvAreas.status} ${csvAreas.text.slice(0, 40)}, animals ${csvAnimals.status}`,
+    );
+
+    /* ------------------------------ CSV import ------------------------------ */
+    const importName = `Imported paddock ${suffix}`;
+    const csvCell = (value) => `"${String(value).replace(/"/g, '""')}"`;
+    const importCsv = [
+      'name,category,points,notes',
+      [csvCell(importName), 'pasture', csvCell(JSON.stringify(square(-37.63, 144.77))), csvCell('Imported through the real UI')].join(','),
+    ].join('\r\n');
+    const importInput = document.querySelector('[data-el="import-input"]');
+    const importTransfer = new DataTransfer();
+    importTransfer.items.add(new File([importCsv], `real-import-${suffix}.csv`, { type: 'text/csv' }));
+    Object.defineProperty(importInput, 'files', { configurable: true, value: importTransfer.files });
+    importInput.dispatchEvent(new Event('change', { bubbles: true }));
+    const importPreview = await until(() => {
+      const dialog = document.querySelector('dialog.aurorabox');
+      return dialog?.querySelector('[data-action="confirm-import"]') ? dialog : null;
+    }, 'real CSV preview');
+    const importPreviewReady = importPreview.textContent.includes(importName)
+      && !importPreview.querySelector('[data-action="confirm-import"]').disabled;
+    click(importPreview.querySelector('[data-action="confirm-import"]'));
+    await until(() => editor.getState().features.some((item) => item.name === importName)
+      && [...document.querySelectorAll('[data-feature-row]')].some((row) => row.textContent.includes(importName)),
+    'imported area shown after preview');
+    const importedAreas = await api('features', { farm: farmId });
+    const importedArea = (importedAreas.data || []).find((item) => item.name === importName);
+    check(
+      'CSV import through the file preview adds the row on the real PHP API',
+      importPreviewReady && importedAreas.status === 200 && Boolean(importedArea)
+        && importedArea.notes === 'Imported through the real UI'
+        && importedArea.category === 'pasture'
+        && Boolean(document.querySelector(`[data-feature-row="${importedArea.id}"]`)),
+      `preview ${importPreviewReady}, api ${importedAreas.status}, area ${JSON.stringify(importedArea ? { id: importedArea.id, name: importedArea.name } : null)}`,
+    );
+
+    /* ---------------------------- backup / restore -------------------------- */
+    const backup = await api('backup', { farm: farmId });
+    check(
+      'the real API backup holds the farm records',
+      backup.status === 200 && backup.data?.format === 'farm-map-backup'
+        && Array.isArray(backup.data.features) && backup.data.features.some((item) => item.name === areaName)
+        && Array.isArray(backup.data.animals) && backup.data.animals.some((item) => item.eid === animalEid)
+        && Array.isArray(backup.data.reminders) && backup.data.reminders.some((item) => item.title === reminderTitle),
+      `status ${backup.status}, features ${backup.data?.features?.length ?? 'bad'}`,
+    );
+    const changedName = `${areaName} changed`;
+    const rename = await api('features', { method: 'PATCH', id: areaId, farm: farmId, body: { name: changedName, base_version: 1 } });
+    const beforeRestore = await api('features', { farm: farmId });
+    const renamedFeature = (beforeRestore.data || []).find((item) => Number(item.id) === areaId);
+    const restoredBackup = await api('backup', { method: 'POST', farm: farmId, body: backup.data });
+    await editor.refresh();
+    await until(() => editor.getState().features.some((item) => item.name === areaName), 'backup restored in browser');
+    const restoredFeatures = await api('features', { farm: farmId });
+    check(
+      'Restore backup returns the saved farm state through the real PHP API',
+      rename.status === 200 && renamedFeature?.name === changedName
+        && restoredBackup.status === 200 && Array.isArray(restoredBackup.data?.features)
+        && restoredBackup.data.features.some((item) => item.name === areaName)
+        && !(restoredFeatures.data || []).some((item) => item.name === changedName)
+        && Boolean(document.querySelector('[data-el="feature-list"]')?.textContent.includes(areaName)),
+      `rename ${rename.status}, before ${renamedFeature?.name ?? 'missing'}, backup ${restoredBackup.status}, restored ${restoredBackup.data?.features?.length ?? 'bad'}`,
+    );
+
+    /* ------------------------- conflict and replay -------------------------- */
+    const afterRestore = await api('features', { farm: farmId });
+    const conflictArea = (afterRestore.data || []).find((item) => item.name === areaName);
+    const currentVersion = Number(conflictArea?.version || 1);
+    const stale = await api('features', {
+      method: 'PATCH',
+      id: conflictArea?.id,
+      farm: farmId,
+      body: { notes: 'Stale browser note', base_version: currentVersion + 9 },
+    });
+    check(
+      'a stale save gets a real 409 conflict with the server copy',
+      stale.status === 409 && stale.data?.code === 'stale_version'
+        && Number(stale.data?.current?.id) === Number(conflictArea?.id)
+        && stale.data?.current?.version === currentVersion,
+      `status ${stale.status}, body ${JSON.stringify(stale.data)}`,
+    );
+
+    const replayName = `Replay paddock ${suffix}`;
+    const opId = `real-api-op-${suffix}`;
+    const replayBody = { name: replayName, category: 'pasture', points: square(-37.62, 144.78) };
+    const firstSend = await api('features', { method: 'POST', farm: farmId, body: replayBody, op: opId });
+    const secondSend = await api('features', { method: 'POST', farm: farmId, body: replayBody, op: opId });
+    const replayFeatures = await api('features', { farm: farmId });
+    check(
+      'a repeated operation id returns the first result without a second row',
+      firstSend.status === 201 && secondSend.status === 201
+        && Number(firstSend.data?.id) === Number(secondSend.data?.id)
+        && (replayFeatures.data || []).filter((item) => item.name === replayName).length === 1,
+      `first ${firstSend.status}/${firstSend.data?.id}, second ${secondSend.status}/${secondSend.data?.id}`,
+    );
+
+    /* ---------------------------- atomic shape save -------------------------- */
+    const batchAName = `Batch paddock A ${suffix}`;
+    const batchBName = `Batch paddock B ${suffix}`;
+    const batchA = await api('features', {
+      method: 'POST', farm: farmId,
+      body: { name: batchAName, category: 'pasture', points: square(-37.60, 144.78, 50) },
+    });
+    const batchB = await api('features', {
+      method: 'POST', farm: farmId,
+      body: { name: batchBName, category: 'pasture', points: square(-37.61, 144.79, 50) },
+    });
+    const batchAMoved = square(-37.60, 144.78, 58);
+    const batchBMoved = square(-37.61, 144.79, 58);
+    const batchOk = await api('shape-batch', {
+      method: 'POST', farm: farmId,
+      body: { items: [
+        { id: batchA.data?.id, points: batchAMoved, base_version: batchA.data?.version },
+        { id: batchB.data?.id, points: batchBMoved, base_version: batchB.data?.version },
+      ] },
+    });
+    const batchOkFeatures = Array.isArray(batchOk.data?.features) ? batchOk.data.features : [];
+    const batchAFinal = batchOkFeatures.find((item) => Number(item.id) === Number(batchA.data?.id));
+    const batchBFinal = batchOkFeatures.find((item) => Number(item.id) === Number(batchB.data?.id));
+    check(
+      'the real API saves two linked shapes in one atomic batch',
+      batchOk.status === 200 && batchOkFeatures.length === 2
+        && Number(batchAFinal?.version) === Number(batchA.data?.version) + 1
+        && Number(batchBFinal?.version) === Number(batchB.data?.version) + 1
+        && Array.isArray(batchAFinal?.points) && Array.isArray(batchBFinal?.points),
+      `status ${batchOk.status}, features ${batchOkFeatures.length}`,
+    );
+    const batchStaleA = square(-37.60, 144.78, 66);
+    const batchStale = await api('shape-batch', {
+      method: 'POST', farm: farmId,
+      body: { items: [
+        { id: batchA.data?.id, points: batchStaleA, base_version: batchAFinal?.version },
+        { id: batchB.data?.id, points: batchBMoved, base_version: Number(batchBFinal?.version) + 5 },
+      ] },
+    });
+    const afterBatchStale = await api('features', { farm: farmId });
+    const batchAAfterStale = (afterBatchStale.data || []).find((item) => Number(item.id) === Number(batchA.data?.id));
+    const batchBAfterStale = (afterBatchStale.data || []).find((item) => Number(item.id) === Number(batchB.data?.id));
+    const batchStaleCurrents = Array.isArray(batchStale.data?.currents) ? batchStale.data.currents : [];
+    check(
+      'a stale shape in a real batch rolls back the whole batch and returns every server shape',
+      batchStale.status === 409 && batchStale.data?.code === 'stale_version'
+        && Number(batchAAfterStale?.version) === Number(batchAFinal?.version)
+        && Number(batchBAfterStale?.version) === Number(batchBFinal?.version)
+        && batchAAfterStale?.points?.[0]?.[0] === batchAFinal?.points?.[0]?.[0]
+        && batchStaleCurrents.length === 2
+        && [batchA.data?.id, batchB.data?.id].every((id) => batchStaleCurrents.some((item) => Number(item?.id) === Number(id))),
+      `stale ${batchStale.status}/${batchStale.data?.code}, currents ${batchStaleCurrents.length}, versions ${batchAAfterStale?.version}/${batchBAfterStale?.version}`,
+    );
+
+    /* --------------------- batch failure paths --------------------- */
+    const batchAId = Number(batchA.data?.id);
+    const batchBId = Number(batchB.data?.id);
+    const batchVersionA = Number(batchAFinal?.version);
+    const batchVersionB = Number(batchBFinal?.version);
+    const batchState = async () => {
+      const response = await api('features', { farm: farmId });
+      const list = Array.isArray(response.data) ? response.data : [];
+      return {
+        a: list.find((item) => Number(item.id) === batchAId),
+        b: list.find((item) => Number(item.id) === batchBId),
+      };
+    };
+    const batchUnchanged = (state) => Number(state.a?.version) === batchVersionA
+      && Number(state.b?.version) === batchVersionB
+      && state.a?.points?.[0]?.[0] === batchAFinal?.points?.[0]?.[0]
+      && state.b?.points?.[0]?.[0] === batchBFinal?.points?.[0]?.[0];
+    const afterBatchOk = await batchState();
+    const movedA = square(-37.60, 144.78, 58);
+    const movedB = square(-37.61, 144.79, 58);
+    const duplicateBatch = await api('shape-batch', {
+      method: 'POST', farm: farmId,
+      body: { items: [
+        { id: batchAId, points: movedA, base_version: batchVersionA },
+        { id: batchAId, points: movedB, base_version: batchVersionA },
+      ] },
+    });
+    const afterDuplicate = await batchState();
+    check(
+      'shape-batch rejects duplicate ids and saves nothing',
+      duplicateBatch.status === 400 && batchUnchanged(afterDuplicate),
+      `status ${duplicateBatch.status}, versions ${afterDuplicate.a?.version}/${afterDuplicate.b?.version}`,
+    );
+    const tooManyItems = Array.from({ length: 65 }, (_, index) => ({
+      id: batchAId, points: movedA, base_version: batchVersionA + index,
+    }));
+    const tooManyBatch = await api('shape-batch', { method: 'POST', farm: farmId, body: { items: tooManyItems } });
+    const afterTooMany = await batchState();
+    check(
+      'shape-batch rejects more than 64 items and saves nothing',
+      tooManyBatch.status === 400 && batchUnchanged(afterTooMany),
+      `status ${tooManyBatch.status}, versions ${afterTooMany.a?.version}/${afterTooMany.b?.version}`,
+    );
+    const badPointsBatch = await api('shape-batch', {
+      method: 'POST', farm: farmId,
+      body: { items: [
+        { id: batchAId, points: movedA, base_version: batchVersionA },
+        { id: batchBId, points: [[-37.61, 144.79], [-37.61, 144.8]], base_version: batchVersionB },
+      ] },
+    });
+    const afterBadPoints = await batchState();
+    check(
+      'bad points in a real batch roll back the earlier valid shape',
+      badPointsBatch.status === 400 && batchUnchanged(afterBadPoints),
+      `status ${badPointsBatch.status}, versions ${afterBadPoints.a?.version}/${afterBadPoints.b?.version}`,
+    );
+    const otherFarm = await api('farms', { method: 'POST', body: { name: `Other farm ${suffix}` } });
+    const otherFarmId = Number(otherFarm.data?.id || 0);
+    const otherFeature = await api('features', {
+      method: 'POST', farm: otherFarmId,
+      body: { name: `Other area ${suffix}`, category: 'pasture', points: square(-37.62, 144.80, 50) },
+    });
+    const foreignBatch = await api('shape-batch', {
+      method: 'POST', farm: farmId,
+      body: { items: [
+        { id: batchAId, points: movedA, base_version: batchVersionA },
+        { id: Number(otherFeature.data?.id || 0), points: movedB, base_version: 1 },
+      ] },
+    });
+    const afterForeign = await batchState();
+    check(
+      'a shape from another farm in a real batch is rejected and rolls back',
+      otherFarm.status === 201 && otherFeature.status === 201 && foreignBatch.status === 404
+        && batchUnchanged(afterForeign),
+      `status ${foreignBatch.status}, versions ${afterForeign.a?.version}/${afterForeign.b?.version}`,
+    );
+    const missingBatch = await api('shape-batch', {
+      method: 'POST', farm: farmId,
+      body: { items: [
+        { id: batchAId, points: movedA, base_version: batchVersionA },
+        { id: 999999999, points: movedB, base_version: 1 },
+      ] },
+    });
+    const afterMissing = await batchState();
+    check(
+      'a missing shape id in a real batch is rejected and rolls back',
+      missingBatch.status === 404 && batchUnchanged(afterMissing)
+        && batchUnchanged(afterBatchOk),
+      `status ${missingBatch.status}, versions ${afterMissing.a?.version}/${afterMissing.b?.version}`,
+    );
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `REAL API ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

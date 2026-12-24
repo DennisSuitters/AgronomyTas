@@ -1,0 +1,985 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Extras browser check</title>
+<!--
+  Focused browser check for the new editor UI: Quick entry, the Layers boxes,
+  treatment withdrawal rules, rainfall log, livestock movements, API tokens and
+  webhooks, plus treatment register date range and area rain hints.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom http://127.0.0.1:8790/tests/extras.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .ab-panel,dialog.aurorabox .fe-dialog-card,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-extras"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 10000) => {
+  const start = Date.now();
+  let lastError = null;
+  while (Date.now() - start < ms) {
+    try {
+      const value = fn();
+      if (value) return value;
+    } catch (error) { lastError = error; }
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label + (lastError ? ' :: ' + lastError.message : ''));
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+const HEADERS = {
+  'Content-Type': 'application/json',
+  'X-Farm-CSRF': 'csrf-check',
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+};
+const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
+  status, headers: { ...HEADERS, ...extra },
+});
+const noContent = () => new Response(null, { status: 204, headers: HEADERS });
+const toastText = () => [...document.querySelectorAll('.aurora-toasts-live, .aurora-toast')]
+  .map((node) => node.textContent || '').join(' ');
+
+const today = new Date().toISOString().slice(0, 10);
+const addDays = (iso, days) => {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+const oldTreatmentDate = addDays(today, -40);
+
+function square(lat, lng, metres = 80) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function makeFeature(id, name, category, extra = {}) {
+  const points = extra.points || square(-37.65 - id * 0.002, 144.75 + id * 0.002);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    planted_on: '', harvest_on: '', fence_type: '', asset_type: '',
+    irrigation_type: '', water_supply_type: '', color: '#8a9a5b', notes: '',
+    points, area_sqm: polygonAreaSqm(points), length_m: 0, svg: '', gates: [],
+    grazing_days: null, rest_days: null, rest_since: null,
+    version: 1, created_at: '', updated_at: '', ...extra,
+  };
+}
+
+const farms = [{
+  id: 1, farm_id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [],
+  version: 1, created_at: '',
+}];
+const features = [
+  makeFeature(1, 'North Paddock', 'pasture', { points: square(-37.65, 144.75, 200) }),
+  makeFeature(2, 'Resting Paddock', 'pasture', {
+    points: square(-37.65, 144.752, 100), rest_days: 10, rest_since: today,
+  }),
+];
+const animals = [
+  {
+    id: 1, farm_id: 1, eid: 'CHECK-A1', name: 'Bess', species: 'Cattle', sex: 'female',
+    dob: '', weight_kg: 455, health: 'healthy', health_notes: '', area_id: 1,
+    lat: -37.649, lng: 144.751, area_since: addDays(today, -5), move_on: '',
+    status: 'active', status_date: null, status_note: '', dam_id: null, sire_id: null,
+    version: 1, created_at: '',
+  },
+  {
+    id: 2, farm_id: 1, eid: 'CHECK-A2', name: 'Moss', species: 'Sheep', sex: 'female',
+    dob: '', weight_kg: 68, health: 'healthy', health_notes: '', area_id: 2,
+    lat: null, lng: null, area_since: addDays(today, -3), move_on: '',
+    status: 'active', status_date: null, status_note: '', dam_id: null, sire_id: null,
+    version: 1, created_at: '',
+  },
+];
+let nextAnimalRecordId = 70;
+let nextMovementId = 31;
+let nextRuleId = 11;
+let nextRainId = 21;
+let nextTokenId = 41;
+let nextHookId = 51;
+
+const animalRecords = [{
+  id: 60, farm_id: 1, animal_id: 1, animal_eid: 'CHECK-A1', animal_name: 'Bess',
+  kind: 'treatment', record_date: oldTreatmentDate, weight_kg: null,
+  medicine: 'Old med', dose: '5 ml', withdrawal_until: addDays(oldTreatmentDate, 10),
+  meat_withdrawal_until: addDays(oldTreatmentDate, 10), milk_withdrawal_until: '',
+  note: 'Old treatment', version: 1, created_at: '',
+}];
+const treatmentRules = [{
+  id: 10, farm_id: 1, species: 'Cattle', medicine: 'Oxytetracycline',
+  meat_days: 28, milk_days: 7, note: 'Long acting', created_at: '',
+}];
+const rainfall = [{
+  id: 20, farm_id: 1, rain_date: today, amount_mm: 12.5, area_id: null,
+  area_name: '', note: 'Seed rain', version: 1, created_at: '',
+}];
+const movements = [{
+  id: 30, farm_id: 1, animal_id: 1, animal_eid: 'CHECK-A1', animal_name: 'Bess',
+  move_date: addDays(today, -2), kind: 'move', from_area_id: 1, to_area_id: 2,
+  from_area_name: 'North Paddock', to_area_name: 'Resting Paddock',
+  note: 'Seed move', created_at: '',
+}];
+const reminders = [];
+const records = [];
+const photos = [];
+const trash = { features: [], animals: [], records: [], animal_records: [], reminders: [], photos: [] };
+const apiTokens = [{
+  id: 40, label: 'Weather app', created_at: '2026-12-01 10:00:00',
+  last_used_at: '2026-12-18 09:00:00', revoked_at: null,
+}];
+const webhooks = [{
+  id: 50, label: 'Farm hook', url: 'https://example.com/hook', secret: 'hook_secret_seed_123',
+  active: true, last_status: 200, last_error: '', created_at: '2026-12-01 10:00:00',
+}];
+const calls = [];
+const errors = [];
+let failAlertWithErrors = false;
+
+window.confirm = () => true;
+Object.defineProperty(navigator, 'geolocation', {
+  configurable: true,
+  value: {
+    getCurrentPosition: (success) => success({
+      coords: { latitude: -37.65, longitude: 144.75 },
+    }),
+  },
+});
+
+const featureName = (id) => features.find((item) => Number(item.id) === Number(id))?.name || '';
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  if (!url.pathname.endsWith('/api.php')) {
+    return new Response('tile', {
+      status: 200, headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+  const resource = url.searchParams.get('resource') || '';
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const params = Object.fromEntries(url.searchParams.entries());
+  let body = {};
+  if (init.body && typeof init.body === 'string') {
+    try { body = JSON.parse(init.body); } catch { body = {}; }
+  }
+  calls.push({ resource, method, id, body, params });
+
+  if (resource === 'changes') {
+    return json({ revision: 'extras-rev-1', changed: false, latest_history_id: 0, presence: [] });
+  }
+  if (resource === 'auth') {
+    return json({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager' } });
+  }
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') return json(features);
+  if (resource === 'reminders') return json(reminders);
+  if (resource === 'records') return json(records);
+  if (resource === 'history') return json([]);
+  if (resource === 'share') return json([]);
+  if (resource === 'trash') return json(trash);
+  if (resource === 'storage') {
+    return json({ photos: { count: photos.length, bytes: 0, quota_bytes: 52428800 } });
+  }
+  if (resource === 'photos') return json([]);
+
+  if (resource === 'livestock') {
+    if (method === 'GET') return json(animals);
+    if (method === 'PATCH') {
+      const animal = animals.find((item) => Number(item.id) === id);
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(animal.version)) {
+        return json({ error: 'This record changed in another tab or session.', code: 'stale_version', current: { ...animal } }, 409);
+      }
+      const previousArea = animal.area_id;
+      for (const key of ['name', 'eid', 'species', 'sex', 'dob', 'weight_kg', 'health', 'health_notes', 'lat', 'lng', 'area_since', 'move_on', 'status', 'status_date', 'status_note', 'dam_id', 'sire_id']) {
+        if (key in body) animal[key] = body[key];
+      }
+      if ('area_id' in body) {
+        animal.area_id = body.area_id === null || body.area_id === '' ? null : Number(body.area_id);
+      }
+      if (body.lat !== undefined && body.lat !== null && animal.lat === undefined) animal.lat = null;
+      if (Number(animal.area_id) !== Number(previousArea)) {
+        animal.area_since = today;
+        movements.unshift({
+          id: nextMovementId++, farm_id: 1, animal_id: animal.id,
+          animal_eid: animal.eid, animal_name: animal.name, move_date: today,
+          kind: 'move', from_area_id: previousArea === undefined ? null : previousArea,
+          to_area_id: animal.area_id, from_area_name: featureName(previousArea),
+          to_area_name: featureName(animal.area_id), note: 'Area move', created_at: '',
+        });
+      }
+      animal.version = Number(animal.version) + 1;
+      return json(animal);
+    }
+  }
+
+  if (resource === 'animal-records') {
+    if (method === 'GET') {
+      const rows = params.animal
+        ? animalRecords.filter((row) => Number(row.animal_id) === Number(params.animal))
+        : animalRecords;
+      return json(rows);
+    }
+    if (method === 'POST') {
+      const animal = animals.find((item) => Number(item.id) === Number(body.animal_id));
+      const created = {
+        id: nextAnimalRecordId++, farm_id: 1, animal_id: Number(body.animal_id),
+        animal_eid: animal?.eid || '', animal_name: animal?.name || '',
+        kind: body.kind || 'treatment', record_date: body.record_date || today,
+        weight_kg: body.weight_kg ?? null, medicine: body.medicine || '',
+        dose: body.dose || '', withdrawal_until: body.withdrawal_until || '',
+        meat_withdrawal_until: body.meat_withdrawal_until || '',
+        milk_withdrawal_until: body.milk_withdrawal_until || '',
+        note: body.note || '', version: 1, created_at: '',
+      };
+      animalRecords.unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const record = animalRecords.find((item) => Number(item.id) === id);
+      if (!record) return json({ error: 'Animal record not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(record.version)) {
+        return json({ error: 'This record changed in another tab or session.', code: 'stale_version', current: { ...record } }, 409);
+      }
+      for (const key of ['kind', 'record_date', 'weight_kg', 'medicine', 'dose', 'withdrawal_until', 'meat_withdrawal_until', 'milk_withdrawal_until', 'note']) {
+        if (key in body) record[key] = body[key];
+      }
+      record.version = Number(record.version) + 1;
+      return json(record);
+    }
+  }
+
+  if (resource === 'animal-movements') {
+    if (method === 'GET') {
+      const rows = params.animal
+        ? movements.filter((row) => Number(row.animal_id) === Number(params.animal))
+        : movements;
+      return json(rows.slice().sort((a, b) => String(b.move_date || '').localeCompare(String(a.move_date || '')) || Number(b.id) - Number(a.id)));
+    }
+    if (method === 'POST') {
+      const animal = animals.find((item) => Number(item.id) === Number(body.animal_id));
+      const kind = body.kind || 'move';
+      const fromArea = animal?.area_id ?? null;
+      const toArea = body.to_area_id === null || body.to_area_id === undefined || body.to_area_id === '' ? null : Number(body.to_area_id);
+      const created = {
+        id: nextMovementId++, farm_id: 1, animal_id: Number(body.animal_id),
+        animal_eid: animal?.eid || '', animal_name: animal?.name || '',
+        move_date: body.move_date || today, kind,
+        from_area_id: fromArea, to_area_id: toArea,
+        from_area_name: featureName(fromArea), to_area_name: featureName(toArea),
+        note: body.note || '', created_at: '',
+      };
+      movements.unshift(created);
+      if (kind === 'move' && animal && toArea !== null && Number(toArea) !== Number(fromArea)) {
+        animal.area_id = toArea;
+        animal.area_since = created.move_date;
+        animal.version = Number(animal.version) + 1;
+      }
+      const statusMap = { sale: 'sold', death: 'dead', transfer: 'transferred' };
+      if (statusMap[kind] && animal) {
+        animal.status = statusMap[kind];
+        animal.status_date = created.move_date;
+        animal.status_note = created.note;
+        animal.version = Number(animal.version) + 1;
+      }
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      const index = movements.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return json({ error: 'Movement not found.' }, 404);
+      movements.splice(index, 1);
+      return noContent();
+    }
+  }
+
+  if (resource === 'treatment-rules') {
+    if (method === 'GET') return json(treatmentRules);
+    if (method === 'POST') {
+      const created = {
+        id: nextRuleId++, farm_id: 1,
+        species: body.species || '', medicine: body.medicine || '',
+        meat_days: body.meat_days === null || body.meat_days === undefined ? null : Number(body.meat_days),
+        milk_days: body.milk_days === null || body.milk_days === undefined ? null : Number(body.milk_days),
+        note: body.note || '', created_at: '',
+      };
+      treatmentRules.push(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      const index = treatmentRules.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return json({ error: 'Treatment rule not found.' }, 404);
+      treatmentRules.splice(index, 1);
+      return noContent();
+    }
+  }
+
+  if (resource === 'rainfall') {
+    if (method === 'GET') return json(rainfall);
+    if (method === 'POST') {
+      const areaId = body.area_id === null || body.area_id === undefined || body.area_id === '' ? null : Number(body.area_id);
+      const created = {
+        id: nextRainId++, farm_id: 1, rain_date: body.rain_date || today,
+        amount_mm: Number(body.amount_mm), area_id: areaId,
+        area_name: featureName(areaId), note: body.note || '', version: 1, created_at: '',
+      };
+      rainfall.unshift(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      const index = rainfall.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return json({ error: 'Rain record not found.' }, 404);
+      rainfall.splice(index, 1);
+      return noContent();
+    }
+  }
+
+  if (resource === 'backup') {
+    if (method === 'GET') {
+      return json({
+        snapshots: [],
+        automatic: {
+          available: true, created_at: `${today} 06:00:00`,
+          filename: `farm-auto-backup-${today}.json`, encrypted: true,
+          remote_configured: true, remote_uploaded_at: `${today} 06:01:00`,
+          last_verified_at: `${today} 06:02:00`, last_error: '', remote_error: '',
+          legacy_files: 2,
+        },
+        migration: { schema_version: 20, target_version: 20 },
+      });
+    }
+    if (method === 'POST') {
+      if (body.verify) return json({ ok: true, filename: `farm-auto-backup-${today}.json` });
+      if (body.move_legacy) return json({ moved: 2 });
+    }
+  }
+
+  if (resource === 'notifications') {
+    if (method === 'GET') {
+      return json({
+        configured: true, email: 'farm@example.com', webhook: true, count: 2,
+        last_sent_at: `${addDays(today, -1)} 07:00:00`, last_error: '',
+      });
+    }
+    if (method === 'POST') {
+      return failAlertWithErrors
+        ? json({ count: 1, errors: ['Webhook failed: HTTP 500'] })
+        : json({ count: 2 });
+    }
+  }
+
+  if (resource === 'api-tokens') {
+    if (method === 'GET') return json(apiTokens);
+    if (method === 'POST') {
+      const created = {
+        id: nextTokenId++, label: body.label || '', created_at: `${today} 10:00:00`,
+        last_used_at: null, revoked_at: null,
+      };
+      apiTokens.push(created);
+      return json({ ...created, token: 'farm_tok_secret_123' }, 201);
+    }
+    if (method === 'DELETE') {
+      const token = apiTokens.find((row) => Number(row.id) === id);
+      if (!token) return json({ error: 'API token not found.' }, 404);
+      token.revoked_at = `${today} 10:05:00`;
+      return noContent();
+    }
+  }
+
+  if (resource === 'webhooks') {
+    if (method === 'GET') return json(webhooks);
+    if (method === 'POST') {
+      const created = {
+        id: nextHookId++, label: body.label || '', url: body.url || '', secret: 'hook_secret_new_456',
+        active: true, last_status: 0, last_error: '', created_at: `${today} 10:00:00`,
+      };
+      webhooks.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const hook = webhooks.find((row) => Number(row.id) === id);
+      if (!hook) return json({ error: 'Webhook not found.' }, 404);
+      if ('active' in body) hook.active = Boolean(body.active);
+      return json(hook);
+    }
+    if (method === 'DELETE') {
+      const index = webhooks.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return json({ error: 'Webhook not found.' }, 404);
+      webhooks.splice(index, 1);
+      return noContent();
+    }
+  }
+
+  return json({ error: 'Unknown check route: ' + resource }, 404);
+};
+
+const log = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason?.message || event.reason)));
+const check = (name, ok, detail = '') => {
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+
+for (const key of Object.keys(window.localStorage)) {
+  if (key.startsWith('check-extras')) window.localStorage.removeItem(key);
+}
+
+let editor = null;
+try {
+  editor = createFarmEditor(document.getElementById('farm'), { storageKey: 'check-extras' });
+  await until(() => document.querySelectorAll('.fe-feature-row').length === 2
+    && document.querySelectorAll('.fe-animal-row').length === 2, 'initial farm loaded');
+  const root = document.getElementById('farm');
+  const layersChip = document.querySelector('[data-action="toggle-layers"]');
+  const openLayers = async () => {
+    const panel = document.querySelector('[data-el="layers-panel"]');
+    if (panel.hidden) click(layersChip);
+    await until(() => !panel.hidden, 'layers panel open');
+    return panel;
+  };
+  const closeLayers = async () => {
+    const panel = document.querySelector('[data-el="layers-panel"]');
+    if (!panel.hidden) click(layersChip);
+    await until(() => panel.hidden, 'layers panel closed');
+  };
+  const openDialog = (name) => until(() => {
+    const dialog = document.querySelector(`dialog.aurorabox[data-fe-modal="${name}"]`);
+    return dialog && dialog.open ? dialog : null;
+  }, `dialog ${name}`);
+
+  /* ------------------------------ Layers boxes ----------------------------- */
+  let panel = await openLayers();
+  await until(() => panel.querySelector('[data-backup-safety]')?.textContent.includes('Automatic backup'), 'backup safety loaded');
+  await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app'), 'access lists loaded');
+  const boxTitles = [...panel.querySelectorAll('.fe-extra-layers .fe-layer-box h3')]
+    .map((node) => node.textContent.trim());
+  check(
+    'Layers shows the backup, alert, rule, rainfall, report and access boxes',
+    ['Backup safety', 'Outside-editor alerts', 'Treatment withdrawal rules', 'Rainfall log', 'Reports', 'API access']
+      .every((title) => boxTitles.includes(title)),
+    boxTitles.join(' | '),
+  );
+
+  const safetyText = panel.querySelector('[data-backup-safety]').textContent;
+  check(
+    'Backup safety shows automatic, encrypted, remote, verified and schema state',
+    safetyText.includes('Automatic backup:') && safetyText.includes('encrypted')
+      && safetyText.includes('Remote copy:') && safetyText.includes('Last verified:')
+      && safetyText.includes('Schema version 20 of 20')
+      && safetyText.includes('2 old backup files')
+      && Boolean(panel.querySelector('[data-action="backup-move-legacy"]'))
+      && panel.querySelector('[data-backup-safety-state]')?.textContent === 'Encrypted',
+    safetyText,
+  );
+  click(panel.querySelector('[data-action="backup-verify"]'));
+  await until(() => calls.find((call) => call.resource === 'backup' && call.method === 'POST' && call.body?.verify === true), 'backup verify post');
+  await until(() => /Backup verified: farm-auto-backup/.test(toastText()), 'backup verify toast');
+  check('Verify backup posts a check and reports the file name', /Backup verified: farm-auto-backup/.test(toastText()), toastText().slice(0, 140));
+
+  click(panel.querySelector('[data-action="backup-move-legacy"]'));
+  await until(() => calls.find((call) => call.resource === 'backup' && call.method === 'POST' && call.body?.move_legacy === true), 'legacy backup move post');
+  await until(() => /Moved 2 old backup files/.test(toastText()), 'legacy backup move toast');
+  check('Move old backups posts the confirmed move and reports the count', /Moved 2 old backup files/.test(toastText()), toastText().slice(0, 140));
+
+  const alertText = panel.querySelector('[data-alert-status]').textContent;
+  check(
+    'Outside-editor alerts shows the channels, due count and last send',
+    alertText.includes('Alerts are on: email and webhook.')
+      && alertText.includes('2 due items') && alertText.includes('Last sent:')
+      && panel.querySelector('[data-alert-state]')?.textContent === 'On',
+    alertText,
+  );
+  click(panel.querySelector('[data-action="alerts-send"]'));
+  await until(() => calls.find((call) => call.resource === 'notifications' && call.method === 'POST' && call.body?.force === true), 'alerts send post');
+  await until(() => /Alerts sent \(2 items\)/.test(toastText()), 'alerts send toast');
+  check('Send alerts now posts a forced digest and reports the count', /Alerts sent \(2 items\)/.test(toastText()), toastText().slice(0, 140));
+  failAlertWithErrors = true;
+  click(panel.querySelector('[data-action="alerts-send"]'));
+  await until(() => /some failed: Webhook failed: HTTP 500/.test(toastText()), 'partial alert toast');
+  check(
+    'A partial alert failure is shown in the toast',
+    /some failed: Webhook failed: HTTP 500/.test(toastText()),
+    toastText().slice(0, 180),
+  );
+  failAlertWithErrors = false;
+
+  /* --------------------------- Treatment rules ----------------------------- */
+  let rulesList = panel.querySelector('[data-treatment-rules-list]');
+  check(
+    'Treatment rules lists the seeded rule and count',
+    rulesList.textContent.includes('Oxytetracycline')
+      && rulesList.textContent.includes('Cattle')
+      && rulesList.textContent.includes('meat 28 days')
+      && rulesList.textContent.includes('milk 7 days')
+      && rulesList.textContent.includes('Long acting')
+      && panel.querySelector('[data-rules-count]')?.textContent === '1 rule',
+    `${rulesList.textContent} / ${panel.querySelector('[data-rules-count]')?.textContent}`,
+  );
+  const ruleForm = panel.querySelector('form[data-form="treatment-rule"]');
+  change(ruleForm.querySelector('[name="species"]'), 'Cattle');
+  change(ruleForm.querySelector('[name="medicine"]'), 'Penicillin');
+  change(ruleForm.querySelector('[name="meat_days"]'), '5');
+  change(ruleForm.querySelector('[name="milk_days"]'), '3');
+  change(ruleForm.querySelector('[name="note"]'), 'Browser rule');
+  submit(ruleForm);
+  const rulePost = await until(() => calls.find((call) => call.resource === 'treatment-rules' && call.method === 'POST'), 'rule post');
+  await until(() => panel.querySelectorAll('.fe-rule-row').length === 2
+    && panel.querySelector('[data-rules-count]')?.textContent === '2 rules', 'rule row added');
+  check(
+    'Adding a treatment rule sends its details and shows the new row',
+    rulePost.body.species === 'Cattle' && rulePost.body.medicine === 'Penicillin'
+      && rulePost.body.meat_days === 5 && rulePost.body.milk_days === 3
+      && rulePost.body.note === 'Browser rule'
+      && panel.querySelector('[data-treatment-rules-list]').textContent.includes('Penicillin')
+      && ruleForm.querySelector('[name="medicine"]')?.value === '',
+    JSON.stringify(rulePost.body),
+  );
+  click(panel.querySelector('[data-delete-rule="10"]'));
+  await until(() => calls.find((call) => call.resource === 'treatment-rules' && call.method === 'DELETE' && call.id === 10), 'rule delete');
+  await until(() => panel.querySelectorAll('.fe-rule-row').length === 1
+    && !panel.querySelector('[data-delete-rule="10"]'), 'rule removed');
+  check(
+    'Deleting a treatment rule removes only that rule',
+    !panel.querySelector('[data-treatment-rules-list]').textContent.includes('Oxytetracycline')
+      && panel.querySelector('[data-treatment-rules-list]').textContent.includes('Penicillin')
+      && panel.querySelector('[data-rules-count]')?.textContent === '1 rule',
+    panel.querySelector('[data-treatment-rules-list]').textContent,
+  );
+  change(ruleForm.querySelector('[name="medicine"]'), 'Penicillin');
+  change(ruleForm.querySelector('[name="meat_days"]'), '9');
+  submit(ruleForm);
+  await until(() => panel.querySelectorAll('.fe-rule-row').length === 2
+    && panel.querySelector('[data-treatment-rules-list]').textContent.includes('Any species'), 'wildcard rule added');
+  check(
+    'A wildcard rule adds its days to the matching medicine rule list',
+    panel.querySelector('[data-treatment-rules-list]').textContent.includes('meat 9 days')
+      && panel.querySelector('[data-treatment-rules-list]').textContent.includes('Any species'),
+    panel.querySelector('[data-treatment-rules-list]').textContent,
+  );
+
+  /* ------------------------------- Rainfall -------------------------------- */
+  check(
+    'Rainfall log lists seeded rain and its total',
+    panel.querySelector('[data-rain-list]').textContent.includes('12.5 mm')
+      && panel.querySelector('[data-rain-list]').textContent.includes('Seed rain')
+      && panel.querySelector('[data-rain-total]')?.textContent === '12.5 mm total',
+    `${panel.querySelector('[data-rain-list]').textContent} / ${panel.querySelector('[data-rain-total]')?.textContent}`,
+  );
+  const rainForm = panel.querySelector('form[data-form="rainfall"]');
+  change(rainForm.querySelector('[name="rain_date"]'), today);
+  change(rainForm.querySelector('[name="amount_mm"]'), '8.5');
+  change(rainForm.querySelector('[name="area_id"]'), '2');
+  change(rainForm.querySelector('[name="note"]'), 'Shower');
+  submit(rainForm);
+  const rainPost = await until(() => calls.find((call) => call.resource === 'rainfall' && call.method === 'POST'), 'rain post');
+  await until(() => panel.querySelector('[data-rain-total]')?.textContent === '21.0 mm total', 'rain total updated');
+  check(
+    'Adding rainfall sends date, amount, area and note and updates the total',
+    rainPost.body.rain_date === today && rainPost.body.amount_mm === 8.5
+      && rainPost.body.area_id === 2 && rainPost.body.note === 'Shower'
+      && panel.querySelector('[data-rain-list]').textContent.includes('8.5 mm')
+      && panel.querySelector('[data-rain-list]').textContent.includes('Resting Paddock')
+      && rainForm.querySelector('[name="rain_date"]')?.value === today,
+    JSON.stringify(rainPost.body),
+  );
+  click(panel.querySelector('[data-delete-rain="20"]'));
+  await until(() => calls.find((call) => call.resource === 'rainfall' && call.method === 'DELETE' && call.id === 20), 'rain delete');
+  await until(() => panel.querySelector('[data-rain-total]')?.textContent === '8.5 mm total'
+    && !panel.querySelector('[data-delete-rain="20"]'), 'rain removed');
+  check(
+    'Deleting a rain record updates the total and list',
+    !panel.querySelector('[data-rain-list]').textContent.includes('Seed rain')
+      && panel.querySelector('[data-rain-list]').textContent.includes('Shower'),
+    panel.querySelector('[data-rain-list]').textContent,
+  );
+
+  /* --------------------------- API tokens and webhooks --------------------- */
+  check(
+    'API token list shows the seeded active token and revoke button',
+    panel.querySelector('[data-api-token-list]').textContent.includes('Weather app')
+      && panel.querySelector('[data-api-token-list]').textContent.includes('active')
+      && Boolean(panel.querySelector('[data-revoke-token="40"]')),
+    panel.querySelector('[data-api-token-list]').textContent,
+  );
+  const tokenForm = panel.querySelector('form[data-form="api-token"]');
+  change(tokenForm.querySelector('[name="label"]'), 'Cron reader');
+  submit(tokenForm);
+  const tokenPost = await until(() => calls.find((call) => call.resource === 'api-tokens' && call.method === 'POST'), 'token post');
+  await until(() => !panel.querySelector('[data-new-token]')?.hidden
+    && panel.querySelector('[data-new-token]')?.textContent.includes('farm_tok_secret_123'), 'new token shown');
+  check(
+    'Creating a token sends the label and shows the token once',
+    tokenPost.body.label === 'Cron reader'
+      && panel.querySelector('[data-new-token]').textContent.includes('farm_tok_secret_123')
+      && panel.querySelector('[data-api-token-list]').textContent.includes('Cron reader'),
+    panel.querySelector('[data-new-token]').textContent,
+  );
+  check(
+    'The webhook list shows signing secrets',
+    panel.querySelector('[data-webhook-list]').textContent.includes('hook_secret_seed_123'),
+    panel.querySelector('[data-webhook-list]').textContent,
+  );
+  click(panel.querySelector('[data-revoke-token="40"]'));
+  await until(() => calls.find((call) => call.resource === 'api-tokens' && call.method === 'DELETE' && call.id === 40), 'token delete');
+  await until(() => {
+    const row = [...panel.querySelectorAll('.fe-token-row')].find((node) => node.textContent.includes('Weather app'));
+    return row && row.textContent.includes('revoked') && !row.querySelector('[data-revoke-token="40"]');
+  }, 'token marked revoked');
+  check(
+    'Revoking a token marks it revoked and removes its button',
+    [...panel.querySelectorAll('.fe-token-row')].some((row) => row.textContent.includes('Weather app') && row.textContent.includes('revoked'))
+      && !panel.querySelector('[data-revoke-token="40"]'),
+    panel.querySelector('[data-api-token-list]').textContent,
+  );
+
+  check(
+    'Webhook list shows the seeded active webhook and last status',
+    panel.querySelector('[data-webhook-list]').textContent.includes('Farm hook')
+      && panel.querySelector('[data-webhook-list]').textContent.includes('active')
+      && panel.querySelector('[data-webhook-list]').textContent.includes('last status 200')
+      && panel.querySelector('[data-toggle-webhook="50"]')?.textContent.includes('Pause'),
+    panel.querySelector('[data-webhook-list]').textContent,
+  );
+  const hookForm = panel.querySelector('form[data-form="webhook"]');
+  change(hookForm.querySelector('[name="label"]'), 'Cron hook');
+  change(hookForm.querySelector('[name="url"]'), 'https://example.com/new-hook');
+  submit(hookForm);
+  const hookPost = await until(() => calls.find((call) => call.resource === 'webhooks' && call.method === 'POST'), 'webhook post');
+  await until(() => panel.querySelector('[data-webhook-list]').textContent.includes('Cron hook'), 'webhook added');
+  check(
+    'Adding a webhook sends label and URL and lists it with its secret',
+    hookPost.body.label === 'Cron hook' && hookPost.body.url === 'https://example.com/new-hook'
+      && panel.querySelector('[data-webhook-list]').textContent.includes('https://example.com/new-hook')
+      && panel.querySelector('[data-webhook-list]').textContent.includes('hook_secret_new_456'),
+    JSON.stringify(hookPost.body),
+  );
+  click(panel.querySelector('[data-toggle-webhook="50"]'));
+  await until(() => calls.find((call) => call.resource === 'webhooks' && call.method === 'PATCH' && call.id === 50 && call.body?.active === false), 'webhook pause post');
+  await until(() => panel.querySelector('[data-toggle-webhook="50"]')?.textContent.includes('Resume')
+    && panel.querySelector('[data-webhook-list]').textContent.includes('paused'), 'webhook paused');
+  check(
+    'Pausing a webhook sends active false and shows Resume',
+    panel.querySelector('[data-webhook-list]').textContent.includes('paused')
+      && panel.querySelector('[data-toggle-webhook="50"]')?.textContent.includes('Resume'),
+    panel.querySelector('[data-webhook-list]').textContent,
+  );
+  click(panel.querySelector('[data-toggle-webhook="50"]'));
+  await until(() => calls.find((call) => call.resource === 'webhooks' && call.method === 'PATCH' && call.id === 50 && call.body?.active === true), 'webhook resume post');
+  await until(() => panel.querySelector('[data-toggle-webhook="50"]')?.textContent.includes('Pause')
+    && panel.querySelector('[data-webhook-list]').textContent.includes('Farm hook')
+    && !panel.querySelector('[data-webhook-list]').textContent.includes('Farm hook · paused'), 'webhook resumed');
+  check(
+    'Resuming a webhook sends active true and shows Pause',
+    panel.querySelector('[data-toggle-webhook="50"]')?.textContent.includes('Pause'),
+    panel.querySelector('[data-webhook-list]').textContent,
+  );
+  click(panel.querySelector('[data-delete-webhook="51"]'));
+  await until(() => calls.find((call) => call.resource === 'webhooks' && call.method === 'DELETE' && call.id === 51), 'webhook delete');
+  await until(() => !panel.querySelector('[data-webhook-list]').textContent.includes('Cron hook'), 'webhook removed');
+  check(
+    'Deleting a webhook removes it from the list',
+    !panel.querySelector('[data-webhook-list]').textContent.includes('Cron hook')
+      && panel.querySelector('[data-webhook-list]').textContent.includes('Farm hook'),
+    panel.querySelector('[data-webhook-list]').textContent,
+  );
+
+  await closeLayers();
+
+  /* ------------------------------- Quick entry ----------------------------- */
+  click(document.querySelector('[data-action="quick-capture"]'));
+  const quickDialog = await openDialog('quick-dialog');
+  const quickForm = quickDialog.querySelector('form[data-form="quick-capture"]');
+  await until(() => quickForm.querySelector('[data-quick-animal]')?.options.length === 2, 'quick animals');
+  check(
+    'Quick entry opens from the toolbar with animals and weight mode ready',
+    !quickForm.querySelector('[data-quick-weight]').hidden
+      && quickForm.querySelector('[data-quick-treatment]').hidden
+      && quickForm.querySelectorAll('[data-quick-animal] option').length === 2
+      && quickDialog.querySelector('[data-el="quick-status"]').textContent.includes('Ready'),
+    `${quickForm.querySelectorAll('[data-quick-animal] option').length} / ${quickDialog.querySelector('[data-el="quick-status"]').textContent}`,
+  );
+  click(quickForm.querySelector('[data-quick-locate]'));
+  await until(() => quickForm.querySelector('[name="lat"]').value === '-37.650000'
+    && quickForm.querySelector('[name="lng"]').value === '144.750000', 'location fields filled');
+  check(
+    'Use my location fills the position fields and shows the coordinates',
+    quickDialog.querySelector('[data-el="quick-status"]').textContent.includes('Location ready: -37.65000, 144.75000'),
+    quickDialog.querySelector('[data-el="quick-status"]').textContent,
+  );
+  change(quickForm.querySelector('[name="weight_kg"]'), '512.5');
+  submit(quickForm);
+  const weightPost = await until(() => calls.find((call) => call.resource === 'animal-records' && call.method === 'POST' && call.body?.kind === 'weight'), 'quick weight post');
+  const locationPatch = await until(() => calls.find((call) => call.resource === 'livestock' && call.method === 'PATCH' && call.body?.lat === -37.65), 'quick location patch');
+  await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'), 'quick dialog closed');
+  await until(() => /Weight entry saved\./.test(toastText()), 'quick weight toast');
+  check(
+    'Quick weight saves the weight and moves the animal to the current location',
+    weightPost.body.animal_id === 1 && weightPost.body.weight_kg === 512.5
+      && weightPost.body.record_date === today
+      && locationPatch.id === 1 && locationPatch.body.lng === 144.75
+      && locationPatch.body.base_version === 1,
+    JSON.stringify({ weight: weightPost.body, location: locationPatch.body }),
+  );
+
+  click(document.querySelector('[data-action="quick-capture"]'));
+  const quickDialog2 = await openDialog('quick-dialog');
+  const quickForm2 = quickDialog2.querySelector('form[data-form="quick-capture"]');
+  click(quickForm2.querySelector('[data-quick-kind="treatment"]'));
+  check(
+    'Quick Treatment switches to the treatment fields',
+    !quickForm2.querySelector('[data-quick-treatment]').hidden
+      && quickForm2.querySelector('[data-quick-weight]').hidden
+      && quickForm2.querySelector('input[name="kind"]').value === 'treatment',
+    quickForm2.querySelector('input[name="kind"]').value,
+  );
+  change(quickForm2.querySelector('[name="animal_id"]'), '1');
+  change(quickForm2.querySelector('[name="record_date"]'), today);
+  change(quickForm2.querySelector('[name="medicine"]'), 'Penicillin');
+  await until(() => quickForm2.querySelector('[name="meat_withdrawal_until"]').value === addDays(today, 9)
+    && quickForm2.querySelector('[name="milk_withdrawal_until"]').value === addDays(today, 3), 'quick rule dates');
+  check(
+    'Quick treatment uses the longest matching withdrawal days',
+    quickForm2.querySelector('[name="meat_withdrawal_until"]').value === addDays(today, 9)
+      && quickForm2.querySelector('[name="milk_withdrawal_until"]').value === addDays(today, 3),
+    `${quickForm2.querySelector('[name="meat_withdrawal_until"]').value} / ${quickForm2.querySelector('[name="milk_withdrawal_until"]').value}`,
+  );
+  change(quickForm2.querySelector('[name="medicine"]'), 'Unknown medicine');
+  await until(() => quickForm2.querySelector('[name="meat_withdrawal_until"]').value === ''
+    && quickForm2.querySelector('[name="milk_withdrawal_until"]').value === '', 'quick rule dates cleared');
+  check(
+    'Changing to a medicine without a rule clears auto-filled withdrawal dates',
+    quickForm2.querySelector('[name="meat_withdrawal_until"]').value === ''
+      && quickForm2.querySelector('[name="milk_withdrawal_until"]').value === '',
+    `${quickForm2.querySelector('[name="meat_withdrawal_until"]').value} / ${quickForm2.querySelector('[name="milk_withdrawal_until"]').value}`,
+  );
+  change(quickForm2.querySelector('[name="medicine"]'), 'Penicillin');
+  await until(() => quickForm2.querySelector('[name="meat_withdrawal_until"]').value === addDays(today, 9)
+    && quickForm2.querySelector('[name="milk_withdrawal_until"]').value === addDays(today, 3), 'quick rule dates again');
+  change(quickForm2.querySelector('[name="dose"]'), '10 ml');
+  change(quickForm2.querySelector('[name="note"]'), 'Quick treatment');
+  submit(quickForm2);
+  const treatmentPost = await until(() => calls.find((call) => call.resource === 'animal-records' && call.method === 'POST' && call.body?.kind === 'treatment'), 'quick treatment post');
+  await until(() => /Treatment entry saved\./.test(toastText()), 'quick treatment toast');
+  await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'), 'quick treatment closed');
+  check(
+    'Quick treatment saves medicine, dose, note and both withdrawal dates',
+    treatmentPost.body.animal_id === 1 && treatmentPost.body.medicine === 'Penicillin'
+      && treatmentPost.body.dose === '10 ml' && treatmentPost.body.note === 'Quick treatment'
+      && treatmentPost.body.meat_withdrawal_until === addDays(today, 9)
+      && treatmentPost.body.milk_withdrawal_until === addDays(today, 3)
+      && treatmentPost.body.withdrawal_until === addDays(today, 9),
+    JSON.stringify(treatmentPost.body),
+  );
+
+  click(document.querySelector('[data-action="quick-capture"]'));
+  const quickDialog3 = await openDialog('quick-dialog');
+  const quickForm3 = quickDialog3.querySelector('form[data-form="quick-capture"]');
+  const quickPhoto = new DataTransfer();
+  quickPhoto.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'quick-photo.png', { type: 'image/png' }));
+  const quickPhotoInput = quickForm3.querySelector('[data-quick-photo-input]');
+  quickPhotoInput.files = quickPhoto.files;
+  quickPhotoInput.dispatchEvent(new Event('change', { bubbles: true }));
+  await until(() => quickDialog3.querySelector('[data-el="quick-status"]').textContent.includes('Photo ready: quick-photo.png'), 'quick photo ready');
+  check(
+    'Quick Add photo attaches the chosen image and shows its name',
+    quickDialog3.querySelector('[data-el="quick-status"]').textContent.includes('Photo ready: quick-photo.png'),
+    quickDialog3.querySelector('[data-el="quick-status"]').textContent,
+  );
+  click(quickForm3.querySelector('[data-action="close-dialog"]'));
+  await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'), 'quick dialog closed after photo');
+
+  /* --------------------- Animal parents and treatment form ----------------- */
+  click(document.querySelector('[data-animal-row="1"]'));
+  await until(() => document.querySelector('.fe-inspector form[data-form="animal"]')?.dataset.id === '1', 'animal form');
+  await until(() => document.querySelector('.fe-inspector [data-animal-movements] .fe-movement-row'), 'movement rows loaded');
+  let animalForm = document.querySelector('.fe-inspector form[data-form="animal"]');
+  const damSelect = animalForm.querySelector('[name="dam_id"]');
+  const sireSelect = animalForm.querySelector('[name="sire_id"]');
+  check(
+    'Animal form shows status, dam and sire fields without self parents',
+    Boolean(damSelect) && Boolean(sireSelect)
+      && [...damSelect.options].some((option) => option.value === '2')
+      && ![...damSelect.options].some((option) => option.value === '1')
+      && ![...sireSelect.options].some((option) => option.value === '1')
+      && animalForm.querySelector('[name="status"]')?.value === 'active',
+    `${damSelect?.textContent} / ${sireSelect?.textContent}`,
+  );
+  change(damSelect, '2');
+  submit(animalForm);
+  const damPatch = await until(() => calls.find((call) => call.resource === 'livestock' && call.method === 'PATCH' && call.body?.dam_id === 2), 'dam patch');
+  await until(() => editor.getState().animals.find((animal) => animal.id === 1)?.dam_id === 2, 'dam saved');
+  check(
+    'Saving an animal sends the chosen dam and keeps its status',
+    damPatch.body.dam_id === 2 && damPatch.body.status === 'active',
+    JSON.stringify(damPatch.body),
+  );
+
+  const animalRecordForm = await until(() => document.querySelector('.fe-inspector form[data-form="animal-record"]'), 'animal record form');
+  change(animalRecordForm.querySelector('[name="kind"]'), 'treatment');
+  change(animalRecordForm.querySelector('[name="record_date"]'), today);
+  change(animalRecordForm.querySelector('[name="medicine"]'), 'Penicillin');
+  await until(() => animalRecordForm.querySelector('[name="meat_withdrawal_until"]').value === addDays(today, 9)
+    && animalRecordForm.querySelector('[name="milk_withdrawal_until"]').value === addDays(today, 3)
+    && animalRecordForm.querySelector('[name="withdrawal_until"]').value === addDays(today, 9), 'animal form rule dates');
+  check(
+    'The animal treatment form uses the longest matching rule dates',
+    animalRecordForm.querySelector('[name="meat_withdrawal_until"]').value === addDays(today, 9)
+      && animalRecordForm.querySelector('[name="milk_withdrawal_until"]').value === addDays(today, 3)
+      && animalRecordForm.querySelector('[name="withdrawal_until"]').value === addDays(today, 9),
+    animalRecordForm.textContent.replace(/\s+/g, ' ').slice(0, 120),
+  );
+
+  click(await until(() => document.querySelector('[data-edit-animal-record="60"]'), 'edit animal record button'));
+  const editRecordForm = await until(() => document.querySelector('form[data-edit-form="animal-record"][data-id="60"]'), 'animal record edit form');
+  const editMilkDate = addDays(oldTreatmentDate, 12);
+  change(editRecordForm.querySelector('[name="milk_withdrawal_until"]'), editMilkDate);
+  submit(editRecordForm);
+  const recordPatch = await until(() => calls.find((call) => call.resource === 'animal-records' && call.method === 'PATCH' && call.id === 60), 'animal record edit patch');
+  await until(() => !document.querySelector('form[data-edit-form="animal-record"][data-id="60"]'), 'animal record edit closed');
+  check(
+    'Saving an animal record edit sends meat and milk withdrawal dates',
+    recordPatch.body.meat_withdrawal_until === addDays(oldTreatmentDate, 10)
+      && recordPatch.body.milk_withdrawal_until === editMilkDate
+      && recordPatch.body.withdrawal_until === addDays(oldTreatmentDate, 10)
+      && recordPatch.body.base_version === 1,
+    JSON.stringify(recordPatch.body),
+  );
+
+  /* ------------------------------- Movements ------------------------------- */
+  check(
+    'Movements section lists the seeded move with a delete control',
+    document.querySelector('.fe-inspector [data-animal-movements]').textContent.includes('Seed move')
+      && Boolean(document.querySelector('[data-delete-movement="30"]')),
+    document.querySelector('.fe-inspector [data-animal-movements]').textContent,
+  );
+  const moveDate = addDays(today, -1);
+  let moveForm = document.querySelector('.fe-inspector form[data-form="animal-movement"]');
+  change(moveForm.querySelector('[name="kind"]'), 'move');
+  change(moveForm.querySelector('[name="move_date"]'), moveDate);
+  change(moveForm.querySelector('[name="to_area_id"]'), '2');
+  change(moveForm.querySelector('[name="note"]'), 'Rotate paddock');
+  submit(moveForm);
+  const movePost = await until(() => calls.find((call) => call.resource === 'animal-movements' && call.method === 'POST' && call.body?.kind === 'move'), 'move movement post');
+  await until(() => editor.getState().animals.find((animal) => animal.id === 1)?.area_id === 2, 'animal area changed');
+  await until(() => document.querySelector('.fe-inspector [data-animal-movements]')?.textContent.includes('Rotate paddock'), 'move row');
+  check(
+    'A move posts its date and note and updates the animal area',
+    movePost.body.move_date === moveDate && movePost.body.to_area_id === 2
+      && movePost.body.note === 'Rotate paddock'
+      && document.querySelector('.fe-inspector form[data-form="animal"] [name="area_id"]')?.value === '2'
+      && document.querySelector('.fe-inspector [data-animal-movements]').textContent.includes(moveDate)
+      && document.querySelector('.fe-inspector [data-animal-movements]').textContent.includes('Rotate paddock'),
+    JSON.stringify(movePost.body),
+  );
+  moveForm = await until(() => document.querySelector('.fe-inspector form[data-form="animal-movement"]'), 'movement form after move');
+  change(moveForm.querySelector('[name="kind"]'), 'sale');
+  change(moveForm.querySelector('[name="to_area_id"]'), '');
+  change(moveForm.querySelector('[name="note"]'), 'Sold at market');
+  submit(moveForm);
+  const movementPost = await until(() => calls.find((call) => call.resource === 'animal-movements' && call.method === 'POST' && call.body?.kind === 'sale'), 'movement post');
+  await until(() => editor.getState().animals.find((animal) => animal.id === 1)?.status === 'sold', 'status sold');
+  await until(() => document.querySelector('.fe-inspector [data-animal-movements]')?.textContent.includes('Sold at market'), 'sale row');
+  await until(() => document.querySelector('.fe-inspector form[data-form="animal"] [name="status"]')?.value === 'sold', 'status select sold');
+  check(
+    'A sale movement posts the movement and updates the animal status',
+    movementPost.body.kind === 'sale' && movementPost.body.note === 'Sold at market'
+      && movementPost.body.to_area_id === null
+      && editor.getState().animals.find((animal) => animal.id === 1)?.status === 'sold'
+      && document.querySelector('.fe-inspector form[data-form="animal"] [name="status"]')?.value === 'sold'
+      && document.querySelector('.fe-inspector [data-animal-movements]').textContent.includes('Sold at market'),
+    JSON.stringify(movementPost.body),
+  );
+  click(await until(() => document.querySelector('[data-delete-movement="30"]'), 'seed movement delete button'));
+  await until(() => calls.find((call) => call.resource === 'animal-movements' && call.method === 'DELETE' && call.id === 30), 'movement delete');
+  await until(() => !document.querySelector('[data-delete-movement="30"]')
+    && !document.querySelector('.fe-inspector [data-animal-movements]').textContent.includes('Seed move'), 'seed movement removed');
+  check(
+    'Deleting a movement removes its row and keeps the other moves',
+    !document.querySelector('.fe-inspector [data-animal-movements]').textContent.includes('Seed move')
+      && document.querySelector('.fe-inspector [data-animal-movements]').textContent.includes('Sold at market')
+      && document.querySelector('.fe-inspector [data-animal-movements]').textContent.includes('Rotate paddock'),
+    document.querySelector('.fe-inspector [data-animal-movements]').textContent,
+  );
+
+  /* ------------------------------ Rain hint -------------------------------- */
+  click(document.querySelector('[data-feature-row="2"]'));
+  const restingForm = await until(() => {
+    const form = document.querySelector('.fe-inspector form[data-form="feature"]');
+    return form?.dataset.id === '2' ? form : null;
+  }, 'resting feature form');
+  await until(() => restingForm.querySelector('[data-feature-rain]')?.textContent.includes('Rain 90 days: 8.5 mm'), 'rain hint');
+  check(
+    'A resting area shows its 90-day rain total',
+    restingForm.textContent.includes('Resting since')
+      && restingForm.querySelector('[data-feature-rain]').textContent.includes('Rain 90 days: 8.5 mm'),
+    restingForm.querySelector('[data-feature-rain]').textContent,
+  );
+
+  /* --------------------------- Treatment register -------------------------- */
+  panel = await openLayers();
+  await until(() => panel.querySelector('[data-reports-box]'), 'layers extras after reopen');
+  check(
+    'Closing Layers hides the one-time API token',
+    Boolean(panel.querySelector('[data-new-token]')?.hidden)
+      && !panel.querySelector('[data-new-token]').textContent.includes('farm_tok_secret_123'),
+    panel.querySelector('[data-new-token]').textContent,
+  );
+  click(panel.querySelector('[data-reports-box] [data-action="treatment-report"]'));
+  const report = await until(() => {
+    const box = document.querySelector('[data-el="report"]');
+    return box && !box.hidden && box.querySelector('[data-report-kind="treatments"]') ? box : null;
+  }, 'treatment report');
+  await until(() => report.textContent.includes('Quick treatment') && report.textContent.includes('Old treatment'), 'treatment report rows');
+  check(
+    'The treatment register shows seeded and quick treatments with withdrawal dates',
+    report.querySelectorAll('tbody tr').length >= 2
+      && report.textContent.includes('Old med') && report.textContent.includes('Penicillin')
+      && report.textContent.includes(addDays(today, 9)) && report.textContent.includes(addDays(today, 3)),
+    report.textContent.replace(/\s+/g, ' ').slice(0, 260),
+  );
+  change(report.querySelector('[data-report-from]'), addDays(today, -7));
+  await until(() => !report.textContent.includes('Old treatment') && report.textContent.includes('Quick treatment'), 'treatment date filter');
+  check(
+    'The treatment register date range hides rows before From',
+    report.textContent.includes('Quick treatment') && !report.textContent.includes('Old treatment')
+      && report.textContent.includes(`${addDays(today, -7)} to today`),
+    report.textContent.replace(/\s+/g, ' ').slice(0, 220),
+  );
+  click(report.querySelector('[data-report-close]'));
+  await until(() => document.querySelector('[data-el="report"]')?.hidden, 'treatment report closed');
+  await closeLayers();
+
+  check('the check page had no script errors', errors.length === 0, errors.join('; '));
+} catch (error) {
+  check('the browser checks complete', false, error?.message || String(error));
+}
+
+const failed = log.filter((line) => line.startsWith('FAIL')).length;
+document.title = `EXTRAS BROWSER ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+const out = document.createElement('pre');
+out.id = 'check-output';
+out.textContent = log.join('\n');
+document.body.appendChild(out);
+try { editor?.destroy(); } catch { /* drop test page */ }
+</script>
+</body>
+</html>

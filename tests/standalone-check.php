@@ -1,0 +1,1544 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Real-server check for the standalone app.
+ * Run: php tests/standalone-check.php
+ *
+ * It makes a temporary database, web folder and PHP server, then checks:
+ * - install fallback, server checks and the JavaScript warning
+ * - first administrator install and SQL password hash
+ * - login page, logout and protected editor page and files
+ * - settings page (profile, password, email 2FA, login background image)
+ * - manager users pages (list, create, disable, enable)
+ * - manager feature switches and API/editor blocking
+ * - email two-factor sign-in
+ * - password reset link, one-time token and session revoke
+ *
+ * It never opens the farm database and removes everything it made.
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit("Run this check from the command line.\n");
+}
+
+require_once dirname(__DIR__) . '/lib/password_compat.php';
+require_once dirname(__DIR__) . '/lib/FarmAccounts.php';
+require_once dirname(__DIR__) . '/lib/FarmPage.php';
+
+$config = require dirname(__DIR__) . '/config.php';
+$dsn = (string) ($config['dsn'] ?? '');
+$prefix = (string) ($config['prefix'] ?? 'farm_');
+preg_match('/dbname=([^;]+)/', $dsn, $match);
+$farmDb = $match[1] ?? '';
+$serverDsn = trim((string) preg_replace('/dbname=[^;]*;?/', '', $dsn), ';');
+$root = dirname(__DIR__);
+$suffix = bin2hex(random_bytes(4));
+$tempDb = 'farm_standalone_check_' . $suffix;
+$tempRoot = sys_get_temp_dir() . '/farm-standalone-check-' . $suffix;
+$mailLog = $tempRoot . '/mail.log';
+$serverLog = $tempRoot . '/server.log';
+$tempDsn = preg_match('/dbname=/', $dsn)
+    ? (string) preg_replace('/dbname=[^;]*/', 'dbname=' . $tempDb, $dsn)
+    : rtrim($dsn, ';') . ';dbname=' . $tempDb;
+$pdo = null;
+$proc = null;
+
+$checks = [];
+$check = static function (string $name, bool $ok, string $detail = '') use (&$checks): void {
+    $checks[] = ($ok ? 'PASS ' : 'FAIL ') . $name . ($ok || $detail === '' ? '' : ' :: ' . $detail);
+};
+$headerValue = static function (string $headers, string $name): string {
+    return preg_match('/^' . preg_quote($name, '/') . ':\s*(.*)$/mi', $headers, $m) ? trim($m[1]) : '';
+};
+$csrfFrom = static function (string $html): string {
+    return preg_match('/name="csrf_token" value="([a-f0-9]{64})"/', $html, $m) ? $m[1] : '';
+};
+    $readyRequirements = [
+        ['key' => 'php', 'label' => 'PHP 8.0 or newer', 'ok' => true, 'required' => true, 'detail' => 'PHP 8.3.6'],
+        ['key' => 'mail', 'label' => 'Email sending (mail) for password resets and sign-in codes', 'ok' => true, 'required' => false, 'detail' => 'Ready'],
+    ];
+    $missingRequirements = [
+        $readyRequirements[0],
+        ['key' => 'pdo_mysql', 'label' => 'PDO MySQL driver (pdo_mysql)', 'ok' => false, 'required' => true, 'detail' => 'Missing'],
+    ];
+    $optionalRequirements = [
+        $readyRequirements[0],
+        ['key' => 'mail', 'label' => 'Email sending (mail) for password resets and sign-in codes', 'ok' => false, 'required' => false, 'detail' => 'Missing: password resets and email codes cannot send mail'],
+    ];
+    ob_start();
+    FarmPage::requirementsBox($readyRequirements);
+    $readyBox = (string) ob_get_clean();
+    ob_start();
+    FarmPage::requirementsBox($missingRequirements);
+    $missingBox = (string) ob_get_clean();
+    ob_start();
+    FarmPage::requirementsBox($optionalRequirements);
+    $optionalBox = (string) ob_get_clean();
+    $check(
+        'login server check appears only when a requirement is not met',
+        $readyBox === ''
+            && str_contains($missingBox, 'Server check')
+            && str_contains($missingBox, 'PDO MySQL driver (pdo_mysql)')
+            && !str_contains($missingBox, 'check-pass')
+            && str_contains($optionalBox, 'Server check')
+            && str_contains($optionalBox, 'Email sending (mail)')
+            && !str_contains($optionalBox, 'check-pass'),
+        'ready ' . strlen($readyBox) . ' fail ' . strlen($missingBox) . ' note ' . strlen($optionalBox),
+    );
+    $removeDir = static function (string $dir) use (&$removeDir): void {
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach (scandir($dir) ?: [] as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $path = $dir . '/' . $item;
+        if (is_dir($path)) {
+            $removeDir($path);
+        } else {
+            @unlink($path);
+        }
+    }
+    @rmdir($dir);
+};
+
+try {
+    if (!mkdir($tempRoot . '/lib', 0777, true) && !is_dir($tempRoot . '/lib')) {
+        throw new RuntimeException('Could not make the temporary app folder.');
+    }
+    $pageFiles = [
+        'api.php', 'config.php', 'index.php', 'login.php', 'logout.php', 'install.php',
+        'account.php', 'forgot-password.php', 'reset-password.php', 'login-background.php',
+        'admin-users.php', 'admin-user.php', 'admin-features.php', 'docs.php', 'router.php',
+    ];
+    foreach ($pageFiles as $file) {
+        if (!copy($root . '/' . $file, $tempRoot . '/' . $file)) {
+            throw new RuntimeException('Could not copy ' . $file);
+        }
+    }
+    if (!copy($root . '/manifest.webmanifest', $tempRoot . '/manifest.webmanifest')) {
+        throw new RuntimeException('Could not copy manifest.webmanifest');
+    }
+    foreach (['assets/editor.js', 'assets/style.css', 'assets/logo.svg', 'assets/icon-192.png', 'assets/icon-512.png', 'assets/icon-maskable-512.png', 'assets/apple-touch-icon.png', 'vendor/aurorabox.min.js', 'vendor/aurorabox.min.css'] as $asset) {
+        $assetDir = dirname($tempRoot . '/' . $asset);
+        if (!is_dir($assetDir) && !mkdir($assetDir, 0777, true) && !is_dir($assetDir)) {
+            throw new RuntimeException('Could not make the temporary asset folder.');
+        }
+        if (!copy($root . '/' . $asset, $tempRoot . '/' . $asset)) {
+            throw new RuntimeException('Could not copy ' . $asset);
+        }
+    }
+    if (!is_dir($tempRoot . '/uploads/login') && !mkdir($tempRoot . '/uploads/login', 0777, true)) {
+        throw new RuntimeException('Could not make the upload folder.');
+    }
+    if (!copy($root . '/uploads/login/.htaccess', $tempRoot . '/uploads/login/.htaccess')) {
+        throw new RuntimeException('Could not copy the login upload guard.');
+    }
+    foreach ([
+        'FarmStore.php', 'FarmApi.php', 'FarmAccess.php', 'FarmAccounts.php',
+        'FarmMail.php', 'FarmRuntime.php', 'FarmPage.php', 'geometry.php', 'password_compat.php',
+    ] as $file) {
+        if (!copy($root . '/lib/' . $file, $tempRoot . '/lib/' . $file)) {
+            throw new RuntimeException('Could not copy lib/' . $file);
+        }
+    }
+
+    $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+    if (!$socket) {
+        throw new RuntimeException('Could not find a free port: ' . $errstr);
+    }
+    $address = (string) stream_socket_get_name($socket, false);
+    fclose($socket);
+    $port = (int) substr($address, strrpos($address, ':') + 1);
+    if ($port <= 0) {
+        throw new RuntimeException('Could not get a free port.');
+    }
+
+    $env = getenv();
+    if (!is_array($env)) {
+        $env = [];
+    }
+    $env['FARM_DSN'] = $tempDsn;
+    $env['FARM_DB_USER'] = (string) $config['user'];
+    $env['FARM_DB_PASSWORD'] = (string) $config['password'];
+    $env['FARM_TABLE_PREFIX'] = $prefix;
+    $env['FARM_MAIL_LOG'] = $mailLog;
+    $env['FARM_LOGIN_BG_DIR'] = $tempRoot . '/uploads/login';
+    $env['FARM_SESSION_NAME'] = 'farm_standalone_check_' . $suffix;
+    unset($env['FARM_AUTH_MODE'], $env['FARM_SITE_URL'], $env['FARM_AUTH_USERS']);
+
+    $proc = proc_open(
+        [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $tempRoot, $tempRoot . '/router.php'],
+        [
+            0 => ['pipe', 'r'],
+            1 => ['file', $serverLog, 'a'],
+            2 => ['file', $serverLog, 'a'],
+        ],
+        $pipes,
+        $tempRoot,
+        $env,
+    );
+    if (!is_resource($proc)) {
+        throw new RuntimeException('Could not start the temporary PHP server.');
+    }
+    if (isset($pipes[0]) && is_resource($pipes[0])) {
+        fclose($pipes[0]);
+    }
+
+    $base = 'http://127.0.0.1:' . $port;
+    $ready = false;
+    $context = stream_context_create(['http' => ['timeout' => 1, 'ignore_errors' => true]]);
+    for ($attempt = 0; $attempt < 100; $attempt += 1) {
+        $raw = @file_get_contents($base . '/install', false, $context);
+        $httpStatus = 0;
+        foreach ($http_response_header ?? [] as $line) {
+            if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m)) {
+                $httpStatus = (int) $m[1];
+                break;
+            }
+        }
+        if ($raw !== false && $httpStatus > 0) {
+            $ready = true;
+            break;
+        }
+        usleep(100000);
+    }
+    if (!$ready) {
+        throw new RuntimeException('The temporary PHP server did not start. ' . @file_get_contents($serverLog));
+    }
+
+    $cookies = [];
+    $http = static function (string $who, string $method, string $path, ?array $form = null, array $headers = [], ?array $json = null) use ($base, &$cookies, $tempRoot): array {
+        $ch = curl_init($base . $path);
+        $cookie = $cookies[$who] ?? ($tempRoot . '/cookie-' . preg_replace('/[^a-z0-9_-]/i', '-', $who) . '.txt');
+        $cookies[$who] = $cookie;
+        $headerList = $headers;
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HEADER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_COOKIEJAR => $cookie,
+            CURLOPT_COOKIEFILE => $cookie,
+            CURLOPT_TIMEOUT => 15,
+        ]);
+        if ($json !== null) {
+            $headerList[] = 'Content-Type: application/json';
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($json, JSON_UNESCAPED_SLASHES));
+        } elseif ($form !== null) {
+            $hasFile = false;
+            foreach ($form as $value) {
+                if ($value instanceof CURLFile) {
+                    $hasFile = true;
+                    break;
+                }
+            }
+            if ($hasFile) {
+                curl_setopt($ch, CURLOPT_POSTFIELDS, $form);
+            } else {
+                $headerList[] = 'Content-Type: application/x-www-form-urlencoded';
+                curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($form));
+            }
+        }
+        if ($headerList !== []) {
+            curl_setopt($ch, CURLOPT_HTTPHEADER, $headerList);
+        }
+        $raw = (string) curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+        curl_close($ch);
+        $responseHeaders = substr($raw, 0, $headerSize);
+        $body = substr($raw, $headerSize);
+        $decoded = json_decode($body, true);
+        return [
+            'status' => $status,
+            'headers' => $responseHeaders,
+            'body' => $body,
+            'json' => is_array($decoded) ? $decoded : null,
+        ];
+    };
+
+    /* Fresh folder falls back to the installation page. */
+    $r = $http('guest', 'GET', '/login');
+    $check(
+        'login page falls back to install before setup',
+        $r['status'] === 302 && ltrim((string) parse_url($headerValue($r['headers'], 'Location'), PHP_URL_PATH), '/') === 'install',
+        'status ' . $r['status'] . ' location ' . $headerValue($r['headers'], 'Location'),
+    );
+    $r = $http('guest', 'GET', '/index.php');
+    $check(
+        'editor page falls back to install before setup',
+        $r['status'] === 302 && ltrim((string) parse_url($headerValue($r['headers'], 'Location'), PHP_URL_PATH), '/') === 'install',
+        'status ' . $r['status'] . ' location ' . $headerValue($r['headers'], 'Location'),
+    );
+    $r = $http('guest', 'GET', '/assets/editor.js');
+    $check(
+        'static editor files stay closed before setup',
+        $r['status'] === 302
+            && parse_url($headerValue($r['headers'], 'Location'), PHP_URL_PATH) === '/install',
+        'status ' . $r['status'] . ' location ' . $headerValue($r['headers'], 'Location'),
+    );
+
+    /* Install page checks PHP 8, functions and JavaScript. */
+    $r = $http('guest', 'GET', '/install');
+    $installBody = $r['body'];
+    $check(
+        'install page checks PHP 8 and required functions',
+        $r['status'] === 200
+            && str_contains($installBody, 'PHP 8.0 or newer')
+            && str_contains($installBody, 'PDO MySQL driver')
+            && str_contains($installBody, 'password_hash')
+            && str_contains($installBody, 'Server check'),
+        'status ' . $r['status'],
+    );
+    $check(
+        'install page warns when JavaScript is off',
+        str_contains($installBody, '<noscript') && str_contains($installBody, 'JavaScript is off'),
+    );
+    $check(
+        'install page offers show-password, field error hooks and a demo note',
+        str_contains($installBody, 'data-show-password')
+            && str_contains($installBody, 'aria-controls="install-db-password install-admin-password install-admin-password-confirm"')
+            && str_contains($installBody, 'docs/example-farm')
+            && str_contains($installBody, 'aria-describedby="form-error"') === false,
+    );
+    $installCsrf = $csrfFrom($installBody);
+    $check('install page has a CSRF token', strlen($installCsrf) === 64);
+
+    $badInstall = $http('guest', 'POST', '/install', [
+        'csrf_token' => 'bad',
+        'admin_username' => 'admin',
+        'admin_email' => 'admin@example.test',
+        'admin_password' => 'AdminPass123',
+        'admin_password_confirm' => 'AdminPass123',
+    ]);
+    $check(
+        'install form refuses a bad CSRF token',
+        $badInstall['status'] === 400 && str_contains($badInstall['body'], 'form expired'),
+        'status ' . $badInstall['status'],
+    );
+
+    $adminEmail = 'admin@example.test';
+    $adminPassword = 'AdminPass123';
+    $newAdminPassword = 'AdminPass456';
+    $install = $http('guest', 'POST', '/install', [
+        'csrf_token' => $installCsrf,
+        'db_host' => '127.0.0.1',
+        'db_port' => '3306',
+        'db_name' => $tempDb,
+        'db_user' => (string) $config['user'],
+        'db_password' => (string) $config['password'],
+        'db_prefix' => $prefix,
+        'admin_username' => 'admin',
+        'admin_name' => 'Farm Admin',
+        'admin_email' => $adminEmail,
+        'admin_password' => $adminPassword,
+        'admin_password_confirm' => $adminPassword,
+    ]);
+    $check(
+        'install creates the database, config.local.php and first administrator',
+        $install['status'] === 303
+            && parse_url($headerValue($install['headers'], 'Location'), PHP_URL_PATH) === '/login'
+            && str_contains($headerValue($install['headers'], 'Location'), 'installed=1')
+            && is_file($tempRoot . '/config.local.php'),
+        'status ' . $install['status'] . ' location ' . $headerValue($install['headers'], 'Location'),
+    );
+
+    /* Editor files and sensitive paths stay closed before sign-in. */
+    $r = $http('guest', 'GET', '/assets/editor.js');
+    $check(
+        'an unsigned request cannot fetch the editor script',
+        $r['status'] === 302
+            && parse_url($headerValue($r['headers'], 'Location'), PHP_URL_PATH) === '/login',
+        'status ' . $r['status'] . ' location ' . $headerValue($r['headers'], 'Location'),
+    );
+    $r = $http('guest', 'GET', '/vendor/aurorabox.min.js');
+    $check(
+        'nested static paths send unsigned visitors to the main login page',
+        $r['status'] === 302
+            && parse_url($headerValue($r['headers'], 'Location'), PHP_URL_PATH) === '/login',
+        'status ' . $r['status'] . ' location ' . $headerValue($r['headers'], 'Location'),
+    );
+    $r = $http('guest', 'GET', '/lib/FarmRuntime.php');
+    $check('library PHP files are not served directly', $r['status'] === 404, 'status ' . $r['status']);
+    $r = $http('guest', 'GET', '/config.local.php');
+    $check('config PHP files are not served directly', $r['status'] === 404, 'status ' . $r['status']);
+    $r = $http('guest', 'GET', '/');
+    $check(
+        'the site root sends an unsigned visitor to the login page',
+        $r['status'] === 302 && ltrim((string) parse_url($headerValue($r['headers'], 'Location'), PHP_URL_PATH), '/') === 'login',
+        'status ' . $r['status'] . ' location ' . $headerValue($r['headers'], 'Location'),
+    );
+
+    $pdo = new PDO($tempDsn, (string) $config['user'], (string) $config['password'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $adminRow = $pdo->query("SELECT * FROM `{$prefix}users` WHERE username = 'admin'")->fetch();
+    $flagsCount = (int) $pdo->query("SELECT COUNT(*) FROM `{$prefix}feature_flags`")->fetchColumn();
+    $localConfigText = (string) file_get_contents($tempRoot . '/config.local.php');
+    $check(
+        'the installed administrator is a manager in SQL with a password hash',
+        is_array($adminRow)
+            && $adminRow['role'] === 'manager'
+            && (int) $adminRow['active'] === 1
+            && $adminRow['password_hash'] !== $adminPassword
+            && farm_password_verify($adminPassword, (string) $adminRow['password_hash'])
+            && $flagsCount === count(FarmAccounts::FEATURES)
+            && str_contains($localConfigText, "'mode' => 'login'"),
+        is_array($adminRow) ? 'role ' . $adminRow['role'] . ' flags ' . $flagsCount : 'missing admin row',
+    );
+
+    /* Login page and protected editor. */
+    $r = $http('admin', 'GET', '/login');
+    $loginBody = $r['body'];
+    $check(
+        'login page hides the server check when ready and keeps the JavaScript warning',
+        $r['status'] === 200
+            && str_contains($loginBody, 'Sign in')
+            && !str_contains($loginBody, 'Server check')
+            && !str_contains($loginBody, 'PHP 8.0 or newer')
+            && str_contains($loginBody, '<noscript')
+            && str_contains($loginBody, 'JavaScript is off'),
+        'status ' . $r['status'],
+    );
+    $loginFormPos = strpos($loginBody, 'aria-labelledby="login-title"');
+    $loginCheckPos = strpos($loginBody, 'id="server-check-title"');
+    $check(
+        'login form is visible without a server check when requirements are met',
+        $loginFormPos !== false && $loginCheckPos === false,
+        'form ' . (string) $loginFormPos . ' check ' . (string) $loginCheckPos,
+    );
+    $check(
+        'guest login page does not request the gated manifest',
+        !str_contains($loginBody, '<link rel="manifest"'),
+    );
+    $check(
+        'guest login page has no Sign in link in the top bar',
+        !preg_match('#<a href="[^"]*login">Sign in</a>#', $loginBody) === true,
+    );
+    $logoPath = '(?:[^"]*\/)?assets\/logo\.svg';
+    $check(
+        'login page shows the logo, apple icon and favicon',
+        str_contains($loginBody, 'class="login-logo"')
+            && preg_match('/<img class="login-logo" src="' . $logoPath . '"/', $loginBody) === 1
+            && preg_match('/<link rel="icon" type="image\/svg\+xml" href="' . $logoPath . '">/', $loginBody) === 1
+            && preg_match('/<link rel="apple-touch-icon" href="[^"]*assets\/apple-touch-icon\.png">/', $loginBody) === 1
+            && preg_match('/<img class="brand-logo" src="' . $logoPath . '"/', $loginBody) === 1,
+    );
+    $check(
+        'login page offers the read-only demo button, show-password control and documentation link',
+        str_contains($loginBody, 'name="demo"')
+            && str_contains($loginBody, 'Open the demo farm')
+            && str_contains($loginBody, 'data-show-password')
+            && str_contains($loginBody, 'id="login-password"')
+            && str_contains($loginBody, 'href="http://127.0.0.1:' . $port . '/docs"'),
+    );
+    $icon = $http('guest', 'GET', '/assets/apple-touch-icon.png');
+    $manifest = $http('guest', 'GET', '/manifest.webmanifest');
+    $check(
+        'app icons are public and the manifest stays gated for guests',
+        $icon['status'] === 200
+            && str_contains($headerValue($icon['headers'], 'Content-Type'), 'image/png')
+            && $manifest['status'] === 302,
+        'icon ' . $icon['status'] . ' manifest ' . $manifest['status'],
+    );
+    $docs = $http('guest', 'GET', '/docs');
+    $docsPage = $http('guest', 'GET', '/docs/getting-started');
+    $docsExample = $http('guest', 'GET', '/docs/example-farm');
+    $docsAccounts = $http('guest', 'GET', '/docs/accounts');
+    $check(
+        'documentation pages are public and use clean URLs',
+        $docs['status'] === 200
+            && $docsPage['status'] === 200
+            && $docsExample['status'] === 200
+            && str_contains($docs['body'], 'AgronomyTas documentation')
+            && str_contains($docsPage['body'], 'Getting started')
+            && str_contains($docs['body'], '/docs/map')
+            && str_contains($docs['body'], 'login#demo')
+            && str_contains($docs['body'], '/docs/example-farm'),
+        'index ' . $docs['status'] . ' page ' . $docsPage['status'] . ' example ' . $docsExample['status'],
+    );
+    $check(
+        'docs cover the example farm, Nginx, heading links and scrollable tables',
+        str_contains($docsExample['body'], 'What is in the example farm')
+            && str_contains($docsExample['body'], 'Weather app (example)')
+            && str_contains($docsExample['body'], 'Example snapshot after setup')
+            && str_contains($docsExample['body'], 'Sign out')
+            && str_contains($docsPage['body'], 'Nginx example')
+            && str_contains($docsPage['body'], 'root /var/www/AgronomyTas;')
+            && str_contains($docsPage['body'], 'root /var/www/AgronomyTas/dist;')
+            && str_contains($docsPage['body'], 'fastcgi_pass')
+            && str_contains($docsPage['body'], 'router.php?file=$uri')
+            && str_contains($docsPage['body'], 'class="docs-anchor"')
+            && str_contains($docsAccounts['body'], 'role="region"')
+            && str_contains($docsAccounts['body'], 'tabindex="0"')
+            && preg_match('/<h2 id="[a-z0-9-]+">/', $docsPage['body']) === 1
+            && preg_match('/<h2 id="[a-z0-9-]+">/', $docsAccounts['body']) === 1,
+        'example ' . strlen($docsExample['body']) . ' page ' . strlen($docsPage['body']),
+    );
+    $logo = $http('guest', 'GET', '/assets/logo.svg');
+    $check(
+        'logo and favicon are public images',
+        $logo['status'] === 200
+            && str_contains($headerValue($logo['headers'], 'Content-Type'), 'image/svg+xml')
+            && str_contains($logo['body'], '<svg'),
+        'logo ' . $logo['status'],
+    );
+    $check(
+        'standalone pages send no-store cache headers',
+        str_contains(strtolower($headerValue($r['headers'], 'Cache-Control')), 'no-store')
+            && str_contains($headerValue($r['headers'], 'Referrer-Policy'), 'same-origin'),
+        $headerValue($r['headers'], 'Cache-Control'),
+    );
+    $check(
+        'standalone pages show the AgronomyTas name',
+        str_contains($installBody, 'Install AgronomyTas')
+            && str_contains($loginBody, '· AgronomyTas')
+            && str_contains($loginBody, 'AgronomyTas · standalone'),
+    );
+    $adminLoginCsrf = $csrfFrom($loginBody);
+
+    $wrongLogin = $http('admin', 'POST', '/login', [
+        'csrf_token' => $adminLoginCsrf,
+        'username' => 'admin',
+        'password' => 'wrong-password',
+    ]);
+    $check(
+        'login page refuses a wrong password and marks the fields invalid',
+        $wrongLogin['status'] === 401
+            && str_contains($wrongLogin['body'], 'not right')
+            && str_contains($wrongLogin['body'], 'value="admin"')
+            && str_contains($wrongLogin['body'], 'id="form-error"')
+            && str_contains($wrongLogin['body'], 'aria-invalid="true"')
+            && str_contains($wrongLogin['body'], 'aria-describedby="form-error"')
+            && str_contains($wrongLogin['body'], 'autofocus'),
+        'status ' . $wrongLogin['status'],
+    );
+
+    $login = $http('admin', 'POST', '/login', [
+        'csrf_token' => $adminLoginCsrf,
+        'username' => 'admin',
+        'password' => $adminPassword,
+    ]);
+    $check(
+        'login page signs in an SQL account and opens the editor',
+        $login['status'] === 303
+            && parse_url($headerValue($login['headers'], 'Location'), PHP_URL_PATH) === '/',
+        'status ' . $login['status'] . ' location ' . $headerValue($login['headers'], 'Location'),
+    );
+    $editorPage = $http('admin', 'GET', '/index.php');
+    $check(
+        'the editor page is protected and marked as standalone login',
+        $editorPage['status'] === 200
+            && str_contains($editorPage['body'], 'data-farm-editor')
+            && str_contains($editorPage['body'], 'data-standalone-login="1"')
+            && str_contains($editorPage['body'], '<link rel="manifest"'),
+        'status ' . $editorPage['status'],
+    );
+    $manifestSigned = $http('admin', 'GET', '/manifest.webmanifest');
+    $check(
+        'the signed-in manifest lists the PNG app icons',
+        $manifestSigned['status'] === 200
+            && str_contains($manifestSigned['body'], 'assets/icon-192.png')
+            && str_contains($manifestSigned['body'], 'assets/icon-512.png')
+            && str_contains($manifestSigned['body'], 'assets/icon-maskable-512.png'),
+        'status ' . $manifestSigned['status'],
+    );
+    $editorScript = $http('admin', 'GET', '/assets/editor.js');
+    $check(
+        'a signed-in user can load the editor script',
+        $editorScript['status'] === 200
+            && str_contains($headerValue($editorScript['headers'], 'Content-Type'), 'javascript')
+            && strlen($editorScript['body']) > 1000,
+        'status ' . $editorScript['status'],
+    );
+    $auth = $http('admin', 'GET', '/api.php?resource=auth');
+    $check(
+        'the SQL session works with the API and returns feature flags',
+        $auth['status'] === 200
+            && ($auth['json']['user']['username'] ?? '') === 'admin'
+            && ($auth['json']['user']['role'] ?? '') === 'manager'
+            && ($auth['json']['features']['weather'] ?? false) === true
+            && str_contains($headerValue($auth['headers'], 'X-Farm-Features'), 'weather=1'),
+        'status ' . $auth['status'],
+    );
+
+    /* Settings page: profile, password and 2FA toggle. */
+    $r = $http('admin', 'GET', '/account');
+    $accountCsrf = $csrfFrom($r['body']);
+    $check(
+        'settings page opens for the signed-in user',
+        $r['status'] === 200 && str_contains($r['body'], 'Account settings') && strlen($accountCsrf) === 64
+            && str_contains($r['body'], 'data-show-password')
+            && str_contains($r['body'], 'aria-controls="account-current-password account-new-password account-confirm-password"'),
+        'status ' . $r['status'],
+    );
+    $profile = $http('admin', 'POST', '/account', [
+        'csrf_token' => $accountCsrf,
+        'action' => 'profile',
+        'name' => 'Farm Admin Two',
+        'email' => 'admin2@example.test',
+    ]);
+    $adminEmail = 'admin2@example.test';
+    $check(
+        'settings page saves the profile',
+        $profile['status'] === 303
+            && (string) $pdo->query("SELECT email FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn() === $adminEmail,
+        'status ' . $profile['status'],
+    );
+    $r = $http('admin', 'GET', '/account');
+    $accountCsrf = $csrfFrom($r['body']);
+    $passwordChange = $http('admin', 'POST', '/account', [
+        'csrf_token' => $accountCsrf,
+        'action' => 'password',
+        'current_password' => $adminPassword,
+        'new_password' => $newAdminPassword,
+        'confirm_password' => $newAdminPassword,
+    ]);
+    $newHash = (string) $pdo->query("SELECT password_hash FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn();
+    $check(
+        'settings page changes the password with a new SQL hash',
+        $passwordChange['status'] === 303
+            && farm_password_verify($newAdminPassword, $newHash)
+            && !farm_password_verify($adminPassword, $newHash),
+        'status ' . $passwordChange['status'],
+    );
+
+    /* Manager users page: create, view, disable and enable. */
+    $usersPage = $http('admin', 'GET', '/users');
+    $check(
+        'manager users page lists SQL users',
+        $usersPage['status'] === 200
+            && str_contains($usersPage['body'], 'admin')
+            && str_contains($usersPage['body'], 'Add user'),
+        'status ' . $usersPage['status'],
+    );
+    $r = $http('admin', 'GET', '/users/add');
+    $newUserCsrf = $csrfFrom($r['body']);
+    $newUser = $http('admin', 'POST', '/users/add', [
+        'csrf_token' => $newUserCsrf,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '1',
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => 'EditorPass123',
+        'password_confirm' => 'EditorPass123',
+    ]);
+    $editorRow = $pdo->query("SELECT * FROM `{$prefix}users` WHERE username = 'editor'")->fetch();
+    $editorId = is_array($editorRow) ? (int) $editorRow['id'] : 0;
+    $check(
+        'manager creates a user with a SQL password hash',
+        $newUser['status'] === 303 && is_array($editorRow)
+            && $editorRow['role'] === 'editor'
+            && $editorRow['email'] === 'editor@example.test'
+            && (int) $editorRow['active'] === 1
+            && farm_password_verify('EditorPass123', (string) $editorRow['password_hash'])
+            && !str_contains($newUser['body'], 'EditorPass123'),
+        'status ' . $newUser['status'] . ' user id ' . $editorId,
+    );
+    $usersPage = $http('admin', 'GET', '/users');
+    $check(
+        'manager sees the created user page link',
+        $usersPage['status'] === 200
+            && str_contains($usersPage['body'], 'editor')
+            && str_contains($usersPage['body'], '/users/' . $editorId),
+        'status ' . $usersPage['status'],
+    );
+
+    $r = $http('admin', 'GET', '/users/' . $editorId);
+    $editCsrf = $csrfFrom($r['body']);
+    $disable = $http('admin', 'POST', '/users/' . $editorId, [
+        'csrf_token' => $editCsrf,
+        'id' => (string) $editorId,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '1',
+        'active' => '0',
+        'two_factor' => '0',
+        'password' => '',
+        'password_confirm' => '',
+    ]);
+    $disabledLogin = $http('editor', 'GET', '/login');
+    $disabledLogin = $http('editor', 'POST', '/login', [
+        'csrf_token' => $csrfFrom($disabledLogin['body']),
+        'username' => 'editor',
+        'password' => 'EditorPass123',
+    ]);
+    $check(
+        'manager can disable a user and the disabled user cannot sign in',
+        $disable['status'] === 303
+            && (int) $pdo->query("SELECT active FROM `{$prefix}users` WHERE id = " . $editorId)->fetchColumn() === 0
+            && $disabledLogin['status'] === 401,
+        'disable ' . $disable['status'] . ' login ' . $disabledLogin['status'],
+    );
+
+    $r = $http('admin', 'GET', '/users/' . $editorId);
+    $editCsrf = $csrfFrom($r['body']);
+    $enable = $http('admin', 'POST', '/users/' . $editorId, [
+        'csrf_token' => $editCsrf,
+        'id' => (string) $editorId,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '1',
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => '',
+        'password_confirm' => '',
+    ]);
+    $editorLogin = $http('editor', 'GET', '/login');
+    $editorLogin = $http('editor', 'POST', '/login', [
+        'csrf_token' => $csrfFrom($editorLogin['body']),
+        'username' => 'editor',
+        'password' => 'EditorPass123',
+    ]);
+    $check(
+        'manager can enable a user again and that user can sign in',
+        $enable['status'] === 303 && $editorLogin['status'] === 303,
+        'enable ' . $enable['status'] . ' login ' . $editorLogin['status'],
+    );
+
+    /* Manager feature switches. */
+    $featuresPage = $http('admin', 'GET', '/features');
+    $featuresCsrf = $csrfFrom($featuresPage['body']);
+    $check(
+        'manager features page lists feature switches',
+        $featuresPage['status'] === 200
+            && str_contains($featuresPage['body'], 'Weather')
+            && str_contains($featuresPage['body'], 'Offline map areas')
+            && strlen($featuresCsrf) === 64,
+        'status ' . $featuresPage['status'],
+    );
+    $featureKeys = ['sharing', 'backup', 'reports', 'api_tokens', 'webhooks', 'notifications', 'offline_maps'];
+    $postData = ['csrf_token' => $featuresCsrf];
+    foreach ($featureKeys as $key) {
+        $postData['features[' . $key . ']'] = '1';
+    }
+    $disableWeather = $http('admin', 'POST', '/features', $postData);
+    $weatherRow = $pdo->query("SELECT enabled FROM `{$prefix}feature_flags` WHERE `key` = 'weather'")->fetchColumn();
+    $weatherApi = $http('admin', 'GET', '/api.php?resource=weather&farm=1');
+    $authOff = $http('admin', 'GET', '/api.php?resource=auth');
+    $check(
+        'a disabled feature is stored in SQL, blocked by the API and reported to the editor',
+        $disableWeather['status'] === 303
+            && (int) $weatherRow === 0
+            && $weatherApi['status'] === 403
+            && ($weatherApi['json']['code'] ?? '') === 'feature_disabled'
+            && str_contains($headerValue($authOff['headers'], 'X-Farm-Features'), 'weather=0')
+            && ($authOff['json']['features']['weather'] ?? true) === false,
+        'post ' . $disableWeather['status'] . ' weather api ' . $weatherApi['status'] . ' flag ' . $weatherRow,
+    );
+
+    $featuresPage = $http('admin', 'GET', '/features');
+    $featuresCsrf = $csrfFrom($featuresPage['body']);
+    $postData = ['csrf_token' => $featuresCsrf];
+    foreach (array_merge(['weather'], $featureKeys) as $key) {
+        $postData['features[' . $key . ']'] = '1';
+    }
+    $enableWeather = $http('admin', 'POST', '/features', $postData);
+    $weatherBack = $http('admin', 'GET', '/api.php?resource=weather&farm=1');
+    $check(
+        'a manager can enable a feature again',
+        $enableWeather['status'] === 303
+            && (int) $pdo->query("SELECT enabled FROM `{$prefix}feature_flags` WHERE `key` = 'weather'")->fetchColumn() === 1
+            && !($weatherBack['status'] === 403 && ($weatherBack['json']['code'] ?? '') === 'feature_disabled'),
+        'post ' . $enableWeather['status'] . ' weather api ' . $weatherBack['status'],
+    );
+
+    /* Email two-factor sign-in. */
+    $r = $http('admin', 'GET', '/account');
+    $accountCsrf = $csrfFrom($r['body']);
+    $enableTwoFactor = $http('admin', 'POST', '/account', [
+        'csrf_token' => $accountCsrf,
+        'action' => 'two_factor',
+        'two_factor' => '1',
+    ]);
+    $check(
+        'a user can turn on email two-step sign-in',
+        $enableTwoFactor['status'] === 303
+            && (int) $pdo->query("SELECT two_factor FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn() === 1,
+        'status ' . $enableTwoFactor['status'],
+    );
+
+    $cleanPages = [];
+    foreach (['/account', '/users', '/features', '/logout', '/forgot-password'] as $cleanPath) {
+        $rClean = $http('admin', 'GET', $cleanPath);
+        $cleanPages[$cleanPath] = $rClean['status'];
+    }
+    $rClean = $http('guest', 'GET', '/login');
+    $cleanPages['/login'] = $rClean['status'];
+    $rAccount = $http('admin', 'GET', '/account');
+    $usersRoute = $http('admin', 'GET', '/users/' . $editorId);
+    $check(
+        'clean mod_rewrite style routes open the standalone pages',
+        $cleanPages['/login'] === 200 && $cleanPages['/account'] === 200
+            && $cleanPages['/users'] === 200 && $cleanPages['/features'] === 200
+            && $cleanPages['/logout'] === 200 && $cleanPages['/forgot-password'] === 200
+            && $usersRoute['status'] === 200
+            && str_contains($usersRoute['body'], 'Edit user')
+            && str_contains($usersRoute['body'], 'data-show-password')
+            && str_contains($rAccount['body'], 'href="http://127.0.0.1:' . $port . '/users"'),
+        json_encode($cleanPages) . ' user route ' . $usersRoute['status'],
+    );
+    $trailingSlash = $http('guest', 'GET', '/login/');
+    $trailingDocs = $http('guest', 'GET', '/docs/');
+    $check(
+        'clean routes accept a trailing slash',
+        $trailingSlash['status'] === 200 && $trailingDocs['status'] === 200,
+        'login ' . $trailingSlash['status'] . ' docs ' . $trailingDocs['status'],
+    );
+    $redirectChecks = [
+        '/login.php' => '/login',
+        '/account.php' => '/account',
+        '/admin-users.php' => '/users',
+        '/admin-features.php' => '/features',
+        '/login-background.php' => '/login-background',
+        '/docs.php?page=map' => '/docs/map',
+        '/admin-user.php?id=' . $editorId => '/users/' . $editorId,
+        '/login.php?installed=1' => '/login?installed=1',
+        '/reset-password.php?token=abc' => '/reset-password?token=abc',
+    ];
+    $redirectOk = true;
+    $redirectDetail = [];
+    foreach ($redirectChecks as $from => $to) {
+        $redirect = $http('redirectguest', 'GET', $from);
+        $location = $headerValue($redirect['headers'], 'Location');
+        $locationPath = (string) parse_url($location, PHP_URL_PATH);
+        $locationQuery = (string) parse_url($location, PHP_URL_QUERY);
+        $targetPath = (string) parse_url($to, PHP_URL_PATH);
+        $targetQuery = (string) parse_url($to, PHP_URL_QUERY);
+        $redirectOk = $redirectOk && $redirect['status'] === 301
+            && $locationPath === $targetPath && $locationQuery === $targetQuery;
+        $redirectDetail[] = $from . ' -> ' . $redirect['status'] . ' ' . $location;
+    }
+    $check('old .php URLs redirect to clean URLs and keep the query', $redirectOk, implode(' | ', $redirectDetail));
+    $notFound = $http('guest', 'GET', '/not-a-real-page');
+    $notFoundPhp = $http('guest', 'GET', '/missing.php');
+    $check(
+        'unknown pages show a friendly 404 page',
+        $notFound['status'] === 404 && $notFoundPhp['status'] === 404
+            && str_contains($notFound['body'], 'Page not found')
+            && str_contains($notFound['body'], 'Open the map')
+            && str_contains($notFound['body'], 'Read the documentation')
+            && str_contains($notFoundPhp['body'], 'Page not found'),
+        'page ' . $notFound['status'] . ' php ' . $notFoundPhp['status'],
+    );
+    $htaccess = (string) file_get_contents($root . '/.htaccess');
+    $check(
+        'Apache rewrite rules keep clean URLs and mirror the router gate',
+        str_contains($htaccess, 'RewriteRule ^login/?$ login.php')
+            && str_contains($htaccess, 'RewriteRule ^users/([0-9]+)/?$ admin-user.php?id=$1')
+            && str_contains($htaccess, 'RewriteRule ^docs/([A-Za-z0-9-]+)/?$ docs.php?page=$1')
+            && str_contains($htaccess, 'uploads/login')
+            && is_file($root . '/uploads/login/.htaccess'),
+    );
+    $_SESSION = [];
+    ob_start();
+    FarmPage::begin('Base test', ['id' => 1, 'username' => 'base', 'name' => 'Base', 'role' => 'manager'], ['base' => 'http://example.test/farm/']);
+    $baseHtml = (string) ob_get_clean();
+    $check(
+        'a subfolder base URL keeps a slash before assets',
+        str_contains($baseHtml, 'http://example.test/farm/assets/logo.svg')
+            && str_contains($baseHtml, 'http://example.test/farm/docs')
+            && !str_contains($baseHtml, 'farmassets'),
+    );
+    $savedServerVars = [
+        'HTTP_HOST' => $_SERVER['HTTP_HOST'] ?? null,
+        'SCRIPT_NAME' => $_SERVER['SCRIPT_NAME'] ?? null,
+        'HTTPS' => $_SERVER['HTTPS'] ?? null,
+        'HTTP_X_FORWARDED_PROTO' => $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null,
+    ];
+    $_SERVER['HTTP_HOST'] = 'example.test';
+    $_SERVER['SCRIPT_NAME'] = '/farm/account.php';
+    unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO']);
+    $subfolderBase = FarmRuntime::baseUrl(['site_url' => '']);
+    foreach ($savedServerVars as $serverKey => $serverValue) {
+        if ($serverValue === null) {
+            unset($_SERVER[$serverKey]);
+        } else {
+            $_SERVER[$serverKey] = $serverValue;
+        }
+    }
+    $check(
+        'base URL detects a subfolder install when site_url is empty',
+        $subfolderBase === 'http://example.test/farm/',
+        $subfolderBase,
+    );
+
+    $logoutPage = $http('admin', 'GET', '/logout');
+    $adminLogoutCsrf = $csrfFrom($logoutPage['body']);
+    $logout = $http('admin', 'POST', '/logout', ['csrf_token' => $adminLogoutCsrf]);
+    $afterLogout = $http('admin', 'GET', '/api.php?resource=auth');
+    $check(
+        'signing out ends the SQL session',
+        $logout['status'] === 303 && $afterLogout['status'] === 401,
+        'logout ' . $logout['status'] . ' api ' . $afterLogout['status'],
+    );
+
+    $r = $http('admin2', 'GET', '/login');
+    $loginCsrf = $csrfFrom($r['body']);
+    $twoFactorStart = $http('admin2', 'POST', '/login', [
+        'csrf_token' => $loginCsrf,
+        'username' => 'admin',
+        'password' => $newAdminPassword,
+    ]);
+    $pendingAuth = $http('admin2', 'GET', '/api.php?resource=auth');
+    $mailText = is_file($mailLog) ? (string) file_get_contents($mailLog) : '';
+    preg_match_all('/sign-in code is: (\d{6})/', $mailText, $codeMatches);
+    $emailCode = (string) (end($codeMatches[1]) ?: '');
+    $check(
+        'email 2FA pauses sign-in and sends a 6-digit code',
+        $twoFactorStart['status'] === 200
+            && str_contains($twoFactorStart['body'], 'Check your email')
+            && str_contains($twoFactorStart['body'], 'name="code"')
+            && str_contains($twoFactorStart['body'], 'page-card login-card')
+            && str_contains($twoFactorStart['body'], 'class="login-logo"')
+            && str_contains($twoFactorStart['body'], 'name="resend"')
+            && $pendingAuth['status'] === 401
+            && strlen($emailCode) === 6,
+        'status ' . $twoFactorStart['status'] . ' pending ' . $pendingAuth['status'] . ' code ' . strlen($emailCode),
+    );
+    $resendNow = $http('admin2', 'POST', '/login', [
+        'csrf_token' => $loginCsrf,
+        'resend' => '1',
+    ]);
+    $check(
+        'a 2FA resend is rate limited and keeps the code form',
+        $resendNow['status'] === 429
+            && str_contains($resendNow['body'], 'Wait 30 seconds')
+            && str_contains($resendNow['body'], 'name="code"'),
+        'status ' . $resendNow['status'],
+    );
+    $wrongCode = $http('admin2', 'POST', '/login', [
+        'csrf_token' => $loginCsrf,
+        'code' => '000000',
+    ]);
+    $rightCode = $http('admin2', 'POST', '/login', [
+        'csrf_token' => $loginCsrf,
+        'code' => $emailCode,
+    ]);
+    $afterTwoFactor = $http('admin2', 'GET', '/api.php?resource=auth');
+    $check(
+        'the email code must be right, and a good code finishes sign-in',
+        $wrongCode['status'] === 401
+            && str_contains($wrongCode['body'], 'not right')
+            && $rightCode['status'] === 303
+            && parse_url($headerValue($rightCode['headers'], 'Location'), PHP_URL_PATH) === '/'
+            && $afterTwoFactor['status'] === 200
+            && ($afterTwoFactor['json']['user']['username'] ?? '') === 'admin',
+        'wrong ' . $wrongCode['status'] . ' right ' . $rightCode['status'] . ' api ' . $afterTwoFactor['status'],
+    );
+
+    /* Login page background image, set by a manager in settings. */
+    $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    $bgFile = $tempRoot . '/login-bg.png';
+    file_put_contents($bgFile, $pngBytes);
+    $r = $http('guestbg', 'GET', '/login-background');
+    $check('no login background is shown before one is set', $r['status'] === 404, 'status ' . $r['status']);
+    $r = $http('admin2', 'GET', '/account');
+    $bgCsrf = $csrfFrom($r['body']);
+    $check(
+        'manager settings page has the login background form',
+        $r['status'] === 200
+            && str_contains($r['body'], 'Login page background')
+            && str_contains($r['body'], 'enctype="multipart/form-data"')
+            && strlen($bgCsrf) === 64,
+        'status ' . $r['status'],
+    );
+    $r = $http('editor', 'GET', '/account');
+    $editorBgCsrf = $csrfFrom($r['body']);
+    $check(
+        'a non-manager settings page hides the login background form',
+        $r['status'] === 200 && !str_contains($r['body'], 'Login page background'),
+        'status ' . $r['status'],
+    );
+    $r = $http('editor', 'POST', '/account', [
+        'csrf_token' => $editorBgCsrf,
+        'action' => 'login_background',
+        'background' => new CURLFile($bgFile, 'image/png', 'login-bg.png'),
+    ]);
+    $check(
+        'a non-manager cannot upload a login background',
+        $r['status'] === 403
+            && $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_file'")->fetchColumn() === false,
+        'status ' . $r['status'],
+    );
+    $upload = $http('admin2', 'POST', '/account', [
+        'csrf_token' => $bgCsrf,
+        'action' => 'login_background',
+        'position' => 'top',
+        'overlay' => 'strong',
+        'background' => new CURLFile($bgFile, 'image/png', 'login-bg.png'),
+    ]);
+    $bgName = (string) $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_file'")->fetchColumn();
+    $bgOnDisk = $tempRoot . '/uploads/login/' . $bgName;
+    $bgInfo = is_file($bgOnDisk) ? getimagesize($bgOnDisk) : false;
+    $check(
+        'a manager can upload a login background image',
+        $upload['status'] === 303
+            && parse_url($headerValue($upload['headers'], 'Location'), PHP_URL_PATH) === '/account'
+            && preg_match('/^background-[a-f0-9]{32}\.jpg$/', $bgName) === 1
+            && is_file($bgOnDisk)
+            && is_array($bgInfo) && $bgInfo[2] === IMAGETYPE_JPEG
+            && (string) $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_position'")->fetchColumn() === 'top'
+            && (string) $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_overlay'")->fetchColumn() === 'strong',
+        'status ' . $upload['status'] . ' file ' . $bgName,
+    );
+    $bgPublic = $http('guestbg', 'GET', '/login-background');
+    $bgEtag = $headerValue($bgPublic['headers'], 'ETag');
+    $bgConditional = $http('guestbg', 'GET', '/login-background', null, ['If-None-Match: ' . $bgEtag]);
+    $check(
+        'the login background is served to unsigned visitors with ETag revalidation',
+        $bgPublic['status'] === 200
+            && str_contains($headerValue($bgPublic['headers'], 'Content-Type'), 'image/jpeg')
+            && strlen($bgPublic['body']) > 0 && $bgEtag !== ''
+            && $bgConditional['status'] === 304 && $bgConditional['body'] === '',
+        'status ' . $bgPublic['status'] . ' etag ' . $bgEtag . ' conditional ' . $bgConditional['status'],
+    );
+    $loginWithBg = $http('guestbg', 'GET', '/login');
+    $check(
+        'the login page shows the uploaded background image, focal point and overlay',
+        $loginWithBg['status'] === 200
+            && str_contains($loginWithBg['body'], '<body class="has-login-background"')
+            && str_contains($loginWithBg['body'], 'login-background?v=')
+            && str_contains($loginWithBg['body'], '--login-bg-position: top')
+            && str_contains($loginWithBg['body'], '--login-bg-overlay: .70'),
+        'status ' . $loginWithBg['status'],
+    );
+    $r = $http('admin2', 'GET', '/account');
+    $bgCsrf = $csrfFrom($r['body']);
+    $check(
+        'settings page previews the login background with focal point and overlay choices',
+        $r['status'] === 200
+            && str_contains($r['body'], 'id="login-bg-stage"')
+            && str_contains($r['body'], 'id="login-bg-image"')
+            && str_contains($r['body'], 'id="login-bg-overlay"')
+            && str_contains($r['body'], 'value="strong" selected')
+            && str_contains($r['body'], 'Replace image (optional)')
+            && !str_contains($r['body'], 'name="background" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required'),
+    );
+    $overlayOnly = $http('admin2', 'POST', '/account', [
+        'csrf_token' => $bgCsrf,
+        'action' => 'login_background',
+        'position' => 'bottom',
+        'overlay' => 'light',
+    ]);
+    $check(
+        'a manager can change the crop and overlay without a new image',
+        $overlayOnly['status'] === 303
+            && (string) $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_position'")->fetchColumn() === 'bottom'
+            && (string) $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_overlay'")->fetchColumn() === 'light'
+            && (string) $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_file'")->fetchColumn() === $bgName
+            && is_file($bgOnDisk),
+        'status ' . $overlayOnly['status'],
+    );
+    $directBg = $http('guestbg', 'GET', '/uploads/login/' . rawurlencode($bgName));
+    $check(
+        'the stored background file is not served directly',
+        $directBg['status'] === 404 && is_file($root . '/uploads/login/.htaccess'),
+        'status ' . $directBg['status'],
+    );
+    $badBgFile = $tempRoot . '/not-an-image.txt';
+    file_put_contents($badBgFile, 'not an image');
+    $r = $http('admin2', 'GET', '/account');
+    $bgCsrf = $csrfFrom($r['body']);
+    $badUpload = $http('admin2', 'POST', '/account', [
+        'csrf_token' => $bgCsrf,
+        'action' => 'login_background',
+        'background' => new CURLFile($badBgFile, 'text/plain', 'notes.txt'),
+    ]);
+    $check(
+        'a non-image upload is refused and keeps the old background',
+        $badUpload['status'] === 400
+            && $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_file'")->fetchColumn() === $bgName
+            && is_file($bgOnDisk),
+        'status ' . $badUpload['status'],
+    );
+    $r = $http('admin2', 'GET', '/account');
+    $bgCsrf = $csrfFrom($r['body']);
+    $removeBg = $http('admin2', 'POST', '/account', [
+        'csrf_token' => $bgCsrf,
+        'action' => 'login_background_remove',
+    ]);
+    clearstatcache(true, $bgOnDisk);
+    $bgAfterRemove = $http('guestbg', 'GET', '/login-background');
+    $loginAfterRemove = $http('guestbg', 'GET', '/login');
+    $check(
+        'a manager can remove the login background image',
+        $removeBg['status'] === 303
+            && $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'login_background_file'")->fetchColumn() === false
+            && !is_file($bgOnDisk)
+            && $bgAfterRemove['status'] === 404
+            && !str_contains($loginAfterRemove['body'], '<body class="has-login-background"')
+            && !str_contains($loginAfterRemove['body'], 'login-background?v='),
+        'remove ' . $removeBg['status'] . ' endpoint ' . $bgAfterRemove['status'],
+    );
+
+    /* Password reset through an email link. */
+    $r = $http('resetguest', 'GET', '/forgot-password');
+    $forgotCsrf = $csrfFrom($r['body']);
+    $check(
+        'forgot password page matches the centered login card style',
+        $r['status'] === 200
+            && str_contains($r['body'], 'page-card login-card')
+            && str_contains($r['body'], 'class="login-logo"')
+            && str_contains($r['body'], 'action="http://127.0.0.1:' . $port . '/forgot-password"'),
+        'status ' . $r['status'],
+    );
+    $forgot = $http('resetguest', 'POST', '/forgot-password', [
+        'csrf_token' => $forgotCsrf,
+        'login' => 'editor@example.test',
+    ]);
+    $mailText = (string) file_get_contents($mailLog);
+    preg_match_all('#reset-password\?token=([a-f0-9]{64})#', $mailText, $tokenMatches);
+    $resetToken = (string) (end($tokenMatches[1]) ?: '');
+    $storedReset = $resetToken !== ''
+        ? $pdo->query("SELECT * FROM `{$prefix}password_resets` ORDER BY id DESC LIMIT 1")->fetch()
+        : null;
+    $check(
+        'forgot password sends a one-time link and stores only its hash',
+        $forgot['status'] === 200
+            && str_contains($forgot['body'], 'If an account matches')
+            && strlen($resetToken) === 64
+            && is_array($storedReset)
+            && $storedReset['token_hash'] === hash('sha256', $resetToken)
+            && $storedReset['token_hash'] !== $resetToken
+            && $storedReset['used_at'] === null,
+        'status ' . $forgot['status'] . ' token ' . strlen($resetToken),
+    );
+
+    $r = $http('resetguest', 'GET', '/reset-password?token=' . rawurlencode($resetToken));
+    $check(
+        'reset password page matches the centered login card style',
+        $r['status'] === 200
+            && str_contains($r['body'], 'page-card login-card')
+            && str_contains($r['body'], 'class="login-logo"')
+            && str_contains($r['body'], 'data-show-password')
+            && str_contains($r['body'], 'aria-controls="reset-password reset-password-confirm"')
+            && str_contains($r['body'], 'action="http://127.0.0.1:' . $port . '/reset-password"'),
+        'status ' . $r['status'],
+    );
+    $resetCsrf = $csrfFrom($r['body']);
+    $mismatchReset = $http('resetguest', 'POST', '/reset-password', [
+        'csrf_token' => $resetCsrf,
+        'token' => $resetToken,
+        'password' => 'EditorPass456',
+        'password_confirm' => 'DifferentPass456',
+    ]);
+    $check(
+        'a reset password mismatch marks the fields invalid and keeps the token',
+        $mismatchReset['status'] === 400
+            && str_contains($mismatchReset['body'], 'id="form-error"')
+            && str_contains($mismatchReset['body'], 'aria-invalid="true"')
+            && str_contains($mismatchReset['body'], 'aria-describedby="form-error"')
+            && str_contains($mismatchReset['body'], 'autofocus')
+            && $pdo->query("SELECT used_at FROM `{$prefix}password_resets` ORDER BY id DESC LIMIT 1")->fetchColumn() === null,
+        'status ' . $mismatchReset['status'],
+    );
+    $reset = $http('resetguest', 'POST', '/reset-password', [
+        'csrf_token' => $resetCsrf,
+        'token' => $resetToken,
+        'password' => 'EditorPass456',
+        'password_confirm' => 'EditorPass456',
+    ]);
+    $editorHash = (string) $pdo->query("SELECT password_hash FROM `{$prefix}users` WHERE username = 'editor'")->fetchColumn();
+    $check(
+        'a valid reset link sets a new password and marks the token used',
+        $reset['status'] === 303
+            && parse_url($headerValue($reset['headers'], 'Location'), PHP_URL_PATH) === '/login'
+            && str_contains($headerValue($reset['headers'], 'Location'), 'reset=1')
+            && farm_password_verify('EditorPass456', $editorHash)
+            && !farm_password_verify('EditorPass123', $editorHash)
+            && $pdo->query("SELECT used_at FROM `{$prefix}password_resets` ORDER BY id DESC LIMIT 1")->fetchColumn() !== null,
+        'status ' . $reset['status'],
+    );
+    $reuse = $http('resetguest', 'GET', '/reset-password?token=' . rawurlencode($resetToken));
+    $check(
+        'a used reset link cannot be opened again',
+        $reuse['status'] === 400 && str_contains($reuse['body'], 'not valid or has expired'),
+        'status ' . $reuse['status'],
+    );
+
+    $oldEditorLogin = $http('editor_old', 'GET', '/login');
+    $oldEditorLogin = $http('editor_old', 'POST', '/login', [
+        'csrf_token' => $csrfFrom($oldEditorLogin['body']),
+        'username' => 'editor',
+        'password' => 'EditorPass123',
+    ]);
+    $newEditorLogin = $http('editor2', 'GET', '/login');
+    $newEditorLogin = $http('editor2', 'POST', '/login', [
+        'csrf_token' => $csrfFrom($newEditorLogin['body']),
+        'username' => 'editor',
+        'password' => 'EditorPass456',
+    ]);
+    $oldSession = $http('editor', 'GET', '/api.php?resource=auth');
+    $check(
+        'password reset signs out older sessions and works with the new password',
+        $oldEditorLogin['status'] === 401
+            && $newEditorLogin['status'] === 303
+            && $oldSession['status'] === 401
+            && $http('editor2', 'GET', '/api.php?resource=auth')['status'] === 200,
+        'old ' . $oldEditorLogin['status'] . ' new ' . $newEditorLogin['status'] . ' old session ' . $oldSession['status'],
+    );
+
+    /* Non-managers cannot open admin pages. */
+    $editorAccount = $http('editor2', 'GET', '/account');
+    $editorAdmin = $http('editor2', 'GET', '/users');
+    $check(
+        'a non-manager can open settings but not admin pages',
+        $editorAccount['status'] === 200
+            && str_contains($editorAccount['body'], 'Account settings')
+            && $editorAdmin['status'] === 403
+            && str_contains($editorAdmin['body'], 'Only a manager'),
+        'account ' . $editorAccount['status'] . ' admin ' . $editorAdmin['status'],
+    );
+
+    /* Read-only demo account and showcase data. */
+    $demoRow = $pdo->query("SELECT * FROM `{$prefix}users` WHERE username = 'demo'")->fetch();
+    $demoFarmId = (string) $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'demo_farm_id'")->fetchColumn();
+    $seedCounts = [];
+    foreach ([
+        'features', 'livestock', 'records', 'reminders', 'rainfall', 'treatment_rules',
+        'photos', 'share_links', 'backup_snapshots', 'api_tokens', 'webhooks', 'notification_deliveries',
+    ] as $seedTable) {
+        $seedCounts[$seedTable] = (int) $pdo->query("SELECT COUNT(*) FROM `{$prefix}{$seedTable}`")->fetchColumn();
+    }
+    $check(
+        'install keeps a read-only demo account and a full example farm',
+        is_array($demoRow) && $demoRow['role'] === 'demo' && (int) $demoRow['active'] === 1
+            && $demoFarmId === '1' && $demoRow['farms'] === $demoFarmId
+            && $seedCounts['features'] === 14 && $seedCounts['livestock'] === 10
+            && $seedCounts['records'] === 18 && $seedCounts['reminders'] === 6
+            && $seedCounts['rainfall'] === 5 && $seedCounts['treatment_rules'] === 2
+            && $seedCounts['photos'] === 2 && $seedCounts['share_links'] === 2
+            && $seedCounts['backup_snapshots'] === 1 && $seedCounts['api_tokens'] === 1
+            && $seedCounts['webhooks'] === 1 && $seedCounts['notification_deliveries'] === 2,
+        json_encode($seedCounts),
+    );
+    $demoLoginPage = $http('demovis', 'GET', '/login');
+    $demoStart = $http('demovis', 'POST', '/login', [
+        'csrf_token' => $csrfFrom($demoLoginPage['body']),
+        'demo' => '1',
+    ]);
+    $demoAuth = $http('demovis', 'GET', '/api.php?resource=auth');
+    $demoCsrf = $headerValue($demoAuth['headers'], 'X-Farm-CSRF');
+    $demoFeatures = $http('demovis', 'GET', '/api.php?resource=features&farm=1');
+    $demoWrite = $http('demovis', 'POST', '/api.php?resource=farms', null, [
+        'Content-Type: application/json',
+        'X-Farm-Request: 1',
+        'X-Farm-CSRF: ' . $demoCsrf,
+    ], ['name' => 'Demo change']);
+    $check(
+        'the demo button signs in read-only and blocks farm changes',
+        $demoStart['status'] === 303
+            && parse_url($headerValue($demoStart['headers'], 'Location'), PHP_URL_PATH) === '/'
+            && $demoAuth['status'] === 200
+            && ($demoAuth['json']['user']['role'] ?? '') === 'demo'
+            && $demoFeatures['status'] === 200
+            && $demoWrite['status'] === 403
+            && str_contains((string) ($demoWrite['json']['error'] ?? ''), 'demo account is read-only'),
+        'start ' . $demoStart['status'] . ' auth ' . $demoAuth['status'] . ' write ' . $demoWrite['status'],
+    );
+    $seedPhotoRows = $pdo->query(
+        "SELECT entity_type, caption, data_url, thumb_url, file_path, taken_at FROM `{$prefix}photos` ORDER BY id"
+    )->fetchAll();
+    $seedPhotoOk = count($seedPhotoRows) === 2;
+    $seedPhotoKinds = [];
+    foreach ($seedPhotoRows as $seedPhoto) {
+        $seedPhotoKinds[] = (string) $seedPhoto['entity_type'];
+        $dataUrl = (string) $seedPhoto['data_url'];
+        $encoded = str_starts_with($dataUrl, 'data:image/jpeg;base64,')
+            ? base64_decode(substr($dataUrl, strlen('data:image/jpeg;base64,')), true) : false;
+        if (!is_string($encoded) || strlen($encoded) < 20
+            || !str_starts_with((string) $seedPhoto['thumb_url'], 'data:image/jpeg;base64,')
+            || (string) $seedPhoto['file_path'] !== ''
+            || (string) $seedPhoto['caption'] === ''
+            || (string) $seedPhoto['taken_at'] === '') {
+            $seedPhotoOk = false;
+        }
+    }
+    sort($seedPhotoKinds);
+    $demoPhotos = $http('demovis', 'GET', '/api.php?resource=photos&farm=1&all=1');
+    $demoPhotoItems = is_array($demoPhotos['json']) ? $demoPhotos['json'] : [];
+    $seedShareRows = $pdo->query(
+        "SELECT label, layers, hide_notes, expires_at, revoked_at FROM `{$prefix}share_links` ORDER BY id"
+    )->fetchAll();
+    $seedShareOk = count($seedShareRows) === 2;
+    foreach ($seedShareRows as $index => $seedShare) {
+        if ($seedShare['revoked_at'] !== null
+            || $seedShare['expires_at'] !== null
+            || (string) $seedShare['label'] === ''
+            || (string) $seedShare['layers'] === '') {
+            $seedShareOk = false;
+        }
+        if ($index === 1 && (int) $seedShare['hide_notes'] !== 1) {
+            $seedShareOk = false;
+        }
+    }
+    $snapshotRow = $pdo->query(
+        "SELECT reason, created_by, payload FROM `{$prefix}backup_snapshots` ORDER BY id DESC LIMIT 1"
+    )->fetch();
+    $snapshotPayload = is_array($snapshotRow) ? json_decode((string) $snapshotRow['payload'], true) : null;
+    $seedSnapshotOk = is_array($snapshotPayload)
+        && ($snapshotRow['reason'] ?? '') === 'Example snapshot after setup'
+        && ($snapshotRow['created_by'] ?? '') === 'Demo data'
+        && count(is_array($snapshotPayload['photos'] ?? null) ? $snapshotPayload['photos'] : []) === 2
+        && count(is_array($snapshotPayload['features'] ?? null) ? $snapshotPayload['features'] : []) === 14
+        && count(is_array($snapshotPayload['animals'] ?? null) ? $snapshotPayload['animals'] : []) === 10;
+    $tokenRow = $pdo->query(
+        "SELECT label, scope, expires_at, revoked_at FROM `{$prefix}api_tokens` LIMIT 1"
+    )->fetch();
+    $hookRow = $pdo->query(
+        "SELECT label, url, active, last_status, last_called_at FROM `{$prefix}webhooks` LIMIT 1"
+    )->fetch();
+    $seedTokenOk = is_array($tokenRow) && $tokenRow['label'] === 'Weather app (example)'
+        && $tokenRow['scope'] === 'read' && $tokenRow['revoked_at'] === null
+        && $tokenRow['expires_at'] === null;
+    $seedHookOk = is_array($hookRow) && $hookRow['label'] === 'Farm alerts (example)'
+        && str_starts_with((string) $hookRow['url'], 'https://alerts.example.test/')
+        && (int) $hookRow['active'] === 1 && (int) $hookRow['last_status'] === 200
+        && $hookRow['last_called_at'] !== null;
+    $alertRows = $pdo->query(
+        "SELECT channel, status, item_count FROM `{$prefix}notification_deliveries` ORDER BY id"
+    )->fetchAll();
+    $seedAlertOk = count($alertRows) === 2;
+    foreach ($alertRows as $alertRow) {
+        if (!in_array($alertRow['channel'], ['email', 'webhook'], true)
+            || $alertRow['status'] !== 'sent' || (int) $alertRow['item_count'] !== 2) {
+            $seedAlertOk = false;
+        }
+    }
+    $alertSentAt = $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'notify_sent_at:1'")->fetchColumn();
+    $seedAlertOk = $seedAlertOk && is_string($alertSentAt) && $alertSentAt !== '';
+    $shareResponse = $http('admin2', 'GET', '/api.php?resource=share&farm=1');
+    $shareListStatus = $shareResponse['status'];
+    $shareList = $shareResponse['json'];
+    $snapshotResponse = $http('admin2', 'GET', '/api.php?resource=backup&farm=1&list=1');
+    $snapshotListStatus = $snapshotResponse['status'];
+    $snapshotList = $snapshotResponse['json'];
+    $seedTokenResponse = $http('admin2', 'GET', '/api.php?resource=api-tokens&farm=1');
+    $seedTokenListStatus = $seedTokenResponse['status'];
+    $seedTokenList = $seedTokenResponse['json'];
+    $seedHookResponse = $http('admin2', 'GET', '/api.php?resource=webhooks&farm=1');
+    $seedHookListStatus = $seedHookResponse['status'];
+    $seedHookList = $seedHookResponse['json'];
+    $seedAlertResponse = $http('admin2', 'GET', '/api.php?resource=notifications&farm=1');
+    $seedAlertListStatus = $seedAlertResponse['status'];
+    $seedAlertList = $seedAlertResponse['json'];
+    $listedShares = is_array($shareList) ? array_filter(
+        $shareList,
+        static fn ($row): bool => is_array($row) && ($row['active'] ?? false) === true,
+    ) : [];
+    $listedSnapshots = is_array($snapshotList['snapshots'] ?? null) ? $snapshotList['snapshots'] : [];
+    $listedTokens = is_array($seedTokenList) ? $seedTokenList : [];
+    $listedHooks = is_array($seedHookList) ? $seedHookList : [];
+    $listedAlerts = is_array($seedAlertList['recent_deliveries'] ?? null) ? $seedAlertList['recent_deliveries'] : [];
+    $alertChannels = [];
+    foreach ($listedAlerts as $row) {
+        $alertChannels[] = (string) ($row['channel'] ?? '') . ':' . (string) ($row['status'] ?? '');
+    }
+    sort($alertChannels);
+    $phpShareRows = $shareListStatus === 200 && count($listedShares) === 2;
+    $check(
+        'the example farm shows photo, share, backup, token, webhook and alert examples',
+        $seedPhotoOk && $seedPhotoKinds === ['animal', 'feature']
+            && $demoPhotos['status'] === 200 && count($demoPhotoItems) === 2
+            && $seedShareOk && $phpShareRows
+            && $snapshotListStatus === 200 && count($listedSnapshots) === 1
+            && ($listedSnapshots[0]['reason'] ?? '') === 'Example snapshot after setup'
+            && $seedSnapshotOk
+            && $seedTokenOk && $seedTokenListStatus === 200
+            && count($listedTokens) === 1 && ($listedTokens[0]['label'] ?? '') === 'Weather app (example)'
+            && $seedHookOk && $seedHookListStatus === 200
+            && count($listedHooks) === 1 && ($listedHooks[0]['label'] ?? '') === 'Farm alerts (example)'
+            && $seedAlertOk && $seedAlertListStatus === 200
+            && $alertChannels === ['email:sent', 'webhook:sent'],
+        'status '
+            . "share {$shareListStatus} snapshot {$snapshotListStatus} token {$seedTokenListStatus} hook {$seedHookListStatus} alert {$seedAlertListStatus}"
+            . ', photos ' . json_encode($seedPhotoRows) . ', shares ' . json_encode($shareList)
+            . ', snapshots ' . json_encode($snapshotList) . ', tokens ' . json_encode($listedTokens)
+            . ', hooks ' . json_encode($listedHooks) . ', alerts ' . json_encode($listedAlerts)
+            . ', counts ' . json_encode($seedCounts),
+    );
+    $pdo->exec("UPDATE `{$prefix}share_links` SET last_ip = '203.0.113.9', open_count = 1, last_used_at = NOW() WHERE farm_id = 1");
+    $demoShare = $http('demovis', 'GET', '/api.php?resource=share&farm=1');
+    $demoSnapshots = $http('demovis', 'GET', '/api.php?resource=backup&farm=1&list=1');
+    $demoFullBackup = $http('demovis', 'GET', '/api.php?resource=backup&farm=1');
+    $demoAccountApis = [];
+    foreach (['sessions', 'auth-log', 'api-tokens', 'webhooks'] as $demoResource) {
+        $demoAccountApis[$demoResource] = $http('demovis', 'GET', '/api.php?resource=' . $demoResource . '&farm=1');
+    }
+    $demoShareLinks = is_array($demoShare['json']) ? $demoShare['json'] : [];
+    $demoShareSafe = $demoShare['status'] === 200 && count($demoShareLinks) === 2;
+    foreach ($demoShareLinks as $demoShareLink) {
+        if (($demoShareLink['last_ip'] ?? null) !== ''
+            || !array_key_exists('expires_at', $demoShareLink) || $demoShareLink['expires_at'] !== null) {
+            $demoShareSafe = false;
+        }
+    }
+    $demoSnapshotList = is_array($demoSnapshots['json']['snapshots'] ?? null) ? $demoSnapshots['json']['snapshots'] : [];
+    $demoAccountApisBlocked = true;
+    foreach ($demoAccountApis as $demoResponse) {
+        $demoAccountApisBlocked = $demoAccountApisBlocked && $demoResponse['status'] === 403
+            && str_contains((string) ($demoResponse['json']['error'] ?? ''), 'demo account cannot open account data');
+    }
+    $check(
+        'the demo account can view example share links and snapshots but no account data',
+        $demoShareSafe
+            && $demoSnapshots['status'] === 200 && count($demoSnapshotList) === 1
+            && $demoFullBackup['status'] === 403
+            && $demoAccountApisBlocked,
+        'share ' . $demoShare['status'] . ' snapshots ' . $demoSnapshots['status'] . ' full backup ' . $demoFullBackup['status']
+            . ' apis ' . json_encode(array_map(static fn (array $x): int => $x['status'], $demoAccountApis))
+            . ' shares ' . json_encode($demoShareLinks),
+    );
+    $adminAuthForFarm = $http('admin2', 'GET', '/api.php?resource=auth');
+    $adminCsrfForFarm = $headerValue($adminAuthForFarm['headers'], 'X-Farm-CSRF');
+    $secondFarm = $http('admin2', 'POST', '/api.php?resource=farms', null, [
+        'Content-Type: application/json',
+        'X-Farm-Request: 1',
+        'X-Farm-CSRF: ' . $adminCsrfForFarm,
+    ], ['name' => 'Second Farm']);
+    $secondFarmId = (int) ($secondFarm['json']['id'] ?? 0);
+    $demoOtherFarm = $http('demovis', 'GET', '/api.php?resource=features&farm=' . $secondFarmId);
+    $demoFarmList = $http('demovis', 'GET', '/api.php?resource=farms');
+    $demoFarmIds = is_array($demoFarmList['json'])
+        ? array_map(static fn ($farm): int => (int) ($farm['id'] ?? 0), $demoFarmList['json'])
+        : [];
+    $demoAdminPages = [
+        'users' => $http('demovis', 'GET', '/users'),
+        'add user' => $http('demovis', 'GET', '/users/add'),
+        'features' => $http('demovis', 'GET', '/features'),
+    ];
+    $demoAdminBlocked = true;
+    foreach ($demoAdminPages as $demoAdminPage) {
+        $demoAdminBlocked = $demoAdminBlocked && $demoAdminPage['status'] === 403;
+    }
+    $check(
+        'the demo account is limited to the example farm and cannot open admin pages',
+        $secondFarm['status'] === 201 && $secondFarmId > 0
+            && $demoOtherFarm['status'] === 403
+            && $demoFarmList['status'] === 200 && $demoFarmIds === [1]
+            && $demoAdminBlocked,
+        'second farm ' . $secondFarm['status'] . ' other ' . $demoOtherFarm['status']
+            . ' farms ' . json_encode($demoFarmIds) . ' pages ' . json_encode(array_map(static fn (array $x): int => $x['status'], $demoAdminPages)),
+    );
+    $demoLogoutLogin = $http('demologout', 'GET', '/login');
+    $http('demologout', 'POST', '/login', [
+        'csrf_token' => $csrfFrom($demoLogoutLogin['body']),
+        'demo' => '1',
+    ]);
+    $demoLogoutPage = $http('demologout', 'GET', '/logout');
+    $demoLogout = $http('demologout', 'POST', '/logout', ['csrf_token' => $csrfFrom($demoLogoutPage['body'])]);
+    $demoAfterLogout = $http('demologout', 'GET', '/api.php?resource=auth');
+    $check(
+        'the demo account can sign out like a normal account',
+        $demoLogoutPage['status'] === 200
+            && str_contains($demoLogoutPage['body'], 'Sign out')
+            && $demoLogout['status'] === 303
+            && $headerValue($demoLogout['headers'], 'Location') === 'http://127.0.0.1:' . $port . '/login?logged_out=1'
+            && $demoAfterLogout['status'] === 401,
+        'page ' . $demoLogoutPage['status'] . ' post ' . $demoLogout['status']
+            . ' location ' . $headerValue($demoLogout['headers'], 'Location') . ' api ' . $demoAfterLogout['status'],
+    );
+    $styleCss = (string) file_get_contents($root . '/assets/style.css');
+    $editorJs = (string) file_get_contents($root . '/assets/editor.js');
+    $check(
+        'read-only style keeps the Sign out control visible',
+        str_contains($styleCss, '.fe-app.is-readonly .fe-left .fe-mini:not([data-action="sign-out"])')
+            && str_contains($styleCss, '.fe-app.is-readonly .fe-user-row [data-action="sign-out"]'),
+    );
+    $check(
+        'editor script has the demo view text, clean login links and read-only share list',
+        str_contains($editorJs, 'Read-only example farm. You can look at the map and print it. Use Sign out to leave.')
+            && str_contains($editorJs, 'login?logged_out=1')
+            && str_contains($editorJs, 'login?expired=1')
+            && !str_contains($editorJs, 'login.php?logged_out=1')
+            && !str_contains($editorJs, 'login.php?expired=1')
+            && str_contains($editorJs, 'state.permissions.edit && !state.readOnly')
+            && !str_contains($editorJs, 'state.readOnly || state.offline || navigator.onLine === false')
+            && str_contains($editorJs, 'if (!state.permissions.edit && !serverRole)')
+            && str_contains($editorJs, "'.fe-left .fe-mini:not([data-action=\"sign-out\"])'")
+            && str_contains($editorJs, "serverRole && serverRole !== 'demo'"),
+    );
+    $demoAccountPage = $http('demovis', 'GET', '/account');
+    $demoAccountPost = $http('demovis', 'POST', '/account', [
+        'csrf_token' => $csrfFrom($demoAccountPage['body']),
+        'action' => 'profile',
+        'name' => 'Changed demo',
+        'email' => 'demo@example.test',
+    ]);
+    $demoNameAfter = (string) $pdo->query("SELECT name FROM `{$prefix}users` WHERE username = 'demo'")->fetchColumn();
+    $check(
+        'the demo account cannot change account settings',
+        $demoAccountPage['status'] === 200
+            && str_contains($demoAccountPage['body'], 'The demo account is read-only.')
+            && !str_contains($demoAccountPage['body'], 'Change password')
+            && $demoAccountPost['status'] === 403
+            && $demoNameAfter === 'Demo account',
+        'page ' . $demoAccountPage['status'] . ' post ' . $demoAccountPost['status'],
+    );
+    $usersPage = $http('admin2', 'GET', '/users');
+    $demoEdit = $http('admin2', 'GET', '/users/' . (int) $demoRow['id']);
+    $check(
+        'manager users page lists the read-only demo account and role',
+        $usersPage['status'] === 200 && str_contains($usersPage['body'], 'demo')
+            && $demoEdit['status'] === 200
+            && str_contains($demoEdit['body'], 'Demo accounts can view every feature but cannot change farm data.')
+            && preg_match('/<option value="demo" selected>/', $demoEdit['body']) === 1,
+        'status ' . $usersPage['status'] . ' edit ' . $demoEdit['status'],
+    );
+
+    /* An upgraded database with real data gets no public demo account. */
+    $pdo->exec("DELETE FROM `{$prefix}users` WHERE username = 'demo'");
+    $pdo->exec("DELETE FROM `{$prefix}meta` WHERE name = 'demo_farm_id'");
+    $upgradeAccounts = new FarmAccounts($pdo, $prefix, $config);
+    $upgradeDemo = $upgradeAccounts->ensureDemoAccount();
+    $upgradeLogin = $http('upgradeguest', 'GET', '/login');
+    $check(
+        'an upgraded database without a demo farm has no demo account or button',
+        $upgradeDemo === null
+            && $http('upgradeguest', 'POST', '/login', [
+                'csrf_token' => $csrfFrom($upgradeLogin['body']),
+                'demo' => '1',
+            ])['status'] === 403
+            && !str_contains($upgradeLogin['body'], 'Open the demo farm'),
+        'status ' . $upgradeLogin['status'],
+    );
+} catch (Throwable $error) {
+    $check('the check completes', false, $error->getMessage());
+} finally {
+    if (is_resource($proc)) {
+        @proc_terminate($proc, 15);
+        @proc_close($proc);
+    }
+    if ($pdo instanceof PDO) {
+        $pdo = null;
+    }
+    if (isset($config) && $tempDb !== $farmDb && preg_match('/^farm_standalone_check_[a-f0-9]+$/', $tempDb)) {
+        try {
+            $server = new PDO($serverDsn, (string) $config['user'], (string) $config['password'], [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            ]);
+            $server->exec("DROP DATABASE IF EXISTS `{$tempDb}`");
+        } catch (Throwable $dropError) {
+            fwrite(STDERR, 'Could not drop the temporary database: ' . $dropError->getMessage() . "\n");
+        }
+    }
+    $removeDir($tempRoot);
+}
+
+$failed = count(array_filter($checks, static fn (string $line): bool => str_starts_with($line, 'FAIL')));
+echo implode("\n", $checks), "\n";
+echo 'STANDALONE CHECK ' . (count($checks) - $failed) . '/' . count($checks) . ' ' . ($failed ? 'FAIL' : 'PASS') . "\n";
+exit($failed ? 1 : 0);

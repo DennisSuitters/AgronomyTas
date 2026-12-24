@@ -1,0 +1,1713 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New tools check</title>
+<!--
+  Check the new farm tools in the editor with a fake API:
+  task assignment and proof photos, pasture cover and feed days, spray and
+  fertiliser fields, QR labels, issue pins and tasks, the sale-ready list,
+  the OpenWeatherMap widget, key and location controls, location choices, busy
+  key test state, alerts and farm advice, rain and wind details, time zones,
+  keyboard controls, refresh and offline refresh, map file import and the map
+  pack.
+  The page reads and writes no farm data.
+  Run: bin/check-all.sh browser:new-tools.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Tool farm" data-storage-key="check-new-tools"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+/* Fixtures: one hectare pasture with a gate, a water trough, two animals and one open issue. */
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+function box(lat, lng, widthM, heightM) {
+  const dLat = heightM / 110574;
+  const dLng = widthM / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function areaSqm(points) {
+  const [lat0, lng0] = points[0];
+  const xy = points.map(([lat, lng]) => [(lng - lng0) * perLng(lat0), (lat - lat0) * 110574]);
+  let sum = 0;
+  for (let i = 0; i < xy.length; i += 1) {
+    const [x1, y1] = xy[i];
+    const [x2, y2] = xy[(i + 1) % xy.length];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum / 2);
+}
+const today = new Date().toISOString().slice(0, 10);
+const bytesOf = (value) => (typeof value === 'string' ? new TextEncoder().encode(value) : value);
+const u16 = (value) => new Uint8Array([value & 255, (value >>> 8) & 255]);
+const u32 = (value) => new Uint8Array([value & 255, (value >>> 8) & 255, (value >>> 16) & 255, (value >>> 24) & 255]);
+const concatBytes = (...parts) => {
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return out;
+};
+const zipBytes = (entries) => {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = bytesOf(entry.name);
+    const data = bytesOf(entry.content);
+    const local = concatBytes(
+      u32(0x04034b50), u16(20), u16(0), u16(0), u16(0), u16(0), u32(0),
+      u32(data.length), u32(data.length), u16(name.length), u16(0), name, data,
+    );
+    const central = concatBytes(
+      u32(0x02014b50), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0), u32(0),
+      u32(data.length), u32(data.length), u16(name.length), u16(0), u16(0), u16(0), u16(0),
+      u32(0), u32(offset), name,
+    );
+    locals.push(local);
+    centrals.push(central);
+    offset += local.length;
+  }
+  const local = concatBytes(...locals);
+  const central = concatBytes(...centrals);
+  return concatBytes(local, central,
+    concatBytes(u32(0x06054b50), u16(0), u16(0), u16(entries.length), u16(entries.length),
+      u32(central.length), u32(local.length), u16(0)));
+};
+const shpBytes = (shapeType, points) => {
+  const content = new Uint8Array(4 + 32 + 4 + 4 + 4 + points.length * 16);
+  const view = new DataView(content.buffer);
+  let at = 0;
+  view.setInt32(at, shapeType, true); at += 4;
+  const xs = points.map((point) => point[0]);
+  const ys = points.map((point) => point[1]);
+  view.setFloat64(at, Math.min(...xs), true); at += 8;
+  view.setFloat64(at, Math.min(...ys), true); at += 8;
+  view.setFloat64(at, Math.max(...xs), true); at += 8;
+  view.setFloat64(at, Math.max(...ys), true); at += 8;
+  view.setInt32(at, 1, true); at += 4;
+  view.setInt32(at, points.length, true); at += 4;
+  view.setInt32(at, 0, true); at += 4;
+  for (const [lng, lat] of points) {
+    view.setFloat64(at, lng, true); at += 8;
+    view.setFloat64(at, lat, true); at += 8;
+  }
+  const header = new Uint8Array(8);
+  const hv = new DataView(header.buffer);
+  hv.setInt32(0, 1, false);
+  hv.setInt32(4, content.length / 2, false);
+  const body = concatBytes(header, content);
+  const fileHeader = new Uint8Array(100);
+  const fv = new DataView(fileHeader.buffer);
+  fv.setInt32(0, 9994, false);
+  fv.setInt32(24, (100 + body.length) / 2, false);
+  fv.setInt32(28, 1000, true);
+  fv.setInt32(32, shapeType, true);
+  return concatBytes(fileHeader, body);
+};
+const dbfBytes = (name) => {
+  const fieldLength = 40;
+  const headerLength = 32 + 32 + 1;
+  const recordLength = 1 + fieldLength;
+  const header = new Uint8Array(headerLength);
+  const hv = new DataView(header.buffer);
+  header[0] = 0x03;
+  hv.setUint32(4, 1, true);
+  hv.setUint16(8, headerLength, true);
+  hv.setUint16(10, recordLength, true);
+  header.set(bytesOf('name').slice(0, 10), 32);
+  header[32 + 11] = 'C'.charCodeAt(0);
+  header[32 + 16] = fieldLength;
+  header[headerLength - 1] = 0x0d;
+  const record = new Uint8Array(recordLength).fill(0x20);
+  record[0] = 0x20;
+  record.set(bytesOf(name).slice(0, fieldLength), 1);
+  return concatBytes(header, record, new Uint8Array([0x1a]));
+};
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const points = box(-37.65, 144.75, 100, 100);
+const features = [
+  {
+    id: 1, farm_id: 1, name: 'North pasture', category: 'pasture', geometry_type: 'polygon',
+    crop_type: 'Ryegrass', fence_type: '', color: '#8a9a5b', notes: 'Good grass',
+    points, gates: [
+      { id: 'gate-north-1', at: 0.2, width: 3.2, swing: 'in', hinge: 'left' },
+      { id: 'gate-north-2', at: 0.6, width: 2.8, swing: 'out', hinge: 'right' },
+    ],
+    area_sqm: areaSqm(points), length_m: 0, svg: '', version: 1,
+    pasture_cover: 2000, cover_date: today, grazing_days: 10, rest_days: 14, rest_since: '',
+  },
+  {
+    id: 2, farm_id: 1, name: 'South trough', category: 'water', geometry_type: 'polygon',
+    asset_type: 'Trough', crop_type: '', fence_type: '', color: '#3d7ea6', notes: '',
+    points: box(-37.66, 144.76, 10, 10), gates: [], area_sqm: 100, length_m: 0, svg: '', version: 1,
+  },
+];
+const animals = [
+  {
+    id: 10, farm_id: 1, eid: '982000000000010', name: 'Daisy', species: 'Cattle', sex: 'female',
+    dob: '2021-01-01', weight_kg: 500, target_weight_kg: 600, health: 'healthy', health_notes: '',
+    area_id: 1, status: 'active', version: 1,
+  },
+  {
+    id: 11, farm_id: 1, eid: '982000000000011', name: 'Moss', species: 'Cattle', sex: 'male',
+    dob: '2022-01-01', weight_kg: 650, target_weight_kg: 600, health: 'healthy', health_notes: '',
+    area_id: null, status: 'active', version: 1,
+  },
+  {
+    id: 12, farm_id: 1, eid: '982000000000012', name: 'Clover', species: 'Cattle', sex: 'female',
+    dob: '2021-06-01', weight_kg: 655, target_weight_kg: 600, health: 'healthy', health_notes: '',
+    area_id: null, status: 'active', version: 1, withdrawal: { active: true, until: '2099-01-01' },
+  },
+];
+let records = [{
+  id: 50, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue',
+  record_date: today, note: 'Thistles by the gate', yield_amount: null, yield_unit: '',
+  product: '', rate: '', reentry_until: null, harvest_withhold_until: null,
+  issue_type: 'Pest', severity: 'high', issue_status: 'open', lat: -37.6495, lng: 144.7505,
+  photo_thumb: '', version: 1, created_at: today,
+}, {
+  id: 46, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'spray',
+  record_date: today, note: 'Spray test', yield_amount: null, yield_unit: '',
+  product: 'Glyphosate 450', rate: '2 L/ha', reentry_until: '2099-01-01', harvest_withhold_until: '2099-01-05',
+  issue_type: '', severity: '', issue_status: '', lat: null, lng: null,
+  photo_thumb: '', version: 1, created_at: today,
+}, {
+  id: 48, farm_id: 1, feature_id: 2, feature_name: 'South trough', kind: 'issue',
+  record_date: '2026-12-02', note: 'Leaking trough', yield_amount: null, yield_unit: '',
+  product: '', rate: '', reentry_until: null, harvest_withhold_until: null,
+  issue_type: 'Water leak', severity: 'low', issue_status: 'resolved', lat: null, lng: null,
+  photo_thumb: '', version: 1, created_at: '2026-12-02',
+}];
+const activeWithholdings = () => records.filter((record) => ['spray', 'fertiliser'].includes(record.kind)
+  && ((record.reentry_until && record.reentry_until >= today)
+    || (record.harvest_withhold_until && record.harvest_withhold_until >= today)));
+const openIssues = [
+  { ...records[0] },
+  {
+    id: 49, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue',
+    record_date: '2026-12-01', note: 'Old thistles by the creek', yield_amount: null, yield_unit: '',
+    product: '', rate: '', reentry_until: null, harvest_withhold_until: null,
+    issue_type: 'Weed', severity: 'low', issue_status: 'in_progress', lat: -37.6510, lng: 144.7520,
+    photo_thumb: '', version: 1, created_at: '2026-12-01',
+  },
+];
+let reminders = [
+  {
+    id: 60, farm_id: 1, title: 'Check water pump', kind: 'maintenance', due_on: '2026-12-22',
+    repeat_days: null, note: 'Fix the float', entity_type: 'feature', entity_id: 1,
+    done: false, assignee: 'Ana', done_by: '', done_at: null, proof_photo_id: null,
+    proof_thumb: '', version: 1,
+  },
+  {
+    id: 61, farm_id: 1, title: 'Fix fence', kind: 'maintenance', due_on: '2026-12-19',
+    repeat_days: null, note: 'Replace post', entity_type: 'feature', entity_id: 1,
+    done: true, assignee: 'Ana', done_by: 'Ana', done_at: '2026-12-19 08:30:00',
+    proof_photo_id: 70, proof_thumb: pixel, version: 2,
+  },
+];
+const photos = [];
+let nextId = 200;
+const calls = [];
+const forecasts = [];
+const farms = [{
+  id: 1, name: 'Tool farm', area_unit: 'sqm', distance_unit: 'm',
+  created_at: '', feature_count: 2, animal_count: 2,
+}];
+const forecastBase = new Date();
+forecastBase.setHours(0, 0, 0, 0);
+let forecast = {
+  provider: 'OpenWeatherMap', lat: -37.65, lng: 144.75, updated_at: new Date().toISOString(),
+  current: {
+    at: new Date().toISOString(), name: 'Melbourne', temp_c: 18.6, feels_like_c: 18.0,
+    description: 'light rain', icon: '10d', humidity: 82, pressure_hpa: 1008,
+    wind_kmh: 29, gust_kmh: 43, clouds: 90, rain_mm: 1.2, visibility_km: 9.0,
+    sunrise: new Date(Date.now() - 3600000).toISOString(),
+    sunset: new Date(Date.now() + 36000000).toISOString(),
+  },
+  items: Array.from({ length: 32 }, (_, index) => {
+    if (index === 0) return {
+      at: new Date(forecastBase.getTime() + 3600000).toISOString(), temp_c: 19.4, description: 'heavy rain',
+      icon: '10d', wind_ms: 12, wind_kmh: 43, gust_ms: 18, rain_mm: 12.5, pop: 80,
+    };
+    const day = Math.floor(index / 4);
+    const hour = 1 + (index % 4) * 6;
+    return {
+      at: new Date(forecastBase.getTime() + day * 86400000 + hour * 3600000).toISOString(),
+      temp_c: 14 + ((index * 3) % 9), description: 'partly cloudy', icon: '02d',
+      wind_ms: 4, wind_kmh: 14, gust_ms: 6, rain_mm: 0.2, pop: 20,
+    };
+  }),
+  alerts: [
+    { type: 'rain', level: 'high', at: new Date(Date.now() + 3600000).toISOString(), title: 'Heavy rain likely', detail: 'Rain 12.5 mm, 80% chance.' },
+    { type: 'wind', level: 'watch', at: new Date(Date.now() + 3600000).toISOString(), title: 'Wind watch', detail: 'Wind 43 km/h, gust 65 km/h.' },
+  ],
+};
+const baseForecast = forecast;
+let weatherSettings = { configured: true, source: 'saved', provider: 'OpenWeatherMap', mode: 'forecast', location: null };
+let weatherFail = false;
+let weatherBusy = false;
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id'));
+  let body = {};
+  try { body = init.body ? JSON.parse(init.body) : {}; } catch { body = {}; }
+  calls.push({ resource, method, id, body, params: Object.fromEntries(url.searchParams) });
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Not found.' }, 404);
+      Object.assign(feature, body);
+      feature.version += 1;
+      return json(feature);
+    }
+    return json(features);
+  }
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'records') {
+    if (method === 'POST') {
+      const feature = features.find((item) => item.id === Number(body.feature_id));
+      const created = {
+        id: nextId += 1, farm_id: 1, feature_name: feature?.name || '', yield_amount: null,
+        yield_unit: '', product: '', rate: '', reentry_until: null, harvest_withhold_until: null,
+        issue_type: '', severity: '', issue_status: '', lat: null, lng: null,
+        photo_thumb: '', version: 1, created_at: today, record_date: today, note: '', ...body,
+      };
+      created.feature_id = Number(created.feature_id);
+      records.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const record = records.find((item) => item.id === id);
+      if (!record) return json({ error: 'Not found.' }, 404);
+      Object.assign(record, body);
+      record.version += 1;
+      return json(record);
+    }
+    if (method === 'DELETE') {
+      records = records.filter((item) => item.id !== id);
+      return json({ ok: true });
+    }
+    if (url.searchParams.get('issues') === '1') return json(openIssues);
+    if (url.searchParams.get('withholding') === '1') return json(activeWithholdings());
+    const featureId = Number(url.searchParams.get('feature') || 0);
+    if (featureId) return json(records.filter((item) => Number(item.feature_id) === featureId));
+    return json(records);
+  }
+  if (resource === 'reminders') {
+    if (method === 'POST') {
+      const created = {
+        id: nextId += 1, farm_id: 1, repeat_days: null, done: false, assignee: '', done_by: '',
+        done_at: null, proof_photo_id: null, proof_thumb: '', version: 1,
+        title: '', kind: 'other', due_on: null, note: '', entity_type: '', entity_id: null,
+        ...body,
+      };
+      if (created.entity_type === '' || created.entity_id === null) {
+        created.entity_type = '';
+        created.entity_id = null;
+      }
+      reminders.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const reminder = reminders.find((item) => item.id === id);
+      if (!reminder) return json({ error: 'Not found.' }, 404);
+      Object.assign(reminder, body);
+      if (body.done === true && !reminder.done_by) {
+        reminder.done_by = 'Sam Worker';
+        reminder.done_at = new Date().toISOString();
+      }
+      if (!body.done) reminder.version += 1;
+      return json(reminder);
+    }
+    if (method === 'DELETE') {
+      reminders = reminders.filter((item) => item.id !== id);
+      return json({ ok: true });
+    }
+    return json(reminders);
+  }
+  if (resource === 'photos') {
+    if (method === 'POST') {
+      const created = {
+        id: nextId += 1, farm_id: 1, entity_type: body.entity_type || 'feature',
+        entity_id: Number(body.entity_id || 0), caption: body.caption || '',
+        data_url: body.data_url || '', thumb_url: body.thumb_url || body.data_url || '',
+        version: 1, created_at: today,
+      };
+      photos.push(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      const photo = photos.find((item) => item.id === id);
+      return json(photo || { ok: true });
+    }
+    const entityId = Number(url.searchParams.get('entity') || 0);
+    const entityType = url.searchParams.get('entity_type') || '';
+    if (entityId) {
+      return json(photos.filter((item) => item.entity_id === entityId && (!entityType || item.entity_type === entityType)));
+    }
+    return json(photos);
+  }
+  if (resource === 'weather-settings') {
+    if (method === 'POST') {
+      if (Object.hasOwn(body, 'provider')) {
+        weatherSettings = { ...weatherSettings, mode: body.provider === 'onecall' ? 'onecall' : 'forecast' };
+      }
+      if (Object.hasOwn(body, 'api_key')) {
+        weatherSettings = { ...weatherSettings, configured: true, source: 'saved', provider: 'OpenWeatherMap' };
+      }
+      if (Object.hasOwn(body, 'location')) {
+        const label = String(body.location || '').trim();
+        weatherSettings = {
+          ...weatherSettings,
+          location: label === '' ? null : {
+            label,
+            lat: Number(body.lat ?? -42.8821),
+            lng: Number(body.lng ?? 147.3272),
+          },
+        };
+      }
+      const settingsResponse = { ...weatherSettings };
+      if (Object.hasOwn(body, 'api_key') && weatherSettings.mode === 'onecall' && String(body.api_key || '').startsWith('badcall')) {
+        settingsResponse.warning = 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Layers > Weather API key, or switch the forecast source to 5-day forecast.';
+      }
+      return json(settingsResponse);
+    }
+    if (method === 'DELETE') {
+      weatherSettings = { ...weatherSettings, configured: false, source: '' };
+      return json(weatherSettings);
+    }
+    return json(weatherSettings);
+  }
+  if (resource === 'weather-test') {
+    if (method !== 'POST') return json({ error: 'That method is not allowed.' }, 405);
+    const key = String(body.api_key || '');
+    if (key === 'goodkey123456') await wait(80);
+    if (!key && !weatherSettings.configured) {
+      return json({ error: 'Paste or save an OpenWeatherMap API key first.' }, 400);
+    }
+    if (key.startsWith('bad')) {
+      return json({ error: 'OpenWeatherMap rejected the API key. Check the key in Layers > Weather API key.' }, 502);
+    }
+    return json({ ok: true, place: 'Melbourne', message: 'OpenWeatherMap accepted the key for Melbourne.' });
+  }
+  if (resource === 'weather') {
+    if (weatherBusy) return json({ error: 'Too many weather requests. Try again in 30 seconds.', code: 'weather_rate_limited' }, 429);
+    if (weatherFail) return json({ error: 'Could not reach OpenWeatherMap. Check the internet connection and try again.' }, 502);
+    if (url.searchParams.get('refresh') === '1') {
+      forecast = { ...forecast, updated_at: new Date().toISOString() };
+    }
+    return json(forecast);
+  }
+  if (resource === 'weather-location-search') {
+    if (method !== 'POST') return json({ error: 'That method is not allowed.' }, 405);
+    const query = String(body.query || '').trim();
+    if (/^nowhere$/i.test(query)) return json({ error: 'Town not found. Check the spelling or enter lat,lng coordinates.' }, 400);
+    if (/^richmond$/i.test(query)) {
+      return json({ matches: [
+        { label: 'Richmond, Tasmania, AU', lat: -42.735, lng: 147.438 },
+        { label: 'Richmond, Victoria, AU', lat: -37.8183, lng: 145.0 },
+      ] });
+    }
+    return json({ matches: [{ label: 'Hobart, Tasmania, AU', lat: -42.8821, lng: 147.3272 }] });
+  }
+  if (resource === 'notifications') return json({ configured: false, count: 0 });
+  if (resource === 'backup') {
+    return json({
+      snapshots: [], automatic: { available: true, last_verified_at: new Date().toISOString() },
+      migration: { schema_version: 25, target_version: 25 },
+    });
+  }
+  if (resource === 'issue-report') {
+    const type = url.searchParams.get('type') || '';
+    const severity = url.searchParams.get('severity') || '';
+    const status = url.searchParams.get('status') || '';
+    const area = Number(url.searchParams.get('area') || 0);
+    const from = url.searchParams.get('from') || '';
+    const to = url.searchParams.get('to') || '';
+    const issues = records.filter((record) => record.kind === 'issue')
+      .filter((record) => (!type || record.issue_type === type) && (!severity || record.severity === severity)
+        && (!status || record.issue_status === status) && (!area || Number(record.feature_id) === area)
+        && (!from || String(record.record_date || '') >= from) && (!to || String(record.record_date || '') <= to));
+    return json({
+      from, to, type, severity, status, area_id: area || null, items: issues,
+      totals: {
+        total: issues.length,
+        open: issues.filter((record) => record.issue_status === 'open').length,
+        in_progress: issues.filter((record) => record.issue_status === 'in_progress').length,
+        resolved: issues.filter((record) => record.issue_status === 'resolved').length,
+        high: issues.filter((record) => record.severity === 'high').length,
+        medium: issues.filter((record) => record.severity === 'medium').length,
+        low: issues.filter((record) => record.severity === 'low').length,
+      },
+    });
+  }
+  if (resource === 'geojson') {
+    if (method === 'GET') {
+      if (url.searchParams.get('format') === 'kml') {
+        return new Response('<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Tool farm</name></Document></kml>', {
+          status: 200, headers: { 'Content-Type': 'application/vnd.google-earth.kml+xml' },
+        });
+      }
+      return json({ type: 'FeatureCollection', name: 'Tool farm', features: [] });
+    }
+    const list = Array.isArray(body.features) ? body.features : [];
+    if (url.searchParams.get('preview') === '1') {
+      return json({
+        features: list.length, skipped: 0,
+        items: list.map((item) => ({ name: item.properties?.name || 'Imported item', valid: true })),
+        errors: [],
+      });
+    }
+    return json({
+      features: list.length, skipped: 0, import_id: 901,
+      items: list.map((item) => ({ name: item.properties?.name || 'Imported item', valid: true })),
+      errors: [],
+    });
+  }
+  if (resource === 'geojson-undo') {
+    if (method === 'POST') return json({ features: 1 });
+    return json({});
+  }
+  if (resource === 'api-tokens' || resource === 'webhooks') return json([]);
+  return json([]);
+};
+
+/* Record canvas fills so the check can see the red high-severity issue pin. */
+const fills = [];
+const originalFill = CanvasRenderingContext2D.prototype.fill;
+CanvasRenderingContext2D.prototype.fill = function (...args) {
+  fills.push(String(this.fillStyle || '').toLowerCase());
+  return originalFill.apply(this, args);
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + (event.reason?.message || event.reason)));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const textOf = (selector) => document.querySelector(selector)?.textContent || '';
+
+(async () => {
+  try {
+    window.requestAnimationFrame = (fn) => window.setTimeout(() => fn(performance.now()), 0);
+    window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+    const editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 2, 'feature list');
+
+    /* Task assignment and proof photos. */
+    const doneRow = await until(() => document.querySelector('[data-reminder-row="61"]'), 'done task row');
+    check('a reminder shows its worker, who marked it done and the proof photo',
+      /Assigned to Ana/.test(doneRow.textContent) && /Done by Ana/.test(doneRow.textContent)
+        && Boolean(doneRow.querySelector('img.fe-reminder-proof')),
+      doneRow.textContent.slice(0, 160));
+    const openRow = document.querySelector('[data-reminder-row="60"]');
+    check('an open task has a proof photo upload control',
+      Boolean(openRow?.querySelector('input[data-reminder-proof="60"]')),
+      openRow?.innerHTML || 'no row');
+    const doneBox = document.querySelector('[data-reminder-done="60"]');
+    doneBox.checked = true;
+    doneBox.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => /Done by Sam Worker/.test(textOf('[data-reminder-row="60"]')), 'done task update');
+    const doneCall = calls.find((call) => call.resource === 'reminders' && call.method === 'PATCH' && call.id === 60);
+    check('marking a task done sends the done state and keeps the worker name',
+      Boolean(doneCall) && doneCall.body.done === true,
+      JSON.stringify(doneCall?.body || null));
+
+    /* Open the pasture and check spray and fertiliser fields plus the issue row. */
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'pasture row'));
+    const form = await until(() => document.querySelector('form[data-form="record"][data-feature-id="1"]'), 'record form');
+    const withholdingBox = form.closest('section')?.querySelector('[data-withholding-warning]');
+    check('an area with active spray records shows a withholding warning',
+      Boolean(withholdingBox) && /Glyphosate 450/.test(withholdingBox.textContent || '')
+        && /Re-entry until 2099-01-01/.test(withholdingBox.textContent || '')
+        && /Harvest withholding until 2099-01-05/.test(withholdingBox.textContent || ''),
+      withholdingBox?.textContent || 'no warning');
+    check('the record form has a spray and fertiliser choice and an issue choice',
+      [...form.querySelector('select[name="kind"]').options].map((option) => option.value).includes('fertiliser')
+        && [...form.querySelector('select[name="kind"]').options].map((option) => option.value).includes('issue'),
+      [...form.querySelector('select[name="kind"]').options].map((option) => option.value).join(','));
+    const kind = form.querySelector('select[name="kind"]');
+    change(kind, 'spray');
+    const productFields = form.querySelector('[data-product-fields]');
+    check('spray shows the product, rate and withholding fields',
+      productFields && !productFields.hidden && Boolean(form.querySelector('[name="product"]'))
+        && Boolean(form.querySelector('[name="rate"]')) && Boolean(form.querySelector('[name="reentry_until"]'))
+        && Boolean(form.querySelector('[name="harvest_withhold_until"]')),
+      'missing product fields');
+    form.querySelector('[name="note"]').value = 'Weed spray test';
+    form.querySelector('[name="product"]').value = 'Glyphosate 450';
+    form.querySelector('[name="rate"]').value = '2 L/ha';
+    form.querySelector('[name="reentry_until"]').value = '2026-12-22';
+    form.querySelector('[name="harvest_withhold_until"]').value = '2027-01-10';
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const sprayCall = await until(() => calls.find((call) => call.resource === 'records'
+      && call.method === 'POST' && call.body.product === 'Glyphosate 450'), 'spray record post');
+    check('adding a spray record sends its product, rate and waiting dates',
+      sprayCall.body.kind === 'spray' && sprayCall.body.rate === '2 L/ha'
+        && sprayCall.body.reentry_until === '2026-12-22'
+        && sprayCall.body.harvest_withhold_until === '2027-01-10',
+      JSON.stringify(sprayCall.body));
+
+    await until(() => document.querySelector('form[data-form="record"][data-feature-id="1"]'), 'record form again');
+    const form2 = document.querySelector('form[data-form="record"][data-feature-id="1"]');
+    change(form2.querySelector('select[name="kind"]'), 'fertiliser');
+    check('fertiliser shows the product and harvest withholding fields',
+      !form2.querySelector('[data-product-fields]').hidden
+        && Boolean(form2.querySelector('[name="harvest_withhold_until"]')),
+      'fertiliser fields hidden');
+    change(form2.querySelector('select[name="kind"]'), 'issue');
+    check('issue shows the type, severity, status and pin fields',
+      !form2.querySelector('[data-issue-fields]').hidden
+        && Boolean(form2.querySelector('[name="issue_type"]')) && Boolean(form2.querySelector('[name="severity"]'))
+        && Boolean(form2.querySelector('[name="issue_status"]')) && Boolean(form2.querySelector('[name="lat"]'))
+        && Boolean(form2.querySelector('[name="lng"]'))
+        && Boolean(form2.querySelector('[data-record-locate]')),
+      'issue fields hidden');
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (ok) => ok({ coords: { latitude: -37.649123, longitude: 144.751234 } }),
+      },
+    });
+    click(form2.querySelector('[data-record-locate]'));
+    await until(() => form2.querySelector('[name="lat"]').value === '-37.649123', 'issue pin from location');
+    check('Use my location fills the issue pin fields',
+      form2.querySelector('[name="lat"]').value === '-37.649123'
+        && form2.querySelector('[name="lng"]').value === '144.751234',
+      `${form2.querySelector('[name="lat"]').value}, ${form2.querySelector('[name="lng"]').value}`);
+
+    const issueRow = await until(() => document.querySelector('[data-issue-task="50"]')?.closest('li'), 'issue row');
+    check('an issue row shows its type, severity, status, photo input and Make task button',
+      /Pest/.test(issueRow.textContent) && /high/.test(issueRow.textContent) && /open/.test(issueRow.textContent)
+        && Boolean(issueRow.querySelector('input[data-issue-photo="50"]'))
+        && /Make task/.test(issueRow.textContent),
+      issueRow.textContent.slice(0, 160));
+    click(document.querySelector('[data-issue-task="50"]'));
+    const taskForm = await until(() => document.querySelector('form[data-form="reminder"]'), 'issue task form');
+    check('Make task opens a prefilled task form with the linked area and note',
+      /Fix Pest: North pasture/.test(taskForm.querySelector('[name="title"]').value || '')
+        && taskForm.querySelector('[name="kind"]').value === 'maintenance'
+        && /Thistles by the gate/.test(taskForm.querySelector('[name="note"]').value || '')
+        && taskForm.querySelector('[name="linked"]').value === 'feature:1',
+      taskForm.outerHTML.slice(0, 240));
+    taskForm.querySelector('[name="due_on"]').value = '2027-01-15';
+    taskForm.querySelector('[name="assignee"]').value = 'Ana';
+    taskForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const taskCall = await until(() => calls.find((call) => call.resource === 'reminders'
+      && call.method === 'POST' && /Fix Pest: North pasture/.test(call.body.title || '')), 'issue task post');
+    check('Make task saves the chosen due date, worker and linked area',
+      taskCall.body.kind === 'maintenance' && taskCall.body.entity_type === 'feature'
+        && Number(taskCall.body.entity_id) === 1 && /Thistles by the gate/.test(taskCall.body.note || '')
+        && taskCall.body.due_on === '2027-01-15' && taskCall.body.assignee === 'Ana',
+      JSON.stringify(taskCall.body));
+
+    const issueForm = await until(() => document.querySelector('form[data-form="record"][data-feature-id="1"]'), 'record form for new issue');
+    change(issueForm.querySelector('select[name="kind"]'), 'issue');
+    issueForm.querySelector('[name="note"]').value = 'New scouting issue';
+    change(issueForm.querySelector('[name="issue_type"]'), 'Disease');
+    change(issueForm.querySelector('[name="severity"]'), 'medium');
+    issueForm.querySelector('[name="lat"]').value = '-37.6499';
+    issueForm.querySelector('[name="lng"]').value = '144.7509';
+    issueForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const newIssueCall = await until(() => calls.find((call) => call.resource === 'records'
+      && call.method === 'POST' && call.body.note === 'New scouting issue'), 'new issue post');
+    check('adding a scouting issue sends its type, severity and pin',
+      newIssueCall.body.kind === 'issue' && newIssueCall.body.issue_type === 'Disease'
+        && newIssueCall.body.severity === 'medium' && Number(newIssueCall.body.lat) === -37.6499
+        && Number(newIssueCall.body.lng) === 144.7509,
+      JSON.stringify(newIssueCall.body));
+
+    /* Issue pins on the map, including issues beyond the first records page. */
+    await until(() => fills.includes('#b91c1c') && fills.includes('#a16207'), 'issue pins');
+    check('the map draws issue pins from all open issues, not only the first records page',
+      fills.includes('#b91c1c') && fills.includes('#a16207')
+        && calls.some((call) => call.resource === 'records' && call.method === 'GET' && call.params.issues === '1'),
+      fills.slice(-20).join(','));
+
+    /* Tap the red issue pin to open the issue record. */
+    const mapCanvas = document.querySelector('[data-el="canvas"]');
+    const mapRect = mapCanvas.getBoundingClientRect();
+    const view = editor.getState().view;
+    const worldScale = 256 * 2 ** view.zoom;
+    const worldX = (lng) => ((lng + 180) / 360) * worldScale;
+    const worldY = (lat) => {
+      const sin = Math.sin((lat * Math.PI) / 180);
+      return (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * worldScale;
+    };
+    const pinX = mapRect.left + (worldX(144.7505) - worldX(view.lng)) + mapRect.width / 2;
+    const pinY = mapRect.top + (worldY(-37.6495) - worldY(view.lat)) + mapRect.height / 2;
+    const PointerCtor = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+    mapCanvas.dispatchEvent(new PointerCtor('pointerdown', {
+      bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 9, pointerType: 'touch', isPrimary: true,
+      clientX: pinX, clientY: pinY,
+    }));
+    window.dispatchEvent(new PointerCtor('pointerup', {
+      bubbles: true, cancelable: true, button: 0, buttons: 0, pointerId: 9, pointerType: 'touch', isPrimary: true,
+      clientX: pinX, clientY: pinY,
+    }));
+    const issueEdit = await until(() => document.querySelector('[data-edit-form="record"][data-id="50"]'), 'issue edit form from pin');
+    check('tapping an issue pin opens that issue record',
+      Boolean(issueEdit) && editor.getState().selectedFeatureId === 1
+        && /Thistles by the gate/.test(issueEdit.querySelector('[name="note"]').value || ''),
+      issueEdit?.outerHTML.slice(0, 160) || 'no edit form');
+
+    /* The weather overlay loads above the map before the layers panel opens. */
+    const weatherWidget = await until(() => {
+      const node = document.querySelector('[data-el="weather-widget"]');
+      return node && !node.hidden && /Melbourne/.test(node.textContent) ? node : null;
+    }, 'weather widget');
+    const layersPanelNode = document.querySelector('[data-el="layers-panel"]');
+    check('the weather overlay shows above the map when an API key is set',
+      Boolean(weatherWidget.closest('.fe-map-pane'))
+        && Boolean(layersPanelNode) && layersPanelNode.hidden === true
+        && /Today/.test(weatherWidget.textContent) && /Updated /.test(weatherWidget.textContent)
+        && Boolean(weatherWidget.querySelector('[data-weather-drag][tabindex="0"]')),
+      weatherWidget.outerHTML.slice(0, 220));
+    const widgetCurrentText = weatherWidget.querySelector('[data-weather-widget-current]')?.textContent || '';
+    check('the weather overlay shows the current day with icon, temperature and wind',
+      /Melbourne/.test(weatherWidget.textContent) && /Today · /.test(weatherWidget.textContent)
+        && /19°/.test(widgetCurrentText) && /Feels like 18°/.test(widgetCurrentText)
+        && /light rain/.test(widgetCurrentText) && /Wind: 29 km\/h/.test(widgetCurrentText)
+        && /Heavy rain likely/.test(widgetCurrentText)
+        && Boolean(weatherWidget.querySelector('.fe-weather-now-icon .fe-weather-glyph')),
+      widgetCurrentText.slice(0, 260));
+    const widgetAlerts = [...weatherWidget.querySelectorAll('[data-weather-alert]')];
+    check('the weather overlay shows the level, time and detail for every alert',
+      widgetAlerts.length === 2
+        && widgetAlerts.every((row) => Boolean(row.querySelector('.fe-weather-alert-time')?.textContent.trim())
+          && Boolean(row.querySelector('.fe-weather-alert-detail')?.textContent.trim())
+          && Boolean(row.querySelector('.fe-weather-alert-level')?.textContent.trim()))
+        && widgetAlerts.some((row) => row.classList.contains('is-high') && /High/.test(row.textContent))
+        && widgetAlerts.some((row) => row.classList.contains('is-watch') && /Watch/.test(row.textContent))
+        && /Forecast alerts, not official warnings\./.test(widgetCurrentText)
+        && /Heavy rain likely/.test(weatherWidget.textContent) && /Rain 12\.5 mm, 80% chance\./.test(weatherWidget.textContent)
+        && /Wind watch/.test(weatherWidget.textContent) && /Wind 43 km\/h, gust 65 km\/h\./.test(weatherWidget.textContent)
+        && !/\+1/.test(widgetCurrentText),
+      widgetAlerts.map((row) => row.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+    const widgetDays = [...weatherWidget.querySelectorAll('[data-weather-day]')];
+    const weatherMore = weatherWidget.querySelector('details.fe-weather-more');
+    const moreDays = [...weatherWidget.querySelectorAll('[data-weather-more-day]')];
+    const graphLine = weatherWidget.querySelector('[data-weather-graph] polyline');
+    check('the weather overlay shows 6 compact days and hides the rest',
+      widgetDays.length === 6
+        && widgetDays.every((row) => Boolean(row.querySelector('.fe-weather-glyph'))
+          && /\d+° \/ \d+°/.test(row.querySelector('.fe-weather-day-temp')?.textContent || ''))
+        && Boolean(weatherMore) && weatherMore.open === false
+        && weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') === 'Next 6 days'
+        && moreDays.length === 1
+        && Boolean(graphLine) && (graphLine.getAttribute('points') || '').split(' ').length >= 7,
+      `days ${widgetDays.length}, more ${moreDays.length}, graph ${Boolean(graphLine)}`);
+    const dayExtra = widgetDays[0].querySelector('.fe-weather-day-extra')?.textContent || '';
+    const firstPeriod = weatherWidget.querySelector('[data-weather-period]')?.textContent || '';
+    check('the weather forecast shows rain, chance and wind details for days and periods',
+      /Rain 0\.8 mm/.test(dayExtra) && /20% chance/.test(dayExtra)
+        && /Wind 14 km\/h, gust 22 km\/h/.test(dayExtra)
+        && /Rain 12\.5 mm · 80% chance · Wind 43 km\/h, gust 65 km\/h/.test(firstPeriod.replace(/\s+/g, ' ')),
+      JSON.stringify({ dayExtra, firstPeriod: firstPeriod.replace(/\s+/g, ' ').trim() }));
+    weatherMore.querySelector('summary').click();
+    await until(() => weatherMore.open, 'weather dropdown open');
+    check('the weather dropdown opens to show the remaining forecast',
+      weatherMore.open && moreDays[0].getBoundingClientRect().height > 0
+        && weatherWidget.querySelectorAll('[data-weather-period]').length === 32,
+      `open ${weatherMore.open}, extra height ${moreDays[0]?.getBoundingClientRect().height}`);
+    weatherMore.open = false;
+
+    const lightWidgetBg = getComputedStyle(weatherWidget).backgroundColor;
+    const lightHeadBg = getComputedStyle(weatherWidget.querySelector('.fe-weather-widget-head')).backgroundColor;
+    document.body.dataset.theme = 'dark';
+    const darkWidgetBg = getComputedStyle(weatherWidget).backgroundColor;
+    const darkHeadBg = getComputedStyle(weatherWidget.querySelector('.fe-weather-widget-head')).backgroundColor;
+    document.body.dataset.theme = 'light';
+    check('the weather overlay follows the site theme',
+      lightWidgetBg !== darkWidgetBg && lightHeadBg !== darkHeadBg,
+      JSON.stringify({ lightWidgetBg, darkWidgetBg, lightHeadBg, darkHeadBg }));
+
+    const rgb = (value) => (String(value).match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+    const luminance = (value) => {
+      const channels = rgb(value).map((channel) => {
+        const ratio = channel / 255;
+        return ratio <= 0.03928 ? ratio / 12.92 : ((ratio + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    };
+    const contrast = (a, b) => {
+      const first = luminance(a);
+      const second = luminance(b);
+      return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+    };
+    const widgetContrasts = {};
+    for (const theme of ['light', 'dark', 'hc']) {
+      document.body.dataset.theme = theme;
+      const widgetBg = getComputedStyle(weatherWidget).backgroundColor;
+      const head = weatherWidget.querySelector('.fe-weather-widget-head');
+      const high = weatherWidget.querySelector('[data-weather-alert].is-high');
+      const watch = weatherWidget.querySelector('[data-weather-alert].is-watch');
+      widgetContrasts[theme] = Math.min(
+        contrast(getComputedStyle(weatherWidget).color, widgetBg),
+        contrast(getComputedStyle(weatherWidget.querySelector('.fe-weather-temp')).color, widgetBg),
+        contrast(getComputedStyle(head).color, getComputedStyle(head).backgroundColor),
+        contrast(getComputedStyle(high).color, getComputedStyle(high).backgroundColor),
+        contrast(getComputedStyle(watch).color, getComputedStyle(watch).backgroundColor),
+      );
+    }
+    document.body.dataset.theme = 'light';
+    check('the weather widget text has readable contrast in every theme',
+      Object.values(widgetContrasts).every((ratio) => ratio >= 4.5),
+      JSON.stringify(widgetContrasts));
+
+    const dragHandle = weatherWidget.querySelector('[data-weather-drag]');
+    const paneBox = weatherWidget.closest('.fe-map-pane').getBoundingClientRect();
+    const beforeBox = weatherWidget.getBoundingClientRect();
+    dragHandle.dispatchEvent(new PointerCtor('pointerdown', {
+      bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 21, pointerType: 'mouse', isPrimary: true,
+      clientX: beforeBox.left + 18, clientY: beforeBox.top + 10,
+    }));
+    window.dispatchEvent(new PointerCtor('pointermove', {
+      bubbles: true, cancelable: true, buttons: 1, pointerId: 21, pointerType: 'mouse', isPrimary: true,
+      clientX: beforeBox.left + 58, clientY: beforeBox.top + 40,
+    }));
+    window.dispatchEvent(new PointerCtor('pointerup', {
+      bubbles: true, cancelable: true, button: 0, buttons: 0, pointerId: 21, pointerType: 'mouse', isPrimary: true,
+      clientX: beforeBox.left + 58, clientY: beforeBox.top + 40,
+    }));
+    const afterBox = weatherWidget.getBoundingClientRect();
+    const savedPosition = JSON.parse(localStorage.getItem('check-new-tools-weather-position') || 'null');
+    const dragTopStep = afterBox.top - beforeBox.top;
+    check('the weather overlay can be dragged and stays inside the map',
+      Math.abs((afterBox.left - beforeBox.left) - 40) <= 2
+        && dragTopStep >= -2 && dragTopStep <= 32
+        && afterBox.left >= paneBox.left - 1 && afterBox.right <= paneBox.right + 1
+        && afterBox.top >= paneBox.top - 1 && afterBox.bottom <= paneBox.bottom + 1
+        && Boolean(savedPosition) && Math.abs(savedPosition.left - (parseFloat(weatherWidget.style.left) || 0)) <= 1,
+      JSON.stringify({ before: [beforeBox.left, beforeBox.top], after: [afterBox.left, afterBox.top], paneBottom: paneBox.bottom, savedPosition }));
+
+    dragHandle.focus();
+    dragHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    const keyPosition = JSON.parse(localStorage.getItem('check-new-tools-weather-position') || 'null');
+    check('the weather widget moves with the keyboard',
+      Boolean(keyPosition) && Math.abs(keyPosition.left - (parseFloat(weatherWidget.style.left) || 0)) <= 1
+        && keyPosition.left === savedPosition.left - 12,
+      JSON.stringify({ savedPosition, keyPosition }));
+    click(weatherWidget.querySelector('[data-action="weather-reset-position"]'));
+    check('the reset position button restores the default corner',
+      !localStorage.getItem('check-new-tools-weather-position') && !weatherWidget.style.left && !weatherWidget.style.top,
+      JSON.stringify({ left: weatherWidget.style.left, top: weatherWidget.style.top }));
+    const minimizeButton = weatherWidget.querySelector('[data-action="weather-minimize"]');
+    click(minimizeButton);
+    const minimizedBody = getComputedStyle(weatherWidget.querySelector('.fe-weather-widget-body')).display;
+    const minimizedExpanded = minimizeButton.getAttribute('aria-expanded');
+    const minimizedSaved = localStorage.getItem('check-new-tools-weather-minimized');
+    const mini = weatherWidget.querySelector('[data-weather-mini]');
+    const miniDisplay = mini ? getComputedStyle(mini).display : 'none';
+    const miniText = mini?.textContent?.replace(/\s+/g, ' ').trim() || '';
+    const shown = (node) => {
+      if (!node) return false;
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    };
+    const overlaps = (a, b) => a && b && a.left < b.right - 0.5 && b.left < a.right - 0.5
+      && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    const inside = (inner, outer) => inner && outer && inner.left >= outer.left - 1 && inner.right <= outer.right + 1
+      && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+    const miniParts = {
+      icon: mini?.querySelector('.fe-weather-mini-icon'),
+      temp: mini?.querySelector('.fe-weather-mini-temp'),
+      desc: mini?.querySelector('.fe-weather-mini-desc'),
+      day: mini?.querySelector('.fe-weather-mini-day'),
+    };
+    const miniBoxes = Object.fromEntries(Object.entries(miniParts)
+      .map(([name, node]) => [name, node ? node.getBoundingClientRect() : null]));
+    const miniBox = mini?.getBoundingClientRect() || null;
+    const widgetBox = weatherWidget.getBoundingClientRect();
+    const paneRect = weatherWidget.closest('.fe-map-pane').getBoundingClientRect();
+    const miniHeaderBox = weatherWidget.querySelector('.fe-weather-widget-head')?.getBoundingClientRect() || null;
+    const miniVisibleParts = Object.entries(miniParts).filter(([, node]) => shown(node)).map(([name]) => name);
+    const miniPairs = [
+      ['icon', 'temp'], ['icon', 'desc'], ['icon', 'day'], ['temp', 'desc'], ['temp', 'day'], ['desc', 'day'],
+    ].filter(([a, b]) => overlaps(miniBoxes[a], miniBoxes[b])).map((pair) => pair.join('/'));
+    const headerOverlap = overlaps(miniHeaderBox, miniBox);
+    const miniInsideWidget = Object.values(miniBoxes).every((box) => inside(box, widgetBox))
+      && inside(miniBox, widgetBox) && inside(widgetBox, paneRect);
+    const miniNoOverflow = Boolean(mini) && mini.scrollWidth <= mini.clientWidth + 1
+      && weatherWidget.scrollWidth <= weatherWidget.clientWidth + 1;
+    const miniAlertsShown = [...weatherWidget.querySelectorAll('[data-weather-alert]')].some(shown);
+    const miniRefreshShown = shown(weatherWidget.querySelector('[data-action="weather-reload"]'));
+    const miniBodyShown = shown(weatherWidget.querySelector('.fe-weather-widget-body'));
+    check('the minimised weather widget shows the current day weather without overlap',
+      miniDisplay !== 'none' && miniVisibleParts.length === 4
+        && shown(miniParts.icon?.querySelector('.fe-weather-glyph'))
+        && miniInsideWidget && miniNoOverflow
+        && miniPairs.length === 0 && !headerOverlap,
+      JSON.stringify({ miniVisibleParts, miniPairs, headerOverlap, miniInsideWidget, miniNoOverflow, miniBox, widgetBox }));
+    check('the minimised weather widget hides alerts and the refresh button',
+      !miniBodyShown && !miniAlertsShown && !miniRefreshShown,
+      JSON.stringify({ miniBodyShown, miniAlertsShown, miniRefreshShown }));
+    click(minimizeButton);
+    const expandedMiniDisplay = mini ? getComputedStyle(mini).display : 'none';
+    check('the weather widget can be minimised and expanded',
+      minimizedBody === 'none' && minimizedExpanded === 'false' && minimizedSaved === '1'
+        && minimizeButton.getAttribute('aria-expanded') === 'true'
+        && getComputedStyle(weatherWidget.querySelector('.fe-weather-widget-body')).display !== 'none',
+      JSON.stringify({ minimizedBody, minimizedExpanded, minimizedSaved, expanded: minimizeButton.getAttribute('aria-expanded') }));
+    check('the minimised weather widget shows only the current day weather',
+      miniDisplay !== 'none' && expandedMiniDisplay === 'none'
+        && /19°/.test(miniText) && /light rain/.test(miniText)
+        && /Today 20° \/ 14°/.test(miniText) && /Rain 13\.1 mm/.test(miniText),
+      JSON.stringify({ miniDisplay, expandedMiniDisplay, miniText }));
+
+    /* Open the layers panel and check it holds weather settings only. */
+    click(await until(() => document.querySelector('[data-action="toggle-layers"]'), 'layers button'));
+    await until(() => textOf('[data-weather-state]') === 'Saved key', 'weather settings');
+    const weatherBox = textOf('[data-weather-box]');
+    check('the layers panel shows weather settings and no forecast details',
+      /Weather API key/.test(weatherBox)
+        && /The weather forecast shows in the widget/.test(weatherBox)
+        && /Source: OpenWeatherMap 5-day forecast\./.test(weatherBox)
+        && /Weather location:/.test(weatherBox)
+        && /Saved key/.test(textOf('[data-weather-state]'))
+        && document.querySelector('[data-weather-status]')?.getAttribute('aria-live') === 'polite'
+        && Boolean(document.querySelector('[data-weather-box] [data-action="weather-test-key"]'))
+        && Boolean(document.querySelector('form[data-form="weather-location"]'))
+        && !/Melbourne/.test(weatherBox) && !/Current weather/.test(weatherBox)
+        && !/Next 6 days/.test(weatherBox) && !/Heavy rain likely/.test(weatherBox)
+        && !document.querySelector('[data-weather-box] [data-action="weather-refresh"]')
+        && !document.querySelector('[data-weather-box] .fe-weather-list'),
+      weatherBox.slice(0, 240));
+    const providerForm = () => document.querySelector('form[data-form="weather-provider"]');
+    const providerSelect = providerForm()?.querySelector('select[name="provider"]');
+    check('the weather panel shows the forecast source and key type note',
+      Boolean(providerSelect) && providerSelect.value === 'forecast'
+        && /A 5-day key fails One Call 3\.0/.test(providerForm()?.textContent || ''),
+      providerForm()?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 180) || 'no provider form');
+    change(providerSelect, 'onecall');
+    providerForm().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => /Source: OpenWeatherMap One Call\./.test(textOf('[data-weather-box]')), 'one call source saved');
+    const providerCall = calls.find((call) => call.resource === 'weather-settings' && call.method === 'POST' && call.body.provider === 'onecall');
+    check('a manager can switch the forecast source and the panel updates',
+      Boolean(providerCall) && providerForm()?.querySelector('select[name="provider"]')?.value === 'onecall'
+        && /Source: OpenWeatherMap One Call\./.test(textOf('[data-weather-box]')),
+      JSON.stringify({ call: providerCall?.body, box: textOf('[data-weather-box]').slice(0, 120) }));
+    change(providerForm().querySelector('select[name="provider"]'), 'forecast');
+    providerForm().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => /Source: OpenWeatherMap 5-day forecast\./.test(textOf('[data-weather-box]')), 'forecast source restored');
+    await wait(250);
+    const weatherKeyForm = () => document.querySelector('form[data-form="weather-key"]');
+    const weatherKeyStatus = () => document.querySelector('form[data-form="weather-key"] [data-weather-test]')?.textContent || '';
+    let weatherForm = weatherKeyForm();
+    check('a manager can paste and save an OpenWeatherMap key',
+      Boolean(weatherForm) && Boolean(weatherForm.querySelector('input[name="api_key"]')),
+      'no weather key form');
+    weatherForm.querySelector('input[name="api_key"]').value = 'badkey123456';
+    click(weatherForm.querySelector('[data-action="weather-test-key"]'));
+    await until(() => /rejected the API key/.test(weatherKeyStatus()), 'bad key test');
+    const badKeyStatus = weatherKeyStatus();
+    weatherForm = weatherKeyForm();
+    weatherForm.querySelector('input[name="api_key"]').value = 'goodkey123456';
+    weatherForm.querySelector('input[name="api_key"]').dispatchEvent(new Event('input', { bubbles: true }));
+    const testBusyButton = weatherForm.querySelector('[data-action="weather-test-key"]');
+    click(testBusyButton);
+    const testBusyDisabled = testBusyButton.disabled;
+    await until(() => /accepted/.test(weatherKeyStatus()), 'good key test');
+    const goodKeyStatus = weatherKeyStatus();
+    check('the key test button shows a busy state while it checks the key',
+      testBusyDisabled === true && testBusyButton.disabled === false
+        && testBusyButton.textContent === 'Test key',
+      JSON.stringify({ testBusyDisabled, after: testBusyButton.disabled, label: testBusyButton.textContent }));
+    const keyTestCalls = calls.filter((call) => call.resource === 'weather-test' && call.method === 'POST');
+    check('the test key button checks a pasted key without saving it',
+      /rejected the API key/.test(badKeyStatus) && /accepted/.test(goodKeyStatus)
+        && keyTestCalls.length === 2 && keyTestCalls[0].body.api_key === 'badkey123456'
+        && keyTestCalls[1].body.api_key === 'goodkey123456'
+        && textOf('[data-weather-state]') === 'Saved key',
+      JSON.stringify({ badKeyStatus, goodKeyStatus, calls: keyTestCalls.map((call) => call.body) }));
+    weatherForm = weatherKeyForm();
+    weatherForm.querySelector('input[name="api_key"]').value = 'newkey123456';
+    weatherForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const keyCall = await until(() => calls.find((call) => call.resource === 'weather-settings' && call.method === 'POST' && call.body.api_key === 'newkey123456'), 'weather key post');
+    check('saving a weather key posts it to the server', keyCall.body.api_key === 'newkey123456', JSON.stringify(keyCall.body));
+    await until(() => weatherKeyForm()?.querySelector('button[type="submit"]')?.disabled === false, 'weather key saved');
+    change(providerForm().querySelector('select[name="provider"]'), 'onecall');
+    providerForm().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => /Source: OpenWeatherMap One Call\./.test(textOf('[data-weather-box]')), 'one call source for key check');
+    weatherForm = weatherKeyForm();
+    weatherForm.querySelector('input[name="api_key"]').value = 'badcall123456';
+    weatherForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => /rejected the API key for One Call 3\.0/.test(weatherKeyStatus()), 'one call key save warning');
+    const oneCallSaveWarning = weatherKeyStatus();
+    check('saving a 5-day key in One Call mode shows the key warning and keeps the key',
+      /A 5-day key cannot call One Call 3\.0/.test(oneCallSaveWarning)
+        && textOf('[data-weather-state]') === 'Saved key'
+        && weatherKeyForm()?.querySelector('button[type="submit"]')?.disabled === false,
+      oneCallSaveWarning);
+    change(providerForm().querySelector('select[name="provider"]'), 'forecast');
+    providerForm().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => /Source: OpenWeatherMap 5-day forecast\./.test(textOf('[data-weather-box]')), 'forecast source after key warning');
+    let locationForm = document.querySelector('form[data-form="weather-location"]');
+    const weatherKeyInputAtRest = weatherKeyForm()?.querySelector('input[name="api_key"]');
+    check('the test key button says when it will test the saved key',
+      weatherKeyInputAtRest?.value === ''
+        && weatherKeyForm()?.querySelector('[data-action="weather-test-key"]')?.textContent === 'Test saved key',
+      weatherKeyForm()?.querySelector('[data-action="weather-test-key"]')?.textContent || 'no button');
+    locationForm.querySelector('input[name="location"]').value = 'Hobart';
+    locationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => /Hobart/.test(textOf('[data-weather-location]')), 'weather location saved');
+    const locationCall = calls.find((call) => call.resource === 'weather-settings' && call.method === 'POST' && /^Hobart/.test(call.body.location || ''));
+    const prefilledLocation = locationForm.querySelector('input[name="location"]').value;
+    click(document.querySelector('[data-action="weather-location-clear"]'));
+    await until(() => /farm centre/.test(textOf('[data-weather-location]')), 'weather location cleared');
+    check('a manager can save and clear a weather location',
+      Boolean(locationCall) && /Hobart, Tasmania, AU/.test(prefilledLocation)
+        && /farm centre/.test(textOf('[data-weather-location]'))
+        && locationForm.querySelector('input[name="location"]').value === ''
+        && calls.some((call) => call.resource === 'weather-settings' && call.method === 'POST' && call.body.location === ''),
+      JSON.stringify({ locationCall: locationCall?.body, prefilledLocation, status: textOf('[data-weather-location]') }));
+    locationForm = document.querySelector('form[data-form="weather-location"]');
+    locationForm.querySelector('input[name="location"]').value = 'Richmond';
+    locationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => document.querySelectorAll('[data-action="weather-location-pick"]').length === 2, 'location choices');
+    const locationChoices = [...document.querySelectorAll('[data-action="weather-location-pick"]')];
+    check('a town with several matches offers location choices',
+      locationChoices.length === 2 && /Richmond, Tasmania, AU/.test(locationChoices[0].textContent)
+        && /Richmond, Victoria, AU/.test(locationChoices[1].textContent)
+        && /Choose a location match/.test(locationForm.querySelector('[data-weather-location-status]')?.textContent || ''),
+      locationChoices.map((button) => button.textContent).join(' | '));
+    click(locationChoices[1]);
+    await until(() => /Richmond, Victoria, AU/.test(textOf('[data-weather-location]')), 'location choice saved');
+    const pickedCall = calls.find((call) => call.resource === 'weather-settings' && call.method === 'POST' && call.body.location === 'Richmond, Victoria, AU');
+    check('picking a town match saves its exact name and coordinates',
+      Boolean(pickedCall) && pickedCall.body.lat === -37.8183 && pickedCall.body.lng === 145
+        && document.querySelectorAll('[data-action="weather-location-pick"]').length === 0
+        && locationForm.querySelector('input[name="location"]').value === 'Richmond, Victoria, AU',
+      JSON.stringify({ call: pickedCall?.body, value: locationForm.querySelector('input[name="location"]').value }));
+    click(document.querySelector('[data-action="weather-location-clear"]'));
+    await until(() => /farm centre/.test(textOf('[data-weather-location]')), 'chosen location cleared');
+
+    click(document.querySelector('[data-action="weather-clear"]'));
+    await until(() => weatherWidget.hidden && textOf('[data-weather-state]') === 'No key', 'weather key cleared');
+    check('the weather overlay hides when the API key is removed',
+      weatherWidget.hidden && !textOf('[data-el="weather-widget"]'),
+      weatherWidget.outerHTML.slice(0, 160));
+    const restoreForm = document.querySelector('form[data-form="weather-key"]');
+    restoreForm.querySelector('input[name="api_key"]').value = 'restorekey123456';
+    weatherFail = true;
+    restoreForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => weatherWidget.querySelector('[data-action="weather-refresh"]') && /Could not reach OpenWeatherMap/.test(textOf('[data-el="weather-widget"]')), 'weather widget error');
+    check('the weather widget shows the error and retry when the provider fails',
+      /Could not reach OpenWeatherMap/.test(textOf('[data-el="weather-widget"]'))
+        && Boolean(weatherWidget.querySelector('[data-action="weather-refresh"]')),
+      textOf('[data-el="weather-widget"]').slice(0, 220));
+    weatherFail = false;
+    click(weatherWidget.querySelector('[data-action="weather-refresh"]'));
+    await until(() => !weatherWidget.hidden && /Melbourne/.test(textOf('[data-el="weather-widget"]'))
+      && !weatherWidget.querySelector('[data-action="weather-refresh"]'), 'weather key restored');
+    check('the weather widget retry loads the forecast again',
+      /Melbourne/.test(textOf('[data-el="weather-widget"]')) && /Today/.test(textOf('[data-el="weather-widget"]')),
+      textOf('[data-el="weather-widget"]').slice(0, 180));
+    const weatherCallsBeforeReload = calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length;
+    click(weatherWidget.querySelector('[data-action="weather-reload"]'));
+    await until(() => calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length > weatherCallsBeforeReload, 'weather reload');
+    const reloadCall = calls.filter((call) => call.resource === 'weather' && call.method === 'GET').at(-1);
+    check('the weather widget refresh button fetches a new forecast',
+      calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length > weatherCallsBeforeReload
+        && reloadCall?.params?.refresh === '1'
+        && /Updated .*just now/.test(weatherWidget.textContent || '')
+        && /Weather forecast updated for Melbourne\./.test(textOf('[data-el="sr-status"]')),
+      JSON.stringify({ refresh: reloadCall?.params?.refresh, status: textOf('[data-el="sr-status"]'), header: weatherWidget.querySelector('.fe-weather-place')?.textContent }));
+
+    /* Real 5-day data has only 5 future days. */
+    forecast = { ...baseForecast, items: baseForecast.items.slice(0, 24) };
+    click(document.querySelector('[data-action="weather-clear"]'));
+    await until(() => weatherWidget.hidden && textOf('[data-weather-state]') === 'No key', 'weather reset for five days');
+    const fiveDayForm = document.querySelector('form[data-form="weather-key"]');
+    fiveDayForm.querySelector('input[name="api_key"]').value = 'fivedays123456';
+    fiveDayForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => !weatherWidget.hidden && weatherWidget.querySelectorAll('[data-weather-day]').length === 5, 'five-day forecast');
+    check('the day list label matches the number of future days',
+      weatherWidget.querySelectorAll('[data-weather-day]').length === 5
+        && weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') === 'Next 5 days'
+        && weatherWidget.querySelectorAll('[data-weather-more-day]').length === 0,
+      weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') || 'no day label');
+
+    /* Timezone, time range, daylight saving, single future day, partial and malformed data. */
+    const loadWeatherFixture = async (next, match, label) => {
+      forecast = next;
+      window.dispatchEvent(new Event('online'));
+      await until(() => match(weatherWidget), label);
+    };
+    const dstForecast = {
+      provider: 'OpenWeatherMap', lat: -42.88, lng: 147.33,
+      updated_at: '2026-04-04T16:15:00Z', timezone: 'Australia/Melbourne', timezone_offset: 36000,
+      current: {
+        at: '2026-04-04T16:15:00Z', name: 'Hobart', temp_c: 11, feels_like_c: 10,
+        description: 'rain', icon: '10d', wind_kmh: 18,
+      },
+      items: [{
+        at: '2026-04-06T02:00:00Z', temp_c: 14, description: 'cloudy', icon: '03d', wind_kmh: 8,
+      }],
+      alerts: [{
+        type: 'rain', level: 'high', official: false, at: '2026-04-04T16:15:00Z', until: '2026-04-04T19:15:00Z',
+        title: 'Heavy rain likely', detail: 'Rain 30 mm, 90% chance.',
+      }],
+    };
+    await loadWeatherFixture(dstForecast, (node) => /Hobart/.test(node.textContent) && /Heavy rain likely/.test(node.textContent), 'timezone forecast');
+    const dstAlertTime = weatherWidget.querySelector('.fe-weather-alert-time')?.textContent || '';
+    check('weather times use the forecast timezone and daylight saving',
+      /0?2:15/.test(dstAlertTime) && /0?5:15/.test(dstAlertTime)
+        && weatherWidget.querySelectorAll('[data-weather-day]').length === 1
+        && weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') === 'Next 1 day',
+      JSON.stringify({ dstAlertTime, dayLabel: weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') }));
+    const offsetForecast = {
+      provider: 'OpenWeatherMap', lat: -41.18, lng: 146.16, updated_at: '2026-12-23T05:34:00Z', timezone: null, timezone_offset: 39600,
+      current: { at: '2026-12-23T05:34:00Z', name: 'Ulverstone', temp_c: 20, description: 'overcast clouds', icon: '04d', wind_kmh: 10 },
+      items: [
+        { at: '2026-12-23T12:00:00Z', temp_c: 18, description: 'cloudy', icon: '03d' },
+        { at: '2026-12-23T18:00:00Z', temp_c: 10, description: 'cloudy', icon: '03n' },
+        { at: '2026-12-24T03:00:00Z', temp_c: 21, description: 'clear', icon: '01d' },
+        { at: '2026-12-24T18:00:00Z', temp_c: 12, description: 'cloudy', icon: '03n' },
+        { at: '2026-12-25T03:00:00Z', temp_c: 20, description: 'clear', icon: '01d' },
+        { at: '2026-12-25T18:00:00Z', temp_c: 13, description: 'cloudy', icon: '03n' },
+        { at: '2026-12-26T03:00:00Z', temp_c: 22, description: 'clear', icon: '01d' },
+      ], alerts: [],
+    };
+    await loadWeatherFixture(offsetForecast, (node) => /Ulverstone/.test(node.textContent) && node.querySelectorAll('[data-weather-day]').length === 3, 'offset forecast');
+    const offsetDays = [...weatherWidget.querySelectorAll('[data-weather-day]')];
+    check('a fixed timezone offset groups days correctly in every browser timezone',
+      offsetDays.length === 3
+        && /Thu 24/.test(offsetDays[0].textContent) && /21° \/ 10°/.test(offsetDays[0].textContent)
+        && /Fri 25/.test(offsetDays[1].textContent) && /20° \/ 12°/.test(offsetDays[1].textContent)
+        && /Sat 26/.test(offsetDays[2].textContent) && /22° \/ 13°/.test(offsetDays[2].textContent)
+        && weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') === 'Next 3 days',
+      offsetDays.map((row) => row.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+    const partialForecast = {
+      provider: 'OpenWeatherMap', lat: 0, lng: 0, updated_at: '2026-12-23T10:00:00Z', timezone: 'UTC',
+      current: { at: '2026-12-23T10:00:00Z', name: 'Partial place', temp_c: 18, description: 'clear', icon: '01d', wind_kmh: 5 },
+      items: [
+        { at: '2026-12-23T15:00:00Z', temp_c: 24, description: 'clear', icon: '01d' },
+        { at: '2026-12-24T01:00:00Z', temp_c: 15, description: 'cloudy', icon: '03d' },
+        { at: '2026-12-24T12:00:00Z', temp_c: 22, description: 'clear', icon: '01d' },
+        { at: '2026-12-25T09:00:00Z', temp_c: 18, description: 'rain', icon: '10d' },
+      ], alerts: [],
+    };
+    await loadWeatherFixture(partialForecast, (node) => /Partial place/.test(node.textContent), 'partial forecast');
+    const partialDays = [...weatherWidget.querySelectorAll('[data-weather-day]')];
+    check('partial first and last days still show the right daily range',
+      partialDays.length === 2
+        && /22° \/ 15°/.test(partialDays[0].querySelector('.fe-weather-day-temp')?.textContent || '')
+        && /18° \/ 18°/.test(partialDays[1].querySelector('.fe-weather-day-temp')?.textContent || '')
+        && weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') === 'Next 2 days',
+      partialDays.map((row) => row.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+    const malformedForecast = {
+      provider: 'OpenWeatherMap', lat: 0, lng: 0, updated_at: '2026-12-23T10:00:00Z', timezone: 'UTC',
+      current: { at: '2026-12-23T10:00:00Z', name: 'Broken items', temp_c: 17, description: 'clear', icon: '01d', wind_kmh: 4 },
+      items: [
+        null,
+        { at: 'not-a-date', temp_c: 'bad', description: '', icon: '' },
+        { at: '2026-12-24T03:00:00Z', temp_c: 19, description: 'clear', icon: '01d' },
+      ], alerts: [],
+    };
+    await loadWeatherFixture(malformedForecast, (node) => /Broken items/.test(node.textContent), 'malformed forecast');
+    check('missing and bad forecast items do not break the widget',
+      weatherWidget.querySelectorAll('[data-weather-day]').length === 1
+        && weatherWidget.querySelectorAll('[data-weather-period]').length === 3,
+      JSON.stringify({ days: weatherWidget.querySelectorAll('[data-weather-day]').length, periods: weatherWidget.querySelectorAll('[data-weather-period]').length }));
+    const extendedForecast = {
+      provider: 'OpenWeatherMap', timezone: 'UTC', timezone_offset: 0, updated_at: '2026-12-23T10:00:00Z',
+      current: { at: '2026-12-23T10:00:00Z', name: 'Hobart', temp_c: 16, description: 'cloudy', icon: '03d', wind_kmh: 9 },
+      days: Array.from({ length: 8 }, (_, index) => ({
+        at: `2026-12-${String(23 + index).padStart(2, '0')}T12:00:00Z`,
+        high_c: 20 + index, low_c: 10 + index, description: 'partly cloudy', icon: '02d',
+      })),
+      items: Array.from({ length: 16 }, (_, index) => ({
+        at: new Date(Date.UTC(2026, 11, 23, 12) + index * 10800000).toISOString(),
+        temp_c: 16 + (index % 5), description: 'partly cloudy', icon: '02d',
+      })),
+      alerts: [{
+        type: 'official', level: 'high', official: true, at: '2026-12-23T12:00:00Z', until: '2026-12-23T16:00:00Z',
+        title: 'Severe thunderstorm warning', detail: 'Storms likely in the afternoon.',
+      }],
+    };
+    await loadWeatherFixture(extendedForecast, (node) => /Severe thunderstorm warning/.test(node.textContent), 'extended forecast');
+    check('an extended forecast shows 6 compact days, later days and official alerts',
+      weatherWidget.querySelectorAll('[data-weather-day]').length === 6
+        && weatherWidget.querySelectorAll('[data-weather-more-day]').length === 1
+        && weatherWidget.querySelectorAll('[data-weather-period]').length === 16
+        && weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') === 'Next 6 days'
+        && /Includes official alerts\. Other rows are forecast alerts\./.test(weatherWidget.textContent || '')
+        && weatherWidget.querySelector('[data-weather-alert].is-high .fe-weather-alert-level')?.textContent === 'High',
+      JSON.stringify({ days: weatherWidget.querySelectorAll('[data-weather-day]').length, extra: weatherWidget.querySelectorAll('[data-weather-more-day]').length, periods: weatherWidget.querySelectorAll('[data-weather-period]').length }));
+    const adviceForecast = {
+      provider: 'OpenWeatherMap', timezone: 'UTC', timezone_offset: 0, updated_at: '2026-12-23T10:00:00Z',
+      current: { at: '2026-12-23T10:00:00Z', name: 'Frosty place', temp_c: 4, description: 'clear', icon: '01d', wind_kmh: 3 },
+      items: [{
+        at: new Date(forecastBase.getTime() + 86400000 + 12 * 3600000).toISOString(),
+        temp_c: -1, description: 'clear', icon: '01n', wind_ms: 1, wind_kmh: 4, gust_ms: 2, rain_mm: 0, pop: 0,
+      }],
+      alerts: [{
+        type: 'frost', level: 'high', official: false, at: new Date(forecastBase.getTime() + 86400000).toISOString(),
+        until: new Date(forecastBase.getTime() + 86400000 + 10800000).toISOString(),
+        title: 'Frost risk', detail: 'Low of -1 °C. Protect seedlings and stock.',
+      }],
+    };
+    await loadWeatherFixture(adviceForecast, (node) => /Frost risk/.test(node.textContent) && /Frosty place/.test(node.textContent), 'farm advice forecast');
+    check('farm advice shows in the weather alert list with a clear note',
+      /Forecast alerts and farm advice, not official warnings\./.test(weatherWidget.textContent || '')
+        && weatherWidget.querySelector('[data-weather-alert] .fe-weather-alert-detail')?.textContent === 'Low of -1 °C. Protect seedlings and stock.',
+      weatherWidget.querySelector('.fe-weather-alerts')?.textContent?.replace(/\s+/g, ' ').trim() || 'no alerts');
+    const cappedForecast = { ...baseForecast, alert_total: 11 };
+    await loadWeatherFixture(cappedForecast, (node) => /more rows not shown/.test(node.textContent), 'capped alerts');
+    check('the widget states when more alerts are hidden',
+      weatherWidget.querySelector('.fe-weather-alert-more')?.textContent === '9 more rows not shown.',
+      weatherWidget.querySelector('.fe-weather-alert-more')?.textContent || 'no hidden note');
+    const staleForecast = {
+      ...baseForecast, updated_at: new Date(Date.now() - 2 * 3600000).toISOString(),
+      stale: true, warning: 'OpenWeatherMap did not answer. Showing the last saved forecast.',
+    };
+    await loadWeatherFixture(staleForecast, (node) => /Saved 2 hours ago/.test(node.textContent), 'stale forecast age');
+    check('a stale forecast shows its age in the notice and header',
+      /Saved 2 hours ago\./.test(weatherWidget.querySelector('.fe-weather-notice')?.textContent || '')
+        && /2 hours ago/.test(weatherWidget.querySelector('.fe-weather-widget-head')?.textContent || ''),
+      JSON.stringify({ notice: weatherWidget.querySelector('.fe-weather-notice')?.textContent, head: weatherWidget.querySelector('.fe-weather-widget-head')?.textContent }));
+
+    /* Offline status and refresh when the connection returns. */
+    await loadWeatherFixture(baseForecast, (node) => /Melbourne/.test(node.textContent) && node.querySelectorAll('[data-weather-day]').length === 6, 'base forecast restored');
+    let onlineValue = false;
+    try {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => onlineValue });
+    } catch { /* keep the browser online state */ }
+    window.dispatchEvent(new Event('offline'));
+    await until(() => /You are offline/.test(textOf('[data-el="weather-widget"]')), 'offline weather notice');
+    const offlineShown = /You are offline/.test(textOf('[data-el="weather-widget"]'));
+    const weatherCallsBefore = calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length;
+    onlineValue = true;
+    window.dispatchEvent(new Event('online'));
+    await until(() => !/You are offline/.test(textOf('[data-el="weather-widget"]'))
+      && calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length > weatherCallsBefore, 'online weather refresh');
+    check('the weather widget shows offline status and refreshes when the connection returns',
+      offlineShown && !/You are offline/.test(textOf('[data-el="weather-widget"]'))
+        && calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length > weatherCallsBefore,
+      JSON.stringify({ offlineShown, calls: calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length }));
+    const visibleCallsBefore = calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await until(() => calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length > visibleCallsBefore, 'visible weather refresh');
+    check('the weather widget refreshes when the tab is visible again',
+      calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length > visibleCallsBefore,
+      'weather calls ' + calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length);
+    weatherBusy = true;
+    click(weatherWidget.querySelector('[data-action="weather-reload"]'));
+    await until(() => /Too many weather requests/.test(weatherWidget.textContent || ''), 'weather rate limit notice');
+    check('the widget shows the rate limit message and keeps the last forecast',
+      /Too many weather requests\. Try again in 30 seconds\./.test(weatherWidget.querySelector('.fe-weather-notice')?.textContent || '')
+        && /Showing the last forecast\./.test(weatherWidget.querySelector('.fe-weather-notice')?.textContent || '')
+        && /Melbourne/.test(weatherWidget.textContent || ''),
+      weatherWidget.querySelector('.fe-weather-notice')?.textContent || 'no notice');
+    weatherBusy = false;
+    click(weatherWidget.querySelector('[data-action="weather-reload"]'));
+    await until(() => !/Too many weather requests/.test(weatherWidget.textContent || ''), 'weather rate limit cleared');
+    try { delete document.hidden; } catch { /* keep the restored state */ }
+    try { delete navigator.onLine; } catch { /* keep the restored state */ }
+
+    /* Reports: grazing plan, sale list, QR labels and map pack. */
+    const openReport = async (action, kind) => {
+      const close = document.querySelector('[data-report-close]');
+      if (close) click(close);
+      let button = document.querySelector(`[data-action="${action}"]`);
+      if (!button) {
+        click(document.querySelector('[data-action="toggle-layers"]'));
+        button = await until(() => document.querySelector(`[data-action="${action}"]`), action + ' button');
+      }
+      click(button);
+      return until(() => document.querySelector(`[data-report-kind="${kind}"]`), kind + ' report');
+    };
+
+    const grazing = await openReport('grazing-plan', 'grazing');
+    const pasture = features.find((item) => item.id === 1);
+    const expectedDays = Math.floor(2000 * (pasture.area_sqm / 10000) * 0.7 / (500 * 0.025));
+    const grazingRow = grazing.querySelector('[data-grazing-row="1"]');
+    check('the grazing plan shows pasture cover and feed days',
+      /2000 kg DM\/ha/.test(grazingRow?.textContent || '')
+        && (grazingRow?.textContent || '').includes(`${expectedDays} days`),
+      grazingRow?.textContent || 'no row');
+
+    const sale = await openReport('sale-report', 'sale');
+    const saleRows = [...sale.querySelectorAll('[data-sale-row]')].map((row) => row.textContent);
+    check('the sale-ready list shows ready, under-target and withdrawal animals with target weights',
+      saleRows.length === 3 && saleRows.some((text) => /Moss/.test(text) && /Ready/.test(text) && /600/.test(text) && /650/.test(text))
+        && saleRows.some((text) => /Daisy/.test(text) && /Under target/.test(text) && /600/.test(text) && /100/.test(text))
+        && saleRows.some((text) => /Clover/.test(text) && /Withdrawal/.test(text) && /600/.test(text)),
+      saleRows.join(' | '));
+
+    window.history.replaceState(null, '', '?farm=1&lat=-37.6&lng=144.7&zoom=15&layers=pasture&pad=' + 'a'.repeat(1200));
+    const qr = await openReport('qr-labels', 'qr');
+    const labels = [...qr.querySelectorAll('[data-qr-label]')];
+    const qrPath = (key) => qr.querySelector(`[data-qr-label="${key}"] svg path`)?.getAttribute('d') || '';
+    const qrUrl = (key) => qr.querySelector(`[data-qr-label="${key}"]`)?.dataset.qrUrl || '';
+    const gateOnePath = qrPath('gate-1-0');
+    const gateTwoPath = qrPath('gate-1-1');
+    check('QR labels print for areas, water assets and gates with real QR codes',
+      labels.length === 4 && labels.every((label) => Boolean(label.querySelector('svg path')))
+        && labels.some((label) => /North pasture/.test(label.textContent) && /Gate 1/.test(label.textContent) === false)
+        && labels.some((label) => /Gate 1/.test(label.textContent) && /3\.2 m/.test(label.textContent))
+        && labels.some((label) => /Gate 2/.test(label.textContent) && /2\.8 m/.test(label.textContent))
+        && labels.some((label) => /South trough/.test(label.textContent)),
+      labels.map((label) => label.textContent.trim().slice(0, 40)).join(' | '));
+    check('each gate label has its own QR code for its gate id',
+      gateOnePath.length > 0 && gateTwoPath.length > 0
+        && gateOnePath !== gateTwoPath && gateOnePath !== qrPath('feature-1'),
+      'gate codes are not unique');
+    check('the QR report is an accessible dialog with named labels',
+      document.querySelector('[data-el="report"]')?.getAttribute('role') === 'dialog'
+        && document.querySelector('[data-el="report"]')?.getAttribute('aria-modal') === 'true'
+        && document.querySelector('[data-el="report"]')?.getAttribute('aria-labelledby') === 'fe-report-title'
+        && Boolean(qr.querySelector('#fe-report-title'))
+        && labels.every((label) => Boolean(label.querySelector('svg[role="img"][aria-label]') || label.querySelector('[data-qr-fallback]'))),
+      qr.querySelector('.fe-report-head')?.textContent?.slice(0, 120) || 'no report head');
+    check('QR label cards keep a print class and avoid a page break inside each label',
+      labels.every((label) => label.classList.contains('fe-qr-label'))
+        && [...document.styleSheets].some((sheet) => {
+          try {
+            return [...sheet.cssRules].some((rule) => rule.media?.mediaText?.includes('print')
+              && [...rule.cssRules].some((inner) => inner.selectorText?.includes('.fe-qr-label')
+                && /break-inside/.test(inner.style.cssText || '')));
+          } catch { return false; }
+        }),
+      'no print break rule for QR labels');
+    check('QR label links keep only the item, gate and farm settings',
+      (() => {
+        const areaUrl = new URL(qrUrl('feature-1'));
+        const gateUrl = new URL(qrUrl('gate-1-0'));
+        const gateTwoUrl = new URL(qrUrl('gate-1-1'));
+        const keys = (url) => [...url.searchParams.keys()].sort().join(',');
+        return areaUrl.searchParams.get('item') === 'feature:1'
+          && keys(areaUrl) === 'farm,item'
+          && gateUrl.searchParams.get('item') === 'feature:1'
+          && gateUrl.searchParams.get('gate') === 'gate-north-1'
+          && keys(gateUrl) === 'farm,gate,item'
+          && gateTwoUrl.searchParams.get('gate') === 'gate-north-2'
+          && keys(gateTwoUrl) === 'farm,gate,item';
+      })(), qrUrl('gate-1-0'));
+    const cleanPath = window.location.pathname;
+    window.history.replaceState(null, '', cleanPath);
+    window.history.replaceState(null, '', '/' + 'a'.repeat(3200));
+    const qrLong = await openReport('qr-labels', 'qr');
+    const longLabels = [...qrLong.querySelectorAll('[data-qr-label]')];
+    window.history.replaceState(null, '', cleanPath);
+    check('a long label URL falls back instead of blanking the report',
+      longLabels.length === 4 && longLabels.every((label) => Boolean(label.querySelector('[data-qr-fallback]')))
+        && /QR labels/.test(qrLong.textContent) && /too long for a QR code/.test(qrLong.textContent)
+        && Boolean(qrLong.querySelector('[data-qr-grid]')),
+      qrLong.textContent.slice(0, 200));
+
+    /* Contrast and large text checks for the QR sheet and weather alerts. */
+    const lum = (color) => (color.match(/[0-9.]+/g) || []).slice(0, 3).map(Number)
+      .map((value) => (value / 255 <= 0.03928 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    const contrastRatio = (fore, back) => {
+      const a = lum(fore);
+      const b = lum(back);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    };
+    const qrCaption = document.querySelector('.fe-qr-label figcaption span');
+    const highAlert = document.querySelector('.fe-weather-alert-line');
+    const captionContrast = qrCaption
+      ? contrastRatio(getComputedStyle(qrCaption).color, getComputedStyle(qrCaption.closest('.fe-qr-label')).backgroundColor) : 0;
+    const alertContrast = highAlert
+      ? contrastRatio(getComputedStyle(highAlert).color, getComputedStyle(highAlert).backgroundColor) : 0;
+    check('new tool labels and weather alerts keep readable text contrast',
+      captionContrast >= 4.5 && alertContrast >= 4.5,
+      JSON.stringify({ captionContrast: Number(captionContrast.toFixed(2)), alertContrast: Number(alertContrast.toFixed(2)) }));
+
+    document.documentElement.style.fontSize = '32px';
+    let largeQr = null;
+    try {
+      largeQr = await openReport('qr-labels', 'qr');
+      const largeCard = largeQr;
+      const cardBox = largeCard.getBoundingClientRect();
+      const reportNode = document.querySelector('[data-el="report"]');
+      const largeLabels = [...largeQr.querySelectorAll('[data-qr-label]')];
+      const fits = reportNode.scrollWidth <= reportNode.clientWidth + 1
+        && largeCard.scrollWidth <= largeCard.clientWidth + 1
+        && largeLabels.length === 4
+        && largeLabels.every((label) => {
+          const box = label.getBoundingClientRect();
+          return box.left >= cardBox.left - 1 && box.right <= cardBox.right + 1;
+        });
+      check('the QR label sheet fits at 32 px text without sideways scroll', fits,
+        `report ${reportNode.scrollWidth}/${reportNode.clientWidth}, card ${largeCard.scrollWidth}/${largeCard.clientWidth}`);
+    } finally {
+      document.documentElement.style.removeProperty('font-size');
+    }
+    if (largeQr) click(largeQr.querySelector('[data-report-close]'));
+    await until(() => !document.querySelector('[data-report-kind]'), 'QR label report closed');
+
+    const pack = await openReport('map-pack', 'mappack');
+    const packRow = pack.querySelector('[data-pack-row="1"]');
+    const packRowText = packRow?.innerText || packRow?.textContent || '';
+    const packText = pack.innerText || pack.textContent || '';
+    check('the farm map pack lists numbered map items, pasture cover, withholding and all open issues',
+      /^1\b/.test(packRowText.trim()) && /North pasture/.test(packRowText)
+        && /2000 kg DM\/ha/.test(packRowText) && /Harvest withholding until 2099-01-05/.test(packRowText)
+        && /3 open issues/.test(packText)
+        && /Open scouting issues \(3\)/.test(packText)
+        && /Pest/.test(packText) && /Weed/.test(packText) && /Disease/.test(packText)
+        && /Thistles by the gate/.test(packText) && /Old thistles by the creek/.test(packText)
+        && /New scouting issue/.test(packText),
+      JSON.stringify({ row: packRowText, text: packText.slice(0, 400) }));
+
+    /* Task sheet shows active withholding. */
+    click(document.querySelector('[data-report-close]'));
+    await until(() => !document.querySelector('[data-report-kind]'), 'map pack closed');
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'pasture row for task sheet'));
+    click(await until(() => document.querySelector('[data-open-task-sheet="1"]'), 'task sheet button'));
+    const taskSheet = await until(() => document.querySelector('[data-report-kind="tasks"]'), 'task sheet report');
+    const taskWithholding = taskSheet.querySelector('[data-report-withholding]');
+    check('the worker task sheet lists active spray withholding',
+      Boolean(taskWithholding) && /Re-entry until 2099-01-01/.test(taskWithholding.textContent || '')
+        && /Glyphosate 450/.test(taskWithholding.textContent || ''),
+      taskWithholding?.textContent || 'no withholding section');
+
+    /* Scouting issues report with filters and CSV. */
+    await openReport('issue-report', 'issue');
+    await until(() => document.querySelector('[data-issue-row="50"]'), 'issue report rows');
+    const issueReport = document.querySelector('[data-report-kind="issue"]');
+    check('the scouting issues report lists issues with totals',
+      Boolean(issueReport.querySelector('[data-issue-row="48"]'))
+        && /Total 3/.test(issueReport.textContent || '') && /Resolved 1/.test(issueReport.textContent || '')
+        && /High 1/.test(issueReport.textContent || '') && /Leaking trough/.test(issueReport.textContent || ''),
+      issueReport.textContent.replace(/\s+/g, ' ').slice(0, 200));
+    change(issueReport.querySelector('[data-issue-status]'), 'resolved');
+    await until(() => calls.some((call) => call.resource === 'issue-report' && call.params.status === 'resolved')
+      && !document.querySelector('[data-issue-row="50"]'), 'issue report status filter');
+    const resolvedReport = document.querySelector('[data-report-kind="issue"]');
+    check('the scouting issues report filters by status',
+      Boolean(resolvedReport.querySelector('[data-issue-row="48"]'))
+        && !resolvedReport.querySelector('[data-issue-row="50"]')
+        && /Leaking trough/.test(resolvedReport.textContent || ''),
+      resolvedReport.textContent.replace(/\s+/g, ' ').slice(0, 200));
+    change(resolvedReport.querySelector('[data-issue-area]'), '2');
+    await until(() => calls.some((call) => call.resource === 'issue-report' && call.params.area === '2'), 'issue report area filter');
+    const originalIssueCreate = URL.createObjectURL;
+    const originalIssueClick = HTMLAnchorElement.prototype.click;
+    let issueCsvBlob = null;
+    URL.createObjectURL = (blob) => { issueCsvBlob = blob; return 'blob:issues'; };
+    HTMLAnchorElement.prototype.click = () => {};
+    click(document.querySelector('[data-action="issue-export"]'));
+    await until(() => issueCsvBlob instanceof Blob, 'issue csv blob');
+    const issueCsv = await issueCsvBlob.text();
+    URL.createObjectURL = originalIssueCreate;
+    HTMLAnchorElement.prototype.click = originalIssueClick;
+    check('the scouting issues report exports the filtered rows as CSV',
+      issueCsv.includes('id,record_date,feature_name,issue_type,severity,issue_status,note,lat,lng')
+        && issueCsv.includes('Leaking trough') && !issueCsv.includes('Thistles by the gate'),
+      issueCsv.slice(0, 200));
+    click(document.querySelector('[data-report-close]'));
+    await until(() => !document.querySelector('[data-report-kind]'), 'issue report closed');
+
+    /* Map file import: the file input accepts map files and a KML file is parsed. */
+    const mapInput = document.querySelector('[data-el="geojson-input"]');
+    check('the map import control accepts KML, KMZ, GPX, GeoJSON and shapefile ZIP files',
+      Boolean(mapInput) && ['.kml', '.kmz', '.gpx', '.geojson', '.zip'].every((ext) => (mapInput.getAttribute('accept') || '').includes(ext)),
+      mapInput?.getAttribute('accept') || 'no input');
+    const kml = `<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+      <Placemark><name>KML Paddock</name><description>Good grass</description><Polygon><outerBoundaryIs><LinearRing><coordinates>
+      144.70, -37.65, 0 144.72, -37.65, 0 144.72, -37.67, 0 144.70, -37.67, 0 144.70, -37.65, 0
+      </coordinates></LinearRing></outerBoundaryIs><innerBoundaryIs><LinearRing><coordinates>
+      144.705, -37.655, 0 144.71, -37.655, 0 144.71, -37.66, 0 144.705, -37.655, 0
+      </coordinates></LinearRing></innerBoundaryIs></Polygon></Placemark>
+      <Placemark><name>Water point</name><Point><coordinates>144.71, -37.66</coordinates></Point></Placemark></Document></kml>`;
+    const file = new File([kml], 'paddock.kml', { type: 'application/vnd.google-earth.kml+xml' });
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    mapInput.files = transfer.files;
+    mapInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => /KML Paddock/.test(textOf('[data-el="geojson-preview"]')), 'KML preview');
+    const importCall = calls.find((call) => call.resource === 'geojson' && call.method === 'POST');
+    check('importing a KML file parses the polygon, previews it on a map and lists skipped items',
+      Boolean(importCall) && importCall.params.preview === '1'
+        && importCall.body?.type === 'FeatureCollection' && importCall.body.features?.length === 1
+        && importCall.body.features[0].properties?.name === 'KML Paddock'
+        && importCall.body.features[0].properties?.description === 'Good grass'
+        && importCall.body.features[0].geometry?.type === 'Polygon'
+        && importCall.body.features[0].geometry?.coordinates?.[0]?.[0]?.[0] === 144.7
+        && /File: paddock\.kml/.test(textOf('[data-el="geojson-file"]'))
+        && Boolean(document.querySelector('[data-geojson-map] polygon'))
+        && /1 ready, 2 skipped\./.test(textOf('[data-el="geojson-preview"]'))
+        && /Inner rings are not imported/.test(textOf('[data-el="geojson-preview"]'))
+        && /Point placemarks are not imported/.test(textOf('[data-el="geojson-preview"]')),
+      textOf('[data-el="geojson-preview"]').slice(0, 260));
+
+    const geojson = JSON.stringify({
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        properties: { Name: 'Geo block', Description: 'Geo note' },
+        geometry: {
+          type: 'MultiPolygon',
+          coordinates: [
+            [[[144.70, -37.65], [144.71, -37.65], [144.71, -37.66], [144.70, -37.65]]],
+            [[[144.72, -37.65], [144.73, -37.65], [144.73, -37.66], [144.72, -37.65]]],
+          ],
+        },
+      }],
+    });
+    const geoFile = new File([geojson], 'shapes.geojson', { type: 'application/geo+json' });
+    const geoTransfer = new DataTransfer();
+    geoTransfer.items.add(geoFile);
+    mapInput.files = geoTransfer.files;
+    mapInput.dispatchEvent(new Event('change', { bubbles: true }));
+    const geoCall = await until(() => calls.find((call) => call.resource === 'geojson'
+      && call.method === 'POST' && call.body?.features?.length === 2), 'GeoJSON preview');
+    check('a GeoJSON file uses the same parser path and splits and names its shapes',
+      geoCall.body.features.every((feature) => feature.geometry?.type === 'Polygon'
+        && feature.properties?.name === 'Geo block' && feature.properties?.description === 'Geo note')
+        && /File: shapes\.geojson/.test(textOf('[data-el="geojson-file"]'))
+        && /Geo block/.test(textOf('[data-el="geojson-preview"]')),
+      JSON.stringify(geoCall.body).slice(0, 220));
+
+    /* Confirm the GeoJSON import and undo it from the toast. */
+    const geoSubmit = document.querySelector('[data-el="geojson-submit"]');
+    check('the map import dialog has an accessible name and a labelled submit button',
+      Boolean(document.querySelector('[data-el="geojson-dialog"]')?.getAttribute('aria-label'))
+        && Boolean(geoSubmit) && /Import map features/.test(geoSubmit.textContent || ''),
+      geoSubmit?.textContent || 'no submit');
+    click(geoSubmit);
+    const geoImportCall = await until(() => calls.find((call) => call.resource === 'geojson'
+      && call.method === 'POST' && !call.params.preview), 'GeoJSON import');
+    await until(() => /Imported 2 map features/.test(document.body.textContent || ''), 'GeoJSON import toast');
+    const undoToastButton = await until(() => [...document.querySelectorAll('button')]
+      .find((button) => /^Undo$/.test((button.textContent || '').trim())), 'GeoJSON undo button');
+    click(undoToastButton);
+    const undoCall = await until(() => calls.find((call) => call.resource === 'geojson-undo'
+      && call.method === 'POST'), 'GeoJSON undo call');
+    check('a browser GeoJSON import can be undone from the toast',
+      geoImportCall.body?.features?.length === 2 && Number(undoCall.body?.history_id) === 901,
+      JSON.stringify(undoCall.body));
+
+    /* KMZ: a zip with doc.kml goes through the same browser import path. */
+    const kmzFile = new File([zipBytes([{ name: 'doc.kml', content: kml }])], 'paddock.kmz', { type: 'application/vnd.google-earth.kmz' });
+    const kmzTransfer = new DataTransfer();
+    kmzTransfer.items.add(kmzFile);
+    mapInput.files = kmzTransfer.files;
+    mapInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => /KML Paddock/.test(textOf('[data-el="geojson-preview"]')) && /paddock\.kmz/.test(textOf('[data-el="geojson-file"]')), 'KMZ preview');
+    check('importing a KMZ file in the browser unpacks and previews its KML shapes',
+      /paddock\.kmz/.test(textOf('[data-el="geojson-file"]')) && /1 ready, 2 skipped\./.test(textOf('[data-el="geojson-preview"]'))
+        && Boolean(document.querySelector('[data-geojson-map] polygon')),
+      textOf('[data-el="geojson-preview"]').slice(0, 180));
+
+    /* GPX: a track goes through the browser import path and the waypoint is skipped. */
+    const gpx = `<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><name>North track</name><trkseg>
+      <trkpt lat="-37.65" lon="144.70"/><trkpt lat="-37.66" lon="144.71"/></trkseg></trk>
+      <wpt lat="-37.65" lon="144.70"><name>Gate</name></wpt></gpx>`;
+    const gpxFile = new File([gpx], 'walk.gpx', { type: 'application/gpx+xml' });
+    const gpxTransfer = new DataTransfer();
+    gpxTransfer.items.add(gpxFile);
+    mapInput.files = gpxTransfer.files;
+    mapInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => /North track/.test(textOf('[data-el="geojson-preview"]')) && /walk\.gpx/.test(textOf('[data-el="geojson-file"]')), 'GPX preview');
+    check('importing a GPX file in the browser previews the track and lists the skipped waypoint',
+      /walk\.gpx/.test(textOf('[data-el="geojson-file"]')) && /1 ready, 1 skipped\./.test(textOf('[data-el="geojson-preview"]'))
+        && /GPX waypoints are not imported/.test(textOf('[data-el="geojson-preview"]'))
+        && Boolean(document.querySelector('[data-geojson-map] polyline')),
+      textOf('[data-el="geojson-preview"]').slice(0, 180));
+
+    /* Shapefile ZIP: a WGS 84 polygon with a name goes through the browser import path. */
+    const shapeZip = zipBytes([
+      { name: 'farm.shp', content: shpBytes(5, [[144.70, -37.65], [144.71, -37.65], [144.71, -37.66], [144.70, -37.66], [144.70, -37.65]]) },
+      { name: 'farm.dbf', content: dbfBytes('Shape paddock') },
+      { name: 'farm.prj', content: 'GEOGCS["WGS 84",DATUM["WGS_1984"]]' },
+    ]);
+    const zipFile = new File([shapeZip], 'farm.zip', { type: 'application/zip' });
+    const zipTransfer = new DataTransfer();
+    zipTransfer.items.add(zipFile);
+    mapInput.files = zipTransfer.files;
+    mapInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => /Shape paddock/.test(textOf('[data-el="geojson-preview"]')) && /farm\.zip/.test(textOf('[data-el="geojson-file"]')), 'shapefile ZIP preview');
+    check('importing a shapefile ZIP in the browser previews its named polygon',
+      /farm\.zip/.test(textOf('[data-el="geojson-file"]')) && /1 ready, 0 skipped\./.test(textOf('[data-el="geojson-preview"]'))
+        && /Shape paddock/.test(textOf('[data-el="geojson-preview"]'))
+        && Boolean(document.querySelector('[data-geojson-map] polygon')),
+      textOf('[data-el="geojson-preview"]').slice(0, 180));
+
+    const originalKmlCreate = URL.createObjectURL;
+    const originalKmlClick = HTMLAnchorElement.prototype.click;
+    let kmlBlob = null;
+    URL.createObjectURL = (blob) => { kmlBlob = blob; return 'blob:kml'; };
+    HTMLAnchorElement.prototype.click = () => {};
+    click(document.querySelector('[data-action="export-kml"]'));
+    await until(() => kmlBlob instanceof Blob && calls.some((call) => call.resource === 'geojson'
+      && call.method === 'GET' && call.params.format === 'kml'), 'kml export');
+    const kmlText = await kmlBlob.text();
+    URL.createObjectURL = originalKmlCreate;
+    HTMLAnchorElement.prototype.click = originalKmlClick;
+    check('Export KML downloads a KML map file',
+      calls.some((call) => call.resource === 'geojson' && call.method === 'GET' && call.params.format === 'kml')
+        && kmlText.includes('<kml') && kmlText.includes('Tool farm'),
+      kmlText.slice(0, 160));
+
+    /* A gate QR link opens the area and focuses its gate row by stable id. */
+    document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
+    editor.destroy();
+    const pagePath = window.location.pathname;
+    const openGateLink = async (queryString, storageKey) => {
+      window.history.replaceState(null, '', pagePath + queryString);
+      const gateMount = document.createElement('div');
+      gateMount.id = 'farm-gate-link';
+      gateMount.dataset.api = '../api.php';
+      gateMount.dataset.icons = '../icons';
+      gateMount.dataset.farmName = 'Tool farm';
+      gateMount.style.height = '400px';
+      document.body.appendChild(gateMount);
+      const gateEditor = createFarmEditor(gateMount, { storageKey });
+      return { gateMount, gateEditor };
+    };
+    const closeGateLink = async (opened) => {
+      opened.gateEditor.destroy();
+      opened.gateMount.remove();
+    };
+    const gateAt = (row) => Number(row?.querySelector('[data-gate-at]')?.value ?? -1);
+    const idLink = await openGateLink('?farm=1&item=feature:1&gate=gate-north-2', 'check-new-tools-gate-link-id');
+    const idRow = await until(() => idLink.gateMount.querySelector('[data-gate-row="1"]'), 'gate id deep link row');
+    check('a gate QR link opens the area and focuses the gate by its stable id',
+      Boolean(idRow) && idRow.contains(document.activeElement) && gateAt(idRow) === 0.6,
+      document.activeElement?.outerHTML?.slice(0, 80) || 'no focused gate control');
+    await closeGateLink(idLink);
+
+    /* After a reorder, the stable id still opens the same gate. */
+    features[0].gates.reverse();
+    const movedLink = await openGateLink('?farm=1&item=feature:1&gate=gate-north-1', 'check-new-tools-gate-link-moved');
+    const movedRow = await until(() => movedLink.gateMount.querySelector('[data-gate-row="1"]'), 'moved gate id row');
+    check('a gate QR link still opens the same gate after gates are reordered',
+      Boolean(movedRow) && movedRow.contains(document.activeElement) && gateAt(movedRow) === 0.2,
+      document.activeElement?.outerHTML?.slice(0, 80) || 'no focused gate control');
+    await closeGateLink(movedLink);
+
+    /* An old printed link stores the gate position and still opens a gate row. */
+    const legacyLink = await openGateLink('?farm=1&item=feature:1&gate=1', 'check-new-tools-gate-link-legacy');
+    const legacyRow = await until(() => legacyLink.gateMount.querySelector('[data-gate-row="0"]'), 'legacy gate index row');
+    check('an old numeric gate link falls back to the gate position',
+      Boolean(legacyRow) && legacyRow.contains(document.activeElement) && gateAt(legacyRow) === 0.6,
+      document.activeElement?.outerHTML?.slice(0, 80) || 'no focused gate control');
+    await closeGateLink(legacyLink);
+    features[0].gates.reverse();
+    window.history.replaceState(null, '', pagePath);
+
+    /* A fresh page start with no connection shows the last forecast saved on this device. */
+    weatherSettings = { ...weatherSettings, configured: true, source: 'saved', mode: 'forecast' };
+    weatherFail = true;
+    const offlineMount = document.createElement('div');
+    offlineMount.id = 'farm-weather-offline';
+    offlineMount.dataset.api = '../api.php';
+    offlineMount.dataset.icons = '../icons';
+    offlineMount.dataset.farmName = 'Tool farm';
+    offlineMount.dataset.storageKey = 'check-new-tools';
+    offlineMount.style.height = '400px';
+    document.body.appendChild(offlineMount);
+    const offlineEditor = createFarmEditor(offlineMount, {});
+    const offlineWidget = await until(() => {
+      const node = offlineMount.querySelector('[data-el="weather-widget"]');
+      return node && !node.hidden && /last forecast saved on this device/.test(node.textContent) ? node : null;
+    }, 'saved forecast on this device');
+    check('a failed fresh load shows the last forecast saved on this device with its age',
+      /Melbourne/.test(offlineWidget.textContent || '')
+        && /last forecast saved on this device\. Saved /.test(offlineWidget.querySelector('.fe-weather-notice')?.textContent || '')
+        && Boolean(offlineWidget.querySelector('[data-weather-drag]')),
+      offlineWidget.querySelector('.fe-weather-notice')?.textContent || offlineWidget.textContent?.slice(0, 160));
+    const weatherStoreKey = 'check-new-tools-weather-last-1';
+    const hasPlainWeatherCopy = () => {
+      try {
+        for (let index = 0; index < localStorage.length; index += 1) {
+          const key = localStorage.key(index) || '';
+          if (key.startsWith('check-new-tools-weather-last-')) return true;
+        }
+      } catch { /* storage may be blocked */ }
+      return false;
+    };
+    check('the saved weather copy is in plain storage before the app lock is on',
+      localStorage.getItem(weatherStoreKey) !== null && /Melbourne/.test(localStorage.getItem(weatherStoreKey) || ''),
+      localStorage.getItem(weatherStoreKey)?.slice(0, 80) || 'no saved weather');
+    if (offlineMount.querySelector('[data-el="layers-panel"]')?.hidden !== false) {
+      click(offlineMount.querySelector('[data-action="toggle-layers"]'));
+    }
+    const offlineLockForm = await until(() => {
+      const form = offlineMount.querySelector('form[data-form="app-lock"]');
+      return form && offlineMount.querySelector('[data-el="layers-panel"]')?.hidden === false ? form : null;
+    }, 'app lock form for weather');
+    offlineLockForm.querySelector('input[name="passcode"]').value = '1234';
+    offlineLockForm.querySelector('input[name="confirm"]').value = '1234';
+    offlineLockForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => localStorage.getItem('check-new-tools-lock-hash') && localStorage.getItem('check-new-tools-lock-salt'), 'app lock stored for weather');
+    const plainCopyCleared = !hasPlainWeatherCopy();
+    weatherFail = false;
+    window.dispatchEvent(new Event('online'));
+    await until(() => !/last forecast saved on this device/.test(offlineWidget.textContent || ''), 'weather reload after app lock');
+    await wait(100);
+    const plainCopyAfterReload = hasPlainWeatherCopy();
+    check('the app lock clears the saved weather copy and does not save a new plain copy',
+      plainCopyCleared && !plainCopyAfterReload
+        && Boolean(localStorage.getItem('check-new-tools-lock-hash')),
+      JSON.stringify({ plainCopyCleared, plainCopyAfterReload }));
+    const originalConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      click(offlineMount.querySelector('[data-action="remove-app-lock"]'));
+      await until(() => localStorage.getItem('check-new-tools-lock-hash') === null, 'app lock removed for weather');
+    } finally {
+      window.confirm = originalConfirm;
+    }
+    window.dispatchEvent(new Event('online'));
+    await until(() => localStorage.getItem(weatherStoreKey) !== null, 'saved weather copy after app lock off');
+    check('the saved weather copy returns when the app lock is off',
+      /Melbourne/.test(localStorage.getItem(weatherStoreKey) || ''),
+      localStorage.getItem(weatherStoreKey)?.slice(0, 80) || 'no saved weather');
+    offlineEditor.destroy();
+    offlineMount.remove();
+
+    check('no page errors happened during the checks', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    check('the check ran to the end', false, error?.message || String(error));
+  }
+  const failed = log.filter((line) => line.startsWith('FAIL ')).length;
+  const output = document.createElement('pre');
+  output.id = 'check-output';
+  output.textContent = log.join('\n') + `\nNEW TOOLS CHECK ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.appendChild(output);
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  document.title = failed ? 'New tools check FAIL' : 'New tools check PASS';
+})();
+</script>
+</body>
+</html>

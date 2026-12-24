@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Browser smoke check</title>
+<!--
+  Short cross-browser smoke check for Chrome, Firefox and Safari.
+  It mounts the editor on a mock API and checks the core new features work.
+  Run: tests/browser-smoke/run.sh
+  The page turns green when every check passes and red when one fails.
+  The check title also says BROWSER SMOKE PASS or FAIL.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+#smoke-result{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;font:700 28px/1.4 system-ui,sans-serif;color:#fff;background:#d9a400}
+#smoke-result.is-pass{background:#008000}
+#smoke-result.is-fail{background:#cc0000}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Smoke farm" data-storage-key="check-browser-smoke"></div>
+<div id="smoke-result" role="status">CHECKING…</div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (label, pass, detail = '') => log.push(`${pass ? 'PASS' : 'FAIL'} ${label}${pass || !detail ? '' : ` :: ${detail}`}`);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 6000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value = null;
+    try { value = await fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(25);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const setValue = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+function square(lat, lng, metres = 80) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+const pointsA = square(-37.65, 144.75, 200);
+const pointsB = square(-37.65, 144.752, 100);
+const features = [
+  { id: 1, farm_id: 1, name: 'North Paddock', category: 'pasture', geometry_type: 'polygon', points: pointsA, area_sqm: polygonAreaSqm(pointsA), version: 1, notes: '' },
+  { id: 2, farm_id: 1, name: 'North Crop', category: 'crop', geometry_type: 'polygon', points: pointsB, area_sqm: polygonAreaSqm(pointsB), version: 1, crop_type: 'Oats' },
+  { id: 3, farm_id: 1, name: 'South Garden', category: 'garden', geometry_type: 'polygon', points: square(-37.70, 144.80, 60), area_sqm: 3600, version: 1 },
+];
+const farms = [{
+  id: 1, name: 'Smoke farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, saved_views: [], version: 1,
+}];
+const animals = [{
+  id: 1, eid: 'SMOKE-1', name: 'Bess', species: 'Cattle', sex: 'female', dob: '', weight_kg: null,
+  health: 'healthy', health_notes: '', area_id: 3, lat: -37.65, lng: 144.75, version: 1,
+}];
+const sharePosts = [];
+let csrfToken = 'smoke-csrf';
+const headers = () => ({
+  'Content-Type': 'application/json',
+  'X-Farm-CSRF': csrfToken,
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Smoke Tester'),
+});
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: headers() });
+const noContent = () => new Response(null, { status: 204, headers: headers() });
+window.confirm = () => true;
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource') || '';
+  const method = (init.method || 'GET').toUpperCase();
+  const body = init.body ? JSON.parse(init.body) : {};
+  const sent = init.headers || {};
+  if (method !== 'GET') {
+    check(`write ${resource} ${method} carries X-Farm-CSRF`, (sent['X-Farm-CSRF'] || sent['x-farm-csrf']) === csrfToken);
+  }
+  if (!url.pathname.endsWith('/api.php')) {
+    return new Response('tile', { status: 200, headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' } });
+  }
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') return json(features);
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'reminders') return json([]);
+  if (resource === 'storage') return json({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 } });
+  if (resource === 'changes') return json({ revision: 'smoke-1', changed: false, latest_history_id: 0 });
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'share') {
+    if (method === 'GET') return json([{
+      id: 3, farm_id: 1, label: 'Smoke link', view_name: '', expires_at: '2027-01-01T00:00:00Z',
+      created_by: 'Smoke Tester', revoked_at: null, created_at: '2026-12-18 10:00:00', active: true,
+    }]);
+    if (method === 'POST') {
+      sharePosts.push({ ...body, csrf: sent['X-Farm-CSRF'] || sent['x-farm-csrf'] || '' });
+      return json({ token: 'smoke-token', id: 4, farm_id: 1, label: body.label || '', view_name: '', expires_at: null, created_at: '2026-12-18 10:00:00' }, 201);
+    }
+    if (method === 'DELETE') return noContent();
+  }
+  if (resource === 'auth') {
+    if (method === 'DELETE') return noContent();
+    return json({ mode: 'login', user: { username: 'smoke', name: 'Smoke Tester', role: 'manager' } });
+  }
+  if (resource === 'history' || resource === 'history-actors' || resource === 'records' || resource === 'animal-records' || resource === 'photos') return json([]);
+  return json({});
+};
+
+const editor = createFarmEditor(document.getElementById('farm'), {
+  apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Smoke farm',
+  storageKey: 'check-browser-smoke', role: 'manager',
+});
+
+const result = document.getElementById('smoke-result');
+try {
+  await until(() => document.querySelectorAll('.fe-feature-row').length === 3, 'farm load');
+  check('the editor loads the farm on this browser', document.querySelectorAll('.fe-feature-row').length === 3);
+  check('the browser has dialog, fetch and module support', typeof window.fetch === 'function' && 'showModal' in HTMLDialogElement.prototype);
+  click(document.querySelector('.fe-basemap-switch [data-action="toggle-layers"]'));
+  const layers = await until(() => {
+    const panel = document.querySelector('[data-el="layers-panel"]');
+    return panel && !panel.hidden ? panel : null;
+  }, 'layers open');
+  await until(() => layers.querySelector('[data-share-id="3"]'), 'share links');
+  check(
+    'the Layers panel shows overlap warnings',
+    layers.querySelector('[data-overlap-warning]')?.textContent.includes('North Paddock'),
+    layers.querySelector('[data-overlap-box]')?.textContent || '',
+  );
+  check(
+    'the worklist flags an animal outside its assigned area',
+    document.querySelector('[data-el="worklist"]').textContent.includes('Bess is outside South Garden'),
+    document.querySelector('[data-el="worklist"]').textContent,
+  );
+  check('the share link list shows a labelled link', layers.querySelector('[data-share-id="3"]')?.textContent.includes('Smoke link'));
+  setValue(layers.querySelector('[data-share-label]'), 'Smoke share');
+  click(layers.querySelector('[data-action="share-current"]'));
+  await until(() => sharePosts.length === 1, 'share post');
+  check(
+    'a share link post sends its label and CSRF header',
+    sharePosts[0].label === 'Smoke share' && sharePosts[0].csrf === csrfToken,
+    JSON.stringify(sharePosts[0]),
+  );
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  const searchInput = document.querySelector('[data-el="global-search"]');
+  await until(() => document.activeElement === searchInput, 'global search focus');
+  setValue(searchInput, 'Paddock');
+  await until(() => [...document.querySelectorAll('[data-global-result]')].some((node) => node.textContent.includes('North Paddock')), 'search results');
+  check('global search finds a farm area', document.querySelector('[data-el="global-results"]').textContent.includes('North Paddock'));
+  check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+} catch (error) {
+  log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+}
+const failed = log.filter((line) => line.startsWith('FAIL')).length;
+document.title = `BROWSER SMOKE ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+result.textContent = `${document.title}\n${log.join('\n')}`;
+result.className = failed ? 'is-fail' : 'is-pass';
+document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+const out = document.createElement('pre');
+out.id = 'check-output';
+out.hidden = true;
+out.textContent = log.join('\n');
+document.body.appendChild(out);
+editor.destroy();
+</script>
+</body>
+</html>

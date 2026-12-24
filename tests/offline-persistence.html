@@ -1,0 +1,1045 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Offline persistence check</title>
+<!--
+  Check that offline changes survive a reload, that two editors sharing a
+  storage key do not lose or duplicate changes, and that conflicts work for
+  areas, animals, reminders, farm settings and photos.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom http://127.0.0.1:8790/tests/offline-persistence.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html, body { height: 100%; margin: 0; }
+.test-mount { position: absolute; left: -12000px; top: 0; width: 1200px; height: 800px; }
+dialog.aurorabox, dialog.aurorabox .panel, ab-dialog { transition: none !important; animation: none !important; }
+</style>
+</head>
+<body data-theme="light">
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+};
+const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+function square(lat, lng, metres = 60) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function makeFeature(id, name, category, extra = {}) {
+  const points = extra.points || square(-37.65 - id * 0.002, 144.75 + id * 0.002);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    planted_on: '', harvest_on: '', fence_type: '', asset_type: '',
+    irrigation_type: '', water_supply_type: '', color: '#8a9a5b',
+    notes: '', points, area_sqm: 3600, length_m: 0, svg: '', gates: [],
+    version: 1, created_at: '', updated_at: '', ...extra,
+  };
+}
+
+let farms;
+let features;
+let animals;
+let reminders;
+let photos;
+let writes;
+let mockOffline;
+let failMutations;
+let failResource;
+
+function resetServer() {
+  farms = [{
+    id: 1, name: 'Check farm', area_unit: 'sqm', distance_unit: 'm',
+    label_mode: 'hover', label_names_only: false, layer_labels: {}, version: 1, created_at: '',
+  }];
+  features = [makeFeature(1, 'Bed One', 'garden', { notes: 'Server area note' })];
+  animals = [{
+    id: 1, eid: 'CHECK-F1', name: 'Bess', species: 'Cattle', sex: 'female', dob: '',
+    weight_kg: null, health: 'healthy', health_notes: '', area_id: 1, lat: -37.649, lng: 144.751, version: 1,
+  }];
+  reminders = [{
+    id: 1, farm_id: 1, title: 'Dose cattle', kind: 'dose', due_on: '2026-12-20',
+    note: '', done: false, repeat_days: null, version: 1,
+  }];
+  photos = [{
+    id: 101, entity_type: 'feature', entity_id: 1, caption: 'Server photo',
+    data_url: pixel, thumb_url: pixel, version: 1, created_at: '2026-08-01 10:00:00',
+  }];
+  writes = [];
+  mockOffline = false;
+  failMutations = false;
+  failResource = '';
+}
+resetServer();
+
+const staleResponse = (body, item) => {
+  if (body.base_version !== undefined && Number(body.base_version) !== Number(item.version)) {
+    return json({
+      error: 'This record changed in another tab or session. Reload it and try again.',
+      code: 'stale_version',
+      current: JSON.parse(JSON.stringify(item)),
+    }, 409);
+  }
+  return null;
+};
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const body = init.body ? JSON.parse(init.body) : {};
+  if (mockOffline) throw new Error('Failed to fetch');
+
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const farm = farms.find((item) => item.id === id) || farms[0];
+      if (!farm) return json({ error: 'Farm not found.' }, 404);
+      if (failMutations || (failResource && failResource === resource)) return json({ error: 'Temporary server problem.' }, 500);
+      const stale = staleResponse(body, farm);
+      if (stale) return stale;
+      const { base_version: _baseVersion, ...patch } = body;
+      for (const key of ['name', 'area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels']) {
+        if (key in patch) farm[key] = patch[key];
+      }
+      farm.version = (farm.version || 0) + 1;
+      writes.push({ resource, method, id: farm.id, body: patch });
+      return json({ ...farm });
+    }
+    return json(farms);
+  }
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      if (failMutations || (failResource && failResource === resource)) return json({ error: 'Temporary server problem.' }, 500);
+      const stale = staleResponse(body, feature);
+      if (stale) return stale;
+      for (const key of ['name', 'category', 'crop_type', 'fence_type', 'asset_type', 'irrigation_type', 'water_supply_type', 'color', 'notes', 'planted_on', 'harvest_on']) {
+        if (key in body) feature[key] = body[key];
+      }
+      feature.version = (feature.version || 0) + 1;
+      writes.push({ resource, method, id, body });
+      return json({ ...feature });
+    }
+    return json(features);
+  }
+  if (resource === 'livestock') {
+    if (method === 'PATCH') {
+      const animal = animals.find((item) => item.id === id);
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      if (failMutations || (failResource && failResource === resource)) return json({ error: 'Temporary server problem.' }, 500);
+      const stale = staleResponse(body, animal);
+      if (stale) return stale;
+      for (const key of ['name', 'eid', 'health', 'health_notes', 'area_id', 'lat', 'lng']) {
+        if (key in body) animal[key] = body[key];
+      }
+      animal.version = (animal.version || 0) + 1;
+      writes.push({ resource, method, id, body });
+      return json({ ...animal });
+    }
+    return json(animals);
+  }
+  if (resource === 'reminders') {
+    if (method === 'PATCH') {
+      const reminder = reminders.find((item) => item.id === id);
+      if (!reminder) return json({ error: 'Reminder not found.' }, 404);
+      if (failMutations || (failResource && failResource === resource)) return json({ error: 'Temporary server problem.' }, 500);
+      const stale = staleResponse(body, reminder);
+      if (stale) return stale;
+      const { base_version: _baseVersion, ...patch } = body;
+      Object.assign(reminder, patch);
+      reminder.version = (reminder.version || 0) + 1;
+      writes.push({ resource, method, id, body });
+      return json({ ...reminder });
+    }
+    return json(reminders);
+  }
+  if (resource === 'photos') {
+    if (method === 'PATCH') {
+      const photo = photos.find((item) => item.id === id);
+      if (!photo) return json({ error: 'Photo not found.' }, 404);
+      if (failMutations || (failResource && failResource === resource)) return json({ error: 'Temporary server problem.' }, 500);
+      const stale = staleResponse(body, photo);
+      if (stale) return stale;
+      if ('caption' in body) photo.caption = String(body.caption || '');
+      photo.version = (photo.version || 0) + 1;
+      writes.push({ resource, method, id, body });
+      return json({ ...photo });
+    }
+    return json(photos.filter((photo) => (
+      photo.entity_type === url.searchParams.get('entity_type')
+      && Number(photo.entity_id) === Number(url.searchParams.get('entity'))
+    )));
+  }
+  if (resource === 'records' || resource === 'animal-records' || resource === 'history') return json([]);
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  return json({});
+};
+
+function clearKeys(storageKey) {
+  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+    const key = localStorage.key(index);
+    if (key === storageKey || key.startsWith(`${storageKey}-`)) localStorage.removeItem(key);
+  }
+}
+function storedQueue(storageKey) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`${storageKey}-offline-queue`) || 'null');
+    if (saved && Array.isArray(saved.items)) return saved;
+  } catch {
+    /* bad storage */
+  }
+  return { farmId: null, items: [] };
+}
+
+async function openEditor(storageKey, label) {
+  const mount = document.createElement('div');
+  mount.className = 'test-mount';
+  mount.dataset.farmEditor = '';
+  mount.dataset.api = '../api.php';
+  mount.dataset.icons = '../icons';
+  mount.dataset.farmName = 'Check farm';
+  mount.dataset.storageKey = storageKey;
+  document.body.appendChild(mount);
+  const editor = createFarmEditor(mount, {});
+  try {
+    await until(
+      () => mount.querySelectorAll('.fe-feature-row').length === 1 && mount.querySelectorAll('.fe-animal-row').length === 1,
+      label,
+    );
+  } catch (error) {
+    editor.destroy();
+    mount.remove();
+    throw error;
+  }
+  return { mount, editor };
+}
+function closeEditor(handle) {
+  try { handle.editor.destroy(); } catch { /* ignore */ }
+  handle.mount.remove();
+}
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, ok, detail = '') => {
+  document.body.dataset.lastCheck = name;
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+
+(async () => {
+  try {
+    /* ------------------- pending queue survives a reload ------------------- */
+    const pendingKey = 'check-offline-persistence-pending';
+    clearKeys(pendingKey);
+    resetServer();
+    let handle = await openEditor(pendingKey, 'pending editor');
+    try {
+      click(handle.mount.querySelector('[data-feature-row="1"]'));
+      const form = await until(() => handle.mount.querySelector('form[data-form="feature"]'), 'pending feature form');
+      form.querySelector('textarea[name="notes"]').value = 'Saved offline before reload';
+      mockOffline = true;
+      submit(form);
+      await until(
+        () => handle.editor.getState().offlineQueue.length === 1
+          && handle.editor.getState().features.find((item) => item.id === 1)?.notes === 'Saved offline before reload',
+        'pending edit queued',
+      );
+      await until(() => storedQueue(pendingKey).items.length === 1, 'pending queue stored');
+      closeEditor(handle);
+      handle = null;
+
+      handle = await openEditor(pendingKey, 'pending reload');
+      await until(
+        () => handle.editor.getState().offline === true
+          && handle.editor.getState().offlineQueue.length === 1,
+        'pending queue reloaded',
+      );
+      const reloadedBanner = handle.mount.querySelector('[data-el="offline-banner"]');
+      check(
+        'a pending offline edit survives a reload',
+        handle.editor.getState().offlineQueue.length === 1
+          && handle.editor.getState().features.find((item) => item.id === 1)?.notes === 'Saved offline before reload'
+          && /change waits/.test(reloadedBanner?.textContent || '')
+          && storedQueue(pendingKey).items.length === 1,
+        `queue ${handle.editor.getState().offlineQueue.length}, banner ${reloadedBanner?.textContent || ''}`,
+      );
+      const savedSync = Number(localStorage.getItem(`${pendingKey}-last-sync-1`)) || 0;
+      check(
+        'an offline reload keeps the saved last sync time',
+        savedSync > 0 && /Last synced/.test(reloadedBanner?.textContent || ''),
+        `stored ${savedSync}, banner ${reloadedBanner?.textContent || ''}`,
+      );
+      mockOffline = false;
+      click(handle.mount.querySelector('[data-action="sync-offline"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue.length === 0
+          && features.find((item) => item.id === 1)?.notes === 'Saved offline before reload',
+        'pending edit synced after reload',
+      );
+      check(
+        'the reloaded pending edit syncs once',
+        features.find((item) => item.id === 1)?.notes === 'Saved offline before reload'
+          && writes.filter((call) => call.resource === 'features' && call.method === 'PATCH').length === 1
+          && storedQueue(pendingKey).items.length === 0,
+        JSON.stringify(writes),
+      );
+    } finally {
+      if (handle) closeEditor(handle);
+    }
+
+    /* ------------------- failed state survives a reload -------------------- */
+    const failedKey = 'check-offline-persistence-failed';
+    clearKeys(failedKey);
+    resetServer();
+    handle = await openEditor(failedKey, 'failed editor');
+    try {
+      click(handle.mount.querySelector('[data-animal-row="1"]'));
+      const form = await until(() => handle.mount.querySelector('form[data-form="animal"]'), 'failed animal form');
+      form.querySelector('input[name="name"]').value = 'Failed edit';
+      mockOffline = true;
+      submit(form);
+      await until(() => handle.editor.getState().offlineQueue.length === 1, 'failed edit queued');
+      mockOffline = false;
+      failMutations = true;
+      click(handle.mount.querySelector('[data-action="sync-offline"]'));
+      await until(() => handle.editor.getState().offlineQueue[0]?.state === 'failed', 'failed state marked');
+      const failedStored = storedQueue(failedKey).items[0];
+      check(
+        'a failed sync stays failed in storage with its error',
+        failedStored?.state === 'failed' && /Temporary server problem/.test(failedStored?.error || '')
+          && storedQueue(failedKey).items.length === 1,
+        JSON.stringify(failedStored),
+      );
+      closeEditor(handle);
+      handle = null;
+      failMutations = true;
+      handle = await openEditor(failedKey, 'failed reload');
+      await wait(120);
+      const failedBanner = handle.mount.querySelector('[data-el="offline-banner"]');
+      check(
+        'a failed state survives a reload and offers Retry',
+        handle.editor.getState().offlineQueue.length === 1
+          && handle.editor.getState().offlineQueue[0]?.state === 'failed'
+          && /Temporary server problem/.test(handle.editor.getState().offlineQueue[0]?.error || '')
+          && /Sync problem/.test(failedBanner?.textContent || '')
+          && Boolean(failedBanner.querySelector('[data-action="retry-offline"]'))
+          && storedQueue(failedKey).items[0]?.state === 'failed',
+        failedBanner?.textContent || '',
+      );
+      failMutations = false;
+      click(failedBanner.querySelector('[data-action="retry-offline"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue.length === 0
+          && animals.find((item) => item.id === 1)?.name === 'Failed edit',
+        'failed edit retried after reload',
+      );
+      check(
+        'Retry after a reload saves the failed edit once',
+        animals.find((item) => item.id === 1)?.name === 'Failed edit'
+          && writes.filter((call) => call.resource === 'livestock' && call.method === 'PATCH').length === 1
+          && storedQueue(failedKey).items.length === 0,
+        JSON.stringify(writes),
+      );
+    } finally {
+      if (handle) closeEditor(handle);
+    }
+
+    /* --------------- two live editors sharing one storage key ------------- */
+    const sharedKey = 'check-offline-persistence-shared';
+    clearKeys(sharedKey);
+    resetServer();
+    let liveA = await openEditor(sharedKey, 'shared editor A');
+    let liveB = await openEditor(sharedKey, 'shared editor B');
+    try {
+      mockOffline = true;
+      click(liveA.mount.querySelector('[data-feature-row="1"]'));
+      const formA = await until(() => liveA.mount.querySelector('form[data-form="feature"]'), 'shared feature form');
+      formA.querySelector('textarea[name="notes"]').value = 'Edit from A';
+      submit(formA);
+      await until(() => liveA.editor.getState().offlineQueue.length === 1
+        && storedQueue(sharedKey).items.length === 1, 'shared A edit stored');
+
+      click(liveB.mount.querySelector('[data-animal-row="1"]'));
+      const formB = await until(() => liveB.mount.querySelector('form[data-form="animal"]'), 'shared animal form');
+      formB.querySelector('input[name="name"]').value = 'Edit from B';
+      submit(formB);
+      await until(() => liveB.editor.getState().offlineQueue.length === 2
+        && storedQueue(sharedKey).items.length === 2, 'shared B edit merged');
+      const combined = storedQueue(sharedKey).items;
+      const combinedState = liveB.editor.getState();
+      check(
+        'two live editors keep both queued changes in order and replay the other change',
+        combined.length === 2
+          && combined[0].resource === 'features' && combined[0].body?.notes === 'Edit from A'
+          && combined[1].resource === 'livestock' && combined[1].body?.name === 'Edit from B'
+          && combined[0].opId && combined[1].opId && combined[0].opId !== combined[1].opId
+          && combinedState.offlineQueue.map((item) => item.resource).join(',') === 'features,livestock'
+          && combinedState.features.find((item) => item.id === 1)?.notes === 'Edit from A',
+        JSON.stringify({
+          stored: combined.map((item) => ({ resource: item.resource, opId: item.opId })),
+          local: combinedState.offlineQueue.map((item) => item.resource),
+          notes: combinedState.features.find((item) => item.id === 1)?.notes,
+        }),
+      );
+
+      click(liveA.mount.querySelector('[data-action="toggle-layers"]'));
+      const queuePanelA = await until(() => {
+        const panel = liveA.mount.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden && panel.querySelector('[data-queue-row="0"] [data-action="queue-remove"]') ? panel : null;
+      }, 'editor A queue panel');
+      click(queuePanelA.querySelector('[data-queue-row="0"] [data-action="queue-remove"]'));
+      await until(() => storedQueue(sharedKey).items.length === 1
+        && liveA.editor.getState().offlineQueue.length === 1, 'editor A removed its own queued change');
+      check(
+        'removing one live editor change leaves the other editor change stored',
+        storedQueue(sharedKey).items[0].resource === 'livestock'
+          && storedQueue(sharedKey).items[0].body?.name === 'Edit from B'
+          && liveA.editor.getState().offlineQueue[0]?.body?.name === 'Edit from B',
+        JSON.stringify(storedQueue(sharedKey).items.map((item) => ({ resource: item.resource, body: item.body }))),
+      );
+
+      mockOffline = false;
+      click(liveB.mount.querySelector('[data-action="sync-offline"]'));
+      await until(() => liveB.editor.getState().offlineQueue.length === 0
+        && animals.find((item) => item.id === 1)?.name === 'Edit from B', 'editor B sync finished');
+      await wait(120);
+      check(
+        'the other live editor syncs only its own change once after the removal',
+        features.find((item) => item.id === 1)?.notes === 'Server area note'
+          && animals.find((item) => item.id === 1)?.name === 'Edit from B'
+          && writes.filter((call) => call.resource === 'features').length === 0
+          && writes.filter((call) => call.resource === 'livestock' && call.method === 'PATCH').length === 1,
+        JSON.stringify({ writes: writes.map((call) => call.resource), feature: features[0].notes, animal: animals[0].name }),
+      );
+    } finally {
+      closeEditor(liveA);
+      closeEditor(liveB);
+    }
+
+    const sharedSyncKey = 'check-offline-persistence-shared-sync';
+    clearKeys(sharedSyncKey);
+    resetServer();
+    liveA = await openEditor(sharedSyncKey, 'shared sync A');
+    liveB = await openEditor(sharedSyncKey, 'shared sync B');
+    try {
+      mockOffline = true;
+      click(liveA.mount.querySelector('[data-feature-row="1"]'));
+      const syncFeatureForm = await until(() => liveA.mount.querySelector('form[data-form="feature"]'), 'sync feature form');
+      syncFeatureForm.querySelector('textarea[name="notes"]').value = 'Sync from A';
+      submit(syncFeatureForm);
+      await until(() => storedQueue(sharedSyncKey).items.length === 1, 'sync A stored');
+      click(liveB.mount.querySelector('[data-animal-row="1"]'));
+      const syncAnimalForm = await until(() => liveB.mount.querySelector('form[data-form="animal"]'), 'sync animal form');
+      syncAnimalForm.querySelector('input[name="name"]').value = 'Sync from B';
+      submit(syncAnimalForm);
+      await until(() => storedQueue(sharedSyncKey).items.length === 2, 'sync B stored');
+
+      mockOffline = false;
+      click(liveA.mount.querySelector('[data-action="sync-offline"]'));
+      await until(() => liveA.editor.getState().offlineQueue.length === 0
+        && features.find((item) => item.id === 1)?.notes === 'Sync from A'
+        && animals.find((item) => item.id === 1)?.name === 'Sync from B', 'live A sync finished for both');
+      await wait(100);
+      const firstSyncWrites = writes.map((call) => call.resource);
+      click(liveB.mount.querySelector('[data-action="sync-offline"]'));
+      await until(() => liveB.editor.getState().offlineQueue.length === 0
+        && storedQueue(sharedSyncKey).items.length === 0, 'second live sync sees an empty queue');
+      await wait(150);
+      check(
+        'a sync from one live editor saves both shared changes once and a second sync sends nothing',
+        firstSyncWrites.filter((resource) => resource === 'features').length === 1
+          && firstSyncWrites.filter((resource) => resource === 'livestock').length === 1
+          && writes.filter((call) => call.resource === 'features').length === 1
+          && writes.filter((call) => call.resource === 'livestock').length === 1,
+        JSON.stringify(writes.map((call) => call.resource)),
+      );
+    } finally {
+      closeEditor(liveA);
+      closeEditor(liveB);
+    }
+
+    const legacyKey = 'check-offline-persistence-legacy';
+    clearKeys(legacyKey);
+    resetServer();
+    handle = await openEditor(legacyKey, 'legacy editor');
+    try {
+      mockOffline = true;
+      const legacyItem = {
+        resource: 'features', method: 'PATCH', id: 1,
+        body: { notes: 'Legacy queued edit', base_version: 1 }, params: {},
+      };
+      localStorage.setItem(`${legacyKey}-offline-queue`, JSON.stringify({ farmId: 1, items: [legacyItem] }));
+      click(handle.mount.querySelector('[data-feature-row="1"]'));
+      const legacyForm = await until(() => handle.mount.querySelector('form[data-form="feature"]'), 'legacy form');
+      legacyForm.querySelector('textarea[name="notes"]').value = 'New edit beside legacy';
+      submit(legacyForm);
+      await until(() => storedQueue(legacyKey).items.length === 2, 'new edit stored beside legacy');
+      const firstLegacyId = storedQueue(legacyKey).items.find((item) => item.body?.notes === 'Legacy queued edit')?.opId;
+      click(handle.mount.querySelector('[data-feature-row="1"]'));
+      const legacyForm2 = await until(() => handle.mount.querySelector('form[data-form="feature"]'), 'legacy form again');
+      legacyForm2.querySelector('textarea[name="notes"]').value = 'Second new edit';
+      submit(legacyForm2);
+      await until(() => storedQueue(legacyKey).items.length === 3, 'second new edit stored');
+      const legacyItems = storedQueue(legacyKey).items.filter((item) => item.body?.notes === 'Legacy queued edit');
+      check(
+        'a stored change from the old format keeps one stable operation id and is not duplicated',
+        legacyItems.length === 1 && firstLegacyId && legacyItems[0].opId === firstLegacyId,
+        JSON.stringify(legacyItems),
+      );
+    } finally {
+      if (handle) closeEditor(handle);
+    }
+
+    /* -------- stale conflicts for area, animal, reminder, farm and photo --- */
+    const conflictKey = 'check-offline-persistence-conflicts';
+    clearKeys(conflictKey);
+    resetServer();
+    handle = await openEditor(conflictKey, 'conflict editor');
+    try {
+      click(handle.mount.querySelector('[data-feature-row="1"]'));
+      await until(() => handle.mount.querySelector('[data-caption-photo="101"]'), 'photo caption loaded');
+      mockOffline = true;
+
+      const startForm = handle.mount.querySelector('form[data-form="feature"]');
+      startForm.querySelector('textarea[name="notes"]').value = 'Mine area';
+      submit(startForm);
+      await until(
+        () => handle.editor.getState().offlineQueue.some((item) => item.resource === 'features'),
+        'area conflict edit queued',
+      );
+
+      click(handle.mount.querySelector('[data-animal-row="1"]'));
+      const animalForm = await until(() => handle.mount.querySelector('form[data-form="animal"]'), 'animal conflict form');
+      animalForm.querySelector('input[name="name"]').value = 'Mine animal';
+      submit(animalForm);
+      await until(
+        () => handle.editor.getState().offlineQueue.some((item) => item.resource === 'livestock'),
+        'animal conflict edit queued',
+      );
+
+      const todayValue = new Date().toISOString().slice(0, 10);
+      const snoozeBase = reminders.find((item) => item.id === 1)?.due_on >= todayValue
+        ? reminders.find((item) => item.id === 1).due_on : todayValue;
+      const snoozeDate = new Date(`${snoozeBase}T00:00:00Z`);
+      snoozeDate.setUTCDate(snoozeDate.getUTCDate() + 1);
+      const expectedSnooze = snoozeDate.toISOString().slice(0, 10);
+      click(handle.mount.querySelector('[data-snooze-reminder="1"][data-snooze-days="1"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue.some((item) => item.resource === 'reminders'),
+        'reminder conflict edit queued',
+      );
+
+      click(handle.mount.querySelector('[data-action="rename-farm"]'));
+      const farmDialog = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox');
+        return dialog?.querySelector('form[data-form="new-farm"]') ? dialog : null;
+      }, 'farm rename dialog');
+      farmDialog.querySelector('input[name="name"]').value = 'Mine farm';
+      submit(farmDialog.querySelector('form[data-form="new-farm"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue.some((item) => item.resource === 'farms'),
+        'farm conflict edit queued',
+      );
+      await until(() => !document.querySelector('dialog.aurorabox'), 'farm dialog closed');
+
+      click(handle.mount.querySelector('[data-feature-row="1"]'));
+      const caption = await until(() => {
+        const input = handle.mount.querySelector('[data-caption-photo="101"]');
+        return input && input.value === 'Server photo' ? input : null;
+      }, 'photo caption offline form');
+      change(caption, 'Mine photo');
+      await until(
+        () => handle.editor.getState().offlineQueue.some((item) => item.resource === 'photos'),
+        'photo conflict edit queued',
+      );
+      const queuedOrder = handle.editor.getState().offlineQueue.map((item) => item.resource);
+      check(
+        'offline edits queue in order for every conflict resource',
+        queuedOrder.join(',') === 'features,livestock,reminders,farms,photos'
+          && storedQueue(conflictKey).items.length === 5,
+        queuedOrder.join(','),
+      );
+
+      features[0].notes = 'Server area';
+      features[0].version += 2;
+      animals[0].name = 'Server animal';
+      animals[0].version += 2;
+      reminders[0].due_on = '2026-12-31';
+      reminders[0].version += 2;
+      farms[0].name = 'Server farm';
+      farms[0].version += 2;
+      photos[0].caption = 'Server photo';
+      photos[0].version += 2;
+
+      mockOffline = false;
+      click(handle.mount.querySelector('[data-action="sync-offline"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue.length === 5
+          && handle.editor.getState().offlineQueue.every((item) => item.state === 'conflict'),
+        'all stale conflicts marked',
+      );
+      const firstConflict = handle.editor.getState().offlineQueue[0];
+      check(
+        'stale changes become conflicts and do not stop the later queue',
+        firstConflict.resource === 'features'
+          && firstConflict.body?.notes === 'Mine area'
+          && firstConflict.current?.notes === 'Server area'
+          && handle.editor.getState().offlineQueue.slice(1).every((item) => item.state === 'conflict')
+          && storedQueue(conflictKey).items[0]?.state === 'conflict'
+          && handle.mount.querySelector('[data-el="offline-banner"]')?.textContent.includes('Needs review'),
+        JSON.stringify({
+          queue: handle.editor.getState().offlineQueue.map((item) => `${item.resource}:${item.state}`),
+          stored: storedQueue(conflictKey).items[0]?.state,
+        }),
+      );
+
+      closeEditor(handle);
+      handle = null;
+      handle = await openEditor(conflictKey, 'conflict reload');
+      await wait(140);
+      const reloadedConflict = handle.editor.getState().offlineQueue;
+      const reloadedBanner = handle.mount.querySelector('[data-el="offline-banner"]');
+      check(
+        'a conflict and its server copy survive a reload',
+        reloadedConflict.length === 5
+          && reloadedConflict[0].state === 'conflict'
+          && reloadedConflict[0].current?.notes === 'Server area'
+          && reloadedConflict.slice(1).every((item) => item.state === 'conflict')
+          && /Needs review/.test(reloadedBanner?.textContent || '')
+          && Boolean(reloadedBanner.querySelector('[data-action="review-conflicts"]'))
+          && storedQueue(conflictKey).items[0]?.current?.notes === 'Server area',
+        JSON.stringify(reloadedConflict.map((item) => ({
+          resource: item.resource, state: item.state, current: item.current?.notes || item.current?.name || item.current?.due_on || item.current?.caption,
+        }))),
+      );
+
+      click(reloadedBanner.querySelector('[data-action="review-conflicts"]'));
+      let dialog = await until(() => {
+        const node = document.querySelector('dialog.aurorabox');
+        return node?.querySelector('.fe-conflict-table') ? node : null;
+      }, 'area compare dialog');
+      check(
+        'the conflict dialog compares the area change with the server copy',
+        /Your change/.test(dialog.textContent) && /Server version/.test(dialog.textContent)
+          && /Mine area/.test(dialog.textContent) && /Server area/.test(dialog.textContent),
+        dialog.textContent.replace(/\s+/g, ' ').slice(0, 220),
+      );
+
+      /* 1. Area: Use server */
+      click(dialog.querySelector('[data-action="queue-server"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue[0]?.resource === 'livestock'
+          && handle.editor.getState().offlineQueue[0]?.state === 'conflict',
+        'animal conflict after use server',
+      );
+      dialog = await until(() => {
+        const node = document.querySelector('dialog.aurorabox');
+        return node?.querySelector('.fe-conflict-table') && /Mine animal/.test(node.textContent) ? node : null;
+      }, 'animal compare dialog');
+      check(
+        'Use server resolves the area conflict and shows the animal compare',
+        handle.editor.getState().offlineQueue.length === 4
+          && handle.editor.getState().offlineQueue[0].resource === 'livestock'
+          && storedQueue(conflictKey).items.length === 4
+          && features.find((item) => item.id === 1)?.notes === 'Server area'
+          && writes.filter((call) => call.resource === 'features').length === 0
+          && /Mine animal/.test(dialog.textContent) && /Server animal/.test(dialog.textContent),
+        dialog.textContent.replace(/\s+/g, ' ').slice(0, 220),
+      );
+
+      /* 2. Animal: Keep mine */
+      click(dialog.querySelector('[data-action="queue-keep"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue[0]?.resource === 'reminders'
+          && handle.editor.getState().offlineQueue[0]?.state === 'conflict'
+          && animals.find((item) => item.id === 1)?.name === 'Mine animal',
+        'reminder conflict after keep mine',
+      );
+      dialog = await until(() => {
+        const node = document.querySelector('dialog.aurorabox');
+        return node?.querySelector('.fe-conflict-table') && node.textContent.includes(expectedSnooze) ? node : null;
+      }, 'reminder compare dialog');
+      check(
+        'Keep mine saves the animal edit and shows the reminder compare',
+        handle.editor.getState().offlineQueue.length === 3
+          && storedQueue(conflictKey).items.length === 3
+          && animals.find((item) => item.id === 1)?.name === 'Mine animal'
+          && writes.filter((call) => call.resource === 'livestock').length === 1
+          && dialog.textContent.includes(expectedSnooze) && dialog.textContent.includes('2026-12-31'),
+        `${animals.find((item) => item.id === 1)?.name} | ${dialog.textContent.replace(/\s+/g, ' ').slice(0, 160)}`,
+      );
+
+      /* 3. Reminder: Remove */
+      click(dialog.querySelector('[data-action="queue-remove"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue[0]?.resource === 'farms'
+          && handle.editor.getState().offlineQueue[0]?.state === 'conflict',
+        'farm conflict after reminder remove',
+      );
+      const advancedAfterRemove = await until(
+        () => {
+          const node = document.querySelector('dialog.aurorabox');
+          return node?.querySelector('.fe-conflict-table') && /Server farm/.test(node.textContent) ? node : null;
+        },
+        'farm compare after reminder remove',
+        2000,
+      ).then(() => true).catch(() => false);
+      check(
+        'Remove drops the reminder conflict without changing the server reminder',
+        handle.editor.getState().offlineQueue.length === 2
+          && storedQueue(conflictKey).items.length === 2
+          && reminders.find((item) => item.id === 1)?.due_on === '2026-12-31'
+          && writes.filter((call) => call.resource === 'reminders').length === 0
+          && advancedAfterRemove,
+        JSON.stringify({
+          queue: handle.editor.getState().offlineQueue.map((item) => item.resource),
+          due: reminders[0].due_on,
+          dialogOpen: Boolean(document.querySelector('dialog.aurorabox .fe-conflict-table')),
+        }),
+      );
+      /* 4. Farm: Remove from the compare dialog */
+      click(dialog.querySelector('[data-action="queue-remove"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue.length === 1
+          && handle.editor.getState().offlineQueue[0]?.resource === 'photos'
+          && handle.editor.getState().offlineQueue[0]?.state === 'conflict',
+        'photo conflict after farm remove',
+      );
+      const photoInDialog = await until(() => {
+        const node = document.querySelector('dialog.aurorabox');
+        return node?.querySelector('.fe-conflict-table') && /Mine photo/.test(node.textContent) ? node : null;
+      }, 'photo compare after farm remove');
+      check(
+        'Remove drops the farm conflict and shows the photo compare',
+        handle.editor.getState().offlineQueue.length === 1
+          && storedQueue(conflictKey).items.length === 1
+          && farms.find((item) => item.id === 1)?.name === 'Server farm'
+          && writes.filter((call) => call.resource === 'farms').length === 0
+          && /Server photo/.test(photoInDialog.textContent),
+        JSON.stringify({ queue: handle.editor.getState().offlineQueue.map((item) => item.resource), farm: farms[0].name }),
+      );
+      document.querySelector('dialog.aurorabox')?.dispatchEvent(new Event('cancel', { cancelable: true }));
+      await until(() => !document.querySelector('dialog.aurorabox'), 'conflict dialog closed before photo review');
+
+      const photoBanner = await until(() => {
+        const banner = handle.mount.querySelector('[data-el="offline-banner"]');
+        return banner && !banner.hidden && banner.querySelector('[data-action="review-conflicts"]') ? banner : null;
+      }, 'photo conflict banner');
+      click(photoBanner.querySelector('[data-action="review-conflicts"]'));
+      dialog = await until(() => {
+        const node = document.querySelector('dialog.aurorabox');
+        return node?.querySelector('.fe-conflict-table') && /Mine photo/.test(node.textContent) ? node : null;
+      }, 'photo compare dialog');
+      check(
+        'the conflict dialog compares the photo caption with the server copy',
+        /Mine photo/.test(dialog.textContent) && /Server photo/.test(dialog.textContent),
+        dialog.textContent.replace(/\s+/g, ' ').slice(0, 220),
+      );
+
+      /* 5. Photo: Use server */
+      click(dialog.querySelector('[data-action="queue-server"]'));
+      await until(
+        () => handle.editor.getState().offlineQueue.length === 0
+          && photos.find((item) => item.id === 101)?.caption === 'Server photo',
+        'photo conflict resolved',
+      );
+      await until(() => !document.querySelector('dialog.aurorabox'), 'conflict dialog closed');
+      click(handle.mount.querySelector('[data-feature-row="1"]'));
+      const finalCaption = await until(() => {
+        const input = handle.mount.querySelector('[data-caption-photo="101"]');
+        return input && input.value === 'Server photo' ? input : null;
+      }, 'server photo shown');
+      const finalBanner = handle.mount.querySelector('[data-el="offline-banner"]');
+      check(
+        'Use server resolves the photo conflict and the queue is empty',
+        handle.editor.getState().offlineQueue.length === 0
+          && storedQueue(conflictKey).items.length === 0
+          && finalBanner?.hidden === true
+          && finalCaption.value === 'Server photo'
+          && features.find((item) => item.id === 1)?.notes === 'Server area'
+          && animals.find((item) => item.id === 1)?.name === 'Mine animal'
+          && reminders.find((item) => item.id === 1)?.due_on === '2026-12-31'
+          && farms.find((item) => item.id === 1)?.name === 'Server farm'
+          && writes.length === 1,
+        JSON.stringify({
+          queue: handle.editor.getState().offlineQueue.length,
+          stored: storedQueue(conflictKey).items.length,
+          bannerHidden: finalBanner?.hidden,
+          writes: writes.map((call) => call.resource),
+        }),
+      );
+    } finally {
+      if (handle) closeEditor(handle);
+    }
+
+    /* ----------- unrelated changes sync past a failed change ------------- */
+    const skipKey = 'check-offline-persistence-skip';
+    clearKeys(skipKey);
+    resetServer();
+    handle = await openEditor(skipKey, 'skip-failed editor');
+    try {
+      mockOffline = true;
+      click(handle.mount.querySelector('[data-feature-row="1"]'));
+      const skipFeatureForm = await until(() => handle.mount.querySelector('form[data-form="feature"]'), 'skip feature form');
+      skipFeatureForm.querySelector('textarea[name="notes"]').value = 'Blocked feature edit';
+      submit(skipFeatureForm);
+      await until(() => handle.editor.getState().offlineQueue.length === 1, 'skip feature queued');
+      click(handle.mount.querySelector('[data-animal-row="1"]'));
+      const skipAnimalForm = await until(() => handle.mount.querySelector('form[data-form="animal"]'), 'skip animal form');
+      skipAnimalForm.querySelector('input[name="name"]').value = 'Animal edit passes';
+      submit(skipAnimalForm);
+      await until(() => handle.editor.getState().offlineQueue.length === 2, 'skip animal queued');
+      mockOffline = false;
+      failResource = 'features';
+      click(handle.mount.querySelector('[data-action="sync-offline"]'));
+      await until(() => handle.editor.getState().offlineQueue.length === 1
+        && handle.editor.getState().offlineQueue[0]?.resource === 'features'
+        && handle.editor.getState().offlineQueue[0]?.state === 'failed'
+        && animals.find((item) => item.id === 1)?.name === 'Animal edit passes', 'unrelated change synced past failure');
+      check(
+        'an unrelated waiting change syncs past a failed change',
+        handle.editor.getState().offlineQueue.length === 1
+          && handle.editor.getState().offlineQueue[0].state === 'failed'
+          && animals[0].name === 'Animal edit passes'
+          && features[0].notes === 'Server area note'
+          && writes.filter((call) => call.resource === 'livestock').length === 1
+          && writes.filter((call) => call.resource === 'features').length === 0,
+        JSON.stringify({ queue: handle.editor.getState().offlineQueue.map((item) => `${item.resource}:${item.state}`), writes: writes.map((call) => call.resource) }),
+      );
+      failResource = '';
+      click(handle.mount.querySelector('[data-action="retry-offline"]'));
+      await until(() => handle.editor.getState().offlineQueue.length === 0
+        && features.find((item) => item.id === 1)?.notes === 'Blocked feature edit', 'failed feature retried');
+      check(
+        'the failed change saves later without a second animal write',
+        features[0].notes === 'Blocked feature edit'
+          && writes.filter((call) => call.resource === 'features').length === 1
+          && writes.filter((call) => call.resource === 'livestock').length === 1,
+        JSON.stringify(writes.map((call) => call.resource)),
+      );
+    } finally {
+      failResource = '';
+      if (handle) closeEditor(handle);
+    }
+
+    /* ---------------- saved offline data expires after 7 days --------------- */
+    const expiryKey = 'check-offline-persistence-expiry';
+    clearKeys(expiryKey);
+    resetServer();
+    const oldStamp = Date.now() - 8 * 86400000;
+    localStorage.setItem(`${expiryKey}-offline-data`, JSON.stringify({
+      savedAt: new Date(oldStamp).toISOString(), features: [makeFeature(9, 'Old saved area', 'garden')], animals: [],
+    }));
+    localStorage.setItem(`${expiryKey}-offline-extras-1-records`, JSON.stringify({ records: [] }));
+    localStorage.setItem(`${expiryKey}-offline-view`, JSON.stringify({ lat: -37.65, lng: 144.75, zoom: 14 }));
+    localStorage.setItem(`${expiryKey}-offline-tiles-at`, String(oldStamp));
+    let seededTileCache = false;
+    const realCaches = window.caches;
+    const fakeCacheKeys = new Set(['aurora-map-tiles-v1-1']);
+    const fakeCacheCalls = [];
+    Object.defineProperty(window, 'caches', {
+      configurable: true,
+      value: {
+        keys: async () => { fakeCacheCalls.push('keys'); return [...fakeCacheKeys]; },
+        delete: async (key) => { fakeCacheCalls.push('delete ' + key); return fakeCacheKeys.delete(key); },
+        has: async (key) => fakeCacheKeys.has(key),
+        match: async () => undefined,
+        open: async (key) => {
+          fakeCacheKeys.add(key);
+          return { put: async () => {}, match: async () => undefined };
+        },
+      },
+    });
+    seededTileCache = (await caches.keys()).includes('aurora-map-tiles-v1-1');
+    handle = await openEditor(expiryKey, 'expiry editor');
+    try {
+      await until(() => {
+        const state = handle.editor.getState();
+        return state.features.some((item) => item.id === 1)
+          && state.offlineNotice === '';
+      }, 'online load clears the expired notice');
+      const remaining = ['offline-extras-1-records', 'offline-view', 'offline-tiles-at']
+        .filter((name) => localStorage.getItem(`${expiryKey}-${name}`) !== null);
+      const stateAfter = handle.editor.getState();
+      check(
+        'saved offline data older than 7 days is removed when the app starts',
+        remaining.length === 0 && !stateAfter.features.some((item) => item.id === 9)
+          && stateAfter.offlineNotice === '',
+        `${remaining.join(',')} | ${stateAfter.offlineNotice} | ${stateAfter.features.map((item) => item.id).join(',')}`,
+      );
+      await wait(80);
+      const tileCachesLeft = [...fakeCacheKeys].filter((key) => key.startsWith('aurora-map-tiles-v1'));
+      Object.defineProperty(window, 'caches', { configurable: true, value: realCaches });
+      check(
+        'saved map tiles older than 7 days are removed when the app starts',
+        seededTileCache && tileCachesLeft.length === 0,
+        JSON.stringify({ seededTileCache, tileCachesLeft, calls: fakeCacheCalls }),
+      );
+      mockOffline = true;
+      let offlineHandle = null;
+      try {
+        offlineHandle = await openEditor(expiryKey, 'expiry offline editor');
+        await until(() => offlineHandle.editor.getState().offline === true, 'expiry editor offline');
+        const offlineToast = [...document.querySelectorAll('.aurora-toasts-live, .aurora-toast')]
+          .map((node) => node.textContent || '').join(' ');
+        check(
+          'a later offline fallback does not show the old expiry warning',
+          offlineHandle.editor.getState().offlineNotice === ''
+            && /Offline\. Showing the last saved farm data\./.test(offlineToast)
+            && !/expired after 7 days/.test(offlineToast),
+          `notice "${offlineHandle.editor.getState().offlineNotice}" toast "${offlineToast}"`,
+        );
+      } finally {
+        mockOffline = false;
+        if (offlineHandle) closeEditor(offlineHandle);
+      }
+    } finally {
+      mockOffline = false;
+      if (handle) closeEditor(handle);
+    }
+
+    /* ------------------------- app lock and idle lock ----------------------- */
+    const lockKey = 'check-offline-persistence-lock';
+    clearKeys(lockKey);
+    resetServer();
+    handle = await openEditor(lockKey, 'lock editor');
+    try {
+      click(handle.mount.querySelector('[data-action="toggle-layers"]'));
+      const lockPanel = await until(() => {
+        const panel = handle.mount.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden ? panel : null;
+      }, 'lock layers');
+      const lockForm = await until(() => lockPanel.querySelector('form[data-form="app-lock"]'), 'app lock form');
+      lockForm.querySelector('input[name="passcode"]').value = '2468';
+      lockForm.querySelector('input[name="confirm"]').value = '2468';
+      submit(lockForm);
+      await until(() => localStorage.getItem(`${lockKey}-lock-hash`) && localStorage.getItem(`${lockKey}-lock-activity`), 'app lock stored');
+      const storedHash = localStorage.getItem(`${lockKey}-lock-hash`);
+      check(
+        'app lock stores a salted hash and not the passcode',
+        Boolean(storedHash) && storedHash !== '2468' && Boolean(localStorage.getItem(`${lockKey}-lock-salt`))
+          && lockPanel.querySelector('[data-lock-state]')?.textContent === 'On'
+          && !lockPanel.querySelector('[data-action="lock-now"]')?.hidden,
+        `${storedHash} | ${lockPanel.querySelector('[data-lock-state]')?.textContent}`,
+      );
+      click(handle.mount.querySelector('[data-action="summary"]'));
+      const openReport = handle.mount.querySelector('[data-el="report"]');
+      await until(() => openReport && !openReport.hidden, 'report open before lock');
+      click(handle.mount.querySelector('[data-action="quick-capture"]'));
+      await until(() => document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'), 'quick dialog before lock');
+      click(lockPanel.querySelector('[data-action="lock-now"]'));
+      const lockScreen = handle.mount.querySelector('[data-el="lock-screen"]');
+      const workspace = handle.mount.querySelector('.fe-workspace');
+      await until(() => !lockScreen.hidden, 'lock screen shown');
+      await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'), 'quick dialog closed on lock');
+      check(
+        'Lock now hides the workspace and closes open dialogs and reports',
+        !lockScreen.hidden && workspace.hasAttribute('inert') && handle.editor.getState().appLocked === true
+          && openReport.hidden && !document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'),
+        `${lockScreen.hidden} | ${workspace.hasAttribute('inert')} | report ${openReport.hidden}`,
+      );
+      const unlockForm = lockScreen.querySelector('form[data-form="unlock-app"]');
+      unlockForm.querySelector('input[name="passcode"]').value = '1111';
+      submit(unlockForm);
+      await until(() => !lockScreen.querySelector('[data-el="lock-error"]').hidden, 'wrong passcode error');
+      check(
+        'a wrong passcode keeps the app locked',
+        !lockScreen.hidden && !lockScreen.querySelector('[data-el="lock-error"]').hidden
+          && handle.editor.getState().appLocked === true,
+        lockScreen.querySelector('[data-el="lock-error"]').textContent,
+      );
+      unlockForm.querySelector('input[name="passcode"]').value = '2468';
+      submit(unlockForm);
+      await until(() => lockScreen.hidden && handle.editor.getState().appLocked === false, 'app unlocked');
+      check(
+        'the right passcode unlocks the app',
+        lockScreen.hidden && !workspace.hasAttribute('inert') && localStorage.getItem(`${lockKey}-lock-activity`),
+        '',
+      );
+      localStorage.setItem(`${lockKey}-lock-activity`, String(Date.now() - 16 * 60 * 1000));
+      closeEditor(handle);
+      handle = null;
+      handle = await openEditor(lockKey, 'idle lock reload');
+      const idleScreen = handle.mount.querySelector('[data-el="lock-screen"]');
+      await until(() => !idleScreen.hidden, 'idle lock on start');
+      check(
+        'app data stays hidden after 15 minutes without use',
+        !idleScreen.hidden && handle.editor.getState().appLocked === true
+          && handle.mount.querySelector('.fe-workspace').hasAttribute('inert'),
+        JSON.stringify({ hidden: idleScreen.hidden, locked: handle.editor.getState().appLocked, inert: handle.mount.querySelector('.fe-workspace').hasAttribute('inert'), activity: localStorage.getItem(`${lockKey}-lock-activity`) }),
+      );
+      const idleForm = idleScreen.querySelector('form[data-form="unlock-app"]');
+      idleForm.querySelector('input[name="passcode"]').value = '2468';
+      submit(idleForm);
+      await until(() => idleScreen.hidden, 'idle lock unlocked');
+      const originalConfirm = window.confirm;
+      window.confirm = () => true;
+      let lockPanelAgain = handle.mount.querySelector('[data-el="layers-panel"]');
+      if (!lockPanelAgain || lockPanelAgain.hidden) {
+        click(handle.mount.querySelector('[data-action="toggle-layers"]'));
+        lockPanelAgain = await until(() => {
+          const panel = handle.mount.querySelector('[data-el="layers-panel"]');
+          return panel && !panel.hidden && panel.querySelector('[data-action="remove-app-lock"]') && !panel.querySelector('[data-action="remove-app-lock"]').hidden ? panel : null;
+        }, 'remove lock control');
+      }
+      click(lockPanelAgain.querySelector('[data-action="remove-app-lock"]'));
+      window.confirm = originalConfirm;
+      await until(() => localStorage.getItem(`${lockKey}-lock-hash`) === null, 'app lock removed');
+      check(
+        'Remove app lock clears the saved passcode',
+        localStorage.getItem(`${lockKey}-lock-hash`) === null
+          && localStorage.getItem(`${lockKey}-lock-salt`) === null
+          && lockPanelAgain.querySelector('[data-lock-state]')?.textContent === 'Off',
+        lockPanelAgain.querySelector('[data-lock-state]')?.textContent || '',
+      );
+    } finally {
+      if (handle) closeEditor(handle);
+    }
+
+    /* ------------------------------ cleanup -------------------------------- */
+    [pendingKey, failedKey, sharedKey, sharedSyncKey, legacyKey, conflictKey, skipKey, expiryKey, lockKey].forEach(clearKeys);
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `OFFLINE PERSISTENCE ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

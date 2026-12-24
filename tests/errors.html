@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Error recovery check</title>
+<!--
+  Check that failed saves, deletes, photo uploads, backups, CSV previews,
+  imports, exports and cancelled confirms show a clear message, restore the
+  controls and leave the farm data unchanged. The page fakes the API.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/errors.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .ab-panel{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-errors"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+};
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+function square(lat, lng, metres = 60) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+const featurePoints = square(-37.65, 144.75);
+const farms = [{ id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, version: 1, created_at: '' }];
+let features = [{
+  id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', planted_on: '', harvest_on: '', fence_type: '', asset_type: '',
+  irrigation_type: '', water_supply_type: '', color: '#8a9a5b', notes: '', points: featurePoints,
+  area_sqm: polygonAreaSqm(featurePoints), length_m: 0, svg: '', gates: [],
+  version: 1, created_at: '', updated_at: '',
+}];
+let animals = [
+  { id: 1, eid: 'CHECK-F1', name: 'Bess', species: 'Cattle', sex: 'female', dob: '', weight_kg: null, health: 'healthy', health_notes: '', area_id: 1, lat: -37.649, lng: 144.751, version: 1 },
+];
+let nextAnimalId = 2;
+let nextPhotoId = 1;
+const reminders = [];
+const photos = new Map();
+const photoKey = (type, id) => `${type}:${id}`;
+const requestLog = [];
+const attempts = [];
+const failures = [];
+const backupPosts = [];
+const importPosts = [];
+let confirmAnswer = true;
+const confirmLog = [];
+window.confirm = (message) => {
+  confirmLog.push(String(message));
+  return confirmAnswer;
+};
+let downloadClicks = [];
+const originalAnchorClick = HTMLAnchorElement.prototype.click;
+HTMLAnchorElement.prototype.click = function clickAnchor() {
+  if (this.download) {
+    downloadClicks.push(this.download);
+    return;
+  }
+  return originalAnchorClick.call(this);
+};
+
+function queueFailure(resource, method, options = {}) {
+  failures.push({ resource, method: method?.toUpperCase(), ...options });
+}
+
+const realFetch = window.fetch.bind(window);
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const body = init.body ? JSON.parse(init.body) : {};
+  attempts.push({ resource, method, id });
+
+  const failIndex = failures.findIndex((item) => item.resource === resource && (!item.method || item.method === method));
+  if (failIndex >= 0) {
+    const failure = failures.splice(failIndex, 1)[0];
+    if (typeof failure.before === 'function') failure.before({ resource, method, id, body });
+    if (failure.mode === 'reject') {
+      if (failure.delay) await wait(failure.delay);
+      throw new TypeError(failure.message || 'Failed to fetch');
+    }
+    if (failure.mode === 'delay') {
+      await wait(failure.delay || 40);
+      return json({ error: failure.message || 'The server took too long to answer.' }, failure.status || 504);
+    }
+    const payload = { error: failure.message || 'Server error.' };
+    if (failure.code) payload.code = failure.code;
+    if (failure.current !== undefined) {
+      payload.current = typeof failure.current === 'function' ? failure.current() : failure.current;
+    }
+    return json(payload, failure.status || 500);
+  }
+
+  requestLog.push({ resource, method, id, body });
+
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const farm = farms.find((item) => item.id === id) || farms[0];
+      for (const key of ['name', 'area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels']) {
+        if (key in body) farm[key] = body[key];
+      }
+      farm.version += 1;
+      return json(farm);
+    }
+    return json(farms);
+  }
+  if (resource === 'features') {
+    if (method === 'GET') return json(features);
+    if (method === 'POST') {
+      const created = {
+        id: 100 + features.length, farm_id: 1, ...body, version: 1, created_at: '', updated_at: '',
+        geometry_type: body.category === 'fence' ? 'line' : 'polygon',
+        area_sqm: polygonAreaSqm(body.points || []), length_m: 0, svg: '', gates: body.gates || [],
+      };
+      features.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      for (const key of ['name', 'category', 'crop_type', 'fence_type', 'asset_type', 'irrigation_type', 'water_supply_type', 'color', 'notes', 'planted_on', 'harvest_on', 'points']) {
+        if (key in body) feature[key] = body[key];
+      }
+      if ('gates' in body) feature.gates = Array.isArray(body.gates) ? body.gates : [];
+      feature.version += 1;
+      return json(feature);
+    }
+    if (method === 'DELETE') {
+      const index = features.findIndex((item) => item.id === id);
+      if (index < 0) return json({ error: 'Area or feature not found.' }, 404);
+      features.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    return json({ error: 'Unknown method.' }, 405);
+  }
+  if (resource === 'livestock') {
+    if (method === 'GET') return json(animals);
+    if (method === 'POST') {
+      const created = {
+        id: nextAnimalId++, eid: body.eid || '', name: body.name || '', species: body.species || 'Cattle',
+        sex: body.sex || '', dob: body.dob || '', weight_kg: body.weight_kg ?? null,
+        health: body.health || 'healthy', health_notes: body.health_notes || '',
+        area_id: body.area_id ?? null, lat: body.lat ?? null, lng: body.lng ?? null, version: 1,
+      };
+      animals.push(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      animals = animals.filter((item) => item.id !== id);
+      return new Response(null, { status: 204 });
+    }
+    return json(animals);
+  }
+  if (resource === 'reminders') return json(reminders);
+  if (resource === 'photos') {
+    if (method === 'GET') {
+      const key = photoKey(url.searchParams.get('entity_type'), Number(url.searchParams.get('entity') || 0));
+      return json(photos.get(key) || []);
+    }
+    if (method === 'POST') {
+      const key = photoKey(body.entity_type, Number(body.entity_id));
+      const created = {
+        id: nextPhotoId++, entity_type: body.entity_type, entity_id: Number(body.entity_id),
+        caption: body.caption || '', data_url: body.data_url || '', thumb_url: body.thumb_url || '',
+        version: 1, created_at: '',
+      };
+      photos.set(key, [created, ...(photos.get(key) || [])]);
+      return json(created, 201);
+    }
+    return json({ error: 'Unknown method.' }, 405);
+  }
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'backup') {
+    if (method === 'POST') {
+      if (url.searchParams.get('preview') === '1') {
+        return json({
+          name: farms[0]?.name || '', has_farm_settings: false,
+          features: (body.features || []).length, animals: (body.animals || []).length,
+          records: 0, photos: 0, reminders: reminders.length, animal_records: 0,
+          current: { features: features.length, animals: animals.length, records: 0, photos: 0, reminders: reminders.length, animal_records: 0 },
+          changes: {
+            features: { current: features.length, backup: (body.features || []).length },
+            animals: { current: animals.length, backup: (body.animals || []).length },
+          },
+          removed: {},
+        });
+      }
+      backupPosts.push(body);
+      if (Array.isArray(body.features)) features = JSON.parse(JSON.stringify(body.features));
+      if (Array.isArray(body.animals)) animals = JSON.parse(JSON.stringify(body.animals));
+      return json({ features, animals });
+    }
+    return json({ format: 'farm-map-backup', version: 1, farm: farms[0], features, animals, records: [], photos: [], reminders, animal_records: [] });
+  }
+  if (resource === 'import') {
+    importPosts.push(body);
+    let addedAnimals = 0;
+    for (const row of body.animals || []) {
+      animals.push({
+        id: nextAnimalId++, eid: row.eid || '', name: row.name || '', species: row.species || 'Cattle',
+        sex: row.sex || '', dob: row.dob || '', weight_kg: row.weight_kg ?? null,
+        health: row.health || 'healthy', health_notes: row.health_notes || '',
+        area_id: null, lat: row.lat ?? null, lng: row.lng ?? null, version: 1,
+      });
+      addedAnimals += 1;
+    }
+    return json({ animals: addedAnimals });
+  }
+  if (resource === 'export') {
+    return new Response('eid,name\r\nCHECK-F1,Bess\r\n', {
+      status: 200,
+      headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="farm-animals.csv"' },
+    });
+  }
+  if (['records', 'animal-records', 'history'].includes(resource)) return json([]);
+  return json({});
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, ok, detail = '') => {
+  document.body.dataset.lastCheck = name;
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+const toastText = () => [...document.querySelectorAll('.aurora-toast')].map((node) => node.textContent || '').join(' | ')
+  || document.querySelector('.aurora-toasts-live')?.textContent || '';
+const waitToast = (pattern, label) => until(() => pattern.test(toastText()) && toastText(), label)
+  .catch((error) => { throw new Error(`${label}: last toast "${toastText()}", photos ${requestLog.filter((entry) => entry.resource === 'photos').length}, failures ${failures.length}`); });
+const setFile = (input, name, content, type) => {
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([content], name, { type }));
+  Object.defineProperty(input, 'files', { configurable: true, value: transfer.files });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const pngBytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (char) => char.charCodeAt(0));
+const importDialog = () => {
+  const dialog = document.querySelector('dialog.aurorabox');
+  return dialog?.querySelector('[data-action="confirm-import"]') ? dialog : null;
+};
+
+(async () => {
+  let editor = null;
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length === features.length, 'initial feature list');
+    const openFeature = async (id) => {
+      click(document.querySelector(`[data-feature-row="${id}"]`));
+      await until(() => document.querySelector(`form[data-form="feature"][data-id="${id}"]`), 'feature form');
+      await wait(120);
+      return until(() => document.querySelector(`form[data-form="feature"][data-id="${id}"]`), 'stable feature form');
+    };
+
+    /* --------------------------- failed feature save ------------------------ */
+    const featureForm = await openFeature(1);
+    change(featureForm.querySelector('textarea[name="notes"]'), 'Client note');
+    const saveButton = featureForm.querySelector('button[type="submit"]');
+    queueFailure('features', 'PATCH', { status: 500, message: 'Server exploded while saving.' });
+    featureForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => {
+      const error = featureForm.querySelector('.fe-form-error');
+      return error && !error.hidden && /Server exploded/.test(error.textContent);
+    }, 'feature save error shown');
+    check(
+      'a 500 save shows the message, enables Save and keeps the old value',
+      !saveButton.disabled
+        && /Server exploded while saving/.test(featureForm.querySelector('.fe-form-error')?.textContent || '')
+        && editor.getState().features.find((item) => item.id === 1)?.notes === ''
+        && features.find((item) => item.id === 1)?.notes === '',
+      `${saveButton.disabled} / ${featureForm.querySelector('.fe-form-error')?.textContent} / ${editor.getState().features.find((item) => item.id === 1)?.notes}`,
+    );
+    const retryForm = await until(() => document.querySelector('form[data-form="feature"][data-id="1"]'), 'retry feature form');
+    change(retryForm.querySelector('textarea[name="notes"]'), 'Client note');
+    retryForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => editor.getState().features.find((item) => item.id === 1)?.notes === 'Client note'
+      && features.find((item) => item.id === 1)?.notes === 'Client note', 'feature save retry');
+    check(
+      'Save works again after a failed save',
+      editor.getState().features.find((item) => item.id === 1)?.notes === 'Client note'
+        && features.find((item) => item.id === 1)?.notes === 'Client note',
+    );
+
+    /* ---------------------- failed and cancelled deletes -------------------- */
+    queueFailure('features', 'DELETE', { mode: 'delay', delay: 30, status: 504, message: 'The server took too long to answer.' });
+    click(document.querySelector('[data-delete-feature="1"]'));
+    await waitToast(/took too long/, 'delete timeout toast');
+    check(
+      'a timed-out delete shows a message and keeps the area',
+      /The server took too long to answer/.test(toastText())
+        && editor.getState().features.some((item) => item.id === 1)
+        && features.some((item) => item.id === 1)
+        && Boolean(document.querySelector('[data-feature-row="1"]')),
+      toastText(),
+    );
+    confirmAnswer = false;
+    const deletesBefore = requestLog.filter((entry) => entry.method === 'DELETE' && entry.resource === 'features').length;
+    click(document.querySelector('[data-delete-feature="1"]'));
+    await wait(80);
+    check(
+      'a cancelled delete sends no request and keeps the area',
+      confirmLog.some((message) => /Delete/.test(message))
+        && requestLog.filter((entry) => entry.method === 'DELETE' && entry.resource === 'features').length === deletesBefore
+        && editor.getState().features.some((item) => item.id === 1)
+        && features.some((item) => item.id === 1),
+      `${confirmLog.slice(-1)[0]} / deletes ${deletesBefore}`,
+    );
+    confirmAnswer = true;
+
+    /* -------------------------- failed animal save -------------------------- */
+    click(document.querySelector('[data-action="add-animal"]'));
+    const animalForm = await until(() => document.querySelector('form[data-form="animal"]'), 'animal form');
+    animalForm.querySelector('[name="eid"]').value = 'NEW-1';
+    animalForm.querySelector('[name="name"]').value = 'New cow';
+    queueFailure('livestock', 'POST', { status: 400, message: 'That eID is not valid.' });
+    animalForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => {
+      const error = animalForm.querySelector('.fe-form-error');
+      return error && !error.hidden && /eID is not valid/.test(error.textContent);
+    }, 'animal save 400');
+    check(
+      'a 400 animal save shows the message, enables Save and adds no animal',
+      !animalForm.querySelector('button[type="submit"]').disabled
+        && /That eID is not valid/.test(animalForm.querySelector('.fe-form-error')?.textContent || '')
+        && !editor.getState().animals.some((item) => item.eid === 'NEW-1')
+        && !animals.some((item) => item.eid === 'NEW-1'),
+      `${animalForm.querySelector('button[type="submit"]').disabled} / ${animalForm.querySelector('.fe-form-error')?.textContent}`,
+    );
+
+    /* ----------------------------- stale 409 save --------------------------- */
+    const staleForm = await openFeature(1);
+    change(staleForm.querySelector('textarea[name="notes"]'), 'My local note');
+    queueFailure('features', 'PATCH', {
+      status: 409,
+      code: 'stale_version',
+      message: 'This record changed in another tab or session. Reload it and try again.',
+      before: () => {
+        const serverFeature = features.find((item) => item.id === 1);
+        serverFeature.notes = 'Server newer note';
+        serverFeature.version += 1;
+      },
+      current: () => features.find((item) => item.id === 1),
+    });
+    staleForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const staleDialog = await until(() => document.querySelector('dialog.aurorabox[data-fe-modal="entity-conflict-dialog"]'), 'stale conflict dialog');
+    check(
+      'a 409 save opens the conflict review with both copies',
+      staleDialog.textContent.includes('Keep my changes')
+        && staleDialog.textContent.includes('Use server copy')
+        && staleDialog.textContent.includes('Server newer note'),
+      staleDialog.textContent.slice(0, 180),
+    );
+    click(staleDialog.querySelector('[data-action="entity-conflict-reload"]'));
+    await until(() => editor.getState().features.find((item) => item.id === 1)?.notes === 'Server newer note', 'stale save reload');
+    await waitToast(/Reloaded the latest server copy/, 'stale save toast');
+    check(
+      'a 409 save can reload the server copy and tells the user',
+      /Reloaded the latest server copy/.test(toastText())
+        && editor.getState().features.find((item) => item.id === 1)?.notes === 'Server newer note'
+        && features.find((item) => item.id === 1)?.notes === 'Server newer note'
+        && !document.querySelector('form[data-form="feature"] .fe-form-error:not([hidden])'),
+      `${toastText()} / ${editor.getState().features.find((item) => item.id === 1)?.notes}`,
+    );
+
+    /* ------------------------------- photos --------------------------------- */
+    await openFeature(1);
+    await until(() => document.querySelector('[data-add-photo]'), 'photo control');
+    const photoInput = document.querySelector('[data-el="photo-input"]');
+    const photoAttempts = () => attempts.filter((entry) => entry.resource === 'photos' && entry.method === 'POST').length;
+    const beforeWrongType = photoAttempts();
+    setFile(photoInput, 'notes.txt', 'not an image', 'text/plain');
+    await waitToast(/Choose image files only/, 'wrong photo type toast');
+    check(
+      'a wrong-type photo file shows a message and sends nothing',
+      /Choose image files only/.test(toastText()) && photoAttempts() === beforeWrongType
+        && !(photos.get('feature:1') || []).length,
+      toastText(),
+    );
+
+    const before413 = photoAttempts();
+    queueFailure('photos', 'POST', { status: 413, message: 'The photo file is too large for the server.' });
+    setFile(photoInput, 'big.png', pngBytes, 'image/png');
+    await waitToast(/photo file is too large/, 'photo 413 toast');
+    check(
+      'a 413 photo upload shows the message and adds no photo',
+      /photo file is too large/.test(toastText()) && photoAttempts() === before413 + 1
+        && !(photos.get('feature:1') || []).length
+        && !document.querySelector('[data-caption-photo]'),
+      `${toastText()} / posts ${photoAttempts() - before413} / photos ${(photos.get('feature:1') || []).length}`,
+    );
+
+    const originalToDataUrl = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = () => `data:image/jpeg;base64,${'A'.repeat(3_000_000)}`;
+    const beforeLarge = photoAttempts();
+    setFile(photoInput, 'huge.png', pngBytes, 'image/png');
+    await waitToast(/The photo is too large/, 'large photo toast');
+    HTMLCanvasElement.prototype.toDataURL = originalToDataUrl;
+    check(
+      'a very large photo is refused in the browser with a clear message',
+      /The photo is too large/.test(toastText()) && photoAttempts() === beforeLarge
+        && !(photos.get('feature:1') || []).length,
+      `${toastText()} / posts ${photoAttempts() - beforeLarge}`,
+    );
+
+    setFile(photoInput, 'small.png', pngBytes, 'image/png');
+    await until(() => document.querySelector('[data-caption-photo]')
+      && /photo added/.test(toastText()), 'photo upload recovers');
+    check(
+      'photo upload works again after the failures',
+      Boolean(document.querySelector('[data-caption-photo]'))
+        && (photos.get('feature:1') || []).length === 1
+        && photoInput.value === '',
+      toastText(),
+    );
+
+    /* ---------------------- backup and CSV failures ------------------------- */
+    if (document.querySelector('[data-el="layers-panel"]').hidden) {
+      click(document.querySelector('[data-action="toggle-layers"]'));
+    }
+    const layersPanel = await until(() => {
+      const panel = document.querySelector('[data-el="layers-panel"]');
+      return panel && !panel.hidden ? panel : null;
+    }, 'layers panel open');
+
+    const downloadsBefore = downloadClicks.length;
+    queueFailure('backup', 'GET', { status: 500, message: 'Backup store is offline.' });
+    click(layersPanel.querySelector('[data-action="backup-download"]'));
+    await waitToast(/Backup store is offline/, 'backup download error');
+    check(
+      'a failed backup download shows the message and downloads no file',
+      /Backup store is offline/.test(toastText()) && downloadClicks.length === downloadsBefore,
+      `${toastText()} / downloads ${downloadClicks.length - downloadsBefore}`,
+    );
+
+    queueFailure('export', 'GET', { status: 500, message: 'Export failed on server.' });
+    click(layersPanel.querySelector('[data-action="export-csv"]'));
+    await waitToast(/Export failed on server/, 'CSV export error');
+    check(
+      'a failed CSV export shows the message and downloads no file',
+      /Export failed on server/.test(toastText()) && downloadClicks.length === downloadsBefore,
+      `${toastText()} / downloads ${downloadClicks.length - downloadsBefore}`,
+    );
+
+    const backupInput = document.querySelector('[data-el="backup-input"]');
+    setFile(backupInput, 'broken.json', '{not json', 'application/json');
+    await waitToast(/not a JSON backup/, 'invalid backup JSON');
+    check(
+      'an invalid backup file shows a clear message and changes nothing',
+      /That file is not a JSON backup/.test(toastText()) && backupPosts.length === 0
+        && editor.getState().features.length === features.length,
+      toastText(),
+    );
+
+    setFile(backupInput, 'partial.json', '{"features":[]}', 'application/json');
+    await waitToast(/must contain a features list and an animals list/, 'partial backup JSON');
+    check(
+      'a backup without an animals list is refused',
+      /The backup must contain a features list and an animals list/.test(toastText())
+        && backupPosts.length === 0 && features.length === 1,
+      toastText(),
+    );
+
+    const backupJson = JSON.stringify({ features: [], animals: [] });
+    const restorePreviewOpen = (name) => until(() => {
+      const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+      const body = document.querySelector('[data-el="restore-preview-body"]');
+      return dialog?.open && body?.textContent.includes(name) ? dialog : null;
+    }, 'backup preview shown');
+    setFile(backupInput, 'cancel.json', backupJson, 'application/json');
+    const cancelPreview = await restorePreviewOpen('cancel.json');
+    click(cancelPreview.querySelector('[data-action="close-dialog"]'));
+    await until(() => !document.querySelector('dialog.aurorabox[open]'), 'backup preview closed');
+    await wait(100);
+    check(
+      'cancelling a backup preview sends no restore request and keeps the data',
+      backupPosts.length === 0 && features.length === 1
+        && editor.getState().features.length === 1,
+      `posts ${backupPosts.length}`,
+    );
+
+    setFile(backupInput, 'restore.json', JSON.stringify({ features, animals }), 'application/json');
+    await restorePreviewOpen('restore.json');
+    queueFailure('backup', 'POST', { status: 500, message: 'Could not restore the backup.' });
+    click(document.querySelector('[data-el="restore-preview-confirm"]'));
+    await waitToast(/Could not restore the backup/, 'backup restore 500');
+    const backupAttempts = () => attempts.filter((entry) => entry.resource === 'backup' && entry.method === 'POST').length;
+    check(
+      'a failed backup restore shows the message and keeps the current data',
+      /Could not restore the backup/.test(toastText()) && backupAttempts() === 3
+        && backupPosts.length === 0 && features.length === 1 && animals.length === 1
+        && editor.getState().features.length === 1 && editor.getState().animals.length === 1,
+      `${toastText()} / attempts ${backupAttempts()} / features ${features.length} animals ${animals.length}`,
+    );
+    click(document.querySelector('[data-el="restore-preview-confirm"]'));
+    await waitToast(/Backup restored/, 'backup restore retry');
+    check(
+      'a backup restore works again after the failure',
+      /Backup restored/.test(toastText()) && backupAttempts() === 4 && backupPosts.length === 1
+        && editor.getState().features.length === 1,
+      `${toastText()} / attempts ${backupAttempts()} / posts ${backupPosts.length}`,
+    );
+
+    /* ------------------------------- CSV ------------------------------------ */
+    const importInput = document.querySelector('[data-el="import-input"]');
+    setFile(importInput, 'empty.csv', 'eid,name\r\n', 'text/csv');
+    await waitToast(/needs a header row and at least one data row/, 'empty CSV');
+    check(
+      'a CSV with no data rows shows a message and opens no preview',
+      /needs a header row and at least one data row/.test(toastText()) && !importDialog(),
+      toastText(),
+    );
+
+    setFile(importInput, 'unknown.csv', 'foo,bar\r\n1,2\r\n', 'text/csv');
+    await waitToast(/The CSV needs area columns/, 'unknown CSV columns');
+    check(
+      'a CSV with unknown columns shows a message and opens no preview',
+      /The CSV needs area columns/.test(toastText()) && !importDialog(),
+      toastText(),
+    );
+
+    setFile(importInput, 'bad-rows.csv', 'eid,name\r\n,No eid\r\n', 'text/csv');
+    const badPreview = await until(importDialog, 'all-bad CSV preview');
+    const badConfirm = badPreview.querySelector('[data-action="confirm-import"]');
+    check(
+      'a CSV with no valid rows disables Import and lists the skipped row',
+      /0 ready to import/.test(badPreview.textContent || '')
+        && /needs an eID/.test(badPreview.textContent || '')
+        && badConfirm.disabled,
+      badPreview.textContent.replace(/\s+/g, ' ').slice(0, 180),
+    );
+    click(badPreview.querySelector('[data-action="cancel-import"]'));
+    await until(() => !importDialog(), 'bad CSV preview closed');
+    check('Cancel closes the CSV preview without importing', importPosts.length === 0);
+
+    setFile(importInput, 'animals.csv', 'eid,name\r\nERR-1,Error cow\r\n', 'text/csv');
+    const importPreview = await until(importDialog, 'good CSV preview');
+    queueFailure('import', 'POST', { status: 400, message: 'The import was rejected.' });
+    click(importPreview.querySelector('[data-action="confirm-import"]'));
+    await until(() => {
+      const error = importPreview.querySelector('[data-el="import-error"]');
+      return error && !error.hidden && /import was rejected/.test(error.textContent);
+    }, 'CSV import 400 error');
+    check(
+      'a rejected CSV import shows the error, enables Import and keeps the preview open',
+      !importPreview.querySelector('[data-action="confirm-import"]').disabled
+        && /The import was rejected/.test(importPreview.querySelector('[data-el="import-error"]')?.textContent || '')
+        && importDialog() === importPreview
+        && !editor.getState().animals.some((item) => item.eid === 'ERR-1')
+        && !animals.some((item) => item.eid === 'ERR-1'),
+      `${importPreview.querySelector('[data-action="confirm-import"]').disabled} / ${importPreview.querySelector('[data-el="import-error"]')?.textContent}`,
+    );
+
+    click(importPreview.querySelector('[data-action="confirm-import"]'));
+    await until(() => !importDialog()
+      && editor.getState().animals.some((item) => item.eid === 'ERR-1')
+      && animals.some((item) => item.eid === 'ERR-1'), 'CSV import retry');
+    check(
+      'Import works again after a rejected import and adds one animal',
+      animals.filter((item) => item.eid === 'ERR-1').length === 1
+        && editor.getState().animals.filter((item) => item.eid === 'ERR-1').length === 1
+        && importPosts.length === 1,
+      `posts ${importPosts.length} / animals ${animals.filter((item) => item.eid === 'ERR-1').length}`,
+    );
+
+    setFile(importInput, 'animals-timeout.csv', 'eid,name\r\nTIMEOUT-1,Slow cow\r\n', 'text/csv');
+    const timeoutPreview = await until(importDialog, 'timeout CSV preview');
+    queueFailure('import', 'POST', { mode: 'reject', delay: 50, message: 'Failed to fetch' });
+    click(timeoutPreview.querySelector('[data-action="confirm-import"]'));
+    await until(() => {
+      const error = timeoutPreview.querySelector('[data-el="import-error"]');
+      return error && !error.hidden && /connection to the farm server|Connect to the farm server|reached/i.test(error.textContent);
+    }, 'CSV import timeout error');
+    check(
+      'a timed-out CSV import shows a clear message, enables Import and adds nothing',
+      /connection to the farm server|Connect to the farm server|could not be reached/i.test(timeoutPreview.querySelector('[data-el="import-error"]')?.textContent || '')
+        && !timeoutPreview.querySelector('[data-action="confirm-import"]').disabled
+        && !editor.getState().animals.some((item) => item.eid === 'TIMEOUT-1')
+        && !animals.some((item) => item.eid === 'TIMEOUT-1'),
+      `${timeoutPreview.querySelector('[data-el="import-error"]')?.textContent} / disabled ${timeoutPreview.querySelector('[data-action="confirm-import"]').disabled}`,
+    );
+    click(timeoutPreview.querySelector('[data-action="cancel-import"]'));
+    await until(() => !importDialog(), 'timeout CSV preview closed');
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+  } finally {
+    HTMLAnchorElement.prototype.click = originalAnchorClick;
+    editor?.destroy();
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `ERRORS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

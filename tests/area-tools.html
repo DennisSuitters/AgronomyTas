@@ -1,0 +1,1949 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Area tools check</title>
+<!--
+  Repeatable check for area units and the area divider.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/area-tools.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .ab-panel{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-area-tools"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm, polylineLengthM, shapeCheck, shapeProblem } from '../assets/geo.js';
+import { DEFAULT_BASEMAPS, MapEngine, THEMES } from '../assets/map.js';
+
+const HALF_ACRE = 4046.8564224 / 2;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const abOpen = () => document.querySelector('dialog.aurorabox[open]');
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+};
+let confirmMessage = '';
+window.confirm = (message) => {
+  confirmMessage = message;
+  return true;
+};
+
+function square(lat, lng, acres) {
+  const side = Math.sqrt(acres * 4046.8564224);
+  const dLat = side / 110574;
+  const dLng = side / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+function rectangle(lat, lng, acres, ratio) {
+  const height = Math.sqrt((acres * 4046.8564224) / ratio);
+  const width = height * ratio;
+  const dLat = height / 110574;
+  const dLng = width / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+function rotateShape(points, degrees) {
+  const lat0 = points.reduce((sum, point) => sum + point[0], 0) / points.length;
+  const lng0 = points.reduce((sum, point) => sum + point[1], 0) / points.length;
+  const cosLat = Math.cos((lat0 * Math.PI) / 180);
+  const angle = (degrees * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return points.map(([lat, lng]) => {
+    const x = (lng - lng0) * 111320 * cosLat;
+    const y = (lat - lat0) * 110574;
+    return [
+      lat0 + (x * sin + y * cos) / 110574,
+      lng0 + (x * cos - y * sin) / (111320 * cosLat),
+    ];
+  });
+}
+
+function makeFeature(id, name, points) {
+  return {
+    id,
+    farm_id: 1,
+    name,
+    category: 'pasture',
+    geometry_type: 'polygon',
+    crop_type: '',
+    fence_type: '',
+    color: '#8a9a5b',
+    notes: '',
+    points,
+    area_sqm: polygonAreaSqm(points),
+    length_m: 0,
+    svg: '',
+    version: 1,
+  };
+}
+
+const ten = makeFeature(1, 'Ten acre paddock', square(-37.65, 144.75, 10));
+const six = makeFeature(2, 'Six acre paddock', square(-37.66, 144.76, 6));
+const four = makeFeature(3, 'Four acre strip block', rectangle(-37.67, 144.77, 4, 2.4));
+let features = [ten, six, four];
+const animals = [
+  {
+    id: 1, eid: 'CHECK-A1', name: 'Inside animal', species: 'Cattle', sex: 'female', dob: '',
+    weight_kg: null, health: 'healthy', health_notes: '', area_id: 1,
+    lat: -37.6491, lng: 144.7505, version: 1,
+  },
+  {
+    id: 2, eid: 'CHECK-A2', name: 'Outside animal', species: 'Cattle', sex: 'female', dob: '',
+    weight_kg: null, health: 'healthy', health_notes: '', area_id: 1,
+    lat: -37.66, lng: 144.76, version: 1,
+  },
+];
+let nextId = 10;
+let failDivide = false;
+let divideCalls = 0;
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  if (resource === 'farms') {
+    return json([{ id: 1, name: 'Check farm', created_at: '', feature_count: features.length, animal_count: 0 }]);
+  }
+  if (resource === 'divide') {
+    divideCalls += 1;
+    if (failDivide) return json({ error: 'The area could not be divided.' }, 500);
+    const body = JSON.parse(init.body || '{}');
+    const original = features.find((feature) => feature.id === Number(body.feature_id));
+    if (!original || !Array.isArray(body.pieces)) return json({ error: 'Area not found.' }, 404);
+    const created = body.pieces.map((piece) => ({
+      id: nextId += 1,
+      farm_id: 1,
+      geometry_type: 'polygon',
+      length_m: 0,
+      svg: '',
+      version: 1,
+      ...piece,
+      area_sqm: polygonAreaSqm(piece.points),
+    }));
+    features = features.filter((feature) => feature.id !== original.id).concat(created);
+    return json({ original_id: original.id, features: created }, 201);
+  }
+  if (resource === 'features') {
+    if (method === 'POST') {
+      const body = JSON.parse(init.body || '{}');
+      const created = {
+        id: nextId += 1,
+        farm_id: 1,
+        geometry_type: 'polygon',
+        length_m: 0,
+        svg: '',
+        version: 1,
+        ...body,
+        area_sqm: polygonAreaSqm(body.points),
+      };
+      features.push(created);
+      return json(created, 201);
+    }
+    if (method === 'DELETE') {
+      const id = Number(url.searchParams.get('id'));
+      features = features.filter((feature) => feature.id !== id);
+      return new Response(null, { status: 204 });
+    }
+    return json(features);
+  }
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'history' || resource === 'records' || resource === 'photos') return json([]);
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  return json({});
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const acres = (feature) => feature.area_sqm / 4046.8564224;
+const span = (feature, axis) => {
+  const values = feature.points.map((point) => point[axis]);
+  return Math.max(...values) - Math.min(...values);
+};
+const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+const onSegment = (a, b, point) =>
+  Math.min(a[0], b[0]) - 1e-12 <= point[0]
+  && point[0] <= Math.max(a[0], b[0]) + 1e-12
+  && Math.min(a[1], b[1]) - 1e-12 <= point[1]
+  && point[1] <= Math.max(a[1], b[1]) + 1e-12;
+const segmentsCross = (a, b, c, d) => {
+  const d1 = cross(c, d, a);
+  const d2 = cross(c, d, b);
+  const d3 = cross(a, b, c);
+  const d4 = cross(a, b, d);
+  if (
+    ((d1 > 1e-12 && d2 < -1e-12) || (d1 < -1e-12 && d2 > 1e-12))
+    && ((d3 > 1e-12 && d4 < -1e-12) || (d3 < -1e-12 && d4 > 1e-12))
+  ) return true;
+  return (Math.abs(d1) <= 1e-12 && onSegment(c, d, a))
+    || (Math.abs(d2) <= 1e-12 && onSegment(c, d, b))
+    || (Math.abs(d3) <= 1e-12 && onSegment(a, b, c))
+    || (Math.abs(d4) <= 1e-12 && onSegment(a, b, d));
+};
+function isSimplePolygon(points) {
+  const count = points.length;
+  if (count < 3) return false;
+  for (let first = 0; first < count; first += 1) {
+    for (let second = first + 1; second < count; second += 1) {
+      if (Math.abs(points[first][0] - points[second][0]) < 1e-12
+        && Math.abs(points[first][1] - points[second][1]) < 1e-12) return false;
+    }
+  }
+  for (let first = 0; first < count; first += 1) {
+    for (let second = first + 1; second < count; second += 1) {
+      const adjacent = second === first + 1 || (first === 0 && second === count - 1);
+      if (adjacent) continue;
+      if (segmentsCross(
+        points[first], points[(first + 1) % count],
+        points[second], points[(second + 1) % count],
+      )) return false;
+    }
+  }
+  return true;
+}
+
+async function openDivide(featureId) {
+  click(document.querySelector(`[data-feature-row="${featureId}"]`));
+  const button = await until(() => document.querySelector(`[data-divide-area="${featureId}"]`), 'divide button');
+  click(button);
+  return until(() => {
+    const dialog = abOpen();
+    return dialog?.querySelector('form[data-form="divide"]') ? dialog : null;
+  }, 'divide dialog');
+}
+
+function submitDivide(dialog) {
+  click(dialog.querySelector('[data-form="divide"] button[type="submit"]'));
+}
+
+function chooseDivideStyle(dialog, style) {
+  const radio = dialog.querySelector(`[name="divide_style"][value="${style}"]`);
+  radio.checked = true;
+  radio.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+(async () => {
+  try {
+    check('AuroraBox is loaded', Boolean(window.AuroraBox));
+    try {
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith('check-area-tools')) window.localStorage.removeItem(key);
+      }
+    } catch { /* storage may be blocked */ }
+    const editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 3, 'feature list');
+    const startZoom = editor.getState().view.zoom;
+    const zoomIn = document.querySelector('[data-zoom="in"]');
+    for (let i = 0; i < 30; i += 1) click(zoomIn);
+    await wait(150);
+    check(
+      'the map zooms to the deepest level',
+      editor.getState().view.zoom === 24,
+      String(editor.getState().view.zoom),
+    );
+    const zoomOut = document.querySelector('[data-zoom="out"]');
+    for (let i = 0; i < 24 - startZoom; i += 1) click(zoomOut);
+    await wait(150);
+    check(
+      'the map returns to the start zoom',
+      editor.getState().view.zoom === startZoom,
+      `${editor.getState().view.zoom} vs ${startZoom}`,
+    );
+    check(
+      'the fence drawing option is removed',
+      !document.querySelector('[data-tool="fence"]') && !document.querySelector('[data-quick-draw="fence"]'),
+    );
+    click(document.querySelector('[data-feature-row="1"]'));
+    const fenceSelect = await until(
+      () => document.querySelector('form[data-form="feature"] select[name="fence_type"]'),
+      'boundary fence field',
+    );
+    const fenceOptions = [...fenceSelect.options].map((option) => option.value);
+    check(
+      'an area has a boundary fence type',
+      ['Electric', 'Barbed wire', 'Wallaby mesh', 'Garden bed', 'Custom'].every((value) => fenceOptions.includes(value)),
+      fenceOptions.join(', '),
+    );
+    check(
+      'the custom fence field starts hidden',
+      document.querySelector('[data-fence-custom-field]')?.hidden === true,
+    );
+    change(fenceSelect, 'Custom');
+    check('the custom fence field shows for Custom', document.querySelector('[data-fence-custom-field]')?.hidden === false);
+    change(fenceSelect, 'Electric');
+    check('the custom fence field hides for a known type', document.querySelector('[data-fence-custom-field]')?.hidden === true);
+    const unitSelect = document.querySelector('[data-el="area-unit"]');
+    check('acres is the default area unit', unitSelect?.value === 'acres' && editor.getState().areaUnit === 'acres');
+    check(
+      'the summary shows grazing in acres',
+      document.querySelector('.fe-stat strong')?.textContent.includes('ac'),
+      document.querySelector('.fe-stat strong')?.textContent,
+    );
+    const totalAcres = acres(ten) + acres(six) + acres(four);
+    check(
+      'the acre total is close to the drawn areas',
+      Math.abs(Number(document.querySelector('.fe-stat strong')?.textContent.replace(/[^\d.]/g, '')) - totalAcres) < 0.05,
+      `${document.querySelector('.fe-stat strong')?.textContent} vs ${totalAcres.toFixed(2)}`,
+    );
+
+    change(unitSelect, 'hectares');
+    await until(() => document.querySelector('[data-el="area-unit"]')?.value === 'hectares', 'hectare select');
+    check('hectares can be selected', editor.getState().areaUnit === 'hectares');
+    check(
+      'all area displays use hectares',
+      document.querySelector('.fe-stat strong')?.textContent.includes('ha')
+        && document.querySelector('.fe-feature-main small')?.textContent.includes('ha'),
+      document.querySelector('.fe-stat strong')?.textContent,
+    );
+    change(document.querySelector('[data-el="area-unit"]'), 'sqm');
+    await until(() => editor.getState().areaUnit === 'sqm', 'square metre select');
+    check('square metres can be selected', document.querySelector('.fe-stat strong')?.textContent.includes('m²'));
+    change(document.querySelector('[data-el="area-unit"]'), 'acres');
+    await until(() => editor.getState().areaUnit === 'acres', 'acre select again');
+
+    const cancelDialog = await openDivide(1);
+    check('the divide tool is available for an area', Boolean(cancelDialog.querySelector('[data-form="divide"]')));
+    const featureCountBeforeCancel = features.length;
+    click(cancelDialog.querySelector('[data-form="divide"] [data-action="close-dialog"]'));
+    await until(() => !abOpen(), 'divide dialog cancelled');
+    check(
+      'cancelling the divide keeps the original and creates no parts',
+      features.length === featureCountBeforeCancel
+        && features.some((feature) => feature.id === 1)
+        && !features.some((feature) => feature.name.startsWith('Ten acre paddock '))
+        && divideCalls === 0,
+      `${features.length} features, ${divideCalls} divide calls`,
+    );
+    const dialog = await openDivide(1);
+    check(
+      'the divide dialog shows the area',
+      dialog.querySelector('[data-el="divide-name"]')?.textContent.includes('Ten acre paddock')
+        && dialog.querySelector('[data-el="divide-name"]')?.textContent.includes('ac'),
+      dialog.querySelector('[data-el="divide-name"]')?.textContent,
+    );
+    const numberMode = dialog.querySelector('[name="divide_mode"][value="number"]');
+    const parts = dialog.querySelector('[name="parts"]');
+    check('parts mode is the default', numberMode.checked);
+    change(parts, '4');
+    await until(() => dialog.querySelector('[data-el="divide-summary"]')?.textContent.includes('4 parts'), 'four part summary');
+    check('the dialog previews four parts', dialog.querySelector('[data-el="divide-summary"]')?.textContent.includes('4 parts'));
+
+    failDivide = true;
+    submitDivide(dialog);
+    const divideError = await until(() => {
+      const node = dialog.querySelector('[data-el="divide-error"]');
+      return node && !node.hidden ? node : null;
+    }, 'divide error');
+    check('a failed divide shows an error', divideError.textContent.includes('could not be divided'), divideError.textContent);
+    check('a failed divide keeps the original', features.length === 3 && features.some((feature) => feature.id === 1));
+    check('a failed divide creates no parts', !features.some((feature) => feature.name.startsWith('Ten acre paddock ')));
+    check(
+      'the warning names only animals outside the parts',
+      confirmMessage.includes('1 animal falls outside') && !confirmMessage.includes('2 animals'),
+      confirmMessage,
+    );
+    failDivide = false;
+    divideCalls = 0;
+    await until(() => !dialog.querySelector('[data-form="divide"] button[type="submit"]').disabled, 'retry enabled');
+
+    submitDivide(dialog);
+    await until(() => !abOpen(), 'divide dialog closed');
+    await until(() => features.length === 6, 'four pieces created');
+    check('the split uses one API operation', divideCalls === 1, String(divideCalls));
+    const gridPieces = features.filter((feature) => feature.name.startsWith('Ten acre paddock '));
+    check('the original area is removed', !features.some((feature) => feature.id === 1));
+    check('four pieces are created', gridPieces.length === 4, String(gridPieces.length));
+    const gridAreas = gridPieces.map(acres);
+    check(
+      'square pieces have equal area',
+      Math.max(...gridAreas) - Math.min(...gridAreas) < 0.02,
+      gridAreas.map((value) => value.toFixed(2)).join(', '),
+    );
+    check(
+      'square pieces keep the original area',
+      Math.abs(gridAreas.reduce((sum, value) => sum + value, 0) - acres(ten)) < 0.05,
+    );
+    const gridFullWidth = gridPieces.filter((piece) => span(piece, 1) > span(ten, 1) * 0.8).length;
+    check('square pieces are not all full-width strips', gridFullWidth < 4, String(gridFullWidth));
+    const stateAnimals = editor.getState().animals;
+    const insideAnimal = stateAnimals.find((animal) => animal.id === 1);
+    const outsideAnimal = stateAnimals.find((animal) => animal.id === 2);
+    check(
+      'an animal inside a part moves to it',
+      insideAnimal.area_id !== 1 && insideAnimal.area_id !== null,
+      String(insideAnimal.area_id),
+    );
+    check('an animal outside all parts is unassigned', outsideAnimal.area_id === null, String(outsideAnimal.area_id));
+
+    const secondDialog = await openDivide(2);
+    const sizeMode = secondDialog.querySelector('[name="divide_mode"][value="size"]');
+    sizeMode.checked = true;
+    sizeMode.dispatchEvent(new Event('change', { bubbles: true }));
+    const target = secondDialog.querySelector('[name="target_size"]');
+    change(target, '0.5');
+    await until(
+      () => secondDialog.querySelector('[data-el="divide-summary"]')?.textContent.includes('parts'),
+      'target size summary',
+    );
+    const targetSummary = secondDialog.querySelector('[data-el="divide-summary"]')?.textContent || '';
+    check('a half acre target previews the closest count', targetSummary.includes('12 parts'), targetSummary);
+    check('the target unit is shown', secondDialog.querySelector('[data-el="divide-unit"]')?.textContent === 'ac');
+    submitDivide(secondDialog);
+    await until(() => !abOpen(), 'size divide closed');
+    await until(() => features.length === 17, 'twelve pieces created');
+    const sizePieces = features.filter((feature) => feature.name.startsWith('Six acre paddock '));
+    check('the closest size makes twelve pieces', sizePieces.length === 12, String(sizePieces.length));
+    const sizeAreas = sizePieces.map(acres);
+    check(
+      'half acre pieces are close to the target',
+      Math.max(...sizeAreas.map((value) => Math.abs(value - 0.5))) < 0.03,
+      sizeAreas.map((value) => value.toFixed(2)).join(', '),
+    );
+
+    const thirdDialog = await openDivide(3);
+    const strips = thirdDialog.querySelector('[name="divide_style"][value="strips"]');
+    strips.checked = true;
+    strips.dispatchEvent(new Event('change', { bubbles: true }));
+    change(thirdDialog.querySelector('[name="parts"]'), '4');
+    await until(() => thirdDialog.querySelector('[data-el="divide-summary"]')?.textContent.includes('strips'), 'strip summary');
+    submitDivide(thirdDialog);
+    await until(() => !abOpen(), 'strips divide closed');
+    await until(() => features.length === 20, 'strip pieces created');
+    const stripPieces = features.filter((feature) => feature.name.startsWith('Four acre strip block '));
+    check('strips mode makes four pieces', stripPieces.length === 4, String(stripPieces.length));
+    const stripFullWidth = stripPieces.filter((piece) => span(piece, 1) > span(four, 1) * 0.9).length;
+    check('strip pieces span the whole block', stripFullWidth === 4, String(stripFullWidth));
+
+    const lSquare = square(-37.68, 144.78, 10);
+    const lMidLat = (lSquare[0][0] + lSquare[2][0]) / 2;
+    const lMidLng = (lSquare[0][1] + lSquare[1][1]) / 2;
+    const lPoints = rotateShape([
+      lSquare[0], lSquare[1],
+      [lMidLat, lSquare[1][1]], [lMidLat, lMidLng],
+      [lSquare[2][0], lMidLng], lSquare[3],
+    ], 22);
+    const lGrid = makeFeature(4, 'L-shaped paddock', lPoints);
+    const lStrip = makeFeature(5, 'L-shaped strip paddock', lPoints);
+    features.push(lGrid, lStrip);
+    await editor.refresh();
+    await until(
+      () => document.querySelector('[data-feature-row="4"]') && document.querySelector('[data-feature-row="5"]'),
+      'L-shaped features',
+    );
+
+    const lGridDialog = await openDivide(4);
+    change(lGridDialog.querySelector('[name="parts"]'), '3');
+    await until(() => lGridDialog.querySelector('[data-el="divide-summary"]')?.textContent.includes('3 parts'), 'L grid summary');
+    submitDivide(lGridDialog);
+    await until(() => !abOpen(), 'L grid divide closed');
+    await until(() => features.length === 24, 'L grid pieces created');
+    const lGridPieces = features.filter((feature) => feature.name.startsWith('L-shaped paddock '));
+    check('the L-shaped paddock makes three grid parts', lGridPieces.length === 3, String(lGridPieces.length));
+    check(
+      'every L-shaped grid part has no crossing edges',
+      lGridPieces.every(isSimplePolygon),
+      lGridPieces.map((piece) => isSimplePolygon(piece)).join(', '),
+    );
+    const lGridAreas = lGridPieces.map(acres);
+    check(
+      'L-shaped grid parts have equal area',
+      Math.max(...lGridAreas) - Math.min(...lGridAreas) < 0.02,
+      lGridAreas.map((value) => value.toFixed(2)).join(', '),
+    );
+    check(
+      'L-shaped grid parts keep the original area',
+      Math.abs(lGridAreas.reduce((sum, value) => sum + value, 0) - acres(lGrid)) < 0.05,
+    );
+
+    const lStripDialog = await openDivide(5);
+    const lStrips = lStripDialog.querySelector('[name="divide_style"][value="strips"]');
+    lStrips.checked = true;
+    lStrips.dispatchEvent(new Event('change', { bubbles: true }));
+    change(lStripDialog.querySelector('[name="parts"]'), '3');
+    await until(() => lStripDialog.querySelector('[data-el="divide-summary"]')?.textContent.includes('strips'), 'L strip summary');
+    submitDivide(lStripDialog);
+    await until(() => !abOpen(), 'L strip divide closed');
+    await until(() => features.length === 26, 'L strip pieces created');
+    const lStripPieces = features.filter((feature) => feature.name.startsWith('L-shaped strip paddock '));
+    check('the L-shaped paddock makes three strip parts', lStripPieces.length === 3, String(lStripPieces.length));
+    check(
+      'every L-shaped strip part has no crossing edges',
+      lStripPieces.every(isSimplePolygon),
+      lStripPieces.map((piece) => isSimplePolygon(piece)).join(', '),
+    );
+    const lStripAreas = lStripPieces.map(acres);
+    check(
+      'L-shaped strip parts have equal area',
+      Math.max(...lStripAreas) - Math.min(...lStripAreas) < 0.02,
+      lStripAreas.map((value) => value.toFixed(2)).join(', '),
+    );
+    check(
+      'L-shaped strip parts keep the original area',
+      Math.abs(lStripAreas.reduce((sum, value) => sum + value, 0) - acres(lStrip)) < 0.05,
+    );
+
+    const rotatedLPoints = rotateShape(lPoints, 17);
+    const rotatedCases = [];
+    for (const partCount of [2, 5, 10]) {
+      for (const style of ['grid', 'strips']) {
+        const id = nextId += 1;
+        const name = `Rotated L ${partCount} ${style}`;
+        const feature = makeFeature(id, name, rotatedLPoints);
+        features.push(feature);
+        rotatedCases.push({ id, name, partCount, style, feature });
+      }
+    }
+    await editor.refresh();
+    await until(
+      () => rotatedCases.every(({ id }) => document.querySelector(`[data-feature-row="${id}"]`)),
+      'rotated L-shaped features',
+    );
+
+    for (const testCase of rotatedCases) {
+      const dialog = await openDivide(testCase.id);
+      chooseDivideStyle(dialog, testCase.style);
+      change(dialog.querySelector('[name="parts"]'), String(testCase.partCount));
+      await until(
+        () => dialog.querySelector('[data-el="divide-summary"]')?.textContent.includes(`${testCase.partCount} parts`),
+        'rotated L summary',
+      );
+      submitDivide(dialog);
+      await until(() => !abOpen(), 'rotated L divide closed');
+      await until(
+        () => features.filter((feature) => feature.name.startsWith(`${testCase.name} `)).length === testCase.partCount,
+        'rotated L pieces created',
+      );
+      const pieces = features.filter((feature) => feature.name.startsWith(`${testCase.name} `));
+      const styleLabel = testCase.style === 'grid' ? 'grid' : 'strip';
+      check(
+        `the rotated L-shaped paddock makes ${testCase.partCount} ${styleLabel} parts`,
+        pieces.length === testCase.partCount,
+        String(pieces.length),
+      );
+      check(
+        `every rotated L-shaped ${testCase.partCount}-part ${styleLabel} has no crossing edges`,
+        pieces.every(isSimplePolygon),
+        pieces.map((piece) => isSimplePolygon(piece)).join(', '),
+      );
+      const pieceAreas = pieces.map(acres);
+      check(
+        `rotated L-shaped ${testCase.partCount}-part ${styleLabel} pieces have equal area`,
+        Math.max(...pieceAreas) - Math.min(...pieceAreas) < 0.05,
+        pieceAreas.map((value) => value.toFixed(2)).join(', '),
+      );
+      check(
+        `rotated L-shaped ${testCase.partCount}-part ${styleLabel} pieces keep the original area`,
+        Math.abs(pieceAreas.reduce((sum, value) => sum + value, 0) - acres(testCase.feature)) < 0.05,
+      );
+    }
+
+    change(document.querySelector('[data-el="area-unit"]'), 'hectares');
+    await until(() => editor.getState().areaUnit === 'hectares', 'hectares before reload');
+    const storedUnit = window.localStorage.getItem('check-area-tools-area-unit');
+    editor.destroy();
+    const reloaded = createFarmEditor(document.getElementById('farm'), {});
+    await until(
+      () => document.querySelector('[data-el="area-unit"]')?.value === 'hectares',
+      'restored area unit',
+    );
+    check(
+      'the chosen area unit survives a page reload',
+      storedUnit === 'hectares'
+        && reloaded.getState().areaUnit === 'hectares'
+        && document.querySelector('[data-el="area-unit"]')?.value === 'hectares',
+      `${storedUnit}, ${reloaded.getState().areaUnit}, ${document.querySelector('[data-el="area-unit"]')?.value}`,
+    );
+
+    // Whole-area drag: a drag inside the selected area moves every point together.
+    const bedHost = document.createElement('div');
+    bedHost.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:400px';
+    const bedCanvas = document.createElement('canvas');
+    bedHost.appendChild(bedCanvas);
+    document.body.appendChild(bedHost);
+
+    const bedPoints = rectangle(-37.65, 144.75, 0.5, 2);
+    const startPoints = () => bedPoints.map((point) => [point[0], point[1]]);
+    const bedFeature = {
+      id: 901,
+      name: 'Bed 901',
+      category: 'garden',
+      geometry_type: 'polygon',
+      crop_type: '',
+      color: '#8a9a5b',
+      points: startPoints(),
+    };
+    const neighbourFeature = {
+      id: 902,
+      name: 'Neighbour',
+      category: 'garden',
+      geometry_type: 'polygon',
+      crop_type: '',
+      color: '#a47148',
+      points: rectangle(-37.65, 144.752, 0.1, 2),
+    };
+    const fenceFeature = {
+      id: 903,
+      name: 'Fence 903',
+      category: 'fence',
+      geometry_type: 'line',
+      fence_type: 'Electric',
+      crop_type: '',
+      color: '#b06a2c',
+      points: [[-37.65, 144.748], [-37.65, 144.753]],
+    };
+    const movedEvents = [];
+    const geometryEvents = [];
+    const draftEvents = [];
+    const vertexEvents = [];
+    const bedEngine = new MapEngine(bedCanvas, {}, {
+      onFeaturesMoved: (event) => movedEvents.push(event),
+      onFeatureGeometry: (id, points) => geometryEvents.push({ id, points }),
+      onVertexSelected: (index) => vertexEvents.push(index),
+      onDraftFinished: (event) => draftEvents.push(event),
+    });
+
+    /** Select the bed, turn on shape editing and fit the bed on the small map. */
+    const resetBed = () => {
+      movedEvents.length = 0;
+      geometryEvents.length = 0;
+      vertexEvents.length = 0;
+      bedFeature.points = startPoints();
+      bedEngine.setState({
+        features: [{ ...bedFeature }],
+        selectedFeatureId: 901,
+        tool: 'edit',
+        shapeEditing: true,
+        groupPick: false,
+        selectedVertex: null,
+      });
+      bedEngine.fitFeature(bedFeature);
+      return bedFeature.points.map((point) => bedEngine.toScreen(point));
+    };
+
+    const bedPointer = (type, x, y, mods = {}) => {
+      const box = bedCanvas.getBoundingClientRect();
+      const target = type === 'pointerdown' ? bedCanvas : window;
+      target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        buttons: type === 'pointerup' ? 0 : 1,
+        pointerId: 11,
+        clientX: box.left + x,
+        clientY: box.top + y,
+        ...mods,
+      }));
+    };
+
+    const bedScreen = resetBed();
+    const centre = {
+      x: (Math.min(...bedScreen.map((point) => point.x)) + Math.max(...bedScreen.map((point) => point.x))) / 2,
+      y: (Math.min(...bedScreen.map((point) => point.y)) + Math.max(...bedScreen.map((point) => point.y))) / 2,
+    };
+    bedPointer('pointerdown', centre.x, centre.y);
+    bedPointer('pointermove', centre.x + 60, centre.y + 40);
+    bedPointer('pointerup', centre.x + 60, centre.y + 40);
+    const wanted = bedEngine.latLngDelta(60, 40);
+    const moved = movedEvents[0];
+    check(
+      'a drag inside the area moves the whole area',
+      Boolean(moved)
+        && moved.ids.length === 1
+        && moved.ids[0] === 901
+        && Math.abs(moved.deltaLat - wanted[0]) < 1e-9
+        && Math.abs(moved.deltaLng - wanted[1]) < 1e-9
+        && geometryEvents.length === 0,
+      moved ? `${moved.ids.join(',')} ${moved.deltaLat}, ${moved.deltaLng}` : 'no move',
+    );
+
+    const edgeScreen = resetBed();
+    const edgeMid = {
+      x: (edgeScreen[0].x + edgeScreen[1].x) / 2,
+      y: (edgeScreen[0].y + edgeScreen[1].y) / 2,
+    };
+    bedPointer('pointerdown', edgeMid.x, edgeMid.y);
+    bedPointer('pointerup', edgeMid.x, edgeMid.y);
+    check(
+      'a click on an edge still adds a point',
+      geometryEvents[0]?.points?.length === 5 && movedEvents.length === 0,
+      `${geometryEvents[0]?.points?.length ?? 0} points, ${movedEvents.length} moves`,
+    );
+
+    // The closing edge from the last point back to the first also takes a point.
+    const closingScreen = resetBed();
+    const closingFirst = closingScreen[0];
+    const closingLast = closingScreen[closingScreen.length - 1];
+    const closingMid = {
+      x: (closingFirst.x + closingLast.x) / 2 + 3,
+      y: (closingFirst.y + closingLast.y) / 2 - 3,
+    };
+    bedPointer('pointerdown', closingMid.x, closingMid.y);
+    bedPointer('pointerup', closingMid.x, closingMid.y);
+    const closingPoints = geometryEvents[0]?.points || [];
+    const closingAdded = closingPoints.length === 5 ? closingPoints[4] : null;
+    const closingGap = closingAdded
+      ? bedEngine.segmentDistance(bedEngine.toScreen(closingAdded), closingFirst, closingLast)
+      : 99;
+    check(
+      'a click on the closing edge adds a point on that edge',
+      closingPoints.length === 5 && closingGap < 0.5 && movedEvents.length === 0,
+      `${closingPoints.length} points, ${closingGap.toFixed(2)} px off the edge`,
+    );
+    geometryEvents.length = 0;
+    const closingGrab = bedEngine.toScreen(closingAdded);
+    bedPointer('pointerdown', closingGrab.x, closingGrab.y);
+    bedPointer('pointermove', closingGrab.x + 18, closingGrab.y + 12);
+    bedPointer('pointerup', closingGrab.x + 18, closingGrab.y + 12);
+    const closingDragged = geometryEvents[0]?.points || [];
+    check(
+      'the new point on the closing edge can be dragged',
+      closingDragged.length === 5
+        && Math.abs(closingDragged[4][0] - closingAdded[0]) > 0
+        && Math.abs(closingDragged[3][0] - closingPoints[3][0]) < 1e-12,
+      `${closingDragged.length} points`,
+    );
+
+    const cornerScreen = resetBed();
+    bedPointer('pointerdown', cornerScreen[0].x, cornerScreen[0].y);
+    bedPointer('pointermove', cornerScreen[0].x + 30, cornerScreen[0].y + 30);
+    bedPointer('pointerup', cornerScreen[0].x + 30, cornerScreen[0].y + 30);
+    const cornerPoints = geometryEvents[0]?.points || [];
+    check(
+      'a drag on one point still moves only that point',
+      cornerPoints.length === 4
+        && Math.abs(cornerPoints[0][0] - bedPoints[0][0]) > 0
+        && Math.abs(cornerPoints[2][0] - bedPoints[2][0]) < 1e-12
+        && movedEvents.length === 0,
+      `${cornerPoints.length} points`,
+    );
+
+    // The rectangle tool makes a four corner area with one drag.
+    resetBed();
+    bedEngine.setState({ tool: 'rect', shapeEditing: false });
+    bedPointer('pointerdown', 120, 110);
+    bedPointer('pointermove', 300, 260);
+    bedPointer('pointerup', 300, 260);
+    const rectanglePoints = draftEvents[0]?.points || [];
+    const lats = new Set(rectanglePoints.map((point) => point[0].toFixed(9)));
+    const lngs = new Set(rectanglePoints.map((point) => point[1].toFixed(9)));
+    check(
+      'the rectangle tool makes a four corner area',
+      rectanglePoints.length === 4 && lats.size === 2 && lngs.size === 2 && polygonAreaSqm(rectanglePoints) > 0,
+      `${rectanglePoints.length} points, ${lats.size} lat, ${lngs.size} lng`,
+    );
+
+    // A dragged point snaps to a corner of another area.
+    bedEngine.setState({
+      features: [bedFeature, neighbourFeature],
+      selectedFeatureId: 901,
+      tool: 'edit',
+      shapeEditing: true,
+    });
+    bedEngine.fitPoints([...bedFeature.points, ...neighbourFeature.points]);
+    const fromCorner = bedEngine.toScreen(bedFeature.points[0]);
+    const toCorner = bedEngine.toScreen(neighbourFeature.points[2]);
+    movedEvents.length = 0;
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', fromCorner.x, fromCorner.y);
+    bedPointer('pointermove', toCorner.x + 4, toCorner.y + 3);
+    const cornerSnap = bedEngine.snapMark;
+    const snapArcs = [];
+    const snapCtx = bedEngine.ctx;
+    const realSnapArc = snapCtx.arc.bind(snapCtx);
+    snapCtx.arc = (x, y, radius, ...rest) => {
+      snapArcs.push({ x, y, radius });
+      return realSnapArc(x, y, radius, ...rest);
+    };
+    bedEngine.draw();
+    snapCtx.arc = realSnapArc;
+    check(
+      'a snap target marker shows where the point will land',
+      cornerSnap?.kind === 'corner'
+        && Math.abs(cornerSnap.point[0] - neighbourFeature.points[2][0]) < 1e-12
+        && Math.abs(cornerSnap.point[1] - neighbourFeature.points[2][1]) < 1e-12
+        && snapArcs.some((arc) => arc.radius === 9
+          && Math.hypot(arc.x - toCorner.x, arc.y - toCorner.y) < 1),
+      cornerSnap ? `${cornerSnap.kind}, ${snapArcs.filter((arc) => arc.radius === 9).length} marks` : 'no mark',
+    );
+    bedPointer('pointerup', toCorner.x + 4, toCorner.y + 3);
+    check('the snap target marker clears after the drag', bedEngine.snapMark === null, String(bedEngine.snapMark));
+    const snapped = geometryEvents[0]?.points?.[0];
+    check(
+      'a dragged point snaps to a corner of another area',
+      Boolean(snapped)
+        && Math.abs(snapped[0] - neighbourFeature.points[2][0]) < 1e-12
+        && Math.abs(snapped[1] - neighbourFeature.points[2][1]) < 1e-12,
+      snapped ? `${snapped[0]}, ${snapped[1]}` : 'no point',
+    );
+
+    // With corner snapping off, the point stays where the pointer leaves it.
+    bedEngine.setState({ features: [bedFeature, neighbourFeature], snapCorners: false });
+    movedEvents.length = 0;
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', fromCorner.x, fromCorner.y);
+    bedPointer('pointermove', toCorner.x + 4, toCorner.y + 3);
+    bedPointer('pointerup', toCorner.x + 4, toCorner.y + 3);
+    const free = geometryEvents[0]?.points?.[0];
+    check(
+      'corner snapping can be turned off',
+      Boolean(free)
+        && Math.abs(free[0] - neighbourFeature.points[2][0]) > 0
+        && Math.abs(free[1] - neighbourFeature.points[2][1]) > 0,
+      free ? `${free[0]}, ${free[1]}` : 'no point',
+    );
+
+    // A fence line: a drag moves the whole fence, a click adds a point.
+    bedEngine.setState({ features: [fenceFeature], selectedFeatureId: 903, tool: 'edit', shapeEditing: true });
+    bedEngine.fitFeature(fenceFeature);
+    const fenceA = bedEngine.toScreen(fenceFeature.points[0]);
+    const fenceB = bedEngine.toScreen(fenceFeature.points[1]);
+    const fenceMid = { x: (fenceA.x + fenceB.x) / 2, y: (fenceA.y + fenceB.y) / 2 };
+    movedEvents.length = 0;
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', fenceMid.x, fenceMid.y);
+    bedPointer('pointermove', fenceMid.x + 40, fenceMid.y + 25);
+    bedPointer('pointerup', fenceMid.x + 40, fenceMid.y + 25);
+    const fenceMove = movedEvents[0];
+    check(
+      'a drag on the line moves the whole fence',
+      Boolean(fenceMove) && fenceMove.ids.length === 1 && fenceMove.ids[0] === 903 && geometryEvents.length === 0,
+      fenceMove ? fenceMove.ids.join(',') : 'no move',
+    );
+
+    bedEngine.setState({ features: [fenceFeature], selectedFeatureId: 903, shapeEditing: true });
+    movedEvents.length = 0;
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', fenceMid.x, fenceMid.y);
+    bedPointer('pointerup', fenceMid.x, fenceMid.y);
+    check(
+      'a click on the fence still adds a point',
+      geometryEvents[0]?.points?.length === 3 && movedEvents.length === 0,
+      `${geometryEvents[0]?.points?.length ?? 0} points, ${movedEvents.length} moves`,
+    );
+
+    // A dragged point snaps to a nearby edge of another area.
+    bedEngine.setState({
+      features: [bedFeature, neighbourFeature],
+      selectedFeatureId: 901,
+      tool: 'edit',
+      shapeEditing: true,
+      snapCorners: true,
+      keepSquare: false,
+    });
+    bedEngine.fitPoints([...bedFeature.points, ...neighbourFeature.points]);
+    const edgeA = bedEngine.toScreen(neighbourFeature.points[0]);
+    const edgeB = bedEngine.toScreen(neighbourFeature.points[1]);
+    const edgeTarget = { x: (edgeA.x + edgeB.x) / 2, y: (edgeA.y + edgeB.y) / 2 };
+    const grabPoint = bedEngine.toScreen(bedFeature.points[0]);
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', grabPoint.x, grabPoint.y);
+    bedPointer('pointermove', edgeTarget.x + 4, edgeTarget.y + 3);
+    bedPointer('pointerup', edgeTarget.x + 4, edgeTarget.y + 3);
+    const onEdge = geometryEvents[0]?.points?.[0];
+    const edgeGap = onEdge
+      ? bedEngine.segmentDistance(bedEngine.toScreen(onEdge), edgeA, edgeB)
+      : 99;
+    check(
+      'a dragged point snaps to an edge of another area',
+      Boolean(onEdge) && edgeGap < 1,
+      onEdge ? `${edgeGap.toFixed(2)} px from the edge` : 'no point',
+    );
+
+    // At bed zoom the dragged point also snaps to the metre grid.
+    bedEngine.setState({
+      features: [bedFeature],
+      selectedFeatureId: 901,
+      snapCorners: true,
+      keepSquare: false,
+      shapeEditing: true,
+    });
+    bedEngine.fitFeature(bedFeature);
+    bedEngine.view.zoom = 20;
+    bedEngine.requestDraw();
+    const gridGrab = bedEngine.toScreen(bedFeature.points[0]);
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', gridGrab.x, gridGrab.y);
+    bedPointer('pointermove', gridGrab.x + 137, gridGrab.y + 91);
+    bedPointer('pointerup', gridGrab.x + 137, gridGrab.y + 91);
+    const onGrid = geometryEvents[0]?.points?.[0];
+    const zoom = 20;
+    const worldX = (lng) => ((lng + 180) / 360) * 2 ** zoom * 256;
+    const worldY = (lat) => ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * 2 ** zoom * 256;
+    const step = bedEngine.metresPerPixel() < 0.02 ? 1 : 2;
+    const gapPx = step / bedEngine.metresPerPixel();
+    const offLine = onGrid
+      ? Math.max(
+          Math.min(worldX(onGrid[1]) / gapPx % 1, 1 - (worldX(onGrid[1]) / gapPx % 1)),
+          Math.min(worldY(onGrid[0]) / gapPx % 1, 1 - (worldY(onGrid[0]) / gapPx % 1)),
+        )
+      : 1;
+    check(
+      'a dragged point snaps to the metre grid',
+      Boolean(onGrid) && offLine * gapPx < 0.2,
+      onGrid ? `${(offLine * gapPx).toFixed(3)} px off the grid` : 'no point',
+    );
+
+    // Shift while dragging a point turns snapping off for fine placement.
+    bedEngine.setState({ features: [bedFeature], selectedFeatureId: 901, snapCorners: true, keepSquare: false, shapeEditing: true });
+    bedEngine.fitFeature(bedFeature);
+    bedEngine.view.zoom = 20;
+    bedEngine.requestDraw();
+    const freeGrab = bedEngine.toScreen(bedFeature.points[0]);
+    const freeTo = { x: freeGrab.x + 137, y: freeGrab.y + 91 };
+    const freeWanted = bedEngine.latLngAt(freeTo.x, freeTo.y);
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', freeGrab.x, freeGrab.y);
+    bedPointer('pointermove', freeTo.x, freeTo.y, { shiftKey: true });
+    bedPointer('pointerup', freeTo.x, freeTo.y, { shiftKey: true });
+    const freeMove = geometryEvents[0]?.points?.[0];
+    const freeOffGrid = freeMove
+      ? Math.max(
+          Math.min(worldX(freeMove[1]) / gapPx % 1, 1 - (worldX(freeMove[1]) / gapPx % 1)),
+          Math.min(worldY(freeMove[0]) / gapPx % 1, 1 - (worldY(freeMove[0]) / gapPx % 1)),
+        ) * gapPx
+      : 0;
+    check(
+      'Shift while dragging a point turns grid snapping off',
+      Boolean(freeMove)
+        && Math.abs(freeMove[0] - freeWanted[0]) < 1e-9
+        && Math.abs(freeMove[1] - freeWanted[1]) < 1e-9
+        && freeOffGrid > 0.2,
+      freeMove ? `${freeOffGrid.toFixed(3)} px off the grid` : 'no point',
+    );
+
+    // The next move without Shift snaps to the grid again.
+    geometryEvents.length = 0;
+    const releaseGrab = bedEngine.toScreen(freeMove);
+    const releaseTo = { x: releaseGrab.x + 51, y: releaseGrab.y + 37 };
+    bedPointer('pointerdown', releaseGrab.x, releaseGrab.y);
+    bedPointer('pointermove', releaseTo.x, releaseTo.y);
+    bedPointer('pointerup', releaseTo.x, releaseTo.y);
+    const releasePoint = geometryEvents[0]?.points?.[0];
+    const releaseOffGrid = releasePoint
+      ? Math.max(
+          Math.min(worldX(releasePoint[1]) / gapPx % 1, 1 - (worldX(releasePoint[1]) / gapPx % 1)),
+          Math.min(worldY(releasePoint[0]) / gapPx % 1, 1 - (worldY(releasePoint[0]) / gapPx % 1)),
+        ) * gapPx
+      : 99;
+    check(
+      'releasing Shift turns grid snapping back on',
+      Boolean(releasePoint) && releaseOffGrid < 0.2,
+      releasePoint ? `${releaseOffGrid.toFixed(3)} px off the grid` : 'no point',
+    );
+
+    // Shift while dragging a point also turns off corner and edge snapping.
+    bedEngine.setState({ features: [bedFeature, neighbourFeature], selectedFeatureId: 901, snapCorners: true, keepSquare: false, shapeEditing: true });
+    bedEngine.fitPoints([...bedFeature.points, ...neighbourFeature.points]);
+    const freeCornerGrab = bedEngine.toScreen(bedFeature.points[0]);
+    const freeCornerTo = { x: toCorner.x + 4, y: toCorner.y + 3 };
+    const freeCornerWanted = bedEngine.latLngAt(freeCornerTo.x, freeCornerTo.y);
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', freeCornerGrab.x, freeCornerGrab.y);
+    bedPointer('pointermove', freeCornerTo.x, freeCornerTo.y, { shiftKey: true });
+    bedPointer('pointerup', freeCornerTo.x, freeCornerTo.y, { shiftKey: true });
+    const freeCorner = geometryEvents[0]?.points?.[0];
+    check(
+      'Shift while dragging a point turns corner and edge snapping off',
+      Boolean(freeCorner)
+        && Math.abs(freeCorner[0] - freeCornerWanted[0]) < 1e-9
+        && Math.abs(freeCorner[1] - freeCornerWanted[1]) < 1e-9,
+      freeCorner ? `${freeCorner[0].toFixed(6)}, ${freeCorner[1].toFixed(6)}` : 'no point',
+    );
+
+    // Square corners keeps a four corner area at right angles.
+    bedEngine.setState({
+      features: [bedFeature],
+      selectedFeatureId: 901,
+      snapCorners: false,
+      keepSquare: true,
+      shapeEditing: true,
+    });
+    bedEngine.fitFeature(bedFeature);
+    const squareBefore = bedFeature.points.map((point) => [point[0], point[1]]);
+    const squareCorner = bedEngine.toScreen(squareBefore[0]);
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', squareCorner.x, squareCorner.y);
+    bedPointer('pointermove', squareCorner.x + 24, squareCorner.y + 16);
+    bedPointer('pointerup', squareCorner.x + 24, squareCorner.y + 16);
+    const squared = geometryEvents[0]?.points || [];
+    const squaredScreen = squared.map((point) => bedEngine.toScreen(point));
+    const dot = squaredScreen.length === 4
+      ? (squaredScreen[1].x - squaredScreen[0].x) * (squaredScreen[3].x - squaredScreen[0].x)
+        + (squaredScreen[1].y - squaredScreen[0].y) * (squaredScreen[3].y - squaredScreen[0].y)
+      : 999;
+    check(
+      'square corners keeps a four corner area at right angles',
+      squared.length === 4
+        && Math.abs(squared[2][0] - squareBefore[2][0]) < 1e-12
+        && Math.abs(squared[2][1] - squareBefore[2][1]) < 1e-12
+        && Math.abs(dot) < 5,
+      `dot ${dot.toFixed(2)} px²`,
+    );
+
+    // The measure tool reads the distance between two places.
+    bedEngine.setState({ tool: 'measure', shapeEditing: false });
+    bedPointer('pointerdown', 90, 90);
+    bedPointer('pointerdown', 280, 230);
+    const measured = bedEngine.measure;
+    const wantedSpan = polylineLengthM([bedEngine.latLngAt(90, 90), bedEngine.latLngAt(280, 230)]);
+    check(
+      'the measure tool reads the distance between two places',
+      measured.length === 2 && Math.abs(polylineLengthM(measured) - wantedSpan) < 1 && wantedSpan > 0,
+      measured.length === 2 ? `${polylineLengthM(measured).toFixed(1)} m` : `${measured.length} points`,
+    );
+    bedPointer('pointerdown', 120, 300);
+    check('a third click starts a new measure', bedEngine.measure.length === 1, `${bedEngine.measure.length} points`);
+
+    // A copy can follow the pointer and land on a click.
+    const placedAt = [];
+    bedEngine.cb.onPlaceAt = (latLng) => placedAt.push(latLng);
+    bedEngine.setState({ tool: 'edit', shapeEditing: false });
+    bedEngine.setPlacing({ points: bedFeature.points, closed: true });
+    bedPointer('pointermove', 200, 160);
+    const pointerPlace = bedEngine.latLngAt(200, 160);
+    bedPointer('pointerdown', 200, 160);
+    check(
+      'a copy follows the pointer and lands on a click',
+      placedAt.length === 1
+        && Math.abs(placedAt[0][0] - pointerPlace[0]) < 1e-9
+        && Math.abs(placedAt[0][1] - pointerPlace[1]) < 1e-9,
+      `${placedAt.length} clicks`,
+    );
+    bedEngine.setPlacing(null);
+
+    check(
+      'the satellite imagery goes to zoom level 20',
+      DEFAULT_BASEMAPS.satellite.maxZoom === 20,
+      String(DEFAULT_BASEMAPS.satellite.maxZoom),
+    );
+    check(
+      'the street tiles use OpenStreetMap level 19 images',
+      DEFAULT_BASEMAPS.streets.maxZoom === 19
+        && DEFAULT_BASEMAPS.streets.url === 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+        && DEFAULT_BASEMAPS.streets.attribution === '© OpenStreetMap contributors',
+      `${DEFAULT_BASEMAPS.streets.maxZoom} / ${DEFAULT_BASEMAPS.streets.url}`,
+    );
+
+    // A missing level 20 tile is filled from the level 19 tile above it.
+    const tileHost = document.createElement('div');
+    tileHost.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px';
+    const tileCanvas = document.createElement('canvas');
+    tileHost.appendChild(tileCanvas);
+    document.body.appendChild(tileHost);
+    const tileEngine = new MapEngine(tileCanvas, {
+      basemaps: {
+        satellite: { label: 'Test imagery', url: 'https://example.test/{z}/{x}/{y}.png', attribution: '', maxZoom: 20 },
+      },
+      mapStyle: 'satellite',
+    });
+    tileEngine.view.lat = -37.65;
+    tileEngine.view.lng = 144.75;
+    tileEngine.view.zoom = 22;
+    const tileDraws = [];
+    const realTileDraw = tileEngine.ctx.drawImage.bind(tileEngine.ctx);
+    tileEngine.ctx.drawImage = (image, ...rest) => tileDraws.push({ image, rest });
+    const fakeTile = (url, width) => ({ complete: true, naturalWidth: width, naturalHeight: width, src: url });
+    tileEngine.getTile = (key, url) => fakeTile(url, url.includes('/20/') ? 0 : 256);
+    tileEngine.draw();
+    const fallbackDraws = tileDraws.filter((call) => call.image.src.includes('/19/'));
+    check(
+      'a missing level 20 tile is filled from the level 19 tile',
+      fallbackDraws.length > 0
+        && fallbackDraws.every((call) => call.rest[2] === 128 && call.rest[3] === 128),
+      `${fallbackDraws.length} level 19 tiles drawn`,
+    );
+    tileEngine.getTile = (key, url) => fakeTile(url, 256);
+    tileDraws.length = 0;
+    tileEngine.draw();
+    check(
+      'a level 20 tile is used when it loads',
+      tileDraws.some((call) => call.image.src.includes('/20/'))
+        && !tileDraws.some((call) => call.image.src.includes('/19/')),
+      `${tileDraws.length} tiles drawn`,
+    );
+
+    // Esri sends a flat grey "Map data not yet available" tile with a 200 OK.
+    const makeTileImage = (color) => new Promise((resolve) => {
+      const probeCanvas = document.createElement('canvas');
+      probeCanvas.width = 64;
+      probeCanvas.height = 64;
+      const probeCtx = probeCanvas.getContext('2d');
+      probeCtx.fillStyle = color;
+      probeCtx.fillRect(0, 0, 64, 64);
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.src = probeCanvas.toDataURL();
+    });
+    const greyTile = await makeTileImage('#cccccc');
+    const greenTile = await makeTileImage('#3a7d2c');
+    check(
+      'a flat grey Map data not yet available tile counts as empty',
+      tileEngine.isEmptyTile(greyTile) && !tileEngine.isEmptyTile(greenTile),
+      `grey ${tileEngine.isEmptyTile(greyTile)}, green ${tileEngine.isEmptyTile(greenTile)}`,
+    );
+    const greyTextBox = document.createElement('canvas');
+    greyTextBox.width = 128;
+    greyTextBox.height = 128;
+    const greyTextCtx = greyTextBox.getContext('2d');
+    greyTextCtx.fillStyle = '#cccccc';
+    greyTextCtx.fillRect(0, 0, 128, 128);
+    greyTextCtx.fillStyle = '#ffffff';
+    greyTextCtx.font = 'bold 16px sans-serif';
+    greyTextCtx.textAlign = 'center';
+    greyTextCtx.fillText('Map data not yet available', 64, 62);
+    const greyTextTile = await new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.src = greyTextBox.toDataURL();
+    });
+    check(
+      'a grey placeholder tile with text counts as empty',
+      tileEngine.isEmptyTile(greyTextTile) && !tileEngine.isEmptyTile(greenTile),
+      `text tile ${tileEngine.isEmptyTile(greyTextTile)}`,
+    );
+    tileEngine.getTile = (key, url) => {
+      const tile = fakeTile(url, 256);
+      if (url.includes('/20/')) tile.__auroraEmpty = true;
+      return tile;
+    };
+    tileDraws.length = 0;
+    tileEngine.draw();
+    check(
+      'an empty level 20 placeholder is filled from the level 19 tile',
+      tileDraws.some((call) => call.image.src.includes('/19/'))
+        && !tileDraws.some((call) => call.image.src.includes('/20/')),
+      `${tileDraws.length} tiles drawn`,
+    );
+    tileEngine.getTile = (key, url) => {
+      const tile = fakeTile(url, 256);
+      if (url.includes('/20/') || url.includes('/19/')) tile.__auroraEmpty = true;
+      return tile;
+    };
+    tileDraws.length = 0;
+    tileEngine.draw();
+    check(
+      'empty level 20 and 19 placeholders are filled from the level 18 tile',
+      tileDraws.some((call) => call.image.src.includes('/18/'))
+        && tileDraws.every((call) => call.image.src.includes('/18/'))
+        && tileDraws.every((call) => call.rest[2] === 64 && call.rest[3] === 64),
+      `${tileDraws.length} tiles drawn`,
+    );
+    tileEngine.basemaps.satellite.labelsUrl = 'https://example.test/{z}/{x}/{y}/labels.png';
+    tileEngine.getTile = (key, url) => {
+      const tile = fakeTile(url, 256);
+      if (url.includes('/labels.png')) tile.__auroraEmpty = true;
+      return tile;
+    };
+    tileDraws.length = 0;
+    tileEngine.draw();
+    const labelDraws = tileDraws.filter((call) => call.image.src.includes('/labels.png'));
+    const baseDraws = tileDraws.filter((call) => !call.image.src.includes('/labels.png'));
+    check(
+      'an empty label tile is not drawn',
+      baseDraws.length > 0 && labelDraws.length === 0,
+      `${baseDraws.length} base, ${labelDraws.length} label draws`,
+    );
+    delete tileEngine.basemaps.satellite.labelsUrl;
+    const slowRequests = [];
+    tileEngine.getTile = (key, url) => {
+      slowRequests.push(url);
+      return { complete: false, naturalWidth: 0, src: url };
+    };
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    tileDraws.length = 0;
+    try {
+      tileEngine.draw();
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+    }
+    check(
+      'offline, a tile that is still loading waits for its own image',
+      slowRequests.length > 0 && slowRequests.every((url) => url.includes('/20/')) && tileDraws.length === 0,
+      `${slowRequests.length} requests, ${tileDraws.length} draws`,
+    );
+    tileEngine.basemaps.streets = { ...DEFAULT_BASEMAPS.streets };
+    tileEngine.setMapStyle('streets');
+    const streetRequests = [];
+    tileDraws.length = 0;
+    tileEngine.getTile = (key, url) => {
+      streetRequests.push(url);
+      return fakeTile(url, 256);
+    };
+    tileEngine.draw();
+    check(
+      'street view stretches level 19 images at close zoom',
+      streetRequests.length > 0 && streetRequests.every((url) => url.includes('/19/'))
+        && tileDraws.length > 0 && tileDraws.every((call) => call.image.src.includes('/19/') && call.rest[2] > 256),
+      `${streetRequests.length} requests, ${tileDraws.length} draws`,
+    );
+
+    // The street attribution fits on a 320 px screen and keeps clear of the scale bar.
+    tileEngine.size = { w: 305, h: 446, dpr: 1 };
+    const attributionBoxes = [];
+    const scaleBoxes = [];
+    const realRoundRect = tileEngine.roundRect.bind(tileEngine);
+    const realFillRect = tileEngine.ctx.fillRect.bind(tileEngine.ctx);
+    tileEngine.roundRect = (ctx, x, y, width, height) => attributionBoxes.push({ x, y, width, height });
+    tileEngine.ctx.fillRect = (x, y, width, height) => scaleBoxes.push({ x, y, width, height });
+    tileEngine.drawScale(tileEngine.ctx);
+    tileEngine.ctx.fillRect = realFillRect;
+    tileEngine.drawAttribution(tileEngine.ctx);
+    tileEngine.roundRect = realRoundRect;
+    const attributionBox = attributionBoxes[0];
+    const scaleBox = scaleBoxes[0];
+    const boxesOverlap = attributionBox && scaleBox
+      && attributionBox.x < scaleBox.x + scaleBox.width
+      && attributionBox.x + attributionBox.width > scaleBox.x
+      && attributionBox.y < scaleBox.y + scaleBox.height
+      && attributionBox.y + attributionBox.height > scaleBox.y;
+    check(
+      'the street attribution fits at 320 px',
+      Boolean(attributionBox) && attributionBox.x >= 0
+        && attributionBox.x + attributionBox.width <= 305
+        && !boxesOverlap,
+      attributionBox
+        ? `x ${Math.round(attributionBox.x)}, width ${Math.round(attributionBox.width)}, overlap ${Boolean(boxesOverlap)}`
+        : 'no attribution box',
+    );
+    tileEngine.ctx.drawImage = realTileDraw;
+    tileEngine.destroy();
+    tileHost.remove();
+
+    // On a touch screen a tap picks a point, and a second tap places it.
+    bedEngine.setState({
+      features: [bedFeature],
+      selectedFeatureId: 901,
+      tool: 'edit',
+      shapeEditing: true,
+      snapCorners: false,
+      keepSquare: false,
+    });
+    bedEngine.fitFeature(bedFeature);
+    const touchPointer = (x, y) => {
+      const box = bedCanvas.getBoundingClientRect();
+      bedCanvas.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        buttons: 1,
+        pointerId: 21,
+        pointerType: 'touch',
+        clientX: box.left + x,
+        clientY: box.top + y,
+      }));
+    };
+    const touchStart = bedEngine.toScreen(bedFeature.points[1]);
+    const touchEnd = { x: touchStart.x + 26, y: touchStart.y + 18 };
+    const touchWanted = bedEngine.latLngAt(touchEnd.x, touchEnd.y);
+    geometryEvents.length = 0;
+    touchPointer(touchStart.x, touchStart.y);
+    check(
+      'a touch tap picks a point but does not move it',
+      bedEngine.tapVertex === 1 && geometryEvents.length === 0,
+      `picked ${bedEngine.tapVertex}, ${geometryEvents.length} changes`,
+    );
+    touchPointer(touchEnd.x, touchEnd.y);
+    const touched = geometryEvents[0]?.points || [];
+    check(
+      'a second touch tap moves the picked point there',
+      touched.length === 4
+        && bedEngine.tapVertex === null
+        && Math.abs(touched[1][0] - touchWanted[0]) < 1e-9
+        && Math.abs(touched[1][1] - touchWanted[1]) < 1e-9
+        && Math.abs(touched[2][0] - bedFeature.points[2][0]) < 1e-12,
+      touched.length === 4 ? `${touched[1][0].toFixed(6)}, ${touched[1][1].toFixed(6)}` : 'no change',
+    );
+
+    // A touch tap marks the point, and a tap on the same point cancels the move.
+    resetBed();
+    bedEngine.touchPoints.clear();
+    bedEngine.pinch = null;
+    const cancelScreen = bedEngine.toScreen(bedFeature.points[0]);
+    bedPointer('pointerdown', cancelScreen.x, cancelScreen.y, { pointerType: 'touch', pointerId: 23 });
+    bedPointer('pointerup', cancelScreen.x, cancelScreen.y, { pointerType: 'touch', pointerId: 23 });
+    check(
+      'a touch tap marks the picked point',
+      bedEngine.tapVertex === 0 && bedEngine.state.selectedVertex === 0 && vertexEvents.at(-1) === 0,
+      `picked ${bedEngine.tapVertex}, selected ${bedEngine.state.selectedVertex}`,
+    );
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', cancelScreen.x, cancelScreen.y, { pointerType: 'touch', pointerId: 24 });
+    bedPointer('pointerup', cancelScreen.x, cancelScreen.y, { pointerType: 'touch', pointerId: 24 });
+    check(
+      'a second touch tap on the same point cancels the move',
+      bedEngine.tapVertex === null && bedEngine.state.selectedVertex === null && geometryEvents.length === 0,
+      `${geometryEvents.length} changes`,
+    );
+
+    // Group picking lets touch taps add and remove points without Shift.
+    resetBed();
+    bedEngine.setState({ groupPick: true, snapCorners: false });
+    bedEngine.touchPoints.clear();
+    bedEngine.pinch = null;
+    geometryEvents.length = 0;
+    const groupA = bedEngine.toScreen(bedFeature.points[0]);
+    const groupB = bedEngine.toScreen(bedFeature.points[2]);
+    const touchTap = (point, id) => {
+      bedPointer('pointerdown', point.x, point.y, { pointerType: 'touch', pointerId: id });
+      bedPointer('pointerup', point.x, point.y, { pointerType: 'touch', pointerId: id });
+    };
+    touchTap(groupA, 31);
+    touchTap(groupB, 32);
+    check(
+      'touch taps pick several points when group picking is on',
+      bedEngine.state.selectedVertices.join(',') === '0,2'
+        && bedEngine.tapVertex === null && geometryEvents.length === 0,
+      `${bedEngine.state.selectedVertices.join(',')}, picked ${bedEngine.tapVertex}, ${geometryEvents.length} changes`,
+    );
+    touchTap(groupA, 33);
+    check(
+      'a touch tap removes a chosen point when group picking is on',
+      bedEngine.state.selectedVertices.join(',') === '2' && geometryEvents.length === 0,
+      bedEngine.state.selectedVertices.join(','),
+    );
+
+    // Touch drag moves a chosen point, and a chosen group, after a small move.
+    resetBed();
+    bedEngine.setState({ snapCorners: false, straightGuides: false });
+    bedEngine.touchPoints.clear();
+    bedEngine.pinch = null;
+    geometryEvents.length = 0;
+    const dragTouchStart = bedEngine.toScreen(bedFeature.points[1]);
+    const dragTouchEnd = { x: dragTouchStart.x + 38, y: dragTouchStart.y + 26 };
+    const dragTouchWanted = bedEngine.latLngAt(dragTouchEnd.x, dragTouchEnd.y);
+    bedPointer('pointerdown', dragTouchStart.x, dragTouchStart.y, { pointerType: 'touch', pointerId: 51 });
+    const pickedOnTouchDown = bedEngine.tapVertex;
+    bedPointer('pointermove', dragTouchEnd.x, dragTouchEnd.y, { pointerType: 'touch', pointerId: 51 });
+    const touchMovedPoint = bedEngine.liveGeometry[1];
+    check(
+      'touch drag starts after the finger moves and moves the point',
+      pickedOnTouchDown === 1 && bedEngine.drag?.type === 'vertex' && bedEngine.tapVertex === null
+        && geometryEvents.length === 0
+        && Math.abs(touchMovedPoint[0] - dragTouchWanted[0]) < 1e-9
+        && Math.abs(touchMovedPoint[1] - dragTouchWanted[1]) < 1e-9,
+      `picked ${pickedOnTouchDown}, drag ${bedEngine.drag?.type || 'none'}, tap ${bedEngine.tapVertex}`,
+    );
+    bedPointer('pointerup', dragTouchEnd.x, dragTouchEnd.y, { pointerType: 'touch', pointerId: 51 });
+    check(
+      'a touch drag saves the point once',
+      geometryEvents.length === 1 && geometryEvents[0].id === 901 && movedEvents.length === 0,
+      `${geometryEvents.length} saves, ${movedEvents.length} moves`,
+    );
+
+    resetBed();
+    bedEngine.setState({ snapCorners: false, straightGuides: false });
+    bedEngine.touchPoints.clear();
+    bedEngine.pinch = null;
+    const groupTouchA = bedEngine.toScreen(bedFeature.points[0]);
+    const groupTouchB = bedEngine.toScreen(bedFeature.points[2]);
+    const shiftTouchPick = (point, id) => {
+      bedPointer('pointerdown', point.x, point.y, { shiftKey: true, pointerId: id });
+      bedPointer('pointerup', point.x, point.y, { shiftKey: true, pointerId: id });
+    };
+    shiftTouchPick(groupTouchA, 52);
+    shiftTouchPick(groupTouchB, 53);
+    geometryEvents.length = 0;
+    const groupTouchEnd = { x: groupTouchA.x + 32, y: groupTouchA.y + 22 };
+    const groupBase = bedEngine.state.features[0].points.map((point) => [...point]);
+    bedPointer('pointerdown', groupTouchA.x, groupTouchA.y, { pointerType: 'touch', pointerId: 54 });
+    bedPointer('pointermove', groupTouchEnd.x, groupTouchEnd.y, { pointerType: 'touch', pointerId: 54 });
+    const groupDragNow = bedEngine.liveGeometry;
+    check(
+      'touch drag moves a chosen group together',
+      bedEngine.drag?.type === 'vertex' && bedEngine.drag.indexes.join(',') === '0,2'
+        && geometryEvents.length === 0
+        && Math.abs((groupDragNow[0][0] - groupBase[0][0]) - (groupDragNow[2][0] - groupBase[2][0])) < 1e-12
+        && Math.abs((groupDragNow[0][1] - groupBase[0][1]) - (groupDragNow[2][1] - groupBase[2][1])) < 1e-12
+        && Math.abs(groupDragNow[1][0] - groupBase[1][0]) < 1e-12,
+      `${bedEngine.drag?.indexes?.join(',') || 'none'}, ${geometryEvents.length} saves`,
+    );
+    bedPointer('pointerup', groupTouchEnd.x, groupTouchEnd.y, { pointerType: 'touch', pointerId: 54 });
+    check(
+      'a touch group drag saves once and keeps the group chosen',
+      geometryEvents.length === 1 && bedEngine.state.selectedVertices.join(',') === '0,2',
+      `${geometryEvents.length} saves, chosen ${bedEngine.state.selectedVertices.join(',')}`,
+    );
+
+    // Straight guides keep a dragged point on a line through the shape corners.
+    resetBed();
+    bedEngine.setState({ snapCorners: false, straightGuides: true });
+    bedEngine.touchPoints.clear();
+    bedEngine.pinch = null;
+    geometryEvents.length = 0;
+    const guideStart = bedEngine.toScreen(bedFeature.points[1]);
+    const guideTarget = { x: guideStart.x + 36, y: guideStart.y + 2 };
+    bedPointer('pointerdown', guideStart.x, guideStart.y);
+    bedPointer('pointermove', guideTarget.x, guideTarget.y);
+    const guidedPoint = bedEngine.liveGeometry[1];
+    check(
+      'straight guides keep a dragged point in line with the other corners',
+      Boolean(bedEngine.guide) && bedEngine.snapMark?.kind === 'guide'
+        && Math.abs(guidedPoint[0] - bedFeature.points[1][0]) < 1e-9,
+      `${bedEngine.guide?.kind || 'no guide'}, mark ${bedEngine.snapMark?.kind || 'none'}, lat ${guidedPoint[0].toFixed(9)}`,
+    );
+    bedPointer('pointerup', guideTarget.x, guideTarget.y);
+    check(
+      'the straight guide clears when the drag ends',
+      bedEngine.guide === null && bedEngine.snapMark === null && geometryEvents.length === 1,
+      `guide ${bedEngine.guide ? 'on' : 'off'}, ${geometryEvents.length} saves`,
+    );
+
+    // A chosen point has a ring, Delete removes it, and Esc clears the choice.
+    resetBed();
+    const chosenScreen = bedEngine.toScreen(bedFeature.points[1]);
+    bedPointer('pointerdown', chosenScreen.x, chosenScreen.y);
+    bedPointer('pointerup', chosenScreen.x, chosenScreen.y);
+    const ringArcs = [];
+    const ringCtx = bedEngine.ctx;
+    const realRingArc = ringCtx.arc.bind(ringCtx);
+    ringCtx.arc = (x, y, radius, ...rest) => {
+      ringArcs.push({ x, y, radius });
+      return realRingArc(x, y, radius, ...rest);
+    };
+    bedEngine.draw();
+    ringCtx.arc = realRingArc;
+    check(
+      'the chosen point shows a ring',
+      bedEngine.state.selectedVertex === 1 && vertexEvents.includes(1)
+        && ringArcs.some((arc) => arc.radius === 11
+          && Math.hypot(arc.x - chosenScreen.x, arc.y - chosenScreen.y) < 1),
+      `selected ${bedEngine.state.selectedVertex}, ${ringArcs.length} arcs`,
+    );
+    geometryEvents.length = 0;
+    bedCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+    const deletedSelected = geometryEvents[0]?.points || [];
+    check(
+      'Delete removes the chosen point',
+      deletedSelected.length === 3 && bedEngine.state.selectedVertex === null,
+      `${deletedSelected.length} points, selected ${bedEngine.state.selectedVertex}`,
+    );
+
+    resetBed();
+    bedPointer('pointerdown', chosenScreen.x, chosenScreen.y);
+    bedPointer('pointerup', chosenScreen.x, chosenScreen.y);
+    bedCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    check(
+      'Esc clears the chosen point and keeps shape editing on',
+      bedEngine.state.selectedVertex === null && bedEngine.state.shapeEditing === true,
+      `selected ${bedEngine.state.selectedVertex}, editing ${bedEngine.state.shapeEditing}`,
+    );
+
+    // Arrow keys nudge the chosen point by 1 m, or 0.1 m with Shift.
+    resetBed();
+    const nudgeStart = bedEngine.toScreen(bedFeature.points[0]);
+    bedPointer('pointerdown', nudgeStart.x, nudgeStart.y);
+    bedPointer('pointerup', nudgeStart.x, nudgeStart.y);
+    geometryEvents.length = 0;
+    bedCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    const nudgedEast = geometryEvents.at(-1)?.points?.[0];
+    const eastMetres = nudgedEast
+      ? Math.hypot(
+          (nudgedEast[0] - bedPoints[0][0]) * 110574,
+          (nudgedEast[1] - bedPoints[0][1]) * 111320 * Math.cos((bedPoints[0][0] * Math.PI) / 180),
+        )
+      : 0;
+    geometryEvents.length = 0;
+    bedCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', shiftKey: true, bubbles: true, cancelable: true }));
+    const nudgedNorth = geometryEvents.at(-1)?.points?.[0];
+    const northMetres = nudgedNorth && nudgedEast
+      ? Math.hypot(
+          (nudgedNorth[0] - nudgedEast[0]) * 110574,
+          (nudgedNorth[1] - nudgedEast[1]) * 111320 * Math.cos((nudgedEast[0] * Math.PI) / 180),
+        )
+      : 0;
+    check(
+      'arrow keys nudge the chosen point by 1 m and 0.1 m',
+      Math.abs(eastMetres - 1) < 0.02 && Math.abs(northMetres - 0.1) < 0.02
+        && nudgedNorth[0] > nudgedEast[0],
+      `${eastMetres.toFixed(3)} m east, ${northMetres.toFixed(3)} m north`,
+    );
+
+    check(
+      'shape checks reject crossing edges, close points and a flat area',
+      Boolean(shapeProblem([[0, 0], [0, 1], [1, 0], [1, 1]], true)?.includes('cross'))
+        && Boolean(shapeProblem([[0, 0], [0, 0.0000001], [1, 0], [1, 1]], true)?.includes('too close'))
+        && Boolean(shapeProblem([[0, 0], [0, 1], [0, 2]], true)?.includes('no size'))
+        && shapeProblem([[0, 0], [0, 1], [1, 1], [1, 0]], true) === null
+        && shapeProblem([[0, 0], [1, 1], [2, 2]], false) === null
+        && Boolean(shapeProblem([[0, 0], [2, 2], [2, 0], [0, 2]], false)?.includes('cross'))
+        && Boolean(shapeProblem([[0, 0], [0, 0.0000001], [1, 0]], false)?.includes('too close'))
+        && Boolean(shapeProblem([[0, 0]], false)?.includes('at least 2')),
+      [shapeProblem([[0, 0], [0, 1], [1, 0], [1, 1]], true), shapeProblem([[0, 0], [0, 0.0000001], [1, 0], [1, 1]], true)].join(' | '),
+    );
+    const crossingCheck = shapeCheck([[0, 0], [0, 1], [1, 0], [1, 1]], true);
+    check(
+      'shape check lists the edges that cross',
+      crossingCheck.crossingEdges.length === 2
+        && crossingCheck.crossingEdges[0] === 1 && crossingCheck.crossingEdges[1] === 3
+        && shapeCheck([[0, 0], [0, 1], [0, 2]], true).crossingEdges.length === 0,
+      JSON.stringify(crossingCheck.crossingEdges),
+    );
+
+    // Remove point mode takes away the point that is clicked or tapped.
+    const draftErrors = [];
+    bedEngine.cb.onDraftError = (message) => draftErrors.push(message);
+    resetBed();
+    bedEngine.setState({ removingVertex: true });
+    const removeScreen = bedEngine.toScreen(bedEngine.state.features[0].points[1]);
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', removeScreen.x, removeScreen.y);
+    bedPointer('pointerup', removeScreen.x, removeScreen.y);
+    const removedPoints = geometryEvents[0]?.points || [];
+    check(
+      'Remove point mode removes the clicked point',
+      removedPoints.length === 3
+        && Math.abs(removedPoints[1][0] - bedPoints[1][0]) > 0
+        && Math.abs(removedPoints[2][0] - bedPoints[2][0]) < 1e-12,
+      `${removedPoints.length} points`,
+    );
+
+    resetBed();
+    bedEngine.setState({ removingVertex: true });
+    geometryEvents.length = 0;
+    draftErrors.length = 0;
+    const touchRemove = bedEngine.toScreen(bedEngine.state.features[0].points[2]);
+    bedPointer('pointerdown', touchRemove.x, touchRemove.y, { pointerType: 'touch', pointerId: 21 });
+    const noLongPress = bedEngine.longPressTimer === 0;
+    bedPointer('pointerup', touchRemove.x, touchRemove.y, { pointerType: 'touch', pointerId: 21 });
+    check(
+      'a touch tap removes a point in Remove point mode',
+      geometryEvents[0]?.points?.length === 3 && bedEngine.tapVertex === null && noLongPress,
+      `${geometryEvents[0]?.points?.length ?? 0} points, long press ${noLongPress ? 'off' : 'on'}`,
+    );
+
+    resetBed();
+    bedEngine.setState({ removingVertex: true });
+    geometryEvents.length = 0;
+    draftErrors.length = 0;
+    for (let remaining = 4; remaining >= 3; remaining -= 1) {
+      const target = bedEngine.toScreen(bedEngine.liveGeometry[0]);
+      bedPointer('pointerdown', target.x, target.y);
+      bedPointer('pointerup', target.x, target.y);
+    }
+    check(
+      'Remove point mode keeps the last 3 area points',
+      geometryEvents.at(-1)?.points?.length === 3
+        && draftErrors.some((message) => message.includes('at least 3 points')),
+      `${geometryEvents.at(-1)?.points?.length ?? 0} points, ${draftErrors.join(' | ')}`,
+    );
+
+    bedEngine.setState({ features: [fenceFeature], selectedFeatureId: 903, shapeEditing: true, removingVertex: true });
+    bedEngine.fitFeature(fenceFeature);
+    geometryEvents.length = 0;
+    draftErrors.length = 0;
+    const fenceEnd = bedEngine.toScreen(fenceFeature.points[0]);
+    bedPointer('pointerdown', fenceEnd.x, fenceEnd.y);
+    bedPointer('pointerup', fenceEnd.x, fenceEnd.y);
+    check(
+      'Remove point mode keeps the last 2 fence points',
+      geometryEvents.length === 0 && draftErrors.some((message) => message.includes('at least 2 points')),
+      draftErrors.join(' | ') || 'no error',
+    );
+
+    resetBed();
+    bedEngine.setState({ removingVertex: false });
+    geometryEvents.length = 0;
+    const doublePoint = bedEngine.toScreen(bedEngine.state.features[0].points[0]);
+    const bedBox = bedCanvas.getBoundingClientRect();
+    bedCanvas.dispatchEvent(new MouseEvent('dblclick', {
+      bubbles: true,
+      button: 0,
+      clientX: bedBox.left + doublePoint.x,
+      clientY: bedBox.top + doublePoint.y,
+    }));
+    check(
+      'double-click still removes a point',
+      geometryEvents[0]?.points?.length === 3,
+      `${geometryEvents[0]?.points?.length ?? 0} points`,
+    );
+
+    // A dragged point shows a crossing warning and marks the crossing edges.
+    resetBed();
+    const crossStart = bedEngine.toScreen(bedPoints[0]);
+    const crossTop = bedEngine.toScreen(bedPoints[2]);
+    const crossBottom = bedEngine.toScreen(bedPoints[1]);
+    const crossTarget = {
+      x: crossTop.x + 45,
+      y: (crossTop.y + crossBottom.y) / 2,
+    };
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', crossStart.x, crossStart.y);
+    bedPointer('pointermove', crossTarget.x, crossTarget.y, { shiftKey: true });
+    const crossTexts = [];
+    const crossStrokes = [];
+    const crossCtx = bedEngine.ctx;
+    const realCrossFill = crossCtx.fillText;
+    const realCrossMove = crossCtx.moveTo;
+    const realCrossLine = crossCtx.lineTo;
+    const realCrossStroke = crossCtx.stroke;
+    let crossPath = null;
+    crossCtx.fillText = function (text, ...rest) {
+      crossTexts.push(String(text));
+      return realCrossFill.call(this, text, ...rest);
+    };
+    crossCtx.moveTo = function (x, y) {
+      crossPath = [[x, y]];
+      return realCrossMove.call(this, x, y);
+    };
+    crossCtx.lineTo = function (x, y) {
+      if (crossPath) crossPath.push([x, y]);
+      return realCrossLine.call(this, x, y);
+    };
+    crossCtx.stroke = function (...args) {
+      if (this.strokeStyle === bedEngine.palette.warning && crossPath) {
+        crossStrokes.push(crossPath.map((point) => [...point]));
+      }
+      crossPath = null;
+      return realCrossStroke.apply(this, args);
+    };
+    bedEngine.draw();
+    crossCtx.fillText = realCrossFill;
+    crossCtx.moveTo = realCrossMove;
+    crossCtx.lineTo = realCrossLine;
+    crossCtx.stroke = realCrossStroke;
+    const warningPaths = crossStrokes.filter((path) => path.length === 2);
+    const crossesEdge = (path, index) => {
+      const start = bedEngine.toScreen(bedEngine.liveGeometry[index]);
+      const end = bedEngine.toScreen(bedEngine.liveGeometry[(index + 1) % bedEngine.liveGeometry.length]);
+      return Math.hypot(path[0][0] - start.x, path[0][1] - start.y) < 1
+        && Math.hypot(path[1][0] - end.x, path[1][1] - end.y) < 1;
+    };
+    check(
+      'a dragged point shows a crossing warning and marks the crossing edges',
+      bedEngine.drag?.type === 'vertex'
+        && geometryEvents.length === 0
+        && crossTexts.some((text) => text.includes('edges cross'))
+        && warningPaths.length === 2
+        && [1, 3].every((index) => warningPaths.some((path) => crossesEdge(path, index))),
+      `${crossTexts.filter((text) => text.includes('edges cross')).length} warnings, ${warningPaths.length} marked edges, ${geometryEvents.length} saves`,
+    );
+    bedPointer('pointerup', crossTarget.x, crossTarget.y, { shiftKey: true });
+
+    // A dragged point that flattens an area shows the no-size warning.
+    const flatPoints = [[-37.65, 144.75], [-37.65, 144.7508], [-37.651, 144.7509]];
+    const flatFeature = {
+      id: 904,
+      name: 'Flat 904',
+      category: 'garden',
+      geometry_type: 'polygon',
+      crop_type: '',
+      color: '#8a9a5b',
+      points: flatPoints,
+    };
+    bedEngine.setState({
+      features: [flatFeature],
+      selectedFeatureId: 904,
+      tool: 'edit',
+      shapeEditing: true,
+      selectedVertex: null,
+      snapCorners: false,
+    });
+    bedEngine.fitFeature(flatFeature);
+    const flatCtx = bedEngine.ctx;
+    const flatStart = bedEngine.toScreen(flatPoints[2]);
+    const flatEnd = {
+      x: (bedEngine.toScreen(flatPoints[0]).x + bedEngine.toScreen(flatPoints[1]).x) / 2,
+      y: (bedEngine.toScreen(flatPoints[0]).y + bedEngine.toScreen(flatPoints[1]).y) / 2,
+    };
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', flatStart.x, flatStart.y);
+    bedPointer('pointermove', flatEnd.x, flatEnd.y);
+    const flatTexts = [];
+    const realFlatFill = flatCtx.fillText;
+    flatCtx.fillText = function (text, ...rest) {
+      flatTexts.push(String(text));
+      return realFlatFill.call(this, text, ...rest);
+    };
+    bedEngine.draw();
+    flatCtx.fillText = realFlatFill;
+    check(
+      'a dragged point that flattens an area shows the no-size warning',
+      bedEngine.drag?.type === 'vertex'
+        && geometryEvents.length === 0
+        && flatTexts.some((text) => text.includes('no size')),
+      `${flatTexts.filter((text) => text.includes('no size')).length} warnings, area ${polygonAreaSqm(bedEngine.liveGeometry).toFixed(4)} m²`,
+    );
+    bedPointer('pointerup', flatEnd.x, flatEnd.y);
+
+    // Shift-click picks several points, and a drag moves them together.
+    resetBed();
+    bedEngine.setState({ snapCorners: false });
+    const shiftClick = (point, id) => {
+      bedPointer('pointerdown', point.x, point.y, { shiftKey: true, pointerId: id });
+      bedPointer('pointerup', point.x, point.y, { shiftKey: true, pointerId: id });
+    };
+    const multiFirst = bedEngine.toScreen(bedFeature.points[0]);
+    const multiSecond = bedEngine.toScreen(bedFeature.points[1]);
+    vertexEvents.length = 0;
+    shiftClick(multiFirst, 41);
+    shiftClick(multiSecond, 42);
+    check(
+      'Shift-click picks several points',
+      bedEngine.state.selectedVertices.length === 2
+        && bedEngine.state.selectedVertices[0] === 0 && bedEngine.state.selectedVertices[1] === 1
+        && vertexEvents.at(-1) === 1,
+      `${bedEngine.state.selectedVertices.join(',')}, ${vertexEvents.join(',')}`,
+    );
+    const multiArcs = [];
+    const multiCtx = bedEngine.ctx;
+    const realMultiArc = multiCtx.arc.bind(multiCtx);
+    multiCtx.arc = (x, y, radius, ...rest) => {
+      multiArcs.push({ x, y, radius });
+      return realMultiArc(x, y, radius, ...rest);
+    };
+    bedEngine.draw();
+    multiCtx.arc = realMultiArc;
+    const multiRings = [0, 1].every((index) => {
+      const point = bedEngine.toScreen(bedEngine.liveGeometry[index]);
+      return multiArcs.some((arc) => arc.radius === 11
+        && Math.hypot(arc.x - point.x, arc.y - point.y) < 1);
+    });
+    check('every chosen point shows a ring', multiRings, `${multiArcs.length} arcs`);
+
+    const multiBefore = bedEngine.liveGeometry.map((point) => [...point]);
+    const multiTarget = { x: multiFirst.x + 34, y: multiFirst.y + 24 };
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', multiFirst.x, multiFirst.y);
+    bedPointer('pointermove', multiTarget.x, multiTarget.y);
+    const multiNow = bedEngine.liveGeometry;
+    const d0 = [multiNow[0][0] - multiBefore[0][0], multiNow[0][1] - multiBefore[0][1]];
+    const d1 = [multiNow[1][0] - multiBefore[1][0], multiNow[1][1] - multiBefore[1][1]];
+    check(
+      'dragging one chosen point moves the chosen group',
+      bedEngine.drag?.type === 'vertex' && bedEngine.drag.indexes.length === 2
+        && geometryEvents.length === 0
+        && Math.hypot(d0[0] * 110574, d0[1] * 111320 * Math.cos((multiBefore[0][0] * Math.PI) / 180)) > 1
+        && Math.abs(d0[0] - d1[0]) < 1e-12 && Math.abs(d0[1] - d1[1]) < 1e-12
+        && Math.abs(multiNow[2][0] - multiBefore[2][0]) < 1e-12
+        && Math.abs(multiNow[3][1] - multiBefore[3][1]) < 1e-12,
+      `${d0[0].toFixed(7)}/${d0[1].toFixed(7)} vs ${d1[0].toFixed(7)}/${d1[1].toFixed(7)}`,
+    );
+    bedPointer('pointerup', multiTarget.x, multiTarget.y);
+    check(
+      'the group move saves once and keeps the group selected',
+      geometryEvents.length === 1 && geometryEvents[0].points.length === 4
+        && bedEngine.state.selectedVertices.join(',') === '0,1',
+      `${geometryEvents.length} saves, selected ${bedEngine.state.selectedVertices.join(',')}`,
+    );
+    const multiGroupPoint = bedEngine.toScreen(bedEngine.liveGeometry[0]);
+    bedPointer('pointerdown', multiGroupPoint.x, multiGroupPoint.y);
+    bedPointer('pointerup', multiGroupPoint.x, multiGroupPoint.y);
+    check(
+      'a click on one chosen point selects only that point',
+      bedEngine.state.selectedVertices.length === 1 && bedEngine.state.selectedVertices[0] === 0,
+      bedEngine.state.selectedVertices.join(','),
+    );
+    const groupPoint1 = bedEngine.toScreen(bedEngine.liveGeometry[1]);
+    shiftClick(groupPoint1, 43);
+    shiftClick(groupPoint1, 44);
+    check(
+      'Shift-click removes a chosen point from the group',
+      bedEngine.state.selectedVertices.length === 1 && bedEngine.state.selectedVertices[0] === 0,
+      bedEngine.state.selectedVertices.join(','),
+    );
+    shiftClick(groupPoint1, 45);
+    geometryEvents.length = 0;
+    const arrowBefore = bedEngine.liveGeometry.map((point) => [...point]);
+    bedCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    const arrowNow = bedEngine.liveGeometry;
+    const arrowEast = (point, index) => (point[1] - arrowBefore[index][1])
+      * 111320 * Math.cos((arrowBefore[index][0] * Math.PI) / 180);
+    check(
+      'arrow keys nudge every chosen point together',
+      geometryEvents.length === 1
+        && Math.abs(arrowEast(arrowNow[0], 0) - 1) < 0.02
+        && Math.abs(arrowEast(arrowNow[1], 1) - 1) < 0.02
+        && Math.abs(arrowNow[2][1] - arrowBefore[2][1]) < 1e-12,
+      `${arrowEast(arrowNow[0], 0).toFixed(3)} m, ${arrowEast(arrowNow[1], 1).toFixed(3)} m`,
+    );
+
+    // Delete removes every chosen point in one save, but keeps enough points.
+    const fivePoints = [
+      ...bedPoints.slice(0, 1),
+      [
+        (bedPoints[0][0] + bedPoints[1][0]) / 2,
+        (bedPoints[0][1] + bedPoints[1][1]) / 2,
+      ],
+      ...bedPoints.slice(1),
+    ];
+    const fiveFeature = { ...bedFeature, id: 905, name: 'Bed 905', points: fivePoints };
+    bedEngine.setState({
+      features: [fiveFeature],
+      selectedFeatureId: 905,
+      tool: 'edit',
+      shapeEditing: true,
+      selectedVertex: null,
+      snapCorners: false,
+    });
+    bedEngine.fitFeature(fiveFeature);
+    shiftClick(bedEngine.toScreen(fivePoints[0]), 48);
+    shiftClick(bedEngine.toScreen(fivePoints[2]), 49);
+    geometryEvents.length = 0;
+    bedCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+    const afterDelete = geometryEvents[0]?.points || [];
+    check(
+      'Delete removes every chosen point in one save',
+      geometryEvents.length === 1 && afterDelete.length === 3
+        && bedEngine.liveGeometry.length === 3
+        && bedEngine.state.selectedVertices.length === 0,
+      `${geometryEvents.length} saves, ${afterDelete.length} points left, selected ${bedEngine.state.selectedVertices.join(',')}`,
+    );
+    resetBed();
+    bedEngine.setState({ snapCorners: false });
+    shiftClick(bedEngine.toScreen(bedFeature.points[0]), 50);
+    shiftClick(bedEngine.toScreen(bedFeature.points[1]), 51);
+    geometryEvents.length = 0;
+    bedCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+    check(
+      'Delete keeps the area when too few points would remain',
+      geometryEvents.length === 0 && bedEngine.liveGeometry.length === 4
+        && bedEngine.state.selectedVertices.join(',') === '0,1',
+      `${geometryEvents.length} saves, ${bedEngine.liveGeometry.length} points, selected ${bedEngine.state.selectedVertices.join(',')}`,
+    );
+
+    // Shift-drag still moves one chosen point without snapping.
+    resetBed();
+    const shiftStart = bedEngine.toScreen(bedFeature.points[2]);
+    const shiftTarget = { x: shiftStart.x + 23.4, y: shiftStart.y - 17.6 };
+    const shiftWanted = bedEngine.latLngAt(shiftTarget.x, shiftTarget.y);
+    geometryEvents.length = 0;
+    bedPointer('pointerdown', shiftStart.x, shiftStart.y, { shiftKey: true });
+    bedPointer('pointermove', shiftTarget.x, shiftTarget.y, { shiftKey: true });
+    bedPointer('pointerup', shiftTarget.x, shiftTarget.y, { shiftKey: true });
+    const shiftMoved = geometryEvents[0]?.points?.[2];
+    check(
+      'Shift-drag still moves one chosen point without snapping',
+      Boolean(shiftMoved)
+        && Math.abs(shiftMoved[0] - shiftWanted[0]) < 1e-9
+        && Math.abs(shiftMoved[1] - shiftWanted[1]) < 1e-9
+        && bedEngine.state.selectedVertices.length === 1
+        && bedEngine.state.selectedVertices[0] === 2,
+      shiftMoved ? `${shiftMoved[0].toFixed(6)}, ${shiftMoved[1].toFixed(6)}` : 'no move',
+    );
+
+    // Shape editing writes the length of each edge on the map, clear of the name label.
+    resetBed();
+    bedEngine.setState({ shapeEditing: true });
+    // A narrow view, where the bed is barely wider than its own name label.
+    bedEngine.view.zoom = 17.7;
+    bedEngine.view.lat = (Math.min(...bedPoints.map((point) => point[0])) + Math.max(...bedPoints.map((point) => point[0]))) / 2;
+    bedEngine.view.lng = (Math.min(...bedPoints.map((point) => point[1])) + Math.max(...bedPoints.map((point) => point[1]))) / 2;
+    const bedCtx = bedCanvas.getContext('2d');
+    const drawText = bedCtx.fillText;
+    const drawn = [];
+    bedCtx.fillText = function patchedText(text, x, y) {
+      drawn.push({ text: String(text), x, y });
+      return drawText.call(this, text, x, y);
+    };
+    const edgeArcs = [];
+    const realBedArc = bedCtx.arc.bind(bedCtx);
+    bedCtx.arc = (x, y, radius, ...rest) => {
+      edgeArcs.push({ x, y, radius });
+      return realBedArc(x, y, radius, ...rest);
+    };
+    bedEngine.draw();
+    bedCtx.fillText = drawText;
+    bedCtx.arc = realBedArc;
+    const lengths = drawn.filter((item) => /^\d+ m$/.test(item.text));
+    check(
+      'shape editing shows the length of edges',
+      lengths.length >= 2,
+      drawn.map((item) => item.text).join(' | '),
+    );
+    const edgeMids = bedEngine.liveGeometry.map((point, index) => {
+      const a = bedEngine.toScreen(point);
+      const b = bedEngine.toScreen(bedEngine.liveGeometry[(index + 1) % bedEngine.liveGeometry.length]);
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    });
+    check(
+      'shape editing shows a handle at each edge midpoint',
+      edgeMids.length === 4 && edgeMids.every((mid) => edgeArcs.some((arc) => arc.radius === 3
+        && Math.hypot(arc.x - mid.x, arc.y - mid.y) < 1)),
+      `${edgeArcs.filter((arc) => arc.radius === 3).length} handles`,
+    );
+    check(
+      'shape editing shows live area and perimeter',
+      drawn.some((item) => /^Area .+ Perimeter /.test(item.text)),
+      drawn.map((item) => item.text).join(' | '),
+    );
+    check(
+      'shape editing numbers every point',
+      [1, 2, 3, 4].every((number) => drawn.some((item) => item.text === String(number))),
+      drawn.filter((item) => /^[1-4]$/.test(item.text)).map((item) => item.text).join(', '),
+    );
+
+    const nameDraw = drawn.find((item) => item.text === 'Bed 901');
+    const nameMetrics = bedEngine.measureFeatureLabel(bedCtx, 'Bed 901', bedEngine.mapDetail(bedEngine.state.features[0]));
+    const nameRect = {
+      left: nameDraw.x - nameMetrics.width / 2,
+      top: nameDraw.y - 13,
+      width: nameMetrics.width,
+      height: nameMetrics.height,
+    };
+    const crowded = lengths.filter((item) => {
+      bedCtx.save();
+      bedCtx.font = '600 10.5px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      const width = bedCtx.measureText(item.text).width + 12;
+      bedCtx.restore();
+      return item.x - width / 2 < nameRect.left + nameRect.width
+        && item.x + width / 2 > nameRect.left
+        && item.y - 8 < nameRect.top + nameRect.height
+        && item.y + 8 > nameRect.top;
+    });
+    check(
+      'each edge length sits clear of the name label',
+      Boolean(nameDraw) && crowded.length === 0,
+      `${lengths.length} lengths, crowded ${crowded.map((item) => item.text).join(', ')}`,
+    );
+
+    // Each theme carries the grid and veil colours that close-up views need.
+    const themeNames = Object.keys(THEMES);
+    check(
+      'every theme sets the grid, veil and label colours',
+      themeNames.length >= 3 && themeNames.every((name) => {
+        const palette = THEMES[name];
+        return typeof palette.veil === 'number' && palette.grid && palette.gridStrong
+          && palette.labelBg && palette.labelText;
+      }),
+      themeNames.join(', '),
+    );
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `AREA TOOLS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

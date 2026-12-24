@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Final follow-ups check</title>
+<!--
+  Check the final follow-up features with a fake API and no farm data:
+  farm time zone, backup drill and warning, full archive preview, audit report,
+  print-safe map patterns, point-list area and gate editing, animal coordinates,
+  last sync status, conflict guide and the worker role.
+  Run: bin/check-all.sh browser:final-followups.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html, body { height: 100%; margin: 0; }
+#farm { height: 900px; }
+#worker-farm { position: fixed; left: -10000px; top: 0; width: 900px; height: 700px; }
+dialog.aurorabox, dialog.aurorabox .ab-panel, dialog.aurorabox .fe-dialog-card, ab-dialog {
+  transition: none !important; animation: none !important;
+}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm"></div>
+<div id="worker-farm"></div>
+<div id="shape-farm" style="position:fixed;left:-10000px;top:0;width:900px;height:700px"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 9000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => { node.value = value; node.dispatchEvent(new Event('change', { bubbles: true })); };
+const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+const toastText = () => [...document.querySelectorAll('.aurora-toasts-live, .aurora-toast')]
+  .map((node) => node.textContent || '').join(' ');
+
+const log = [];
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+const now = new Date();
+const localZone = now.getUTCHours() < 11 ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
+const dateInZone = (zone) => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(now);
+  const part = (type) => parts.find((entry) => entry.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+const expectedLocalDate = dateInZone(localZone);
+const utcDate = now.toISOString().slice(0, 10);
+
+const square = (lat, lng, metres = 40) => {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+};
+const points = square(-37.65, 144.75, 60);
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const photos = [{
+  id: 101, entity_type: 'feature', entity_id: 1, caption: 'Gate photo',
+  data_url: pixel, thumb_url: pixel, taken_at: null, lat: null, lng: null,
+  version: 1, created_at: '2026-12-19 08:00:00',
+}];
+const features = [{
+  id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: 'Electric', color: '#8a9a5b', notes: '', points,
+  gates: [], area_sqm: 3600, length_m: 0, svg: '', version: 1,
+  created_at: '2026-12-01 09:00:00', updated_at: '2026-12-01 09:00:00',
+}];
+const animals = [{
+  id: 50, farm_id: 1, eid: '982000012345699', name: 'Daisy', species: 'Cattle',
+  sex: 'female', dob: '', weight_kg: 450, health: 'healthy', health_notes: '',
+  area_id: 1, lat: -37.65, lng: 144.75, version: 1,
+  created_at: '2026-12-01 09:00:00', updated_at: '2026-12-01 09:00:00',
+}];
+const farms = [{
+  id: 1, name: 'Final farm', area_unit: 'acres', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {}, timezone: localZone,
+  version: 1, created_at: '2026-12-01 09:00:00', feature_count: 1, animal_count: 1,
+}];
+const historyRows = [
+  { id: 2, entity_type: 'animal', entity_id: 50, action: 'create', actor: 'Worker Four', summary: 'Added Daisy.', created_at: '2026-12-20 08:00:00' },
+  { id: 1, entity_type: 'feature', entity_id: 1, action: 'create', actor: 'Manager One', summary: 'Created North paddock', created_at: '2026-12-19 08:00:00' },
+];
+let backupAutomatic = {
+  available: true, created_at: '2026-12-19 06:00:00', filename: 'farm-1-auto.json',
+  encrypted: false, remote_configured: false, last_verified_at: '2026-12-19 06:05:00',
+  last_drill_at: '2026-12-19 06:10:00', drill_ok: false, drill_error: 'The backup file is not readable.',
+  needs_attention: true, warning: 'The last restore drill failed.', legacy_files: 0,
+};
+let notificationStatus = { configured: false, count: 0 };
+let nextId = 100;
+const calls = [];
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const editor = url.searchParams.get('editor') || 'main';
+  const body = init.body ? JSON.parse(init.body) : null;
+  const id = Number(url.searchParams.get('id')) || 0;
+  const params = Object.fromEntries(url.searchParams.entries());
+  calls.push({ resource, method, editor, id, params, body });
+
+  if (resource === 'features') {
+    if (method === 'GET') return json(features);
+    if (method === 'POST') {
+      const created = {
+        id: nextId++, farm_id: 1, crop_type: '', fence_type: '', notes: '',
+        geometry_type: body?.category === 'fence' ? 'line' : 'polygon',
+        color: '#8a9a5b', area_sqm: 100, length_m: 0, svg: '', gates: [], version: 1,
+        created_at: '2026-12-20 10:00:00', updated_at: '2026-12-20 10:00:00',
+        ...body,
+      };
+      features.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const found = features.find((feature) => feature.id === id);
+      if (!found) return json({ error: 'Not found' }, 404);
+      const { base_version: _base, ...patch } = body || {};
+      Object.assign(found, patch, { version: (found.version || 0) + 1, updated_at: '2026-12-20 10:05:00' });
+      return json(found);
+    }
+  }
+  if (resource === 'farms') {
+    if (method === 'GET') return json([farms[0]]);
+    if (method === 'PATCH') {
+      const { base_version: _base, ...patch } = body || {};
+      Object.assign(farms[0], patch, { version: (farms[0].version || 0) + 1 });
+      return json(farms[0]);
+    }
+    if (method === 'POST') return json({ ...farms[0], ...body, id: 2 }, 201);
+  }
+  if (resource === 'livestock') {
+    if (method === 'GET') return json(animals);
+    if (method === 'PATCH') {
+      const found = animals.find((animal) => animal.id === id);
+      const { base_version: _base, ...patch } = body || {};
+      if (found) Object.assign(found, patch, { version: (found.version || 0) + 1 });
+      return json(found || animals[0]);
+    }
+    if (method === 'POST') {
+      const created = { id: nextId++, farm_id: 1, lat: null, lng: null, version: 1, ...body };
+      animals.push(created);
+      return json(created, 201);
+    }
+  }
+  if (resource === 'records') {
+    if (method === 'GET') return json([]);
+    if (method === 'POST') {
+      return json({ id: 501, farm_id: 1, feature_id: 1, kind: 'other', record_date: expectedLocalDate, note: '', ...body }, 201);
+    }
+  }
+  if (resource === 'animal-records') {
+    if (method === 'GET') return json([]);
+    if (method === 'POST') return json({ id: 601, farm_id: 1, animal_id: 50, kind: 'weight', record_date: expectedLocalDate, ...body }, 201);
+  }
+  if (resource === 'backup') {
+    if (method === 'GET') {
+      return json({
+        snapshots: [],
+        automatic: backupAutomatic,
+        migration: { schema_version: 21, target_version: 21 },
+      });
+    }
+    if (body?.drill) {
+      backupAutomatic = {
+        ...backupAutomatic, available: true, last_drill_at: '2026-12-20 10:05:00', drill_ok: true,
+        drill_error: '', needs_attention: false, warning: '',
+      };
+      return json({
+        ok: true, checked_at: '2026-12-20T10:05:00+00:00', filename: backupAutomatic.filename,
+        error: '', summary: {
+          features: features.length, animals: animals.length, records: 0, photos: 0,
+          reminders: 0, animal_records: 0, history: historyRows.length,
+        },
+      });
+    }
+    if (body?.remote_check) {
+      backupAutomatic = {
+        ...backupAutomatic, remote_uploaded_at: '2026-12-20 06:00:00',
+        remote_checked_at: '2026-12-20 11:00:00', remote_check_ok: true,
+        remote_check_error: '', remote_checksum: 'abc123def4567890abcdef1234567890',
+      };
+      return json({
+        ok: true, checked_at: '2026-12-20T11:00:00+00:00', filename: 'farm-1-auto.json',
+        error: '', checksum: 'abc123def4567890abcdef1234567890', summary: {
+          features: features.length, animals: animals.length, records: 0, photos: 0,
+          reminders: 0, animal_records: 0, history: historyRows.length,
+        },
+      });
+    }
+    if (body?.remote_restore) {
+      return json({
+        ok: true, restored: true, filename: 'farm-1-auto.json',
+        checksum: 'abc123def4567890abcdef1234567890', features, animals,
+      });
+    }
+    if (url.searchParams.get('preview') === '1') {
+      const counts = {
+        features: features.length, animals: animals.length, records: 0, photos: 0, reminders: 0,
+        animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0, saved_views: 0,
+        history: historyRows.length,
+      };
+      return json({
+        ...counts, has_farm_settings: true, name: 'Final farm', version: 4,
+        current: { ...counts }, changes: {}, removed: {},
+      });
+    }
+    return json({ features, animals });
+  }
+  if (resource === 'history') return json(historyRows);
+  if (resource === 'history-actors') return json(['Manager One', 'Worker Four']);
+  if (resource === 'export') {
+    return new Response('id,summary\r\n1,Created North paddock\r\n', {
+      status: 200,
+      headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="history.csv"' },
+    });
+  }
+  if (resource === 'changes') return json({ revision: 'r1', presence: [] });
+  if (resource === 'storage') return json({ photos: { used: 0, quota: 52428800 } });
+  if (resource === 'trash') return json({ features: [], animals: [], records: [], animal_records: [], reminders: [], photos: [] });
+  if (resource === 'notifications') return json(notificationStatus);
+  if (resource === 'photos') {
+    if (method === 'GET') return json(photos.filter((photo) => (
+      photo.entity_type === url.searchParams.get('entity_type')
+      && Number(photo.entity_id) === Number(url.searchParams.get('entity'))
+    )));
+    if (method === 'PATCH') {
+      const found = photos.find((photo) => photo.id === id);
+      if (!found) return json({ error: 'Photo not found' }, 404);
+      const { base_version: _base, ...patch } = body || {};
+      Object.assign(found, patch, { version: (found.version || 0) + 1 });
+      return json(found);
+    }
+    if (method === 'POST') {
+      const created = { id: nextId++, version: 1, taken_at: null, lat: null, lng: null, ...body };
+      photos.push(created);
+      return json(created, 201);
+    }
+  }
+  if (['reminders', 'treatment-rules', 'rainfall', 'api-tokens', 'webhooks'].includes(resource)) return json([]);
+  return json({});
+};
+
+const openDialog = async (name) => await until(() => document.querySelector(`dialog.aurorabox[data-fe-modal="${name}"]`), `dialog ${name}`);
+const closeDialog = async (name) => {
+  await until(() => !document.querySelector(`dialog.aurorabox[data-fe-modal="${name}"]`), `dialog ${name} closed`);
+};
+
+async function run() {
+  const main = createFarmEditor(document.getElementById('farm'), {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Final farm',
+    storageKey: 'check-final-followups',
+  });
+  await until(() => document.querySelectorAll('#farm .fe-feature-row').length === 1
+    && document.querySelectorAll('#farm .fe-animal-row').length === 1, 'main rows');
+
+  const expectedDifferent = expectedLocalDate !== utcDate;
+  check('test time zone differs from UTC today', expectedDifferent, `${expectedLocalDate} vs ${utcDate}`);
+
+  /* Farm time zone and local date */
+  click(document.querySelector('[data-action="quick-capture"]'));
+  const quickDialog = await openDialog('quick-dialog');
+  const quickForm = quickDialog.querySelector('form[data-form="quick-capture"]');
+  await until(() => quickForm.querySelector('input[name="record_date"]')?.value === expectedLocalDate, 'quick local date');
+  check(
+    'farm time zone sets today on quick entry',
+    quickForm.querySelector('[name="record_date"]').value === expectedLocalDate
+      && quickForm.querySelector('[name="record_date"]').value !== utcDate,
+    `${quickForm.querySelector('[name="record_date"]').value} / ${expectedLocalDate}`,
+  );
+  click(quickDialog.querySelector('[data-action="close-dialog"]'));
+  await closeDialog('quick-dialog');
+
+  click(document.querySelector('[data-action="rename-farm"]'));
+  const farmDialog = await openDialog('farm-dialog');
+  const farmForm = farmDialog.querySelector('form[data-form="new-farm"]');
+  const tzInput = farmForm.querySelector('input[name="timezone"]');
+  check('farm dialog shows the current time zone', tzInput?.value === localZone, tzInput?.value);
+  change(tzInput, 'UTC');
+  submit(farmForm);
+  const tzPatch = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'farms' && call.method === 'PATCH' && call.body?.timezone === 'UTC'), 'farm timezone patch');
+  await closeDialog('farm-dialog');
+  check('farm dialog saves the time zone with the farm name', tzPatch.body.name === 'Final farm' && tzPatch.body.timezone === 'UTC', JSON.stringify(tzPatch.body));
+
+  /* Backup drill, alert warning and full archive hint */
+  click(document.querySelector('[data-action="toggle-layers"]'));
+  let panel = await until(() => {
+    const node = document.querySelector('[data-el="layers-panel"]');
+    return node && !node.hidden && node.querySelector('[data-action="backup-drill"]') ? node : null;
+  }, 'layers panel');
+  await until(() => document.querySelector('[data-backup-warning]')?.textContent.includes('last restore drill failed'), 'backup warning');
+  check('backup warning shows a failed restore drill', document.querySelector('[data-backup-warning]').textContent.includes('last restore drill failed'), '');
+  check('full archive hint names photos and history', panel.textContent.includes('records, photos and history') && panel.textContent.includes('check preview first'), '');
+  click(panel.querySelector('[data-action="backup-drill"]'));
+  const drillCall = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'backup' && call.method === 'POST' && call.body?.drill), 'drill call');
+  await until(() => !document.querySelector('[data-backup-warning]'), 'warning cleared');
+  check('restore drill posts the drill flag and clears the warning', drillCall.body.drill === true && !document.querySelector('[data-backup-warning]'), '');
+  await until(() => /Restore drill passed:/.test(toastText()), 'drill toast');
+  check(
+    'restore drill message shows the backup counts',
+    toastText().includes(`${features.length} areas, ${animals.length} animals, 0 records, 0 photos, 0 reminders, 0 animal records and ${historyRows.length} history changes`),
+    toastText(),
+  );
+
+  /* Remote backup check and restore */
+  backupAutomatic = { ...backupAutomatic, remote_configured: true, remote_uploaded_at: '2026-12-20 06:00:00' };
+  click(panel.querySelector('[data-action="backup-safety-refresh"]'));
+  const remoteCheckButton = await until(() => panel.querySelector('[data-action="backup-remote-check"]'), 'remote check button');
+  click(remoteCheckButton);
+  const remoteCheckCall = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'backup' && call.method === 'POST' && call.body?.remote_check), 'remote check call');
+  await until(() => panel.querySelector('[data-backup-safety]')?.textContent.includes('Remote check:'), 'remote check shown');
+  const remoteSafetyText = panel.querySelector('[data-backup-safety]')?.textContent || '';
+  check(
+    'remote backup check verifies the copy and shows its time and checksum',
+    remoteCheckCall.body.remote_check === true
+      && /Remote check:/.test(remoteSafetyText) && /passed/.test(remoteSafetyText)
+      && /checksum abc123def4567890/.test(remoteSafetyText),
+    remoteSafetyText,
+  );
+  const originalConfirm = window.confirm;
+  window.confirm = () => true;
+  click(panel.querySelector('[data-action="backup-remote-restore"]'));
+  await until(() => /Remote backup check passed:/.test(toastText()), 'remote check toast');
+  check(
+    'remote backup check message shows the backup counts and checksum',
+    toastText().includes(`${features.length} areas, ${animals.length} animals`)
+      && /checksum abc123def4567890/i.test(toastText()),
+    toastText(),
+  );
+  const remoteRestoreCall = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'backup' && call.method === 'POST' && call.body?.remote_restore), 'remote restore call');
+  window.confirm = originalConfirm;
+  await until(() => /Remote backup restored:/.test(toastText()), 'remote restore toast');
+  check(
+    'remote backup restore asks first and posts the restore flag',
+    remoteRestoreCall.body.remote_restore === true,
+    JSON.stringify(remoteRestoreCall.body),
+  );
+  check(
+    'remote backup restore shows the backend area and animal counts',
+    toastText().includes(`Remote backup restored: ${features.length} areas and ${animals.length} animals.`),
+    toastText(),
+  );
+
+  /* Alert job watchdog warning */
+  notificationStatus = {
+    configured: true, count: 2, last_sent_at: '2026-12-20 08:00:00',
+    last_run_at: '2026-12-20 09:00:00', last_run_ok: false, last_run_error: 'SMTP login failed',
+    warning: 'The alert job has not run for 36 hours.',
+  };
+  click(panel.querySelector('[data-action="alerts-refresh"]'));
+  await until(() => panel.querySelector('[data-alert-warning]')?.textContent.includes('36 hours'), 'alert run warning');
+  const alertText = panel.querySelector('[data-alert-status]')?.textContent || '';
+  check(
+    'alert box shows the job run warning, run time and error',
+    /Last alert job run:/.test(alertText) && /SMTP login failed/.test(alertText)
+      && panel.querySelector('[data-alert-warning]')?.getAttribute('role') === 'status',
+    alertText.slice(0, 240),
+  );
+
+  const archivePayload = {
+    version: 4, farm: { ...farms[0] }, features, animals, records: [], photos: [], reminders: [],
+    animal_records: [], history: historyRows,
+  };
+  const backupInput = document.querySelector('[data-el="backup-input"]');
+  const archiveFile = new DataTransfer();
+  archiveFile.items.add(new File([JSON.stringify(archivePayload)], 'farm-archive.json', { type: 'application/json' }));
+  backupInput.files = archiveFile.files;
+  backupInput.dispatchEvent(new Event('change', { bubbles: true }));
+  const restoreDialog = await openDialog('restore-preview-dialog');
+  const previewText = restoreDialog.textContent;
+  check(
+    'archive restore preview shows time zone and imported history counts',
+    previewText.includes('farm-archive.json')
+      && previewText.includes('time zone, units and saved map views')
+      && previewText.includes('Saved history changes in this file are imported')
+      && restoreDialog.querySelector('[data-restore-row="history"]')?.textContent.includes(String(historyRows.length)),
+    previewText.slice(0, 180),
+  );
+  click(restoreDialog.querySelector('[data-action="close-dialog"]'));
+  await closeDialog('restore-preview-dialog');
+
+  /* Audit report */
+  panel = document.querySelector('[data-el="layers-panel"]');
+  if (panel.hidden) {
+    click(document.querySelector('[data-action="toggle-layers"]'));
+    await until(() => !document.querySelector('[data-el="layers-panel"]').hidden, 'layers reopened');
+    panel = document.querySelector('[data-el="layers-panel"]');
+  }
+  click(panel.querySelector('[data-action="audit-report"]'));
+  const report = await until(() => {
+    const node = document.querySelector('[data-el="report"]');
+    return node && !node.hidden && node.querySelector('[data-audit-table] tbody tr') ? node : null;
+  }, 'audit report');
+  check(
+    'audit report lists history rows with user and summary',
+    report.querySelectorAll('[data-audit-table] tbody tr').length >= 2
+      && report.textContent.includes('Worker Four')
+      && report.textContent.includes('Added Daisy.'),
+    report.textContent.slice(0, 140),
+  );
+  click(report.querySelector('[data-action="audit-export"]'));
+  const exportCall = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'export' && call.params.type === 'history'), 'audit export');
+  check('audit report exports the change history as CSV', Boolean(exportCall), '');
+  click(report.querySelector('[data-report-close]'));
+  await until(() => document.querySelector('[data-el="report"]').hidden, 'report closed');
+
+  /* Print-safe map patterns */
+  panel = document.querySelector('[data-el="layers-panel"]');
+  if (!panel || panel.hidden) {
+    click(document.querySelector('[data-action="toggle-layers"]'));
+    await until(() => {
+      const node = document.querySelector('[data-el="layers-panel"]');
+      return node && !node.hidden && node.querySelector('[data-layer-toggle="patterns"]');
+    }, 'layers for patterns');
+    panel = document.querySelector('[data-el="layers-panel"]');
+  }
+  await wait(350);
+  const canvas = document.querySelector('[data-el="canvas"]');
+  const beforePatterns = canvas.toDataURL();
+  const patternsToggle = panel.querySelector('[data-layer-toggle="patterns"]');
+  check('map patterns start off', patternsToggle && !patternsToggle.checked
+    && localStorage.getItem('check-final-followups-patterns') !== '1', '');
+  patternsToggle.click();
+  await until(() => localStorage.getItem('check-final-followups-patterns') === '1', 'patterns saved');
+  await wait(300);
+  const afterPatterns = canvas.toDataURL();
+  check('map patterns redraw the map and are remembered', afterPatterns !== beforePatterns && afterPatterns.length > 1000, `${beforePatterns.length}/${afterPatterns.length}`);
+
+  /* List editor: animal place, point list area, gates */
+  click(document.querySelector('#farm .fe-animal-main-btn'));
+  const animalForm = await until(() => document.querySelector('#farm form[data-form="animal"] [name="lat"]')?.closest('form'), 'animal form');
+  check(
+    'animal form has latitude and longitude fields without the map',
+    animalForm.querySelector('[name="lat"]').value === '-37.650000'
+      && animalForm.querySelector('[name="lng"]').value === '144.750000',
+    `${animalForm.querySelector('[name="lat"]').value}, ${animalForm.querySelector('[name="lng"]').value}`,
+  );
+  change(animalForm.querySelector('[name="lat"]'), '-37.64');
+  change(animalForm.querySelector('[name="lng"]'), '144.76');
+  submit(animalForm);
+  const animalPatch = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'livestock' && call.method === 'PATCH' && call.body?.lat === -37.64), 'animal coordinate patch');
+  check('animal place saves typed coordinates', animalPatch.body.lng === 144.76, JSON.stringify(animalPatch.body));
+  click(document.querySelector('#farm .fe-animal-main-btn'));
+  const clearForm = await until(() => document.querySelector('#farm form[data-form="animal"] [name="lat"]')?.closest('form'), 'animal clear form');
+  change(clearForm.querySelector('[name="lat"]'), '');
+  change(clearForm.querySelector('[name="lng"]'), '');
+  const clearStart = calls.length;
+  submit(clearForm);
+  const animalClearPatch = await until(() => calls.slice(clearStart).find((call) => call.editor === 'main'
+    && call.resource === 'livestock' && call.method === 'PATCH'
+    && call.body && Object.hasOwn(call.body, 'lat') && call.body.lat === null
+    && Object.hasOwn(call.body, 'lng') && call.body.lng === null), 'animal coordinate clear patch');
+  check('animal place can be cleared from the list', Boolean(animalClearPatch), '');
+
+  click(document.querySelector('[data-action="draw-area-coordinates"]'));
+  const coordForm = await until(() => document.querySelector('#farm form[data-form="coordinate-area"]'), 'coordinate area form');
+  change(coordForm.querySelector('[name="name"]'), 'List area');
+  coordForm.querySelector('[name="points"]').value = '-37.6600, 144.7700\n-37.6600, 144.7710\n-37.6610, 144.7710';
+  submit(coordForm);
+  const coordPost = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'features' && call.method === 'POST' && call.body?.name === 'List area'), 'coordinate area post');
+  await until(() => [...document.querySelectorAll('#farm .fe-feature-row')].some((row) => row.textContent.includes('List area')), 'list area row');
+  check('point list creates an area without map clicks', coordPost.body.points.length === 3 && coordPost.body.category === 'pasture', JSON.stringify(coordPost.body.points));
+
+  const northRow = [...document.querySelectorAll('#farm .fe-feature-main-btn')].find((row) => row.textContent.includes('North paddock'));
+  click(northRow);
+  const gatesStart = calls.length;
+  click(await until(() => document.querySelector('#farm [data-add-gate-at]'), 'add gate at start'));
+  const gateAdd = await until(() => calls.slice(gatesStart).find((call) => call.editor === 'main'
+    && call.resource === 'features' && call.method === 'PATCH' && Array.isArray(call.body?.gates) && call.body.gates.length === 1), 'gate add patch');
+  check('gate can be added from the list without map clicks', gateAdd.body.gates[0].at === 0.05 && Number(gateAdd.body.gates[0].width) > 0, JSON.stringify(gateAdd.body.gates));
+  const gateInput = await until(() => document.querySelector('#farm [data-gate-at="0"]'), 'gate position field');
+  change(gateInput, '0.25');
+  const gateMove = await until(() => calls.slice(gatesStart).find((call) => call.editor === 'main'
+    && call.resource === 'features' && call.method === 'PATCH' && call.body?.gates?.[0]?.at === 0.25), 'gate move patch');
+  check('gate position field moves the gate without dragging', Boolean(gateMove), '');
+
+  /* Photo time and place fields */
+  const photoMeta = await until(() => document.querySelector('#farm [data-photo-meta]'), 'photo meta details');
+  const metaBox = photoMeta.closest('details');
+  metaBox.open = true;
+  change(photoMeta.querySelector('[data-photo-taken]'), '2026-12-20T09:30');
+  change(photoMeta.querySelector('[data-photo-lat]'), '-37.66');
+  change(photoMeta.querySelector('[data-photo-lng]'), '144.77');
+  click(photoMeta.querySelector('[data-save-photo-meta]'));
+  const expectedPhotoIso = new Date('2026-12-20T09:30').toISOString();
+  const photoMetaCall = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'photos' && call.method === 'PATCH'
+    && call.body?.taken_at === expectedPhotoIso && call.body?.lat === -37.66 && call.body?.lng === 144.77), 'photo meta patch');
+  await until(() => /Taken/.test(photoMeta.querySelector('[data-photo-meta-summary]')?.textContent || ''), 'photo meta summary');
+  check(
+    'photo time and place fields save explicit values',
+    photoMetaCall.body.taken_at === expectedPhotoIso
+      && /-37.66000, 144.77000/.test(photoMeta.querySelector('[data-photo-meta-summary]').textContent),
+    photoMeta.querySelector('[data-photo-meta-summary]').textContent,
+  );
+  const photoPatchCount = calls.filter((call) => call.editor === 'main'
+    && call.resource === 'photos' && call.method === 'PATCH').length;
+  change(photoMeta.querySelector('[data-photo-lat]'), '88');
+  change(photoMeta.querySelector('[data-photo-lng]'), '144.77');
+  click(photoMeta.querySelector('[data-save-photo-meta]'));
+  await until(() => /Enter a valid latitude and longitude/.test(toastText()), 'photo latitude range toast');
+  check(
+    'photo place rejects a latitude outside 85 degrees',
+    calls.filter((call) => call.editor === 'main' && call.resource === 'photos' && call.method === 'PATCH').length === photoPatchCount
+      && photoMeta.querySelector('[data-photo-lat]').max === '85',
+    toastText(),
+  );
+
+  click(document.querySelector('[data-action="quick-capture"]'));
+  const quickPhotoDialog = await openDialog('quick-dialog');
+  const quickPhotoForm = quickPhotoDialog.querySelector('form[data-form="quick-capture"]');
+  click(quickPhotoForm.querySelector('[data-quick-kind="photo"]'));
+  const quickAnimal = quickPhotoForm.querySelector('select[name="animal_id"]');
+  change(quickAnimal, '50');
+  quickPhotoForm.querySelector('input[name="lat"]').value = '-37.67';
+  quickPhotoForm.querySelector('input[name="lng"]').value = '144.78';
+  change(quickPhotoForm.querySelector('input[name="photo_caption"]'), 'Quick photo');
+  change(quickPhotoForm.querySelector('input[name="photo_taken_at"]'), '2026-12-20T10:15');
+  const quickPng = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (char) => char.charCodeAt(0));
+  const quickTransfer = new DataTransfer();
+  quickTransfer.items.add(new File([quickPng], 'quick.png', { type: 'image/png' }));
+  const quickPhotoInput = quickPhotoForm.querySelector('[data-quick-photo-input]');
+  Object.defineProperty(quickPhotoInput, 'files', { configurable: true, value: quickTransfer.files });
+  quickPhotoInput.dispatchEvent(new Event('change', { bubbles: true }));
+  await until(() => quickPhotoDialog.querySelector('[data-el="quick-status"]')?.textContent.includes('Photo ready'), 'quick photo ready');
+  submit(quickPhotoForm);
+  const quickPhotoPost = await until(() => calls.find((call) => call.editor === 'main'
+    && call.resource === 'photos' && call.method === 'POST' && call.body?.caption === 'Quick photo'), 'quick photo post');
+  await closeDialog('quick-dialog');
+  check(
+    'quick photo entry sends its time and place with the photo',
+    quickPhotoPost.body.taken_at === new Date('2026-12-20T10:15').toISOString()
+      && quickPhotoPost.body.lat === -37.67 && quickPhotoPost.body.lng === 144.78,
+    JSON.stringify(quickPhotoPost.body),
+  );
+
+  /* My location distance to the selected item */
+  const originalGeolocation = navigator.geolocation;
+  Object.defineProperty(navigator, 'geolocation', {
+    configurable: true,
+    value: {
+      getCurrentPosition(success) {
+        success({ coords: { latitude: -37.65, longitude: 144.751, accuracy: 12 } });
+      },
+    },
+  });
+  click(document.querySelector('[data-el="layers-panel"] [data-action="locate"]'));
+  const locateStatus = await until(() => {
+    const node = document.querySelector('[data-el="locate-status"]');
+    return node && !node.hidden && /Distance to North paddock/.test(node.textContent) ? node : null;
+  }, 'locate distance status');
+  Object.defineProperty(navigator, 'geolocation', { configurable: true, value: originalGeolocation });
+  check(
+    'my location shows accuracy and distance to the selected map item',
+    /Location accuracy/.test(locateStatus.textContent)
+      && /Distance to North paddock/.test(locateStatus.textContent)
+      && locateStatus.getAttribute('aria-live') === 'polite',
+    locateStatus.textContent,
+  );
+
+  /* Last sync and conflict guide */
+  panel = document.querySelector('[data-el="layers-panel"]');
+  if (!panel || panel.hidden) {
+    click(document.querySelector('[data-action="toggle-layers"]'));
+    await until(() => {
+      const node = document.querySelector('[data-el="layers-panel"]');
+      return node && !node.hidden && node.querySelector('[data-last-sync]');
+    }, 'layers for sync');
+    panel = document.querySelector('[data-el="layers-panel"]');
+  }
+  await until(() => document.querySelector('[data-last-sync]')?.textContent.startsWith('Last synced'), 'last sync text');
+  check('Layers shows the last sync time', document.querySelector('[data-last-sync]').textContent.startsWith('Last synced'), document.querySelector('[data-last-sync]').textContent);
+  check(
+    'conflict guide explains Compare, Keep mine and Use server',
+    document.querySelector('[data-offline-guide]').textContent.includes('Changed on server')
+      && document.querySelector('[data-offline-guide]').textContent.includes('Use server')
+      && document.querySelector('[data-conflict-guide]').textContent.includes('Keep mine'),
+    '',
+  );
+
+  /* Bulk shape conflict resolve */
+  const shapeKey = 'check-final-followups-shapes';
+  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+    const key = localStorage.key(index);
+    if (key === shapeKey || key?.startsWith(`${shapeKey}-`)) localStorage.removeItem(key);
+  }
+  const shapeServerA = features.find((item) => item.id === 1);
+  const shapeServerB = features.find((item) => item.id === 100);
+  const shapeMineA = square(-37.70, 144.80, 50);
+  const shapeMineB = square(-37.71, 144.81, 55);
+  const shapeCurrentA = { ...shapeServerA, points: square(-37.72, 144.82, 50), version: (shapeServerA.version || 1) + 1 };
+  const shapeCurrentB = { ...shapeServerB, points: square(-37.73, 144.83, 55), version: (shapeServerB.version || 1) + 1 };
+  localStorage.setItem(`${shapeKey}-offline-queue`, JSON.stringify({
+    farmId: 1,
+    items: [
+      { opId: 'shape-a', resource: 'features', method: 'PATCH', id: 1, params: {}, body: { points: shapeMineA, base_version: shapeServerA.version || 1 }, state: 'conflict', error: 'Changed on the server', current: shapeCurrentA },
+      { opId: 'shape-b', resource: 'features', method: 'PATCH', id: 100, params: {}, body: { points: shapeMineB, base_version: shapeServerB.version || 1 }, state: 'conflict', error: 'Changed on the server', current: shapeCurrentB },
+    ],
+  }));
+  createFarmEditor(document.getElementById('shape-farm'), {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Shape farm', storageKey: shapeKey,
+  });
+  const shapeRoot = document.getElementById('shape-farm');
+  const shapeBanner = await until(() => {
+    const node = shapeRoot.querySelector('[data-el="offline-banner"]');
+    return node && !node.hidden && node.querySelector('[data-action="review-conflicts"]') ? node : null;
+  }, 'shape conflict banner');
+  click(shapeBanner.querySelector('[data-action="review-conflicts"]'));
+  const shapeDialog = await until(() => {
+    const node = document.querySelector('dialog.aurorabox');
+    return node?.querySelector('[data-shape-bulk] [data-action="queue-shapes-mine"]') ? node : null;
+  }, 'shape bulk actions');
+  const shapeBeforeWrites = calls.length;
+  check(
+    'conflict dialog offers one action for all shape conflicts',
+    /2 shape changes need a choice/.test(shapeDialog.querySelector('[data-shape-bulk]')?.textContent || '')
+      && Boolean(shapeDialog.querySelector('[data-action="queue-shapes-server"]')),
+    shapeDialog.querySelector('[data-shape-bulk]')?.textContent || '',
+  );
+  click(shapeDialog.querySelector('[data-action="queue-shapes-mine"]'));
+  await until(() => localStorage.getItem(`${shapeKey}-offline-queue`) && JSON.parse(localStorage.getItem(`${shapeKey}-offline-queue`)).items.length === 0, 'shape bulk mine resolved');
+  await wait(120);
+  const shapePatches = calls.slice(shapeBeforeWrites).filter((call) => call.resource === 'features' && call.method === 'PATCH');
+  check(
+    'Use my shape for all resolves every shape conflict',
+    shapePatches.length === 2
+      && JSON.stringify(features.find((item) => item.id === 1)?.points) === JSON.stringify(shapeMineA)
+      && JSON.stringify(features.find((item) => item.id === 100)?.points) === JSON.stringify(shapeMineB),
+    `${shapePatches.length} patches`,
+  );
+  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+    const key = localStorage.key(index);
+    if (key === shapeKey || key?.startsWith(`${shapeKey}-`)) localStorage.removeItem(key);
+  }
+
+  /* Worker role */
+  createFarmEditor(document.getElementById('worker-farm'), {
+    apiUrl: '../api.php?editor=worker', iconsUrl: '../icons', farmName: 'Worker farm',
+    storageKey: 'check-final-followups-worker', role: 'worker',
+  });
+  const workerRoot = document.getElementById('worker-farm');
+  await until(() => workerRoot.querySelectorAll('.fe-feature-row').length >= 1, 'worker rows');
+  const workerBanner = workerRoot.querySelector('[data-el="worker-banner"]');
+  const workerApp = workerRoot.querySelector('.fe-app');
+  check(
+    'worker view shows the worker banner and limited mode',
+    workerBanner && !workerBanner.hidden && workerApp.classList.contains('is-records-only'),
+    '',
+  );
+  const drawButton = workerRoot.querySelector('[data-action="draw-area"]');
+  const renameButton = workerRoot.querySelector('[data-action="rename-farm"]');
+  check(
+    'worker cannot draw areas or rename the farm',
+    getComputedStyle(drawButton).display === 'none' && getComputedStyle(renameButton).display === 'none',
+    `${getComputedStyle(drawButton).display}/${getComputedStyle(renameButton).display}`,
+  );
+  click(workerRoot.querySelector('[data-action="toggle-layers"]'));
+  const workerLayers = await until(() => {
+    const node = workerRoot.querySelector('[data-el="layers-panel"]');
+    return node && !node.hidden ? node : null;
+  }, 'worker layers');
+  const hiddenWorkerControls = ['[data-action="export-csv"]', '[data-action="export-geojson"]',
+    '[data-action="history-export"]', '[data-action="backup-download"]', '[data-action="backup-latest"]'];
+  const hiddenWorkerOk = hiddenWorkerControls.every((selector) => {
+    const node = workerRoot.querySelector(selector);
+    return node && getComputedStyle(node).display === 'none';
+  });
+  check(
+    'worker export and backup controls are hidden',
+    hiddenWorkerOk && !workerLayers.querySelector('[data-safety-box]'),
+    hiddenWorkerControls.filter((selector) => getComputedStyle(workerRoot.querySelector(selector) || document.body).display !== 'none').join(' '),
+  );
+  click(workerRoot.querySelector('[data-action="audit-report"]'));
+  const workerReport = await until(() => {
+    const node = workerRoot.querySelector('[data-el="report"]');
+    return node && !node.hidden && node.querySelector('[data-audit-table] tbody tr') ? node : null;
+  }, 'worker audit report');
+  const workerExport = workerReport.querySelector('[data-action="audit-export"]');
+  check(
+    'worker can open the audit report without an export button',
+    Boolean(workerExport) && getComputedStyle(workerExport).display === 'none', '',
+  );
+  click(workerReport.querySelector('[data-report-close]'));
+  await until(() => workerRoot.querySelector('[data-el="report"]').hidden, 'worker report closed');
+  click(workerRoot.querySelector('[data-action="toggle-layers"]'));
+  await until(() => workerRoot.querySelector('[data-el="layers-panel"]').hidden, 'worker layers closed');
+  click(workerRoot.querySelector('.fe-feature-main-btn'));
+  const workerFeatureForm = await until(() => workerRoot.querySelector('form[data-form="feature"]'), 'worker feature form');
+  change(workerFeatureForm.querySelector('[name="name"]'), 'Worker change');
+  submit(workerFeatureForm);
+  const blocked = await until(() => workerFeatureForm.querySelector('.fe-form-error')?.textContent.includes('Your role can only add records'), 'worker blocked error');
+  check(
+    'worker structure edits are blocked before the server',
+    Boolean(blocked) && !calls.some((call) => call.editor === 'worker' && call.resource === 'features' && call.method === 'PATCH'),
+    '',
+  );
+  const workerRecordForm = await until(() => workerRoot.querySelector('form[data-form="record"]'), 'worker record form');
+  const workerRecordDate = workerRecordForm.querySelector('[name="record_date"]');
+  change(workerRecordDate, expectedLocalDate);
+  change(workerRecordForm.querySelector('[name="note"]'), 'Worker field note');
+  submit(workerRecordForm);
+  const workerRecordPost = await until(() => calls.find((call) => call.editor === 'worker'
+    && call.resource === 'records' && call.method === 'POST'), 'worker record post');
+  check('worker can add a record', workerRecordPost.body.note === 'Worker field note', JSON.stringify(workerRecordPost.body));
+
+  // Keep the main editor variable used in full reports for debugging.
+  void main;
+}
+
+try {
+  await run();
+} catch (error) {
+  check('the check runs to the end', false, error?.message || String(error));
+}
+
+const passed = log.filter((line) => line.startsWith('PASS ')).length;
+const failed = log.filter((line) => line.startsWith('FAIL ')).length;
+const total = passed + failed;
+const status = failed === 0 ? 'PASS' : 'FAIL';
+document.title = `FINAL FOLLOWUPS ${passed}/${total} ${status}`;
+document.body.dataset.checkStatus = status.toLowerCase();
+const output = document.createElement('pre');
+output.id = 'check-output';
+output.textContent = log.join('\n');
+document.body.appendChild(output);
+</script>
+</body>
+</html>

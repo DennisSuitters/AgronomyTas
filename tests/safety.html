@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Safety check</title>
+<!--
+  Repeatable check for unsafe text in farm data. It puts markup and script
+  strings in names, notes, captions, reminders, farm data, history, the Bin,
+  the report, the CSV preview, a toast and dialogs. The page mocks the API,
+  so it reads no farm data and writes nothing.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/safety.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-safety"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+window.__safetyPwned = 0;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+const PAYLOAD = '<img id="safety-pwned-img" src="x" onerror="window.__safetyPwned=1"><span id="safety-pwned-span">INJECTED</span><script>window.__safetyPwned=2<\/script>';
+const FILE_PAYLOAD = '<span id="safety-pwned-span">FILE</span>';
+const today = new Date().toISOString().slice(0, 10);
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+function square(lat, lng) {
+  return [[lat, lng], [lat, lng + 0.0007], [lat + 0.0006, lng + 0.0007], [lat + 0.0006, lng]];
+}
+
+const features = [
+  {
+    id: 1, farm_id: 1, name: `Area ${PAYLOAD}`, category: 'garden', geometry_type: 'polygon',
+    crop_type: `Crop ${PAYLOAD}`, planted_on: today, harvest_on: today,
+    fence_type: `Fence ${PAYLOAD}`, asset_type: '',
+    irrigation_type: `Irrigation ${PAYLOAD}`, water_supply_type: `Water ${PAYLOAD}`,
+    color: '#8a9a5b', notes: `Notes ${PAYLOAD}`, points: square(-37.66, 144.75),
+    area_sqm: 1200, length_m: 0, svg: '', gates: [], version: 1,
+    created_at: '2026-12-01 08:00:00', updated_at: '2026-12-16 09:00:00',
+  },
+  {
+    id: 2, farm_id: 1, name: `Water ${PAYLOAD}`, category: 'water', geometry_type: 'polygon',
+    crop_type: '', planted_on: '', harvest_on: '',
+    fence_type: '', asset_type: `Tank ${PAYLOAD}`,
+    irrigation_type: `Irrigation ${PAYLOAD}`, water_supply_type: `Bore ${PAYLOAD}`,
+    color: '#2f7ab8', notes: `Pump ${PAYLOAD}`, points: square(-37.65, 144.75),
+    area_sqm: 800, length_m: 0, svg: '', gates: [], version: 1,
+    created_at: '2026-12-01 08:00:00', updated_at: '2026-12-16 09:00:00',
+  },
+];
+const farms = [
+  { id: 1, name: `Farm ${PAYLOAD}`, area_unit: 'acres', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, version: 1, created_at: '' },
+  { id: 2, name: `Second ${PAYLOAD}`, area_unit: 'acres', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, version: 1, created_at: '' },
+];
+const animals = [
+  {
+    id: 1, farm_id: 1, eid: `EID ${PAYLOAD}`, name: `Bess ${PAYLOAD}`, species: `Cattle ${PAYLOAD}`,
+    sex: 'female', dob: '', weight_kg: 450, health: 'watch', health_notes: `Limp ${PAYLOAD}`,
+    area_id: 1, lat: -37.66, lng: 144.75, version: 1,
+  },
+];
+const reminders = [
+  {
+    id: 1, farm_id: 1, title: `Dose ${PAYLOAD}`, kind: 'other', due_on: today,
+    note: `Reminder ${PAYLOAD}`, done: false, repeat_days: null,
+    entity_type: 'feature', entity_id: 1, version: 1,
+  },
+];
+const photos = {
+  feature: {
+    1: [{ id: 1, entity_type: 'feature', entity_id: 1, caption: `Caption ${PAYLOAD}`, data_url: pixel, thumb_url: pixel, version: 1, created_at: '2026-12-16 09:00:00' }],
+  },
+  animal: {
+    1: [{ id: 2, entity_type: 'animal', entity_id: 1, caption: `Animal caption ${PAYLOAD}`, data_url: pixel, thumb_url: pixel, version: 1, created_at: '2026-12-16 09:00:00' }],
+  },
+};
+const records = {
+  1: [
+    { id: 1, feature_id: 1, feature_name: `Area ${PAYLOAD}`, kind: 'crop', record_date: today, note: `Record ${PAYLOAD}`, created_at: '2026-12-16 09:00:00' },
+    { id: 2, feature_id: 1, feature_name: `Area ${PAYLOAD}`, kind: 'water', record_date: today, note: `Maint ${PAYLOAD}`, created_at: '2026-12-16 09:00:00' },
+  ],
+};
+const animalRecords = {
+  1: [{ id: 1, animal_id: 1, animal_eid: `EID ${PAYLOAD}`, animal_name: `Bess ${PAYLOAD}`, kind: 'treatment', record_date: today, weight_kg: null, note: `Treatment ${PAYLOAD}`, created_at: '2026-12-16 09:00:00' }],
+};
+const histories = {
+  feature: {
+    1: [{ id: 10, entity_type: 'feature', entity_id: 1, action: 'update', summary: `Changed ${PAYLOAD}`, can_restore: true, created_at: '2026-12-16 09:00:00' }],
+  },
+  animal: {
+    1: [{ id: 11, entity_type: 'animal', entity_id: 1, action: 'update', summary: `Changed animal ${PAYLOAD}`, can_restore: true, created_at: '2026-12-16 09:00:00' }],
+  },
+};
+const trash = {
+  features: [{ id: 9, name: `Bin ${PAYLOAD}`, category: `Category ${PAYLOAD}`, geometry_type: 'polygon', deleted_at: '2026-12-15 10:00:00' }],
+  animals: [{ id: 9, eid: `EID ${PAYLOAD}`, name: `Bin animal ${PAYLOAD}`, species: `Cattle ${PAYLOAD}`, deleted_at: '2026-12-15 10:00:00' }],
+};
+
+let confirmText = '';
+window.confirm = (message) => {
+  confirmText = String(message);
+  return false;
+};
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  if (method !== 'GET') {
+    if (resource === 'import') {
+      return json({ features: 0, animals: 0, records: 0, animal_records: 0, reminders: 0, errors: [`Skipped ${PAYLOAD}`] });
+    }
+    return json({});
+  }
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') return json(features);
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'reminders') return json(reminders);
+  if (resource === 'trash') return json(trash);
+  if (resource === 'photos') {
+    const type = url.searchParams.get('entity_type');
+    const entity = Number(url.searchParams.get('entity'));
+    return json(photos[type]?.[entity] || []);
+  }
+  if (resource === 'history') {
+    const type = url.searchParams.get('entity_type');
+    const entity = Number(url.searchParams.get('entity'));
+    return json(histories[type]?.[entity] || []);
+  }
+  if (resource === 'records') return json(records[Number(url.searchParams.get('feature'))] || []);
+  if (resource === 'animal-records') return json(animalRecords[Number(url.searchParams.get('animal'))] || []);
+  return json({});
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const injected = () => window.__safetyPwned !== 0
+  || document.querySelector('#safety-pwned-img, #safety-pwned-span') !== null;
+const safeIn = (name, root, expected = '') => {
+  const text = root?.textContent || '';
+  check(
+    name,
+    Boolean(root) && !injected() && !root.querySelector('#safety-pwned-img, #safety-pwned-span')
+      && (!expected || text.includes(expected)),
+    `${text.replace(/\s+/g, ' ').slice(0, 180)} | pwned=${window.__safetyPwned}`,
+  );
+  return text;
+};
+
+localStorage.clear();
+localStorage.setItem('check-safety-offline-queue', JSON.stringify({
+  farmId: 1,
+  items: [{
+    resource: 'features', method: 'PATCH', id: 1,
+    body: { name: `Change ${PAYLOAD}`, notes: `Body ${PAYLOAD}`, base_version: 1 },
+    params: {}, opId: 'safety-op', state: 'conflict',
+    error: `Server changed ${PAYLOAD}`,
+    current: { id: 1, name: `Server ${PAYLOAD}`, notes: `Current ${PAYLOAD}`, version: 2 },
+  }],
+}));
+
+let editor = null;
+(async () => {
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelector('[data-feature-row="1"]')
+      && document.querySelector('[data-animal-row="1"]')
+      && document.querySelector('.fe-reminder-row')
+      && document.querySelector('.fe-worklist-row'), 'initial data');
+
+    check(
+      'no markup in the first screen runs or becomes elements',
+      !injected(),
+      `pwned=${window.__safetyPwned}`,
+    );
+
+    const farmSelect = document.querySelector('[data-el="farm-select"]');
+    check(
+      'the farm picker shows unsafe farm names as plain text',
+      farmSelect?.options.length === 2
+        && [...farmSelect.options].every((option) => option.textContent.includes(PAYLOAD))
+        && !injected(),
+      farmSelect?.textContent || '',
+    );
+
+    const featureRow = document.querySelector('[data-feature-row="1"]');
+    const animalRow = document.querySelector('[data-animal-row="1"]');
+    check(
+      'the area list shows unsafe names as plain text',
+      featureRow?.textContent.includes(`Area ${PAYLOAD}`)
+        && !featureRow.querySelector('#safety-pwned-img, #safety-pwned-span')
+        && !injected(),
+      featureRow?.textContent || '',
+    );
+    check(
+      'the livestock list shows unsafe names and eIDs as plain text',
+      animalRow?.textContent.includes(`Bess ${PAYLOAD}`)
+        && animalRow?.textContent.includes(`EID ${PAYLOAD}`)
+        && !animalRow.querySelector('#safety-pwned-img, #safety-pwned-span')
+        && !injected(),
+      animalRow?.textContent || '',
+    );
+
+    const reminderList = document.querySelector('[data-el="reminder-list"]');
+    const worklist = document.querySelector('[data-el="worklist"]');
+    check(
+      'reminders and derived crop reminders show unsafe text as plain text',
+      reminderList?.textContent.includes(`Dose ${PAYLOAD}`)
+        && reminderList?.textContent.includes(`Reminder ${PAYLOAD}`)
+        && reminderList?.textContent.includes(`Plant Area ${PAYLOAD}`)
+        && !injected(),
+      reminderList?.textContent || '',
+    );
+    safeIn('the worklist shows unsafe reminder and animal health text as plain text', worklist, `Dose ${PAYLOAD}`);
+    check(
+      'the worklist shows animal health notes as plain text',
+      worklist?.textContent.includes(`Bess ${PAYLOAD} needs care`)
+        && worklist?.textContent.includes(`Limp ${PAYLOAD}`)
+        && !injected(),
+      worklist?.textContent || '',
+    );
+
+    click(await until(() => document.querySelector('.fe-inspector [data-action="summary"]'), 'summary button'));
+    const report = await until(() => {
+      const node = document.querySelector('[data-el="report"]');
+      return node && !node.hidden && node.querySelector('.fe-report-card') ? node : null;
+    }, 'report open');
+    check(
+      'the report shows unsafe farm, area, water and reminder text as plain text',
+      report.textContent.includes(`Farm ${PAYLOAD}`)
+        && report.textContent.includes(`Tank ${PAYLOAD}`)
+        && report.textContent.includes(`Dose ${PAYLOAD}`)
+        && report.textContent.includes(`Reminder ${PAYLOAD}`)
+        && !injected(),
+      report.textContent.replace(/\s+/g, ' ').slice(0, 200),
+    );
+    click(report.querySelector('[data-report-close]'));
+    await until(() => document.querySelector('[data-el="report"]')?.hidden, 'report closed');
+
+    click(document.querySelector('[data-action="toggle-layers"]'));
+    const layers = await until(() => {
+      const panel = document.querySelector('[data-el="layers-panel"]');
+      return panel && !panel.hidden && panel.querySelector('[data-bin-row="feature:9"]')
+        && panel.querySelector('[data-bin-row="animal:9"]') ? panel : null;
+    }, 'bin list');
+    check(
+      'the Bin shows unsafe names and types as plain text',
+      layers.textContent.includes(`Bin ${PAYLOAD}`)
+        && layers.textContent.includes(`Bin animal ${PAYLOAD}`)
+        && layers.textContent.includes(`Category ${PAYLOAD}`)
+        && !injected(),
+      layers.textContent.replace(/\s+/g, ' ').slice(0, 200),
+    );
+    click(layers.querySelector('.fe-layer-close'));
+    await until(() => document.querySelector('[data-el="layers-panel"]')?.hidden, 'layers closed');
+
+    const review = await until(() => document.querySelector('[data-el="offline-banner"] [data-action="review-conflicts"]'), 'conflict review button');
+    click(review);
+    const conflictDialog = await until(() => {
+      const dialog = document.querySelector('dialog.aurorabox[open]');
+      return dialog?.querySelector('.fe-conflict-table') ? dialog : null;
+    }, 'conflict dialog');
+    check(
+      'the conflict dialog shows unsafe field values as plain text',
+      conflictDialog.textContent.includes(`Body ${PAYLOAD}`)
+        && conflictDialog.textContent.includes(`Server ${PAYLOAD}`)
+        && conflictDialog.textContent.includes(`Current ${PAYLOAD}`)
+        && !conflictDialog.querySelector('#safety-pwned-img, #safety-pwned-span')
+        && !injected(),
+      conflictDialog.textContent.replace(/\s+/g, ' ').slice(0, 200),
+    );
+    click(conflictDialog.querySelector('[data-action="close-dialog"]'));
+    await until(() => !document.querySelector('dialog.aurorabox .fe-conflict-table'), 'conflict dialog closed');
+
+    click(document.querySelector('[data-feature-row="1"]'));
+    await until(() => {
+      const inspector = document.querySelector('form[data-form="feature"]')?.closest('.fe-inspector');
+      const text = inspector?.textContent || '';
+      return text.includes(`Changed ${PAYLOAD}`)
+        && text.includes(`Record ${PAYLOAD}`)
+        && text.includes(`Maint ${PAYLOAD}`)
+        && inspector.querySelector('.fe-photo-open');
+    }, 'feature extras');
+    const featureForm = document.querySelector('form[data-form="feature"]');
+    const featureInspector = featureForm.closest('.fe-inspector');
+    check(
+      'the area form keeps unsafe name and notes values intact',
+      featureForm.querySelector('input[name="name"]')?.value === `Area ${PAYLOAD}`
+        && featureForm.querySelector('textarea[name="notes"]')?.value === `Notes ${PAYLOAD}`
+        && !injected(),
+      `${featureForm.querySelector('input[name="name"]')?.value || ''} | ${featureForm.querySelector('textarea[name="notes"]')?.value || ''}`,
+    );
+    check(
+      'the area records, maintenance and history show unsafe text as plain text',
+      featureInspector.textContent.includes(`Maint ${PAYLOAD}`)
+        && featureInspector.textContent.includes(`Record ${PAYLOAD}`)
+        && featureInspector.textContent.includes(`Changed ${PAYLOAD}`)
+        && !featureInspector.querySelector('#safety-pwned-img, #safety-pwned-span')
+        && !injected(),
+      featureInspector.textContent.replace(/\s+/g, ' ').slice(0, 220),
+    );
+    check(
+      'the photo block keeps the unsafe caption as plain text and alt text',
+      featureInspector.querySelector('.fe-photo-caption')?.value === `Caption ${PAYLOAD}`
+        && featureInspector.querySelector('.fe-photo img')?.alt === `Caption ${PAYLOAD}`
+        && !injected(),
+      featureInspector.querySelector('.fe-photo-caption')?.value || '',
+    );
+
+    click(featureInspector.querySelector('.fe-photo-open'));
+    const photoDialog = await until(() => {
+      const dialog = document.querySelector('dialog.aurorabox[open]');
+      return dialog?.querySelector('img.ab-img') ? dialog : null;
+    }, 'photo dialog');
+    await wait(80);
+    check(
+      'the photo viewer shows the unsafe caption as plain text without running it',
+      photoDialog.textContent.includes(`Caption ${PAYLOAD}`)
+        && photoDialog.querySelector('img.ab-img')?.alt === `Caption ${PAYLOAD}`
+        && !photoDialog.querySelector('#safety-pwned-img, #safety-pwned-span')
+        && !injected(),
+      photoDialog.textContent.replace(/\s+/g, ' ').slice(0, 180),
+    );
+    photoDialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await until(() => !document.querySelector('dialog.aurorabox[open]'), 'photo dialog closed');
+
+    click(document.querySelector('[data-animal-row="1"]'));
+    await until(() => {
+      const inspector = document.querySelector('form[data-form="animal"]')?.closest('.fe-inspector');
+      const text = inspector?.textContent || '';
+      return text.includes(`Treatment ${PAYLOAD}`) && text.includes(`Changed animal ${PAYLOAD}`)
+        && inspector.querySelector('[data-caption-photo="2"]');
+    }, 'animal extras');
+    const animalForm = document.querySelector('form[data-form="animal"]');
+    const animalInspector = animalForm.closest('.fe-inspector');
+    check(
+      'the animal form keeps unsafe values intact',
+      animalForm.querySelector('input[name="name"]')?.value === `Bess ${PAYLOAD}`
+        && animalForm.querySelector('input[name="eid"]')?.value === `EID ${PAYLOAD}`
+        && animalForm.querySelector('textarea[name="health_notes"]')?.value === `Limp ${PAYLOAD}`
+        && !injected(),
+      `${animalForm.querySelector('input[name="name"]')?.value || ''} | ${animalForm.querySelector('input[name="eid"]')?.value || ''}`,
+    );
+    check(
+      'the animal records, history and photo captions show unsafe text as plain text',
+      animalInspector.textContent.includes(`Treatment ${PAYLOAD}`)
+        && animalInspector.textContent.includes(`Changed animal ${PAYLOAD}`)
+        && animalInspector.querySelector('[data-caption-photo="2"]')?.value === `Animal caption ${PAYLOAD}`
+        && !animalInspector.querySelector('#safety-pwned-img, #safety-pwned-span')
+        && !injected(),
+      animalInspector.textContent.replace(/\s+/g, ' ').slice(0, 220),
+    );
+
+    const csvCell = (value) => `"${String(value).replace(/"/g, '""')}"`;
+    const csv = [
+      'name,category,points,notes',
+      [csvCell(`CSV Area ${PAYLOAD}`), 'pasture', csvCell('[[-37.66,144.74],[-37.66,144.741],[-37.661,144.741]]'), csvCell(`CSV Notes ${PAYLOAD}`)].join(','),
+    ].join('\r\n');
+    const importInput = document.querySelector('[data-el="import-input"]');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([csv], `preview-${FILE_PAYLOAD}.csv`, { type: 'text/csv' }));
+    Object.defineProperty(importInput, 'files', { configurable: true, value: transfer.files });
+    importInput.dispatchEvent(new Event('change', { bubbles: true }));
+    const importDialog = await until(() => {
+      const dialog = document.querySelector('dialog.aurorabox[open]');
+      return dialog?.querySelector('[data-action="confirm-import"]') ? dialog : null;
+    }, 'import dialog');
+    check(
+      'the CSV preview shows unsafe file names and rows as plain text',
+      importDialog.textContent.includes(`preview-${FILE_PAYLOAD}.csv`)
+        && importDialog.textContent.includes(`CSV Area ${PAYLOAD}`)
+        && !importDialog.querySelector('#safety-pwned-img, #safety-pwned-span')
+        && !injected(),
+      importDialog.textContent.replace(/\s+/g, ' ').slice(0, 200),
+    );
+    click(importDialog.querySelector('[data-action="confirm-import"]'));
+    await until(() => !document.querySelector('dialog.aurorabox[open]')
+      && /Skipped/.test(document.querySelector('.aurora-toast')?.textContent || ''), 'import error toast');
+    const toast = document.querySelector('.aurora-toast');
+    check(
+      'an import error toast shows unsafe server text as plain text',
+      toast?.textContent.includes(`Skipped ${PAYLOAD}`)
+        && !toast.querySelector('#safety-pwned-img, #safety-pwned-span')
+        && !injected(),
+      toast?.textContent || '',
+    );
+
+    const backupInput = document.querySelector('[data-el="backup-input"]');
+    const backupTransfer = new DataTransfer();
+    backupTransfer.items.add(new File(
+      [JSON.stringify({ features: [], animals: [] })],
+      `backup-${FILE_PAYLOAD}.json`,
+      { type: 'application/json' },
+    ));
+    Object.defineProperty(backupInput, 'files', { configurable: true, value: backupTransfer.files });
+    backupInput.dispatchEvent(new Event('change', { bubbles: true }));
+    const previewBody = await until(() => {
+      const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+      const body = document.querySelector('[data-el="restore-preview-body"]');
+      return dialog?.open && body?.textContent.includes(FILE_PAYLOAD) ? body : null;
+    }, 'backup preview');
+    check(
+      'the backup restore preview keeps an unsafe file name as plain text',
+      previewBody.textContent.includes(FILE_PAYLOAD) && !injected(),
+      previewBody.textContent,
+    );
+
+    await wait(150);
+    check(
+      'no injected markup ran in any checked surface',
+      window.__safetyPwned === 0
+        && !document.querySelector('#safety-pwned-img, #safety-pwned-span'),
+      `pwned=${window.__safetyPwned}`,
+    );
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+  } finally {
+    editor?.destroy();
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `SAFETY ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

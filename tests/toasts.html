@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Toasts vendor check</title>
+<!--
+  Repeatable check for the AuroraToasts project (linked at vendor/aurora-toasts):
+  show, configure, actions, focus, timers, the Toastr facade, and the phone
+  layout. It runs the checks on the source files and the minified toast and
+  Toastr files.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/toasts.html
+  The page mocks nothing from the farm API. It reads no farm data.
+-->
+<script>
+(function () {
+  var min = new URLSearchParams(location.search).get('build') === 'min';
+  var rootDir = '../vendor/aurora-toasts/';
+  var dir = min ? rootDir + 'dist/' : rootDir;
+  var ext = min ? '.min' : '';
+  document.write('<link rel="stylesheet" href="' + dir + 'auroratoasts' + ext + '.css">');
+  document.write('<script src="' + dir + 'auroratoasts' + ext + '.js"><\/script>');
+  document.write('<script src="' + dir + 'aurora-toastr' + ext + '.js"><\/script>');
+})();
+</script>
+<style>
+html, body { height: 100%; margin: 0; }
+iframe.toast-check-frame { position: fixed; left: -10000px; top: 0; border: 0; }
+</style>
+</head>
+<body>
+<button id="focusReturn">Focus return</button>
+<div id="custom"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const frame = params.get('frame');
+const build = params.get('build') === 'min' ? 'min' : 'raw';
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 3000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(20);
+  }
+  throw new Error('timeout: ' + label);
+};
+const styles = (node) => getComputedStyle(node);
+const finish = (prefix) => {
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `${prefix} ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+};
+const runAndFinish = async (suite, prefix) => {
+  try {
+    await suite();
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+  finish(prefix);
+};
+
+const runMainSuite = async () => {
+  check('the API and version load',
+    typeof AuroraToasts === 'object' && AuroraToasts.version === '1.3.0'
+      && AuroraToasts.sides.length === 4 && typeof AuroraToasts.create === 'function',
+    String(AuroraToasts?.version));
+
+  const custom = document.getElementById('custom');
+  const manager = AuroraToasts.create({
+    position: 'top-left', max: 4, timeOut: 0, container: custom, closeLabel: 'Dismiss',
+  });
+  check('the live regions are created',
+    custom.querySelectorAll('.aurora-toasts-live').length === 2
+      && custom.querySelector('.aurora-toasts-live[role="status"]')
+      && custom.querySelector('.aurora-toasts-live[role="alert"]'));
+
+  const card = manager.show('<b>Hello</b>', 'ok');
+  check('show adds a text-only card with the close label',
+    Boolean(card) && card.classList.contains('aurora-toast-success')
+      && card.querySelector('.aurora-toast-text').textContent === '<b>Hello</b>'
+      && card.querySelector('b') === null
+      && card.querySelector('.aurora-toast-close').getAttribute('aria-label') === 'Dismiss',
+    card?.textContent || 'no card');
+  check('the stylesheet styles the card',
+    styles(card).position === 'relative' && styles(card).backgroundColor === 'rgb(47, 125, 50)',
+    `${styles(card).backgroundColor} / ${styles(card).position}`);
+  check('the status live region announces the message',
+    await until(() => custom.querySelector('[role="status"]').textContent.includes('Hello'), 'status announce'));
+
+  manager.clear();
+  check('clear removes cards and keeps live regions',
+    custom.querySelectorAll('.aurora-toast').length === 0
+      && custom.querySelectorAll('.aurora-toasts').length === 0
+      && custom.querySelectorAll('.aurora-toasts-live').length === 2);
+
+  let actionCalls = 0;
+  let actionEvent = null;
+  const actionCard = manager.show('Copy made', 'ok', 0, 'work', {
+    label: 'Undo',
+    onClick: (event, node) => {
+      actionCalls += 1;
+      actionEvent = { type: event.type, node };
+    },
+  });
+  const actionButton = actionCard.querySelector('.aurora-toast-action');
+  actionButton.click();
+  await wait(220);
+  check('the action dismisses the card and calls back',
+    actionCalls === 1 && actionEvent?.type === 'click' && actionEvent?.node === actionCard
+      && custom.querySelectorAll('.aurora-toast').length === 0,
+    `${actionCalls} / ${custom.querySelectorAll('.aurora-toast').length}`);
+
+  const base = manager.show('Keep', 'info', 0);
+  manager.configure({
+    position: 'bottom-right', max: 1,
+    timeOut: { ok: 50, info: 50, warning: 50, error: 50 },
+    theme: 'hc', direction: 'rtl', closeLabel: 'Close card',
+  });
+  const configured = base.parentElement.classList.contains('aurora-toasts-bottom')
+    && base.classList.contains('aurora-theme-hc')
+    && base.getAttribute('dir') === 'rtl'
+    && base.querySelector('.aurora-toast-close').getAttribute('aria-label') === 'Close card';
+  manager.show('Second', 'ok', 0);
+  check('configure updates live cards and enforces the cap',
+    configured && custom.querySelectorAll('.aurora-toast').length === 1
+      && custom.querySelector('.aurora-toast').textContent.includes('Second'));
+
+  const focusButton = document.getElementById('focusReturn');
+  focusButton.focus();
+  manager.configure({ position: 'top-left', max: 4, theme: '', direction: '', closeLabel: 'Close' });
+  const focusCard = manager.show('Close me', 'ok', 0);
+  focusCard.querySelector('.aurora-toast-close').focus();
+  focusCard.querySelector('.aurora-toast-close').click();
+  await wait(220);
+  check('close returns focus to the previous element',
+    document.activeElement === focusButton,
+    document.activeElement?.id || document.activeElement?.tagName || 'none');
+
+  const held = manager.show('Hold me', 'ok', 60);
+  manager.hold();
+  await wait(160);
+  const stillHeld = held.isConnected;
+  manager.resume();
+  await until(() => !held.isConnected, 'held card gone', 1500);
+  check('hold and resume pause the timer', stillHeld && !held.isConnected);
+
+  const errorCard = manager.show('Error text', 'error', 0);
+  await wait(80);
+  check('the error card uses the alert region and stays',
+    errorCard.classList.contains('aurora-toast-error')
+      && errorCard.querySelector('.aurora-toast-progress').hidden === true
+      && custom.querySelector('[role="alert"]').textContent.includes('Error text'));
+
+  manager.clear();
+  manager.destroy();
+  check('destroy leaves no live regions',
+    custom.querySelectorAll('.aurora-toasts-live').length === 0
+      && custom.querySelectorAll('.aurora-toast').length === 0);
+
+  const facadeScript = [...document.scripts].find((script) => /\/aurora-toastr(?:\.min)?\.js$/.test(script.src));
+  const facadePath = new URL(facadeScript?.src || location.href).pathname;
+  const wantedFacade = build === 'min'
+    ? '/vendor/aurora-toasts/dist/aurora-toastr.min.js'
+    : '/vendor/aurora-toasts/aurora-toastr.js';
+  check('the Toastr facade loads from the ' + (build === 'min' ? 'minified' : 'source') + ' file',
+    typeof window.toastr === 'object' && facadePath === wantedFacade,
+    facadePath);
+
+  window.toastr.options.positionClass = 'toast-bottom-left';
+  window.toastr.options.maxOpened = 2;
+  const titleCard = window.toastr.success('Saved', 'Draft');
+  const overrideCard = window.toastr.error('Failed', 'Save', { timeOut: 0 });
+  check('the Toastr facade maps title, position, and errors',
+    typeof window.toastr === 'object'
+      && titleCard?.textContent.includes('Draft: Saved')
+      && titleCard.classList.contains('aurora-toast-success')
+      && titleCard.parentElement.classList.contains('aurora-toasts-left')
+      && titleCard.parentElement.classList.contains('aurora-toasts-bottom')
+      && overrideCard?.querySelector('.aurora-toast-progress').hidden === true,
+    titleCard?.parentElement?.className || '');
+  const cleared = window.toastr.clear();
+  window.toastr.destroy();
+  check('toastr clear and destroy clean up',
+    cleared === 2 && document.querySelectorAll('.aurora-toast, .aurora-toasts-live').length === 0);
+
+  check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+};
+
+const runPhoneSuite = async () => {
+  const right = AuroraToasts.create({ position: 'top-right', max: 4, timeOut: 0 });
+  const left = AuroraToasts.create({ position: 'top-left', max: 4, timeOut: 0 });
+  right.show('Right one', 'ok');
+  right.show('Right two', 'ok');
+  left.show('Left one', 'ok');
+  await wait(80);
+  const rightHost = document.querySelector('.aurora-toasts:not(.aurora-toasts-left)');
+  const leftHost = document.querySelector('.aurora-toasts-left');
+  const rightBox = rightHost.getBoundingClientRect();
+  const leftBox = leftHost.getBoundingClientRect();
+  check('the 390 px phone layout shifts the left stack below the right stack',
+    window.innerWidth === 390 && leftBox.top >= rightBox.bottom + 7,
+    `width ${window.innerWidth}, right bottom ${Math.round(rightBox.bottom)}, left top ${Math.round(leftBox.top)}`);
+  const cards = [...document.querySelectorAll('.aurora-toast')];
+  check('the phone cards stay inside the viewport',
+    cards.length === 3 && cards.every((card) => {
+      const box = card.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth + 0.5;
+    }),
+    cards.map((card) => {
+      const box = card.getBoundingClientRect();
+      return `${Math.round(box.left)}-${Math.round(box.right)}/${innerWidth}`;
+    }).join(', '));
+  right.destroy();
+  left.destroy();
+};
+
+const addFrame = async (url, label, width, height) => {
+  const child = document.createElement('iframe');
+  child.className = 'toast-check-frame';
+  child.style.width = `${width}px`;
+  child.style.height = `${height}px`;
+  child.src = url;
+  document.body.appendChild(child);
+  const doc = await until(() => {
+    const frameDoc = child.contentDocument;
+    return frameDoc && frameDoc.getElementById('check-output') ? frameDoc : null;
+  }, label);
+  doc.getElementById('check-output').textContent.split('\n').forEach((line) => log.push(line));
+  child.remove();
+};
+
+if (frame === 'phone') {
+  runAndFinish(runPhoneSuite, build === 'min' ? 'TOAST PHONE MIN' : 'TOAST PHONE');
+} else if (frame === 'min') {
+  runAndFinish(runMainSuite, 'TOASTS MIN');
+} else {
+  runAndFinish(async () => {
+    await runMainSuite();
+    await addFrame('toasts.html?frame=phone', 'source phone frame', 390, 844);
+    await addFrame('toasts.html?frame=min&build=min', 'minified main frame', 1000, 900);
+    await addFrame('toasts.html?frame=phone&build=min', 'minified phone frame', 390, 844);
+  }, 'TOASTS');
+}
+</script>
+</body>
+</html>

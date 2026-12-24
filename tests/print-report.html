@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Print report check</title>
+<!--
+  Opens the farm summary report for a real print-to-PDF check.
+  Run through tests/print-pdf/run.sh, which checks the PDF text and pages.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<style>html,body{height:100%;margin:0}#farm{height:800px}</style>
+<script>
+  if (new URLSearchParams(location.search).get('large') === '1') {
+    const largeStyle = document.createElement('style');
+    largeStyle.textContent = 'html { font-size: 32px !important; }';
+    document.head.appendChild(largeStyle);
+    document.documentElement.dataset.largeText = '1';
+  }
+</script>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Print Farm" data-storage-key="check-print-report"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const query = new URLSearchParams(location.search);
+const largeMode = query.get('large') === '1';
+const inspectMode = query.get('inspect') === '1';
+const qrMode = query.get('report') === 'qr';
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+const square = [[-37.65, 144.75], [-37.65, 144.751], [-37.651, 144.751], [-37.651, 144.75]];
+const features = [
+  {
+    id: 1, farm_id: 1,
+    name: largeMode ? 'River paddock along the northern creek and shelter belt' : 'River paddock',
+    category: 'pasture', geometry_type: 'polygon',
+    crop_type: '', fence_type: 'Electric', asset_type: '', irrigation_type: '', water_supply_type: 'Dam',
+    color: '#8a9a5b',
+    notes: largeMode
+      ? 'Rotate cattle every 10 days across the long paddock and check the water trough near the north gate.'
+      : 'Rotate cattle every 10 days.',
+    planted_on: null, harvest_on: null,
+    gates: [{ id: 'print-gate-1', at: 0.2, width: 3.2, swing: 'in', hinge: 'left' }],
+    points: square, area_sqm: 4046.8564224, length_m: 0, svg: '', version: 1,
+  },
+  {
+    id: 2, farm_id: 1,
+    name: largeMode ? 'Market garden near the homestead and packing shed' : 'Market garden',
+    category: 'garden', geometry_type: 'polygon',
+    crop_type: 'Lettuce', fence_type: 'Garden bed', asset_type: '', irrigation_type: 'Drip', water_supply_type: 'Mains',
+    color: '#a47148',
+    notes: largeMode
+      ? 'Salad beds by the house, with drip lines checked every morning.'
+      : 'Salad beds by the house.',
+    planted_on: '2026-09-01', harvest_on: '2027-01-15',
+    gates: [], points: square.map(([lat, lng]) => [lat + 0.002, lng + 0.002]), area_sqm: 2000, length_m: 0, svg: '', version: 1,
+  },
+];
+const animals = [{
+  id: 1, eid: 'PRINT-1', name: 'Bess', species: 'Cattle', sex: 'female', dob: '', weight_kg: null,
+  health: 'healthy', health_notes: 'Calm and steady.', area_id: 1, lat: -37.6505, lng: 144.7505, version: 1,
+}];
+const reminders = [{
+  id: 1, farm_id: 1,
+  title: largeMode ? 'Check water trough and pump pressure before the weekend' : 'Check water trough',
+  kind: 'water', due_on: '2026-12-25',
+  repeat_days: null, note: 'Clear the valve', entity_type: 'feature', entity_id: 1, done: false, version: 1,
+}];
+const farms = [{
+  id: 1, name: 'Print Farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, saved_views: [], version: 3, created_at: '',
+}];
+window.fetch = async (input) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource') || '';
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') return json(features);
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'reminders') return json(reminders);
+  if (resource === 'storage') return json({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 } });
+  if (resource === 'changes') return json({ revision: 'print-rev', changed: false, latest_history_id: 0 });
+  if (resource === 'history' || resource === 'photos' || resource === 'records' || resource === 'animal-records') return json([]);
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  return json({});
+};
+const host = document.getElementById('farm');
+const editor = createFarmEditor(host, {
+  storageKey: 'check-print-report', apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Print Farm',
+  mapStyle: 'streets',
+  basemaps: { streets: { label: 'Streets', url: '', attribution: '', maxZoom: 19 } },
+});
+const inspectLargeLayout = (report) => {
+  const log = [];
+  const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+  const rect = (node) => node.getBoundingClientRect();
+  const boxText = (box) => `${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)}`;
+  const card = report.querySelector('.fe-report-card');
+  const sections = [...report.querySelectorAll('.fe-report-section')];
+  const tables = [...report.querySelectorAll('.fe-report-table')];
+  const cardBox = rect(card);
+  const insideCard = (node) => {
+    const box = rect(node);
+    return box.left >= cardBox.left - 1 && box.right <= cardBox.right + 1;
+  };
+  const blocks = [...report.querySelectorAll('h2, h3, p, li, dt, dd, th, td, summary')];
+  const clipped = blocks.filter((node) => {
+    if (!node.getClientRects().length) return false;
+    return node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 2;
+  });
+  const outside = [...report.querySelectorAll('h2, h3, p, li, dt, dd, th, td, .fe-report-map, .fe-report-actions')]
+    .filter((node) => node.getClientRects().length && !insideCard(node));
+  check('the large-text report uses a 32 px root font',
+    parseFloat(getComputedStyle(document.documentElement).fontSize) >= 32,
+    getComputedStyle(document.documentElement).fontSize);
+  check('the large-text report and card have no sideways overflow',
+    report.scrollWidth <= report.clientWidth + 1
+      && card.scrollWidth <= card.clientWidth + 1
+      && document.documentElement.scrollWidth <= window.innerWidth,
+    `report ${report.scrollWidth}/${report.clientWidth}, card ${card.scrollWidth}/${card.clientWidth}, page ${document.documentElement.scrollWidth}/${window.innerWidth}`);
+  check('every large-text report section fits without sideways scroll',
+    sections.every((section) => section.scrollWidth <= section.clientWidth + 1),
+    sections.map((section) => `${section.scrollWidth}/${section.clientWidth}`).join(', '));
+  check('large-text report tables fit inside the report card',
+    tables.length > 0 && tables.every((table) => insideCard(table) && table.scrollWidth <= table.clientWidth + 1),
+    tables.map((table) => boxText(rect(table))).join(', '));
+  check('large-text report text blocks do not clip their content',
+    clipped.length === 0,
+    clipped.slice(0, 3).map((node) => `${node.tagName}.${node.className} ${node.scrollWidth}/${node.clientWidth} ${node.scrollHeight}/${node.clientHeight}`).join(', '));
+  check('large-text report blocks stay inside the report card',
+    outside.length === 0,
+    outside.slice(0, 3).map((node) => `${node.tagName}.${node.className} ${boxText(rect(node))}`).join(', '));
+  check('the large-text report fills the viewport width',
+    rect(report).left >= -1 && rect(report).right <= window.innerWidth + 1,
+    `${boxText(rect(report))} viewport ${window.innerWidth}x${window.innerHeight}`);
+  const longLabels = ['shelter belt', 'north gate', 'packing shed', 'before the weekend'];
+  const missingLabels = longLabels.filter((label) => !report.textContent.includes(label));
+  check('the large-text report keeps the full long labels',
+    missingLabels.length === 0, missingLabels.join(', '));
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `PRINT LARGE LAYOUT ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.layoutStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'print-layout-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+};
+window.addEventListener('farm-editor:ready', () => {
+  if (window.__reportOpened) return;
+  window.__reportOpened = true;
+  window.setTimeout(() => {
+    if (qrMode) {
+      host.querySelector('[data-action="toggle-layers"]')?.click();
+      const openQr = () => {
+        const button = host.querySelector('[data-action="qr-labels"]');
+        if (button) button.click();
+        else window.setTimeout(openQr, 50);
+      };
+      openQr();
+    } else {
+      host.querySelector('[data-action="summary"]')?.click();
+    }
+    const wait = () => {
+      const report = host.querySelector('[data-el="report"]');
+      const ready = qrMode ? report?.querySelector('[data-qr-grid]') : report?.querySelector('[data-report-stocking]');
+      if (report && !report.hidden && ready) {
+        document.body.dataset.reportReady = '1';
+        document.title = 'PRINT REPORT READY';
+        if (inspectMode && !qrMode) window.setTimeout(() => inspectLargeLayout(report), 150);
+        return;
+      }
+      window.setTimeout(wait, 50);
+    };
+    wait();
+  }, 250);
+});
+</script>
+</body>
+</html>

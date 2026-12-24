@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marquee select check</title>
+<!--
+  Repeatable check for the shift drag selection rectangle: the items it
+  selects, the "N items selected" panel, and its Delete, Merge and Move
+  actions.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/marquee-select.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-marquee"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const T = (lat, lng) => {
+  const sin = Math.sin((lat * Math.PI) / 180);
+  return (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 256;
+};
+const X = (lng) => ((lng + 180) / 360) * 256;
+
+function square(lat, lng, acres) {
+  const side = Math.sqrt(acres * 4046.8564224);
+  const dLat = side / 110574;
+  const dLng = side / (111320 * Math.cos((lat * Math.PI) / 180));
+  return { points: [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]], dLat, dLng };
+}
+
+function makeFeature(id, name, points, category = 'pasture', geometryType = 'polygon') {
+  return {
+    id,
+    farm_id: 1,
+    name,
+    category,
+    geometry_type: geometryType,
+    crop_type: '',
+    fence_type: geometryType === 'line' ? 'Electric' : '',
+    color: '#8a9a5b',
+    notes: '',
+    points,
+    area_sqm: geometryType === 'line' ? 0 : polygonAreaSqm(points),
+    length_m: 0,
+    svg: '',
+    version: 1,
+  };
+}
+
+const farms = [
+  { id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm', created_at: '', feature_count: 0, animal_count: 0 },
+];
+
+const west = square(-37.660, 144.750, 2);
+const east = square(-37.660, 144.750 + west.dLng, 2);
+const far = square(-37.664, 144.756, 2);
+
+let features = [];
+let animals = [];
+let trashFeatures = [];
+let trashAnimals = [];
+let nextId = 100;
+
+function resetData(kind) {
+  nextId = 100;
+  trashFeatures = [];
+  trashAnimals = [];
+  if (kind === 'three') {
+    features = [
+      makeFeature(1, 'West block', west.points),
+      makeFeature(2, 'East block', east.points),
+      makeFeature(3, 'Far paddock', far.points),
+    ];
+    animals = [{
+      id: 1, eid: 'CHECK-M1', name: 'Mob cow', species: 'Cattle', sex: 'female', dob: '',
+      weight_kg: null, health: 'healthy', health_notes: '', area_id: 1,
+      lat: -37.6595, lng: 144.7505, version: 1,
+    }];
+  } else if (kind === 'pair') {
+    features = [
+      makeFeature(1, 'West block', west.points),
+      makeFeature(2, 'East block', east.points),
+    ];
+    animals = [];
+  } else if (kind === 'fence') {
+    features = [
+      makeFeature(1, 'West block', west.points),
+      makeFeature(2, 'North fence', [[-37.662, 144.750], [-37.662, 144.753]], 'fence', 'line'),
+    ];
+    animals = [];
+  } else {
+    features = [makeFeature(1, 'West block', west.points)];
+    animals = [];
+  }
+}
+
+resetData('pair');
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+const empty = () => new Response(null, { status: 204 });
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const body = init.body ? JSON.parse(init.body) : {};
+
+  if (resource === 'farms') {
+    if (method === 'PATCH') return json(farms[0]);
+    return json(farms);
+  }
+  if (resource === 'features') {
+    if (method === 'GET') return json(features);
+    if (method === 'POST') {
+      const created = { ...body, id: nextId += 1, area_sqm: polygonAreaSqm(body.points || []), length_m: 0, version: 1 };
+      features.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      Object.assign(feature, body);
+      return json(feature);
+    }
+    if (method === 'DELETE') {
+      const index = features.findIndex((item) => item.id === id);
+      if (index < 0) return json({ error: 'Area or feature not found.' }, 404);
+      trashFeatures.push(features.splice(index, 1)[0]);
+      for (const animal of animals) if (animal.area_id === id) animal.area_id = null;
+      return empty();
+    }
+  }
+  if (resource === 'livestock') {
+    if (method === 'GET') return json(animals);
+    if (method === 'PATCH') {
+      const animal = animals.find((item) => item.id === id);
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      Object.assign(animal, body);
+      return json(animal);
+    }
+    if (method === 'DELETE') {
+      const index = animals.findIndex((item) => item.id === id);
+      if (index < 0) return json({ error: 'Animal not found.' }, 404);
+      trashAnimals.push(animals.splice(index, 1)[0]);
+      return empty();
+    }
+  }
+  if (resource === 'merge') {
+    const ids = (body.feature_ids || []).map(Number);
+    const sources = features.filter((feature) => ids.includes(feature.id));
+    if (sources.length !== ids.length) return json({ error: 'Area or feature not found.' }, 404);
+    const created = {
+      ...sources[0],
+      id: nextId += 1,
+      name: body.name || sources[0].name,
+      points: body.points,
+      area_sqm: polygonAreaSqm(body.points || []),
+      version: 1,
+    };
+    features = features.filter((feature) => !ids.includes(feature.id));
+    features.push(created);
+    for (const animal of animals) if (ids.includes(animal.area_id)) animal.area_id = created.id;
+    return json({ feature: created, merged_ids: ids, moved_animals: 0 }, 201);
+  }
+  if (resource === 'photos' || resource === 'history' || resource === 'records') return json([]);
+  if (resource === 'trash') {
+    if (method === 'POST') {
+      const target = Number(body.id);
+      const list = body.entity_type === 'feature' ? trashFeatures : trashAnimals;
+      const index = list.findIndex((item) => item.id === target);
+      if (index < 0) return json({ error: 'That item is not in the bin.' }, 404);
+      const [restored] = list.splice(index, 1);
+      if (body.entity_type === 'feature') features.push(restored);
+      else animals.push(restored);
+      return json(restored);
+    }
+    return json({ features: trashFeatures, animals: trashAnimals });
+  }
+  if (resource === 'backup') return json({});
+  return json({ error: 'Unknown route.' }, 404);
+};
+
+let confirmMessage = '';
+window.confirm = (message) => {
+  confirmMessage = message;
+  return true;
+};
+
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason)));
+
+const log = [];
+const check = (name, ok, detail = '') => {
+  log.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok || !detail ? '' : ' :: ' + detail}`);
+};
+
+findCanvas();
+function findCanvas() {
+  const node = document.querySelector('[data-el="canvas"]');
+  return node;
+}
+
+function screenOf(lat, lng, state) {
+  const canvas = document.querySelector('[data-el="canvas"]');
+  const rect = canvas.getBoundingClientRect();
+  const { view } = state;
+  return {
+    x: X(lng) * 2 ** view.zoom - X(view.lng) * 2 ** view.zoom + rect.width / 2,
+    y: T(lat) * 2 ** view.zoom - T(view.lat) * 2 ** view.zoom + rect.height / 2,
+    rect,
+  };
+}
+
+const selectedText = () => document.querySelector('.fe-sidebar.fe-right .fe-inspector h2')?.textContent || '';
+const barText = () => document.querySelector('[data-el="group-bar"]')?.textContent || '';
+
+(async () => {
+  let editor = null;
+  let canvas = null;
+  let box = null;
+
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 2, 'two areas loaded');
+    canvas = await until(() => document.querySelector('[data-el="canvas"]'), 'canvas');
+    box = canvas.getBoundingClientRect();
+
+    const pointer = (type, x, y, extra = {}) => {
+      const target = type === 'pointerdown' ? canvas : window;
+      const rect = canvas.getBoundingClientRect();
+      target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        buttons: type === 'pointerup' ? 0 : 1,
+        pointerId: 7,
+        clientX: rect.left + x,
+        clientY: rect.top + y,
+        ...extra,
+      }));
+    };
+
+    const drag = async (type, x1, y1, x2, y2) => {
+      pointer('pointerdown', x1, y1, { shiftKey: type === 'shift' });
+      pointer('pointermove', x2, y2);
+      pointer('pointerup', x2, y2);
+      await wait(90);
+    };
+
+    const marqueeAll = async () => {
+      await drag('shift', 3, 3, box.width - 4, box.height - 4);
+      await until(() => document.querySelector('[data-el="group-bar"]')?.hidden === false, 'selection bar');
+    };
+
+    /** Fit the whole farm, so every test area is on screen. */
+    const fitMap = async () => {
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
+      await wait(150);
+    };
+
+    /* ------------------------------ shift drag ------------------------------ */
+
+    resetData('three');
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 3, 'three areas loaded');
+    await fitMap();
+
+    await marqueeAll();
+    const state = editor.getState();
+    check(
+      'shift drag selects the areas and the animal in the box',
+      state.selectedFeatureIds.length === 3 && state.selectedAnimalIds.length === 1,
+      `${state.selectedFeatureIds.length} areas, ${state.selectedAnimalIds.length} animals`,
+    );
+    check(
+      'the panel counts every selected item',
+      selectedText().includes('4 items selected'),
+      selectedText(),
+    );
+    check(
+      'the bar counts every selected item',
+      barText().includes('4 items selected'),
+      barText(),
+    );
+    const rows = [...document.querySelectorAll('.fe-selection-row strong')].map((node) => node.textContent);
+    check(
+      'the panel lists every selected item',
+      rows.length === 4 && rows.includes('West block') && rows.includes('Mob cow'),
+      rows.join(', '),
+    );
+    check(
+      'the bar offers Delete and the panel offers Merge',
+      Boolean(document.querySelector('[data-selection-delete]'))
+        && Boolean(document.querySelector('[data-selection-merge]')),
+    );
+    check(
+      'the panel offers Move for the selected animal',
+      Boolean(document.querySelector('[data-selection-move]')),
+    );
+
+    /* -------------------------------- moving -------------------------------- */
+
+    const areaSelect = await until(() => document.querySelector('[data-selection-area]'), 'area select');
+    areaSelect.value = '3';
+    areaSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    click(document.querySelector('[data-selection-move]'));
+    await until(() => animals[0]?.area_id === 3, 'animal moved');
+    check('Move puts the selected animals in the chosen area', animals[0].area_id === 3, String(animals[0].area_id));
+    await until(
+      () => [...document.querySelectorAll('.fe-selection-row')].some((row) => row.textContent.includes('Far paddock')),
+      'panel shows the new area',
+    );
+    check(
+      'the panel shows the new area of the moved animal',
+      [...document.querySelectorAll('.fe-selection-row')].some((row) => row.textContent.includes('Far paddock')),
+    );
+
+    /* -------------------------------- deleting ------------------------------- */
+
+    confirmMessage = '';
+    click(document.querySelector('[data-selection-delete]'));
+    await until(() => features.length === 0 && animals.length === 0, 'selection deleted');
+    check('Delete asks before it removes the items', confirmMessage.includes('4 items'), confirmMessage);
+    check('Delete removes the selected areas', features.length === 0, String(features.length));
+    check('Delete removes the selected animal', animals.length === 0, String(animals.length));
+    await until(() => editor.getState().selectedFeatureIds.length === 0, 'selection cleared');
+    check(
+      'Delete clears the selection',
+      editor.getState().selectedFeatureIds.length === 0
+        && editor.getState().selectedAnimalIds.length === 0
+        && document.querySelector('[data-el="group-bar"]').hidden,
+    );
+
+    const undoButton = await until(() => document.querySelector('.aurora-toast-action'), 'undo button');
+    check('a group delete offers Undo in the toast', Boolean(undoButton), undoButton ? 'button found' : 'no button');
+    click(undoButton);
+    await until(
+      () => editor.getState().features.length === 3 && editor.getState().animals.length === 1,
+      'items restored',
+    );
+    check(
+      'Undo puts the areas and the animal back',
+      features.length === 3 && animals.length === 1,
+      `${features.length} areas, ${animals.length} animals`,
+    );
+    check(
+      'Undo takes the items out of the bin',
+      trashFeatures.length === 0 && trashAnimals.length === 0,
+      `${trashFeatures.length} areas, ${trashAnimals.length} animals left`,
+    );
+    check(
+      'Undo reloads the farm list',
+      document.querySelectorAll('[data-feature-row]').length === 3,
+      String(document.querySelectorAll('[data-feature-row]').length),
+    );
+
+    // The single delete keeps its own undo.
+    click(document.querySelector('[data-feature-row="1"]'));
+    const singleDelete = await until(() => document.querySelector('[data-delete-feature="1"]'), 'single delete button');
+    click(singleDelete);
+    await until(() => features.length === 2, 'single area deleted');
+    const singleUndo = await until(() => document.querySelector('.aurora-toast-action'), 'single undo button');
+    click(singleUndo);
+    await until(() => features.length === 3, 'single area restored');
+    check(
+      'a single delete still restores from the toast',
+      features.length === 3 && trashFeatures.length === 0,
+      `${features.length} areas, ${trashFeatures.length} in the bin`,
+    );
+
+    /* --------------------------- keyboard selection -------------------------- */
+
+    resetData('three');
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 3, 'three loaded for the keyboard');
+    await fitMap();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(80);
+
+    const press = (key) => canvas.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    const chosenCount = () => editor.getState().selectedFeatureIds.length + editor.getState().selectedAnimalIds.length;
+
+    check('the keyboard starts from an empty selection', chosenCount() === 0, String(chosenCount()));
+    press('a');
+    await until(() => chosenCount() === 1, 'first item added with the keyboard');
+    check('A adds the nearest item to the selection', chosenCount() === 1, String(chosenCount()));
+
+    press('a');
+    await until(() => chosenCount() === 2, 'second item added with the keyboard');
+    const picked = [...editor.getState().selectedFeatureIds, ...editor.getState().selectedAnimalIds];
+    check(
+      'A adds the next closest item and keeps the first',
+      new Set(picked).size === 2,
+      picked.join(', '),
+    );
+    check(
+      'the panel and the bar show the keyboard selection',
+      (document.querySelector('.fe-sidebar.fe-right .fe-inspector h2')?.textContent || '').includes('2 items selected')
+        && (document.querySelector('[data-el="group-bar"]')?.textContent || '').includes('2 items selected'),
+      document.querySelector('.fe-sidebar.fe-right .fe-inspector h2')?.textContent || '',
+    );
+
+    press('a');
+    press('a');
+    await until(() => chosenCount() === 4, 'every item added with the keyboard');
+    check('A reaches every area and animal', chosenCount() === 4, String(chosenCount()));
+    press('a');
+    const fullNotice = await until(
+      () => {
+        const node = document.querySelector('.aurora-toast');
+        return node && node.textContent.includes('already selected') ? node : null;
+      },
+      'full selection notice',
+    );
+    check('A says when every item is already selected', Boolean(fullNotice));
+    check(
+      'the map label names the A key',
+      (canvas.getAttribute('aria-label') || '').includes('Press A'),
+      canvas.getAttribute('aria-label') || '',
+    );
+
+    // An animal with no saved position still takes part.
+    animals[0].lat = null;
+    animals[0].lng = null;
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 3, 'three reloaded');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(80);
+    press('a');
+    press('a');
+    press('a');
+    press('a');
+    await until(() => chosenCount() === 4, 'animal without a position added');
+    check(
+      'A also adds an animal that has no saved position',
+      editor.getState().selectedFeatureIds.length === 3
+        && editor.getState().selectedAnimalIds.length === 1,
+      `${editor.getState().selectedFeatureIds.length} areas, ${editor.getState().selectedAnimalIds.length} animals`,
+    );
+
+    /* -------------------------- rows with the keyboard ----------------------- */
+
+    resetData('three');
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 3, 'three reloaded for the rows');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(80);
+
+    const pressRow = (node) => node.dispatchEvent(
+      new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true }),
+    );
+
+    let row = await until(() => document.querySelector('[data-feature-row="1"]'), 'area row');
+    row.focus();
+    pressRow(row);
+    await until(() => editor.getState().selectedFeatureIds.length === 1, 'area row added');
+    check(
+      'Shift and Space on an area row adds it to the selection',
+      editor.getState().selectedFeatureIds.length === 1 && editor.getState().selectedFeatureIds[0] === 1,
+      String(editor.getState().selectedFeatureIds),
+    );
+    check(
+      'the row keeps the focus after the toggle',
+      document.activeElement?.dataset?.featureRow === '1',
+      document.activeElement?.dataset?.featureRow || document.activeElement?.tagName || '',
+    );
+
+    row = document.querySelector('[data-feature-row="2"]');
+    pressRow(row);
+    await until(() => editor.getState().selectedFeatureIds.length === 2, 'second area row added');
+    check(
+      'a second area row joins the selection',
+      editor.getState().selectedFeatureIds.length === 2,
+      String(editor.getState().selectedFeatureIds),
+    );
+
+    row = document.querySelector('[data-feature-row="1"]');
+    row.focus();
+    pressRow(row);
+    await until(() => editor.getState().selectedFeatureIds.length === 1, 'area row removed');
+    check(
+      'Shift and Space again takes the row out of the selection',
+      editor.getState().selectedFeatureIds.length === 1 && editor.getState().selectedFeatureIds[0] === 2,
+      String(editor.getState().selectedFeatureIds),
+    );
+
+    const animalRow = await until(() => document.querySelector('[data-animal-row="1"]'), 'animal row');
+    animalRow.focus();
+    pressRow(animalRow);
+    await until(() => editor.getState().selectedAnimalIds.length === 1, 'animal row added');
+    check(
+      'Shift and Space on an animal row adds the animal',
+      editor.getState().selectedAnimalIds.length === 1 && editor.getState().selectedAnimalIds[0] === 1,
+      String(editor.getState().selectedAnimalIds),
+    );
+    check(
+      'both lists name the Shift and Space keys',
+      (document.querySelector('[data-el="feature-list"]')?.getAttribute('aria-label') || '').includes('Shift and Space')
+        && (document.querySelector('[data-el="animal-list"]')?.getAttribute('aria-label') || '').includes('Shift and Space'),
+      document.querySelector('[data-el="feature-list"]')?.getAttribute('aria-label') || '',
+    );
+
+    /* ---------------------------- moving the group --------------------------- */
+
+    resetData('three');
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 3, 'three reloaded');
+    await fitMap();
+    await marqueeAll();
+    const beforeWest = features.find((item) => item.id === 1).points.map((point) => [...point]);
+    const beforeEast = features.find((item) => item.id === 2).points.map((point) => [...point]);
+    const beforeArea = features.find((item) => item.id === 1).area_sqm;
+    const beforeAnimal = { lat: animals[0].lat, lng: animals[0].lng };
+    const beforeAll = features.map((item) => ({ id: item.id, points: item.points.map((point) => [...point]) }));
+    check(
+      'the group is selected before the move',
+      editor.getState().selectedFeatureIds.length === 3,
+      String(editor.getState().selectedFeatureIds.length),
+    );
+
+    // Zoom in first, so the drag starts away from the animal marker.
+    click(document.querySelector('[data-focus-feature="1"]'));
+    await wait(200);
+    const grabLat = beforeWest[0][0] + (beforeWest[2][0] - beforeWest[0][0]) * 0.22;
+    const grabLng = beforeWest[0][1] + (beforeWest[2][1] - beforeWest[0][1]) * 0.22;
+    const grab = screenOf(grabLat, grabLng, editor.getState());
+    await drag('pan', grab.x, grab.y, grab.x + 70, grab.y + 45);
+    await until(
+      () => features.find((item) => item.id === 1).points[0][0] !== beforeWest[0][0]
+        && features.find((item) => item.id === 2).points[0][0] !== beforeEast[0][0],
+      'areas moved',
+    );
+
+    const westDelta = features.find((item) => item.id === 1).points[0][0] - beforeWest[0][0];
+    const eastDelta = features.find((item) => item.id === 2).points[0][0] - beforeEast[0][0];
+    const westLngDelta = features.find((item) => item.id === 1).points[0][1] - beforeWest[0][1];
+    const eastLngDelta = features.find((item) => item.id === 2).points[0][1] - beforeEast[0][1];
+    check(
+      'dragging a selected area moves every selected area by the same offset',
+      Math.abs(westDelta) > 0
+        && Math.abs(westDelta - eastDelta) < 1e-9
+        && Math.abs(westLngDelta - eastLngDelta) < 1e-9,
+      `${westDelta} / ${eastDelta}`,
+    );
+    check(
+      'the moved areas keep their size',
+      Math.abs(features.find((item) => item.id === 1).area_sqm - beforeArea) < beforeArea * 0.01,
+      `${features.find((item) => item.id === 1).area_sqm} / ${beforeArea}`,
+    );
+    check(
+      'the animal on a moved area moves with it',
+      Math.abs((animals[0].lat - beforeAnimal.lat) - westDelta) < 1e-9
+        && Math.abs((animals[0].lng - beforeAnimal.lng) - westLngDelta) < 1e-9,
+      `${animals[0].lat - beforeAnimal.lat} / ${westDelta}`,
+    );
+    check(
+      'the moved areas and animals are saved to the API',
+      features.find((item) => item.id === 1).points[0][0] !== beforeWest[0][0]
+        && animals[0].lat !== beforeAnimal.lat,
+    );
+    check(
+      'the group stays selected after the move',
+      editor.getState().selectedFeatureIds.length === 3
+        && editor.getState().selectedAnimalIds.length === 1,
+      `${editor.getState().selectedFeatureIds.length}, ${editor.getState().selectedAnimalIds.length}`,
+    );
+
+    const moveUndo = await until(() => document.querySelector('.aurora-toast-action'), 'move undo button');
+    check('a group move offers Undo in the toast', Boolean(moveUndo), moveUndo ? 'button found' : 'no button');
+    click(moveUndo);
+    await until(
+      () => features.find((item) => item.id === 1).points[0][0] === beforeWest[0][0],
+      'areas moved back',
+    );
+    check(
+      'Undo puts every moved area back',
+      features.every((item) => {
+        const before = beforeAll.find((entry) => entry.id === item.id);
+        return Boolean(before)
+          && item.points.length === before.points.length
+          && item.points.every((point, index) => point[0] === before.points[index][0]
+            && point[1] === before.points[index][1]);
+      }),
+      JSON.stringify(features.map((item) => item.points[0][0])),
+    );
+    check(
+      'Undo puts the animal back',
+      Math.abs(animals[0].lat - beforeAnimal.lat) < 1e-12
+        && Math.abs(animals[0].lng - beforeAnimal.lng) < 1e-12,
+      `${animals[0].lat} / ${beforeAnimal.lat}`,
+    );
+    check(
+      'Undo keeps the group selected',
+      editor.getState().selectedFeatureIds.length === 3
+        && editor.getState().selectedAnimalIds.length === 1,
+      `${editor.getState().selectedFeatureIds.length}, ${editor.getState().selectedAnimalIds.length}`,
+    );
+
+    await until(() => editor.getState().selectedFeatureIds.length === 3, 'group still selected');
+    click(document.querySelector('[data-feature-row="1"]'));
+    await until(() => editor.getState().selectedFeatureIds.length === 1, 'one area selected');
+    await wait(80);
+    click(document.querySelector('[data-focus-feature="1"]'));
+    await wait(200);
+    const oneView = { ...editor.getState().view };
+    const onePoints = features.find((item) => item.id === 1).points.map((point) => [...point]);
+    const onArea = screenOf(
+      onePoints[0][0] + (onePoints[2][0] - onePoints[0][0]) * 0.22,
+      onePoints[0][1] + (onePoints[2][1] - onePoints[0][1]) * 0.22,
+      editor.getState(),
+    );
+    await drag('pan', onArea.x, onArea.y, onArea.x + 40, onArea.y + 25);
+    const pannedView = editor.getState().view;
+    check(
+      'a drag over one selected area still pans the map',
+      Math.abs(pannedView.lng - oneView.lng) > 0 || Math.abs(pannedView.lat - oneView.lat) > 0,
+      `${oneView.lng} -> ${pannedView.lng}`,
+    );
+    await wait(150);
+    check(
+      'a drag over one selected area does not move it',
+      features.find((item) => item.id === 1).points[0][0] === onePoints[0][0],
+      String(features.find((item) => item.id === 1).points[0][0] - onePoints[0][0]),
+    );
+
+    /* --------------------------------- merge --------------------------------- */
+
+    resetData('pair');
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 2, 'pair loaded');
+    await fitMap();
+    const before = features.reduce((sum, feature) => sum + feature.area_sqm, 0);
+
+    await marqueeAll();
+    check(
+      'shift drag over two touching areas selects both',
+      editor.getState().selectedFeatureIds.length === 2,
+      String(editor.getState().selectedFeatureIds.length),
+    );
+    const mergeButton = await until(() => document.querySelector('[data-selection-merge]'), 'merge button');
+    check('the Merge button is enabled for two touching areas', !mergeButton.disabled);
+
+    click(mergeButton);
+    await until(() => features.length === 1, 'areas merged');
+    const merged = features[0];
+    check('Merge joins the areas into one', merged?.name === 'West block', merged?.name);
+    check(
+      'the merged area keeps the combined area',
+      Math.abs(merged.area_sqm - before) < before * 0.01,
+      `${merged.area_sqm} / ${before}`,
+    );
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 1, 'one area listed');
+    check(
+      'the merged area is the only one left and is selected',
+      editor.getState().selectedFeatureIds.length === 1
+        && editor.getState().selectedFeatureIds[0] === merged.id,
+      String(editor.getState().selectedFeatureIds),
+    );
+
+    /* -------------------------- merge guard and pan -------------------------- */
+
+    resetData('fence');
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 2, 'fence loaded');
+    await fitMap();
+    await marqueeAll();
+    const guard = await until(() => document.querySelector('[data-selection-merge]'), 'merge guard');
+    const guardHint = guard.closest('.fe-block')?.querySelector('.fe-block-hint')?.textContent || '';
+    check(
+      'Merge is refused when a fence is in the selection',
+      guard.disabled && guardHint.includes('two or more areas'),
+      `${guard.disabled ? 'button disabled' : 'button enabled'} :: ${guardHint}`,
+    );
+
+    const viewBefore = { ...editor.getState().view };
+    await drag('pan', 60, 60, 140, 120);
+    const viewAfter = editor.getState().view;
+    check(
+      'a plain drag still pans the map',
+      Math.abs(viewAfter.lng - viewBefore.lng) > 0 || Math.abs(viewAfter.lat - viewBefore.lat) > 0,
+      `${viewBefore.lng} -> ${viewAfter.lng}`,
+    );
+    check(
+      'a plain drag selects nothing',
+      editor.getState().selectedFeatureIds.length === 0
+        && editor.getState().selectedAnimalIds.length === 0,
+    );
+
+    /* ------------------------------- shift click ------------------------------ */
+
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 2, 'fence reloaded');
+    await fitMap();
+    const spot = screenOf(-37.6595, 144.7505, editor.getState());
+    await drag('shift', spot.x, spot.y, spot.x, spot.y);
+    await until(() => editor.getState().selectedFeatureIds.length === 1, 'shift click selected one');
+    check(
+      'a shift click without a drag selects one area',
+      editor.getState().selectedFeatureIds.length === 1
+        && editor.getState().selectedFeatureIds[0] === 1,
+      String(editor.getState().selectedFeatureIds),
+    );
+
+    /* ----------------------------- empty rectangle ---------------------------- */
+
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 2, 'fence reloaded again');
+    await fitMap();
+    await drag('shift', box.width - 60, 30, box.width - 12, 70);
+    await wait(80);
+    check(
+      'a shift drag over empty map clears the selection',
+      editor.getState().selectedFeatureIds.length === 0
+        && editor.getState().selectedAnimalIds.length === 0
+        && document.querySelector('[data-el="group-bar"]').hidden,
+    );
+
+    /* ---------------------------- keyboard extras ---------------------------- */
+
+    const mapKey = (keyName, extra = {}) =>
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: keyName, bubbles: true, ...extra }));
+    const windowKey = (keyName, extra = {}) =>
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: keyName, bubbles: true, ...extra }));
+    const snapshotLng = () => features.map((feature) => feature.points[0][1]);
+
+    resetData('three');
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 3, 'three areas a third time');
+    await fitMap();
+    await marqueeAll();
+    await wait(300);
+
+    const lngById = () => new Map(features.map((feature) => [feature.id, feature.points[0][1]]));
+    const lngBefore = lngById();
+    const nudgeIds = editor.getState().selectedFeatureIds;
+    check('the box selects three areas before the nudge', nudgeIds.length === 3, String(nudgeIds));
+    mapKey('ArrowRight', { shiftKey: true });
+    await until(
+      () => nudgeIds.every((id) => lngById().get(id) > lngBefore.get(id)),
+      'the keyboard move saved',
+    );
+    await wait(100);
+    check(
+      'Shift and an arrow key moves the selected areas',
+      nudgeIds.length === 3 && nudgeIds.every((id) => lngById().get(id) > lngBefore.get(id)),
+      JSON.stringify(nudgeIds.map((id) => [id, lngBefore.get(id), lngById().get(id)])),
+    );
+    const nudgeUndo = await until(() => document.querySelector('.aurora-toast-action'), 'keyboard move undo');
+    check('the keyboard move offers Undo', Boolean(nudgeUndo));
+    click(nudgeUndo);
+    await until(
+      () => nudgeIds.every((id) => Math.abs(lngById().get(id) - lngBefore.get(id)) < 1e-9),
+      'keyboard move undone',
+    );
+    check(
+      'Undo puts the nudged areas back',
+      nudgeIds.every((id) => Math.abs(lngById().get(id) - lngBefore.get(id)) < 1e-9),
+      JSON.stringify([...lngById().values()]),
+    );
+
+    windowKey('Escape');
+    await wait(80);
+    mapKey('a', { ctrlKey: true });
+    await wait(120);
+    check(
+      'Ctrl+A selects every area and animal',
+      editor.getState().selectedFeatureIds.length === 3
+        && editor.getState().selectedAnimalIds.length === 1,
+      `${editor.getState().selectedFeatureIds.length}, ${editor.getState().selectedAnimalIds.length}`,
+    );
+
+    windowKey('Escape');
+    await wait(80);
+    mapKey('A', { shiftKey: true });
+    await wait(120);
+    check(
+      'Shift+A selects every item in view',
+      editor.getState().selectedFeatureIds.length === 3
+        && editor.getState().selectedAnimalIds.length === 1,
+      `${editor.getState().selectedFeatureIds.length}, ${editor.getState().selectedAnimalIds.length}`,
+    );
+    check('the bar shows a summary of the selection', Boolean(document.querySelector('.fe-group-meta')?.textContent.trim()), document.querySelector('.fe-group-meta')?.textContent || 'none');
+
+    const removeButton = document.querySelector('[data-remove-animal]');
+    click(removeButton);
+    await wait(80);
+    check(
+      'the panel takes one item out of the selection',
+      editor.getState().selectedAnimalIds.length === 0
+        && editor.getState().selectedFeatureIds.length === 3,
+      `${editor.getState().selectedFeatureIds.length}, ${editor.getState().selectedAnimalIds.length}`,
+    );
+
+    windowKey('Escape');
+    await wait(80);
+    const boxButton = document.querySelector('[data-action="select-box"]');
+    click(boxButton);
+    await wait(80);
+    check('the map has a Select box button', boxButton?.getAttribute('aria-pressed') === 'true', boxButton?.getAttribute('aria-pressed') || 'missing');
+    await drag('pan', 3, 3, box.width - 4, box.height - 4);
+    await wait(150);
+    check(
+      'a plain drag selects several items while the box mode is on',
+      editor.getState().selectedFeatureIds.length === 3,
+      `${editor.getState().selectedFeatureIds.length}`,
+    );
+    click(document.querySelector('[data-action="select-box"]'));
+    await wait(80);
+    check('the box mode turns off again', document.querySelector('[data-action="select-box"]').getAttribute('aria-pressed') === 'false');
+
+    windowKey('Escape');
+    await wait(80);
+    await marqueeAll();
+    await wait(150);
+    const deleteIds = editor.getState().selectedFeatureIds;
+    const beforeDelete = features.length;
+    confirmMessage = '';
+    mapKey('Delete');
+    await until(
+      () => features.length === beforeDelete - deleteIds.length,
+      'Delete key moved the areas to the bin',
+    );
+    check(
+      'the Delete key moves the selection to the bin',
+      features.length === beforeDelete - deleteIds.length,
+      `${beforeDelete} -> ${features.length}`,
+    );
+    await until(
+      () => document.querySelector('.aurora-toast').innerText.includes('moved to the bin'),
+      'delete toast ready',
+    );
+    mapKey('z', { ctrlKey: true });
+    await until(() => features.length === beforeDelete, 'Ctrl+Z restored the areas');
+    check('Ctrl+Z puts the deleted areas back', features.length === beforeDelete, String(features.length));
+
+    windowKey('Escape');
+    await wait(80);
+    click(document.querySelector('[data-feature-row="1"]'));
+    await wait(80);
+    const kindButton = document.querySelector('[data-select-kind="1"]');
+    check('the area form offers Select same type', Boolean(kindButton));
+    if (kindButton) {
+      click(kindButton);
+      await wait(100);
+      const chosen = editor.getState().selectedFeatureIds;
+      const sameKind = features.filter((feature) => feature.category === features[0].category).length;
+      check(
+        'Select same type selects every area of that type',
+        chosen.length === sameKind && chosen.includes(1),
+        `${chosen.length} of ${sameKind}`,
+      );
+    }
+
+    /* ------------------------------ inside only ------------------------------ */
+
+    const altDrag = async (x1, y1, x2, y2) => {
+      pointer('pointerdown', x1, y1, { shiftKey: true, altKey: true });
+      pointer('pointermove', x2, y2);
+      pointer('pointerup', x2, y2);
+      await wait(150);
+    };
+    const middle = screenOf(-37.6595, 144.7505, editor.getState());
+
+    windowKey('Escape');
+    await wait(100);
+    await altDrag(middle.x - 18, middle.y - 14, middle.x + 18, middle.y + 14);
+    check(
+      'Alt keeps only the areas that are fully inside the box',
+      editor.getState().selectedFeatureIds.length === 0,
+      String(editor.getState().selectedFeatureIds),
+    );
+
+    windowKey('Escape');
+    await wait(100);
+    await drag('shift', middle.x - 18, middle.y - 14, middle.x + 18, middle.y + 14);
+    check(
+      'a small box without Alt still catches the area it touches',
+      editor.getState().selectedFeatureIds.length >= 1,
+      String(editor.getState().selectedFeatureIds),
+    );
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `MARQUEE SELECT ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

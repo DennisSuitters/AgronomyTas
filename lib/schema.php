@@ -1,0 +1,199 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Shared helpers for schema.sql.
+ *
+ * schema.sql uses {{database}} and {{prefix}} placeholders. These helpers fill
+ * them in, split the file into statements, and describe a database so a check
+ * can compare two setups.
+ */
+
+final class SchemaTools
+{
+    /** Every field, in table order. The key is the table name without a prefix. */
+    public static function expectedFields(): array
+    {
+        return [
+            'farms' => ['id', 'name', 'area_unit', 'distance_unit', 'timezone', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'version', 'archived_at', 'created_at'],
+            'meta' => ['name', 'value', 'updated_at'],
+            'features' => [
+                'id', 'farm_id', 'name', 'category', 'geometry_type', 'crop_type', 'planted_on',
+                'harvest_on', 'fence_type', 'asset_type', 'irrigation_type', 'water_supply_type',
+                'color', 'notes', 'points', 'gates', 'area_sqm', 'length_m', 'svg', 'version',
+                'grazing_days', 'rest_days', 'rest_since', 'pasture_cover', 'cover_date',
+                'deleted_at', 'created_at', 'updated_at',
+            ],
+            'livestock' => [
+                'id', 'farm_id', 'eid', 'name', 'species', 'sex', 'dob', 'weight_kg', 'target_weight_kg', 'health',
+                'health_notes', 'area_id', 'lat', 'lng', 'version', 'area_since', 'move_on',
+                'status', 'status_date', 'status_note', 'dam_id', 'sire_id',
+                'deleted_at', 'created_at', 'updated_at',
+            ],
+            'records' => ['id', 'farm_id', 'feature_id', 'kind', 'record_date', 'note', 'yield_amount', 'yield_unit', 'product', 'rate', 'reentry_until', 'harvest_withhold_until', 'issue_type', 'severity', 'issue_status', 'lat', 'lng', 'version', 'deleted_at', 'created_at'],
+            'photos' => ['id', 'farm_id', 'entity_type', 'entity_id', 'caption', 'data_url', 'thumb_url', 'file_path', 'taken_at', 'lat', 'lng', 'version', 'deleted_at', 'created_at'],
+            'history' => ['id', 'farm_id', 'entity_type', 'entity_id', 'action', 'summary', 'details', 'actor', 'target_type', 'target_id', 'batch_id', 'created_at'],
+            'reminders' => ['id', 'farm_id', 'title', 'kind', 'due_on', 'repeat_days', 'note', 'entity_type', 'entity_id', 'done', 'assignee', 'done_by', 'done_at', 'proof_photo_id', 'version', 'deleted_at', 'created_at'],
+            'animal_records' => ['id', 'farm_id', 'animal_id', 'kind', 'record_date', 'weight_kg', 'note', 'medicine', 'dose', 'withdrawal_until', 'meat_withdrawal_until', 'milk_withdrawal_until', 'version', 'deleted_at', 'created_at'],
+            'client_ops' => ['id', 'farm_id', 'op_id', 'resource', 'result_status', 'result_body', 'created_at'],
+            'auth_log' => ['id', 'farm_id', 'actor', 'action', 'detail', 'ip', 'created_at'],
+            'share_links' => [
+                'id', 'farm_id', 'label', 'view_name', 'expires_at', 'created_by', 'revoked_at',
+                'layers', 'hide_notes', 'passcode_hash', 'open_count', 'first_used_at',
+                'last_used_at', 'last_ip', 'created_at',
+            ],
+            'backup_snapshots' => ['id', 'farm_id', 'reason', 'created_by', 'payload', 'created_at'],
+            'sessions' => [
+                'id', 'session_key', 'username', 'name', 'ip', 'user_agent', 'auth_at', 'seen_at',
+                'revoked_at', 'created_at',
+            ],
+            'presence' => ['farm_id', 'client_id', 'user_name', 'item_type', 'item_id', 'seen_at'],
+            'treatment_rules' => ['id', 'farm_id', 'species', 'medicine', 'meat_days', 'milk_days', 'dose_days', 'note', 'version', 'created_at'],
+            'animal_movements' => ['id', 'farm_id', 'animal_id', 'move_date', 'kind', 'from_area_id', 'to_area_id', 'note', 'created_at'],
+            'rainfall' => ['id', 'farm_id', 'rain_date', 'amount_mm', 'area_id', 'note', 'version', 'created_at'],
+            'api_tokens' => ['id', 'farm_id', 'label', 'token_hash', 'created_by', 'scope', 'expires_at', 'last_used_at', 'last_used_ip', 'revoked_at', 'created_at'],
+            'webhooks' => ['id', 'farm_id', 'label', 'url', 'secret', 'secret_rotated_at', 'active', 'last_status', 'last_called_at', 'created_at'],
+            'notification_deliveries' => ['id', 'farm_id', 'channel', 'status', 'error', 'item_count', 'created_at'],
+            'users' => ['id', 'username', 'name', 'email', 'password_hash', 'role', 'farms', 'active', 'two_factor', 'last_login_at', 'created_at', 'updated_at'],
+            'password_resets' => ['id', 'user_id', 'token_hash', 'expires_at', 'used_at', 'created_at'],
+            'feature_flags' => ['key', 'label', 'description', 'enabled', 'updated_at'],
+        ];
+    }
+
+    public static function expectedTables(string $prefix): array
+    {
+        return array_map(static fn (string $suffix): string => $prefix . $suffix, array_keys(self::expectedFields()));
+    }
+
+    /** The foreign keys with the rule for a deleted parent row. */
+    public static function expectedForeignKeys(string $prefix): array
+    {
+        $keys = [
+            $prefix . 'livestock|' . $prefix . 'livestock_area_fk|area_id|' . $prefix . 'features|id|SET NULL',
+            $prefix . 'records|' . $prefix . 'records_feature_fk|feature_id|' . $prefix . 'features|id|CASCADE',
+            $prefix . 'animal_records|' . $prefix . 'animal_records_animal_fk|animal_id|' . $prefix . 'livestock|id|CASCADE',
+        ];
+        sort($keys);
+        return $keys;
+    }
+
+    /** Fill the database name and the table prefix into schema.sql. */
+    public static function render(string $template, string $database, string $prefix): string
+    {
+        if (!preg_match('/^[A-Za-z0-9_]+$/', $database)) {
+            throw new InvalidArgumentException('The database name may only contain letters, numbers and underscores.');
+        }
+        if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
+            throw new InvalidArgumentException('The table prefix may only contain letters, numbers and underscores.');
+        }
+        return str_replace(['{{database}}', '{{prefix}}'], [$database, $prefix], $template);
+    }
+
+    /** Split a SQL file into single statements. Line comments are dropped. */
+    public static function statements(string $sql): array
+    {
+        $lines = array_filter(
+            preg_split('/\n/', $sql) ?: [],
+            static fn (string $line): bool => !str_starts_with(trim($line), '--'),
+        );
+        return array_values(array_filter(
+            array_map('trim', explode(';', implode("\n", $lines))),
+            static fn (string $statement): bool => $statement !== '',
+        ));
+    }
+
+    /** Read every table, field, index and foreign key from one database. */
+    public static function snapshot(PDO $db, string $schema, array $tables): array
+    {
+        $snapshot = ['tables' => [], 'columns' => [], 'indexes' => [], 'foreign_keys' => [], 'options' => []];
+
+        $stmt = $db->prepare(
+            'SELECT TABLE_NAME FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME'
+        );
+        $stmt->execute([$schema]);
+        $snapshot['tables'] = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+        $columnQuery = $db->prepare(
+            'SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, EXTRA
+             FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+             ORDER BY ORDINAL_POSITION'
+        );
+        $indexQuery = $db->prepare(
+            'SELECT INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, NON_UNIQUE
+             FROM information_schema.STATISTICS
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+             ORDER BY INDEX_NAME, SEQ_IN_INDEX'
+        );
+        $optionQuery = $db->prepare(
+            'SELECT ENGINE, TABLE_COLLATION FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?'
+        );
+
+        foreach ($tables as $table) {
+            $columnQuery->execute([$schema, $table]);
+            $snapshot['columns'][$table] = self::rows($columnQuery->fetchAll(PDO::FETCH_NUM));
+
+            $indexQuery->execute([$schema, $table]);
+            $snapshot['indexes'][$table] = self::rows($indexQuery->fetchAll(PDO::FETCH_NUM));
+
+            $optionQuery->execute([$schema, $table]);
+            $snapshot['options'][$table] = $optionQuery->fetch(PDO::FETCH_NUM) ?: [];
+        }
+
+        $fk = $db->prepare(
+            'SELECT k.TABLE_NAME, k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME,
+                    k.REFERENCED_COLUMN_NAME, r.DELETE_RULE
+             FROM information_schema.KEY_COLUMN_USAGE k
+             JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+               ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+             WHERE k.TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL
+             ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME'
+        );
+        $fk->execute([$schema]);
+        $snapshot['foreign_keys'] = self::rows($fk->fetchAll(PDO::FETCH_NUM));
+        sort($snapshot['foreign_keys']);
+
+        return $snapshot;
+    }
+
+    /** Name the first table and row that differ between two snapshots. */
+    public static function firstDifference(array $left, array $right): string
+    {
+        foreach ($left as $key => $rows) {
+            if (!array_key_exists($key, $right)) {
+                return "{$key}: only on the left";
+            }
+            $total = max(count($rows), count($right[$key]));
+            for ($index = 0; $index < $total; $index += 1) {
+                $mine = $rows[$index] ?? null;
+                $theirs = $right[$key][$index] ?? null;
+                if ($mine === $theirs) {
+                    continue;
+                }
+                return $key . ' item ' . ($index + 1) . ': left '
+                    . json_encode($mine, JSON_UNESCAPED_SLASHES) . ' / right '
+                    . json_encode($theirs, JSON_UNESCAPED_SLASHES);
+            }
+        }
+        foreach ($right as $key => $rows) {
+            if (!array_key_exists($key, $left)) {
+                return "{$key}: only on the right";
+            }
+        }
+        return '';
+    }
+
+    /** Turn a list of queried rows into a list of "field|field" strings. */
+    private static function rows(array $rows): array
+    {
+        return array_map(
+            static fn (array $row): string => implode('|', array_map(
+                static fn ($value): string => $value === null ? 'NULL' : (string) $value,
+                $row,
+            )),
+            $rows,
+        );
+    }
+}

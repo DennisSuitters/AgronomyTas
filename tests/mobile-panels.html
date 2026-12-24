@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile panels check</title>
+<!--
+  Check the new panels and touch controls on narrow and short screens:
+  offline banner, Layers panel, Bin scroll box, conflict dialog, CSV preview,
+  button sizes, page overflow, touch drawing, panning, pinch zoom and long press.
+  The page fakes the API and uses fresh storage keys for each frame.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/mobile-panels.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+html, body { height: 100%; margin: 0; }
+#farm { display: none; }
+body.frame #farm { display: block; height: 100%; }
+iframe { position: fixed; left: -10000px; top: 0; border: 0; }
+</style>
+</head>
+<body>
+<div id="farm"></div>
+<div id="frames"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const params = new URLSearchParams(location.search);
+const frameMode = params.has('frame');
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+
+if (frameMode) {
+  document.body.classList.add('frame');
+  document.body.dataset.theme = 'light';
+  window.__errors = [];
+  window.addEventListener('error', (event) => window.__errors.push(event.message));
+  window.addEventListener('unhandledrejection', (event) => window.__errors.push(event.reason?.message || String(event.reason)));
+  window.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 0);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+
+  const mode = params.get('mode') || 'online';
+  const storageKey = params.get('storage') || 'check-mobile-frame';
+  const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+  const centerLat = -37.65;
+  const centerLng = 144.7505;
+  const box = (lat, lng, widthM, heightM) => {
+    const dLat = heightM / 110574;
+    const dLng = widthM / perLng(lat);
+    return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+  };
+  const points = box(-37.65, 144.75, 60, 50);
+  const feature = {
+    id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+    crop_type: '', fence_type: 'Electric', asset_type: '', irrigation_type: '', water_supply_type: '',
+    color: '#8a9a5b', notes: '', points, gates: [], area_sqm: polygonAreaSqm(points), length_m: 0,
+    svg: '', version: 1, created_at: '', updated_at: '',
+  };
+  const animals = [{
+    id: 1, farm_id: 1, eid: 'MOBILE-1', name: 'Daisy', species: 'Cattle', sex: 'female', dob: '',
+    weight_kg: 450, health: 'healthy', health_notes: '', area_id: 1,
+    lat: centerLat, lng: centerLng, version: 1,
+  }];
+  const features = [feature];
+  const reminders = [];
+  const farms = [{ id: 1, name: 'Check farm', area_unit: 'sqm', distance_unit: 'm', label_mode: 'always', label_names_only: false, layer_labels: {}, version: 1, created_at: '' }];
+  const trashFeatures = Array.from({ length: 12 }, (_, index) => ({
+    id: 100 + index, name: `Old area ${index + 1}`, category: 'pasture', geometry_type: 'polygon',
+    deleted_at: '2026-12-01 10:00:00',
+  }));
+  const json = (data, status = 200) => new Response(JSON.stringify(data), {
+    status, headers: { 'Content-Type': 'application/json' },
+  });
+  window.__importCalls = [];
+
+  if (mode === 'offline') {
+    const conflictItem = {
+      resource: 'features', method: 'PATCH', id: 1,
+      body: { notes: 'My pending note', base_version: 1 }, params: {},
+      opId: 'op-mobile-conflict', state: 'conflict',
+      error: 'This record changed in another tab or session. Reload it and try again.',
+      current: { ...feature, notes: 'Server note', version: 3 },
+    };
+    localStorage.setItem(`${storageKey}-offline-data`, JSON.stringify({
+      farmId: 1, farms, features, animals, reminders, savedAt: new Date(Date.now() - 3600000).toISOString(),
+    }));
+    localStorage.setItem(`${storageKey}-offline-queue`, JSON.stringify({ farmId: 1, items: [conflictItem] }));
+    const draftMoved = points.map((point, index) => (index === 0 ? [point[0] + 0.00005, point[1]] : [point[0], point[1]]));
+    localStorage.setItem(`${storageKey}-shape-drafts`, JSON.stringify({ version: 2, farmId: 1, farms: { 1: [{
+      farmId: 1, id: 1, name: 'North paddock', label: 'Draft move', baseVersion: 1,
+      points: draftMoved, gates: [], previousPoints: points, previousGates: [], gatesChanged: false,
+    }] }, items: [{
+      farmId: 1, id: 1, name: 'North paddock', label: 'Draft move', baseVersion: 1,
+      points: draftMoved, gates: [], previousPoints: points, previousGates: [], gatesChanged: false,
+    }] }));
+    window.fetch = async () => { throw new Error('Failed to fetch'); };
+  } else {
+    window.fetch = async (input, init = {}) => {
+      const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+      const resource = url.searchParams.get('resource');
+      const method = (init.method || 'GET').toUpperCase();
+      if (resource === 'import') {
+        window.__importCalls.push(method);
+        return json({ features: 0, animals: 0, records: 0, animal_records: 0, reminders: 0, errors: [] });
+      }
+      if (resource === 'farms') return json(farms);
+      if (resource === 'features') return json(features);
+      if (resource === 'livestock') return json(animals);
+      if (resource === 'reminders') return json(reminders);
+      if (resource === 'trash') return json({ features: trashFeatures, animals: [] });
+      if (['records', 'animal-records', 'history', 'photos'].includes(resource)) return json([]);
+      return json(method === 'DELETE' ? {} : {});
+    };
+  }
+
+  window.__editor = createFarmEditor(document.getElementById('farm'), {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm', storageKey,
+  });
+} else {
+  document.getElementById('farm').remove();
+  const log = [];
+  const errors = [];
+  const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+  const rect = (node) => node.getBoundingClientRect();
+  const boxText = (box) => `${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)}`;
+  const overlap = (a, b) => !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+  const visible = (node) => {
+    const cs = node.ownerDocument.defaultView.getComputedStyle(node);
+    const box = rect(node);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && box.width > 0 && box.height > 0 && !node.closest('[hidden]');
+  };
+  const smallButtons = (root) => [...root.querySelectorAll('button')].filter(visible).filter((node) => {
+    const box = rect(node);
+    return box.width < 24 || box.height < 24;
+  }).map((node) => `${(node.getAttribute('aria-label') || node.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 24)} ${Math.round(rect(node).width)}x${Math.round(rect(node).height)}`);
+  const setFile = (input, name, content, type) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([content], name, { type }));
+    Object.defineProperty(input, 'files', { configurable: true, value: transfer.files });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const touch = (win, target, type, x, y, id) => {
+    target.dispatchEvent(new win.PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'touch', pointerId: id, isPrimary: id === 1,
+      button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+    }));
+  };
+
+  const makeFrame = (mode, width, height, storage) => new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    frame.style.width = `${width}px`;
+    frame.style.height = `${height}px`;
+    frame.dataset.storage = storage;
+    frame.src = `mobile-panels.html?frame=1&mode=${mode}&storage=${encodeURIComponent(storage)}`;
+    frame.addEventListener('load', async () => {
+      try {
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        await until(() => doc.querySelectorAll('.fe-feature-row').length === 1, `frame ${width}x${height} list`);
+        if (mode === 'offline') {
+          await until(() => {
+            const banner = doc.querySelector('[data-el="offline-banner"]');
+            return banner && !banner.hidden;
+          }, `frame ${width}x${height} offline banner`);
+        } else {
+          await wait(150);
+        }
+        await wait(120);
+        resolve({ frame, doc, win, editor: win.__editor, mode, width, height });
+      } catch (error) {
+        reject(error);
+      }
+    }, { once: true });
+    document.getElementById('frames').appendChild(frame);
+  });
+
+  (async () => {
+    try {
+      /* -------------------- 390 x 844: panels and touch -------------------- */
+      const f390 = await makeFrame('online', 390, 844, 'check-mobile-390');
+      const { doc: doc390, win: win390, editor: editor390 } = f390;
+      check(
+        'the 390 px page has no horizontal overflow',
+        doc390.documentElement.scrollWidth <= win390.innerWidth,
+        `${doc390.documentElement.scrollWidth} > ${win390.innerWidth}`,
+      );
+      doc390.querySelector('[data-action="toggle-layers"]').click();
+      const panel390 = await until(() => {
+        const panel = doc390.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden && rect(panel).width > 0 ? panel : null;
+      }, '390 Layers panel open');
+      await until(() => panel390.querySelector('[data-bin-row]'), '390 Bin rows');
+      const panel390Box = rect(panel390);
+      check(
+        'the Layers panel fits inside the 390 px screen',
+        panel390Box.left >= -1 && panel390Box.right <= win390.innerWidth + 1,
+        `panel ${boxText(panel390Box)} in ${win390.innerWidth}`,
+      );
+      const bin390 = panel390.querySelector('[data-bin-list]');
+      const bin390Style = win390.getComputedStyle(bin390);
+      const bin390Box = rect(bin390);
+      check(
+        'the Bin list keeps its scroll box in the 390 px Layers panel',
+        ['auto', 'scroll'].includes(bin390Style.overflowY)
+          && bin390.clientHeight > 0 && bin390.clientHeight <= 200
+          && bin390.scrollHeight > bin390.clientHeight
+          && bin390Box.left >= panel390Box.left - 1 && bin390Box.right <= panel390Box.right + 1,
+        `overflow ${bin390Style.overflowY}, client ${bin390.clientHeight}, scroll ${bin390.scrollHeight}, list ${boxText(bin390Box)}, panel ${boxText(panel390Box)}`,
+      );
+      const smallPanel390 = smallButtons(panel390);
+      check(
+        'the Layers panel buttons are at least 24 px on a phone',
+        smallPanel390.length === 0,
+        smallPanel390.join(' | '),
+      );
+      panel390.querySelector('.fe-layer-close').click();
+      await until(() => panel390.hidden, '390 Layers panel closed');
+
+      const canvas390 = doc390.querySelector('[data-el="canvas"]');
+      const canvas390Box = rect(canvas390);
+      const midX = canvas390Box.left + canvas390Box.width / 2;
+      const midY = canvas390Box.top + canvas390Box.height / 2;
+
+      // A long press on an item shows its name.
+      touch(win390, canvas390, 'pointerdown', midX, midY, 1);
+      await wait(700);
+      const longText = doc390.querySelector('[data-el="sr-status"]')?.textContent || '';
+      touch(win390, win390, 'pointerup', midX, midY, 1);
+      await wait(80);
+      check(
+        'a touch long press names the item under the finger',
+        /North paddock|Daisy/.test(longText),
+        longText,
+      );
+
+      // Three touch taps draw an area; Enter finishes it.
+      doc390.querySelector('[data-tool="area"]').click();
+      await wait(60);
+      const drawPoints = [
+        [canvas390Box.left + 90, canvas390Box.top + 90],
+        [canvas390Box.left + 170, canvas390Box.top + 90],
+        [canvas390Box.left + 130, canvas390Box.top + 160],
+      ];
+      for (const [x, y] of drawPoints) {
+        touch(win390, canvas390, 'pointerdown', x, y, 2);
+        touch(win390, win390, 'pointerup', x, y, 2);
+        await wait(30);
+      }
+      await until(() => editor390.getState().draftPoints.length === 3, 'touch draft points');
+      check(
+        'three touch taps add three draft points',
+        editor390.getState().draftPoints.length === 3,
+        JSON.stringify(editor390.getState().draftPoints),
+      );
+      win390.dispatchEvent(new win390.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      const drawnForm = await until(() => doc390.querySelector('form[data-form="feature"][data-id=""]'), 'touch drawn area form');
+      check(
+        'Enter finishes the touch-drawn area and opens its form',
+        Boolean(drawnForm) && /Area drawn/.test(doc390.querySelector('.aurora-toast')?.textContent || doc390.querySelector('.aurora-toasts-live')?.textContent || ''),
+        drawnForm ? 'form shown' : 'no form',
+      );
+      win390.dispatchEvent(new win390.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await until(() => !doc390.querySelector('form[data-form="feature"][data-id=""]'), 'touch drawn area cancelled');
+
+      // One-finger drag on an empty corner pans the map.
+      const panBefore = editor390.getState().view;
+      const panX = canvas390Box.left + canvas390Box.width - 20;
+      const panY = canvas390Box.top + canvas390Box.height - 20;
+      touch(win390, canvas390, 'pointerdown', panX, panY, 3);
+      touch(win390, win390, 'pointermove', panX - 60, panY - 40, 3);
+      touch(win390, win390, 'pointerup', panX - 60, panY - 40, 3);
+      await until(() => {
+        const view = editor390.getState().view;
+        return Math.abs(view.lat - panBefore.lat) > 1e-8 || Math.abs(view.lng - panBefore.lng) > 1e-8;
+      }, 'touch pan view change', 2000);
+      const panAfter = editor390.getState().view;
+      check(
+        'a one-finger drag pans the map',
+        Math.abs(panAfter.lat - panBefore.lat) > 1e-8 || Math.abs(panAfter.lng - panBefore.lng) > 1e-8,
+        JSON.stringify({ before: panBefore, after: panAfter }),
+      );
+
+      // Two fingers moving apart should zoom in.
+      const pinchBefore = editor390.getState().view.zoom;
+      const pinchX = canvas390Box.left + canvas390Box.width / 2;
+      const pinchY = canvas390Box.top + canvas390Box.height / 2;
+      touch(win390, canvas390, 'pointerdown', pinchX - 30, pinchY, 4);
+      await wait(30);
+      touch(win390, canvas390, 'pointerdown', pinchX + 30, pinchY, 5);
+      await wait(30);
+      touch(win390, win390, 'pointermove', pinchX - 75, pinchY, 4);
+      touch(win390, win390, 'pointermove', pinchX + 75, pinchY, 5);
+      await wait(80);
+      touch(win390, win390, 'pointerup', pinchX - 75, pinchY, 4);
+      touch(win390, win390, 'pointerup', pinchX + 75, pinchY, 5);
+      await wait(250);
+      const pinchAfter = editor390.getState().view.zoom;
+      check(
+        'a two-finger pinch zooms the map',
+        Math.abs(pinchAfter - pinchBefore) > 0.01,
+        `zoom ${pinchBefore} -> ${pinchAfter}`,
+      );
+
+      /* -------------------- 320 x 844: CSV import dialog ------------------- */
+      const f320 = await makeFrame('online', 320, 844, 'check-mobile-320');
+      const { doc: doc320, win: win320 } = f320;
+      check(
+        'the 320 px page has no horizontal overflow',
+        doc320.documentElement.scrollWidth <= win320.innerWidth,
+        `${doc320.documentElement.scrollWidth} > ${win320.innerWidth}`,
+      );
+      const importInput320 = doc320.querySelector('[data-el="import-input"]');
+      setFile(importInput320, 'animals.csv', 'eid,name\r\nMOBILE-CSV,Csv cow\r\n', 'text/csv');
+      const importDialog320 = await until(() => {
+        const dialog = doc320.querySelector('dialog.aurorabox');
+        return dialog?.querySelector('[data-action="confirm-import"]') ? dialog : null;
+      }, '320 import dialog open');
+      await wait(80);
+      const importPanel320 = importDialog320.querySelector('.ab-panel.fe-ab-panel') || importDialog320;
+      const importPanelBox320 = rect(importPanel320);
+      const smallImport320 = smallButtons(importPanel320);
+      check(
+        'the CSV import dialog fits inside the 320 px screen',
+        importPanelBox320.left >= -1 && importPanelBox320.right <= win320.innerWidth + 1
+          && importPanelBox320.top >= -1 && importPanelBox320.bottom <= win320.innerHeight + 1
+          && importPanel320.scrollWidth <= importPanel320.clientWidth + 1,
+        `panel ${boxText(importPanelBox320)} in ${win320.innerWidth}x${win320.innerHeight}, scroll ${importPanel320.scrollWidth}/${importPanel320.clientWidth}`,
+      );
+      check(
+        'the CSV import buttons are at least 24 px on a phone',
+        smallImport320.length === 0,
+        smallImport320.join(' | '),
+      );
+      clickCancelImport(importDialog320);
+      await until(() => !doc320.querySelector('dialog.aurorabox [data-action="confirm-import"]'), '320 import dialog closed');
+      await wait(60);
+      check(
+        'Cancel closes the CSV import dialog and sends no import request on a phone',
+        !doc320.querySelector('dialog.aurorabox [data-action="confirm-import"]')
+          && f320.win.__importCalls.length === 0,
+        `import requests ${f320.win.__importCalls.length}`,
+      );
+
+      /* ---------------- 320 x 844: offline banner and conflict ------------ */
+      const f320off = await makeFrame('offline', 320, 844, 'check-mobile-320-offline');
+      const { doc: doc320o, win: win320o } = f320off;
+      const banner320 = doc320o.querySelector('[data-el="offline-banner"]');
+      const chip320 = doc320o.querySelector('[data-action="toggle-layers"]');
+      check(
+        'the 320 px page shows the offline banner with no horizontal overflow',
+        banner320 && !banner320.hidden && /out of date with the server/.test(banner320.textContent || '')
+          && doc320o.documentElement.scrollWidth <= win320o.innerWidth,
+        `${banner320?.textContent || ''} / width ${doc320o.documentElement.scrollWidth} > ${win320o.innerWidth}`,
+      );
+      const bannerBox320 = rect(banner320);
+      const chipBox320 = rect(chip320);
+      check(
+        'the offline banner stays clear of the Layers chip at 320 px',
+        !overlap(bannerBox320, chipBox320),
+        `banner ${boxText(bannerBox320)}, chip ${boxText(chipBox320)}`,
+      );
+      chip320.click();
+      const panel320o = await until(() => {
+        const panel = doc320o.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden && rect(panel).width > 0 ? panel : null;
+      }, '320 offline Layers panel open');
+      await wait(60);
+      const panelBox320o = rect(panel320o);
+      const bannerBox320o = rect(banner320);
+      check(
+        'the 320 px Layers panel fits inside the screen',
+        panelBox320o.left >= -1 && panelBox320o.right <= win320o.innerWidth + 1,
+        `panel ${boxText(panelBox320o)} in ${win320o.innerWidth}`,
+      );
+      check(
+        'the offline banner stays clear of the open Layers panel at 320 px',
+        !overlap(bannerBox320o, panelBox320o),
+        `banner ${boxText(bannerBox320o)}, panel ${boxText(panelBox320o)}`,
+      );
+      panel320o.querySelector('.fe-layer-close').click();
+      await until(() => panel320o.hidden, '320 offline Layers panel closed');
+      banner320.querySelector('[data-action="review-conflicts"]').click();
+      const conflictDialog320 = await until(() => {
+        const dialog = doc320o.querySelector('dialog.aurorabox');
+        return dialog?.querySelector('.fe-conflict-table') ? dialog : null;
+      }, '320 conflict dialog open');
+      await wait(80);
+      const conflictPanel320 = conflictDialog320.querySelector('.ab-panel.fe-ab-panel') || conflictDialog320;
+      const conflictPanelBox320 = rect(conflictPanel320);
+      const conflictTable320 = conflictDialog320.querySelector('.fe-conflict-table');
+      const smallConflict320 = smallButtons(conflictPanel320);
+      check(
+        'the conflict dialog fits inside the 320 px screen without sideways scrolling',
+        conflictPanelBox320.left >= -1 && conflictPanelBox320.right <= win320o.innerWidth + 1
+          && conflictPanelBox320.top >= -1 && conflictPanelBox320.bottom <= win320o.innerHeight + 1
+          && conflictPanel320.scrollWidth <= conflictPanel320.clientWidth + 1
+          && conflictTable320.scrollWidth <= conflictTable320.clientWidth + 1,
+        `panel ${boxText(conflictPanelBox320)} in ${win320o.innerWidth}x${win320o.innerHeight}, panel scroll ${conflictPanel320.scrollWidth}/${conflictPanel320.clientWidth}, table scroll ${conflictTable320.scrollWidth}/${conflictTable320.clientWidth}`,
+      );
+      check(
+        'the conflict dialog buttons are at least 24 px on a phone',
+        smallConflict320.length === 0,
+        smallConflict320.join(' | '),
+      );
+      check(
+        'a notes-only conflict does not show a shape summary or outline',
+        !conflictDialog320.querySelector('[data-conflict-summary]')
+          && !conflictDialog320.querySelector('[data-conflict-preview]')
+          && !conflictDialog320.textContent.includes('Your shape'),
+        `summary ${conflictDialog320.querySelector('[data-conflict-summary]') ? 'shown' : 'hidden'}, preview ${conflictDialog320.querySelector('[data-conflict-preview]') ? 'shown' : 'hidden'}`,
+      );
+      const conflictRows320 = [...conflictTable320.querySelectorAll('tbody tr')];
+      const conflictHeaderCells = [...conflictTable320.querySelectorAll('thead th')];
+      const conflictValueCells = [...conflictTable320.querySelectorAll('tbody td')];
+      check(
+        'the conflict table headers stay in the DOM and fields stack into cards at 320 px',
+        conflictHeaderCells.length === 3
+          && conflictHeaderCells.map((cell) => cell.textContent.trim()).join('|') === 'Field|Your change|Server version'
+          && win320o.getComputedStyle(conflictTable320).display === 'block'
+          && win320o.getComputedStyle(conflictTable320.querySelector('thead')).display === 'none'
+          && conflictRows320.length >= 1
+          && conflictRows320.every((row) => win320o.getComputedStyle(row).display === 'block'
+            && win320o.getComputedStyle(row).borderTopStyle !== 'none')
+          && conflictValueCells.length >= 2
+          && conflictValueCells.every((cell) => Boolean(cell.dataset.label))
+          && conflictRows320.every((row) => {
+            const box = rect(row);
+            return box.left >= -1 && box.right <= win320o.innerWidth + 1;
+          }),
+        `headers ${conflictHeaderCells.length}, rows ${conflictRows320.length}, cells ${conflictValueCells.map((cell) => cell.dataset.label).join('/')}`,
+      );
+      conflictDialog320.querySelector('[data-action="close-dialog"]').click();
+      await until(() => !doc320o.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]'), '320 conflict dialog closed');
+      doc320o.querySelector('[data-feature-row]').click();
+      const draftBlock320 = await until(() => {
+        const block = doc320o.querySelector('[data-shape-drafts]');
+        return block && rect(block).width > 0 ? block : null;
+      }, '320 draft block');
+      await wait(120);
+      const draftBlockNow = doc320o.querySelector('[data-shape-drafts]');
+      const draftBox320 = rect(draftBlockNow);
+      const draftRow320 = draftBlockNow.querySelector('[data-shape-draft]');
+      const draftRowBox320 = rect(draftRow320);
+      const draftButtons320 = [...draftBlockNow.querySelectorAll('button')].filter(visible);
+      check(
+        'shape draft blocks fit inside 320 px without sideways scrolling',
+        draftBlockNow.isConnected && draftBox320.width > 0
+          && draftBox320.left >= -1 && draftBox320.right <= win320o.innerWidth + 1
+          && draftBlockNow.scrollWidth <= draftBlockNow.clientWidth + 1
+          && draftRow320 && draftRowBox320.right <= win320o.innerWidth + 1
+          && draftRowBox320.left >= -1
+          && draftButtons320.length >= 2
+          && draftButtons320.every((button) => {
+            const box = rect(button);
+            return box.left >= -1 && box.right <= win320o.innerWidth + 1 && visible(button);
+          }),
+        `block ${boxText(draftBox320)} scroll ${draftBlockNow.scrollWidth}/${draftBlockNow.clientWidth}, row ${boxText(draftRowBox320)}, buttons ${draftButtons320.map((button) => button.textContent.trim()).join('/')}`,
+      );
+
+      /* -------------- 667 x 375: short landscape panels ------------------- */
+      const fLand = await makeFrame('offline', 667, 375, 'check-mobile-landscape');
+      const { doc: docLand, win: winLand } = fLand;
+      const bannerLand = docLand.querySelector('[data-el="offline-banner"]');
+      const mapPaneLand = docLand.querySelector('.fe-map-pane');
+      const mapBoxLand = rect(mapPaneLand);
+      const bannerBoxLand = rect(bannerLand);
+      check(
+        'the short landscape page has no horizontal overflow and keeps the banner in the map',
+        docLand.documentElement.scrollWidth <= winLand.innerWidth
+          && bannerBoxLand.left >= mapBoxLand.left - 1 && bannerBoxLand.right <= mapBoxLand.right + 1
+          && bannerBoxLand.bottom <= mapBoxLand.bottom + 1,
+        `page ${docLand.documentElement.scrollWidth}/${winLand.innerWidth}, map ${boxText(mapBoxLand)}, banner ${boxText(bannerBoxLand)}`,
+      );
+      docLand.querySelector('[data-action="toggle-layers"]').click();
+      const panelLand = await until(() => {
+        const panel = docLand.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden && rect(panel).width > 0 ? panel : null;
+      }, 'landscape Layers panel open');
+      await wait(60);
+      const panelBoxLand = rect(panelLand);
+      const openBannerBoxLand = rect(bannerLand);
+      check(
+        'the short landscape Layers panel fits across the screen',
+        panelBoxLand.left >= -1 && panelBoxLand.right <= winLand.innerWidth + 1,
+        `panel ${boxText(panelBoxLand)} in ${winLand.innerWidth}`,
+      );
+      check(
+        'the offline banner stays clear of the open Layers panel in short landscape',
+        !overlap(openBannerBoxLand, panelBoxLand),
+        `banner ${boxText(openBannerBoxLand)}, panel ${boxText(panelBoxLand)}`,
+      );
+
+      /* ------------- 280 x 653 and 768 x 600 offline edge cases -------- */
+      const f280off = await makeFrame('offline', 280, 653, 'check-mobile-280-offline');
+      const { doc: doc280o, win: win280o } = f280off;
+      const banner280 = doc280o.querySelector('[data-el="offline-banner"]');
+      doc280o.querySelector('[data-action="toggle-layers"]').click();
+      const panel280 = await until(() => {
+        const panel = doc280o.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden && rect(panel).width > 0 ? panel : null;
+      }, '280 offline Layers panel open');
+      await wait(60);
+      const map280 = rect(doc280o.querySelector('.fe-map-pane'));
+      const banner280Box = rect(banner280);
+      const style280 = rect(doc280o.querySelector('.fe-basemap-switch'));
+      const panel280Box = rect(panel280);
+      check(
+        'the 280 px offline banner stays clear of the toolbar and open Layers panel',
+        !overlap(banner280Box, style280) && !overlap(banner280Box, panel280Box)
+          && banner280Box.left >= map280.left - 1 && banner280Box.right <= map280.right + 1
+          && panel280Box.left >= -1 && panel280Box.right <= win280o.innerWidth + 1
+          && doc280o.documentElement.scrollWidth <= win280o.innerWidth,
+        `banner ${boxText(banner280Box)}, toolbar ${boxText(style280)}, panel ${boxText(panel280Box)}`,
+      );
+
+      const f768off = await makeFrame('offline', 768, 600, 'check-tablet-768-offline');
+      const { doc: doc768o, win: win768o } = f768off;
+      const banner768 = doc768o.querySelector('[data-el="offline-banner"]');
+      const map768 = rect(doc768o.querySelector('.fe-map-pane'));
+      const banner768Box = rect(banner768);
+      const main768 = rect(doc768o.querySelector('.fe-map-toolbar'));
+      const style768 = rect(doc768o.querySelector('.fe-basemap-switch'));
+      check(
+        'the 768 px tablet offline banner stays clear of both toolbars',
+        !overlap(banner768Box, main768) && !overlap(banner768Box, style768)
+          && banner768Box.left >= map768.left - 1 && banner768Box.right <= map768.right + 1
+          && doc768o.documentElement.scrollWidth <= win768o.innerWidth,
+        `banner ${boxText(banner768Box)}, main ${boxText(main768)}, style ${boxText(style768)}`,
+      );
+      doc768o.querySelector('[data-action="toggle-layers"]').click();
+      const panel768 = await until(() => {
+        const panel = doc768o.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden && rect(panel).width > 0 ? panel : null;
+      }, '768 offline Layers panel open');
+      await wait(60);
+      const panel768Box = rect(panel768);
+      const openBanner768 = rect(banner768);
+      check(
+        'the 768 px tablet offline banner stays clear of the open Layers panel',
+        !overlap(openBanner768, panel768Box)
+          && panel768Box.left >= -1 && panel768Box.right <= win768o.innerWidth + 1,
+        `banner ${boxText(openBanner768)}, panel ${boxText(panel768Box)}`,
+      );
+
+      const frameErrors = [f390, f320, f320off, fLand, f280off, f768off].flatMap((item) => (item.win.__errors || []).map((message) => `${item.width}: ${message}`));
+      check('no page errors', frameErrors.length === 0 && errors.length === 0, frameErrors.slice(0, 2).join(' | '));
+    } catch (error) {
+      log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+    }
+
+    const failed = log.filter((line) => line.startsWith('FAIL')).length;
+    document.title = `MOBILE PANELS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+    document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+    const out = document.createElement('pre');
+    out.id = 'check-output';
+    out.textContent = log.join('\n');
+    document.body.appendChild(out);
+  })();
+
+  function clickCancelImport(dialog) {
+    const cancel = dialog.querySelector('[data-action="cancel-import"]');
+    cancel.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,507 @@
+-- AgronomyTas: database example
+-- MySQL 8.0 or MariaDB 10.4 and newer.
+--
+-- The app can make these tables itself. lib/FarmStore.php::ensureSchema() runs
+-- on the first API request and creates every table below.
+--
+-- This file is a template. {{database}} is the database name and {{prefix}} is
+-- the table prefix. Fill them in with:
+--
+--   php bin/load-schema.php                 (uses config.local.php)
+--   php bin/load-schema.php --database=farm --prefix=farm_
+--
+-- Or copy this file and replace the placeholders by hand, then run:
+--
+--   mysql -u root -p < schema.sql
+
+CREATE DATABASE IF NOT EXISTS `{{database}}`
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+USE `{{database}}`;
+
+SET NAMES utf8mb4;
+
+-- One row for each farm. Every other table points at a farm with farm_id.
+-- area_unit, distance_unit and label_mode keep the choices a farm's users have
+-- made, so every browser that opens the farm sees them.
+CREATE TABLE IF NOT EXISTS `{{prefix}}farms` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(120) NOT NULL,
+    `area_unit` VARCHAR(12) NOT NULL DEFAULT 'acres',
+    `distance_unit` VARCHAR(8) NOT NULL DEFAULT 'm',
+    `timezone` VARCHAR(64) NOT NULL DEFAULT 'UTC',
+    `label_mode` VARCHAR(8) NOT NULL DEFAULT 'hover',
+    `label_names_only` TINYINT(1) NOT NULL DEFAULT 0,
+    `layer_labels` VARCHAR(255) NOT NULL DEFAULT '{}',
+    `saved_views` VARCHAR(4000) NOT NULL DEFAULT '[]',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `archived_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Small key and value rows, such as schema_version and demo_seeded.
+CREATE TABLE IF NOT EXISTS `{{prefix}}meta` (
+    `name` VARCHAR(60) NOT NULL,
+    `value` LONGTEXT NOT NULL,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Areas and fences. points holds [[lat, lng], ...] as JSON text.
+-- category = fence with geometry_type = line makes a fence line.
+-- planted_on and harvest_on are the dates for the crop in this area.
+-- gates holds the gates of an area as JSON: id (stable id), at (0 to 1 round
+-- the area), width in metres, swing (in or out) and hinge (left or right).
+-- fence_type is the boundary fence type of an area, or the type of a fence line.
+-- asset_type names a water supply, irrigator or farm asset type.
+-- irrigation_type and water_supply_type name how an area is watered.
+-- deleted_at is set when the row is in the bin.
+CREATE TABLE IF NOT EXISTS `{{prefix}}features` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL,
+    `category` ENUM('pasture','crop','garden','building','road','fence','other','water','structure','irrigator')
+        NOT NULL DEFAULT 'pasture',
+    `geometry_type` ENUM('polygon','line') NOT NULL DEFAULT 'polygon',
+    `crop_type` VARCHAR(60) NOT NULL DEFAULT '',
+    `planted_on` DATE NULL DEFAULT NULL,
+    `harvest_on` DATE NULL DEFAULT NULL,
+    `fence_type` VARCHAR(60) NOT NULL DEFAULT '',
+    `asset_type` VARCHAR(40) NOT NULL DEFAULT '',
+    `irrigation_type` VARCHAR(40) NOT NULL DEFAULT '',
+    `water_supply_type` VARCHAR(40) NOT NULL DEFAULT '',
+    `color` CHAR(7) NOT NULL DEFAULT '#8a9a5b',
+    `notes` TEXT NOT NULL,
+    `points` LONGTEXT NOT NULL,
+    `gates` LONGTEXT NOT NULL,
+    `area_sqm` DOUBLE NOT NULL DEFAULT 0,
+    `length_m` DOUBLE NOT NULL DEFAULT 0,
+    `svg` MEDIUMTEXT NOT NULL,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `grazing_days` INT UNSIGNED NULL DEFAULT NULL,
+    `rest_days` INT UNSIGNED NULL DEFAULT NULL,
+    `rest_since` DATE NULL DEFAULT NULL,
+    `pasture_cover` DOUBLE NULL DEFAULT NULL,
+    `cover_date` DATE NULL DEFAULT NULL,
+    `deleted_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `category_idx` (`category`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One row for each animal. area_id points at a farm_features row, or is NULL.
+CREATE TABLE IF NOT EXISTS `{{prefix}}livestock` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `eid` VARCHAR(40) NOT NULL,
+    `name` VARCHAR(80) NOT NULL DEFAULT '',
+    `species` VARCHAR(40) NOT NULL DEFAULT 'Cattle',
+    `sex` VARCHAR(20) NOT NULL DEFAULT '',
+    `dob` VARCHAR(10) NOT NULL DEFAULT '',
+    `weight_kg` DOUBLE NULL,
+    `target_weight_kg` DOUBLE NULL DEFAULT NULL,
+    `health` ENUM('healthy','watch','sick','treatment') NOT NULL DEFAULT 'healthy',
+    `health_notes` TEXT NOT NULL,
+    `area_id` INT UNSIGNED NULL,
+    `lat` DECIMAL(10,7) NULL,
+    `lng` DECIMAL(10,7) NULL,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `area_since` DATE NULL DEFAULT NULL,
+    `move_on` DATE NULL DEFAULT NULL,
+    `status` VARCHAR(16) NOT NULL DEFAULT 'active',
+    `status_date` DATE NULL DEFAULT NULL,
+    `status_note` VARCHAR(240) NOT NULL DEFAULT '',
+    `dam_id` INT UNSIGNED NULL DEFAULT NULL,
+    `sire_id` INT UNSIGNED NULL DEFAULT NULL,
+    `deleted_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `eid_farm` (`farm_id`, `eid`),
+    KEY `area_idx` (`area_id`),
+    KEY `farm_idx` (`farm_id`),
+    CONSTRAINT `{{prefix}}livestock_area_fk` FOREIGN KEY (`area_id`)
+        REFERENCES `{{prefix}}features` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Grazing, crop, spray, harvest and maintenance notes for one area.
+CREATE TABLE IF NOT EXISTS `{{prefix}}records` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `kind` ENUM('grazing','crop','spray','fertiliser','harvest','maintenance','water','irrigation','issue','other')
+        NOT NULL DEFAULT 'grazing',
+    `record_date` DATE NULL,
+    `note` TEXT NOT NULL,
+    `yield_amount` DECIMAL(12,2) NULL DEFAULT NULL,
+    `yield_unit` VARCHAR(12) NOT NULL DEFAULT '',
+    `product` VARCHAR(120) NOT NULL DEFAULT '',
+    `rate` VARCHAR(120) NOT NULL DEFAULT '',
+    `reentry_until` DATE NULL DEFAULT NULL,
+    `harvest_withhold_until` DATE NULL DEFAULT NULL,
+    `issue_type` VARCHAR(40) NOT NULL DEFAULT '',
+    `severity` VARCHAR(16) NOT NULL DEFAULT '',
+    `issue_status` VARCHAR(16) NOT NULL DEFAULT '',
+    `lat` DECIMAL(10,7) NULL DEFAULT NULL,
+    `lng` DECIMAL(10,7) NULL DEFAULT NULL,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `deleted_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `feature_idx` (`feature_id`),
+    KEY `farm_idx` (`farm_id`),
+    CONSTRAINT `{{prefix}}records_feature_fk` FOREIGN KEY (`feature_id`)
+        REFERENCES `{{prefix}}features` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Photos of an area or an animal. The full image is a file in uploads/photos.
+-- data_url keeps its public path, thumb_url keeps the small preview, and
+-- file_path is the relative path of the stored file. deleted_at keeps a photo
+-- for history restore.
+CREATE TABLE IF NOT EXISTS `{{prefix}}photos` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `entity_type` ENUM('feature','animal','reminder','record') NOT NULL DEFAULT 'feature',
+    `entity_id` INT UNSIGNED NOT NULL,
+    `caption` VARCHAR(120) NOT NULL DEFAULT '',
+    `data_url` MEDIUMTEXT NOT NULL,
+    `thumb_url` MEDIUMTEXT NULL,
+    `file_path` VARCHAR(255) NOT NULL DEFAULT '',
+    `taken_at` DATETIME NULL DEFAULT NULL,
+    `lat` DECIMAL(10,7) NULL DEFAULT NULL,
+    `lng` DECIMAL(10,7) NULL DEFAULT NULL,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `deleted_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `entity_idx` (`entity_type`, `entity_id`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Activity log. Shows changes, moves, bin actions and restores in the editor.
+CREATE TABLE IF NOT EXISTS `{{prefix}}history` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `entity_type` ENUM('feature','animal','farm','record','reminder','photo') NOT NULL DEFAULT 'feature',
+    `entity_id` INT UNSIGNED NOT NULL DEFAULT 0,
+    `action` VARCHAR(24) NOT NULL DEFAULT 'update',
+    `summary` VARCHAR(240) NOT NULL,
+    `details` MEDIUMTEXT NULL,
+    `actor` VARCHAR(120) NOT NULL DEFAULT '',
+    `target_type` ENUM('','feature','animal') NOT NULL DEFAULT '',
+    `target_id` INT UNSIGNED NOT NULL DEFAULT 0,
+    `batch_id` VARCHAR(40) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `entity_idx` (`entity_type`, `entity_id`),
+    KEY `created_idx` (`created_at`),
+    KEY `batch_idx` (`batch_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Planting, harvest and animal care reminders. A done reminder stays listed.
+-- entity_type and entity_id link a reminder to one area or one animal.
+CREATE TABLE IF NOT EXISTS `{{prefix}}reminders` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `title` VARCHAR(160) NOT NULL,
+    `kind` VARCHAR(24) NOT NULL DEFAULT 'other',
+    `due_on` DATE NULL DEFAULT NULL,
+    `repeat_days` INT UNSIGNED NULL DEFAULT NULL,
+    `note` VARCHAR(500) NOT NULL DEFAULT '',
+    `entity_type` ENUM('','feature','animal') NOT NULL DEFAULT '',
+    `entity_id` INT UNSIGNED NULL DEFAULT NULL,
+    `done` TINYINT(1) NOT NULL DEFAULT 0,
+    `assignee` VARCHAR(80) NOT NULL DEFAULT '',
+    `done_by` VARCHAR(80) NOT NULL DEFAULT '',
+    `done_at` DATETIME NULL DEFAULT NULL,
+    `proof_photo_id` INT UNSIGNED NULL DEFAULT NULL,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `deleted_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `due_idx` (`due_on`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Dated treatment and weight records for one animal.
+CREATE TABLE IF NOT EXISTS `{{prefix}}animal_records` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `animal_id` INT UNSIGNED NOT NULL,
+    `kind` ENUM('treatment','weight') NOT NULL DEFAULT 'treatment',
+    `record_date` DATE NULL,
+    `weight_kg` DOUBLE NULL,
+    `note` TEXT NOT NULL,
+    `medicine` VARCHAR(120) NOT NULL DEFAULT '',
+    `dose` VARCHAR(120) NOT NULL DEFAULT '',
+    `withdrawal_until` DATE NULL DEFAULT NULL,
+    `meat_withdrawal_until` DATE NULL DEFAULT NULL,
+    `milk_withdrawal_until` DATE NULL DEFAULT NULL,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `deleted_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `animal_idx` (`animal_id`),
+    KEY `farm_idx` (`farm_id`),
+    CONSTRAINT `{{prefix}}animal_records_animal_fk` FOREIGN KEY (`animal_id`)
+        REFERENCES `{{prefix}}livestock` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Results of queued offline changes. An op_id is saved once, so a repeated
+-- send returns the first result and does not make the change twice.
+CREATE TABLE IF NOT EXISTS `{{prefix}}client_ops` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `op_id` VARCHAR(64) NOT NULL,
+    `resource` VARCHAR(24) NOT NULL DEFAULT '',
+    `result_status` SMALLINT UNSIGNED NOT NULL DEFAULT 200,
+    `result_body` MEDIUMTEXT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `op_unique` (`farm_id`, `op_id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `created_idx` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Sign-in and access events for the audit log.
+CREATE TABLE IF NOT EXISTS `{{prefix}}auth_log` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 0,
+    `actor` VARCHAR(120) NOT NULL DEFAULT '',
+    `action` VARCHAR(40) NOT NULL DEFAULT '',
+    `detail` VARCHAR(255) NOT NULL DEFAULT '',
+    `ip` VARCHAR(64) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `created_idx` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Labeled read-only share links and their expiry and revoke state.
+CREATE TABLE IF NOT EXISTS `{{prefix}}share_links` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `label` VARCHAR(120) NOT NULL DEFAULT '',
+    `view_name` VARCHAR(120) NOT NULL DEFAULT '',
+    `expires_at` DATETIME NULL DEFAULT NULL,
+    `created_by` VARCHAR(120) NOT NULL DEFAULT '',
+    `revoked_at` DATETIME NULL DEFAULT NULL,
+    `layers` VARCHAR(255) NOT NULL DEFAULT '',
+    `hide_notes` TINYINT(1) NOT NULL DEFAULT 0,
+    `passcode_hash` VARCHAR(255) NOT NULL DEFAULT '',
+    `open_count` INT UNSIGNED NOT NULL DEFAULT 0,
+    `first_used_at` DATETIME NULL DEFAULT NULL,
+    `last_used_at` DATETIME NULL DEFAULT NULL,
+    `last_ip` VARCHAR(64) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `created_idx` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Saved backups made before a restore, so a restore can be undone.
+CREATE TABLE IF NOT EXISTS `{{prefix}}backup_snapshots` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `reason` VARCHAR(120) NOT NULL DEFAULT '',
+    `created_by` VARCHAR(120) NOT NULL DEFAULT '',
+    `payload` LONGTEXT NOT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `created_idx` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Signed-in browser sessions, so a person can sign out another device.
+CREATE TABLE IF NOT EXISTS `{{prefix}}sessions` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `session_key` CHAR(64) NOT NULL,
+    `username` VARCHAR(120) NOT NULL DEFAULT '',
+    `name` VARCHAR(120) NOT NULL DEFAULT '',
+    `ip` VARCHAR(64) NOT NULL DEFAULT '',
+    `user_agent` VARCHAR(255) NOT NULL DEFAULT '',
+    `auth_at` INT UNSIGNED NOT NULL DEFAULT 0,
+    `seen_at` INT UNSIGNED NOT NULL DEFAULT 0,
+    `revoked_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `session_key_unique` (`session_key`),
+    KEY `user_idx` (`username`),
+    KEY `seen_idx` (`seen_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Who is looking at the farm now, for live updates and item warnings.
+CREATE TABLE IF NOT EXISTS `{{prefix}}presence` (
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `client_id` VARCHAR(64) NOT NULL,
+    `user_name` VARCHAR(120) NOT NULL DEFAULT '',
+    `item_type` VARCHAR(16) NOT NULL DEFAULT '',
+    `item_id` INT UNSIGNED NOT NULL DEFAULT 0,
+    `seen_at` INT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (`farm_id`, `client_id`),
+    KEY `seen_idx` (`seen_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Withdrawal defaults by species and medicine.
+CREATE TABLE IF NOT EXISTS `{{prefix}}treatment_rules` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `species` VARCHAR(40) NOT NULL DEFAULT '',
+    `medicine` VARCHAR(120) NOT NULL DEFAULT '',
+    `meat_days` INT UNSIGNED NULL DEFAULT NULL,
+    `milk_days` INT UNSIGNED NULL DEFAULT NULL,
+    `dose_days` INT UNSIGNED NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Births, purchases, sales, deaths, transfers and area moves per animal.
+CREATE TABLE IF NOT EXISTS `{{prefix}}animal_movements` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `animal_id` INT UNSIGNED NOT NULL,
+    `move_date` DATE NULL DEFAULT NULL,
+    `kind` VARCHAR(20) NOT NULL DEFAULT 'move',
+    `from_area_id` INT UNSIGNED NULL DEFAULT NULL,
+    `to_area_id` INT UNSIGNED NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `animal_idx` (`animal_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Rain records for the farm or one area.
+CREATE TABLE IF NOT EXISTS `{{prefix}}rainfall` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `rain_date` DATE NULL DEFAULT NULL,
+    `amount_mm` DECIMAL(8,2) NOT NULL DEFAULT 0,
+    `area_id` INT UNSIGNED NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `date_idx` (`rain_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- API tokens for one farm. scope is read (GET only) or write (GET and edits).
+CREATE TABLE IF NOT EXISTS `{{prefix}}api_tokens` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `label` VARCHAR(120) NOT NULL DEFAULT '',
+    `token_hash` CHAR(64) NOT NULL,
+    `created_by` VARCHAR(120) NOT NULL DEFAULT '',
+    `scope` VARCHAR(16) NOT NULL DEFAULT 'read',
+    `expires_at` DATETIME NULL DEFAULT NULL,
+    `last_used_at` DATETIME NULL DEFAULT NULL,
+    `last_used_ip` VARCHAR(64) NOT NULL DEFAULT '',
+    `revoked_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `token_hash_unique` (`token_hash`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Change webhooks with HMAC-signed payloads.
+CREATE TABLE IF NOT EXISTS `{{prefix}}webhooks` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `label` VARCHAR(120) NOT NULL DEFAULT '',
+    `url` VARCHAR(500) NOT NULL,
+    `secret` VARCHAR(120) NOT NULL DEFAULT '',
+    `secret_rotated_at` DATETIME NULL DEFAULT NULL,
+    `active` TINYINT(1) NOT NULL DEFAULT 1,
+    `last_status` SMALLINT NOT NULL DEFAULT 0,
+    `last_called_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One row for each reminder alert sent to a channel, with its result.
+CREATE TABLE IF NOT EXISTS `{{prefix}}notification_deliveries` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `channel` VARCHAR(16) NOT NULL DEFAULT '',
+    `status` VARCHAR(16) NOT NULL DEFAULT '',
+    `error` VARCHAR(500) NOT NULL DEFAULT '',
+    `item_count` INT UNSIGNED NOT NULL DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- SQL accounts for the public sign-in page. farms is '*' for every farm or a JSON list of farm ids.
+CREATE TABLE IF NOT EXISTS `{{prefix}}users` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `username` VARCHAR(120) NOT NULL,
+    `name` VARCHAR(120) NOT NULL DEFAULT '',
+    `email` VARCHAR(190) NOT NULL DEFAULT '',
+    `password_hash` VARCHAR(255) NOT NULL,
+    `role` VARCHAR(16) NOT NULL DEFAULT 'viewer',
+    `farms` VARCHAR(500) NOT NULL DEFAULT '[]',
+    `active` TINYINT(1) NOT NULL DEFAULT 1,
+    `two_factor` TINYINT(1) NOT NULL DEFAULT 0,
+    `last_login_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `username_unique` (`username`),
+    KEY `email_idx` (`email`),
+    KEY `active_idx` (`active`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One-time password reset tokens. Only a SHA-256 hash of each token is stored.
+CREATE TABLE IF NOT EXISTS `{{prefix}}password_resets` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` INT UNSIGNED NOT NULL,
+    `token_hash` CHAR(64) NOT NULL,
+    `expires_at` DATETIME NOT NULL,
+    `used_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `token_hash_unique` (`token_hash`),
+    KEY `user_idx` (`user_id`),
+    KEY `expires_idx` (`expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Feature switches that a manager can change on the admin features page.
+CREATE TABLE IF NOT EXISTS `{{prefix}}feature_flags` (
+    `key` VARCHAR(60) NOT NULL,
+    `label` VARCHAR(120) NOT NULL DEFAULT '',
+    `description` VARCHAR(255) NOT NULL DEFAULT '',
+    `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `{{prefix}}feature_flags` (`key`, `label`, `description`, `enabled`) VALUES
+    ('weather', 'Weather', 'Weather forecast widget, API key settings and weather alerts.', 1),
+    ('sharing', 'Share links', 'Read-only share links, passcodes and calendar feed links.', 1),
+    ('backup', 'Backup and restore', 'Automatic backups, backup snapshots, restore and restore drill.', 1),
+    ('reports', 'Reports and data tools', 'Farm reports, CSV and map exports, and CSV or GeoJSON imports.', 1),
+    ('api_tokens', 'API tokens', 'Long-lived read or write tokens for the HTTP API.', 1),
+    ('webhooks', 'Webhooks', 'Signed webhook calls when farm data changes.', 1),
+    ('notifications', 'Reminder alerts', 'Sending reminder alerts by email or webhook.', 1),
+    ('offline_maps', 'Offline map areas', 'Saving map tiles for use without a network connection.', 1);
+
+-- Notes:
+-- The app adds a farm named "Briar Ridge Farm" when the farms table is empty.
+-- It also adds 9 example areas and 10 example animals once, when the database is
+-- new (FarmStore::seedIfEmpty). The farm_meta row demo_seeded marks that this
+-- has happened, so deleting every area does not bring the demo data back.
+--
+-- To start with an empty map instead, add a farm row and mark demo_seeded
+-- before the first request:
+--
+-- INSERT INTO `{{prefix}}farms` (`name`) VALUES ('My farm');
+-- INSERT INTO `{{prefix}}meta` (`name`, `value`) VALUES ('demo_seeded', '1');

@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Large farm check</title>
+<!--
+  Check a big farm: hundreds of areas and animals must load, draw, pan,
+  select, save and sync without stalls, stale duplicate rows or unbounded
+  DOM growth. Also mount and destroy the editor several times and check
+  that document/window listeners and timers do not pile up.
+  The page fakes the API and changes no farm data.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/large-farm.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:900px}
+.cycle-mount{height:420px;margin-top:8px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Big farm" data-storage-key="check-large-farm"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const nativeAdd = EventTarget.prototype.addEventListener;
+const nativeRemove = EventTarget.prototype.removeEventListener;
+const nativeSetTimeout = window.setTimeout.bind(window);
+const nativeClearTimeout = window.clearTimeout.bind(window);
+const liveGlobal = new Set();
+const pendingTimers = new Map();
+let tracking = false;
+const captureOf = (options) => (typeof options === 'boolean' ? options : Boolean(options?.capture));
+EventTarget.prototype.addEventListener = function add(type, listener, options) {
+  if (tracking && listener && (this === window || this === document)) {
+    if (!options?.signal?.aborted) {
+      const record = { target: this, type, listener, capture: captureOf(options) };
+      liveGlobal.add(record);
+      if (options?.signal) options.signal.addEventListener('abort', () => liveGlobal.delete(record), { once: true });
+    }
+  }
+  return nativeAdd.call(this, type, listener, options);
+};
+EventTarget.prototype.removeEventListener = function remove(type, listener, options) {
+  if (tracking && listener && (this === window || this === document)) {
+    for (const record of liveGlobal) {
+      if (record.target === this && record.type === type && record.listener === listener
+        && record.capture === captureOf(options)) {
+        liveGlobal.delete(record);
+        break;
+      }
+    }
+  }
+  return nativeRemove.call(this, type, listener, options);
+};
+window.setTimeout = function patchedSetTimeout(fn, delay, ...args) {
+  let id;
+  const run = () => {
+    pendingTimers.delete(id);
+    if (typeof fn === 'function') fn(...args);
+    else (0, eval)(String(fn));
+  };
+  id = nativeSetTimeout(run, delay);
+  if (tracking) pendingTimers.set(id, Number(delay) || 0);
+  return id;
+};
+window.clearTimeout = function patchedClearTimeout(id) {
+  pendingTimers.delete(id);
+  return nativeClearTimeout(id);
+};
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 10000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+};
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+function square(lat, lng, metres = 40) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+const FEATURE_COUNT = 320;
+const ANIMAL_COUNT = 240;
+const features = [];
+for (let index = 0; index < FEATURE_COUNT; index += 1) {
+  const id = index + 1;
+  const lat = -37.68 + Math.floor(index / 20) * 0.0025;
+  const lng = 144.72 + (index % 20) * 0.0025;
+  const points = square(lat, lng);
+  features.push({
+    id, farm_id: 1, name: `Area ${String(id).padStart(4, '0')}`, category: 'pasture',
+    geometry_type: 'polygon', crop_type: '', planted_on: '', harvest_on: '', fence_type: '',
+    asset_type: '', irrigation_type: '', water_supply_type: '', color: '#8a9a5b', notes: '',
+    points, gates: [], area_sqm: polygonAreaSqm(points), length_m: 0, svg: '',
+    version: 1, deleted_at: null, created_at: '', updated_at: '',
+  });
+}
+const animals = [];
+for (let index = 0; index < ANIMAL_COUNT; index += 1) {
+  const id = index + 1;
+  const areaId = (index % FEATURE_COUNT) + 1;
+  const feature = features[areaId - 1];
+  animals.push({
+    id, farm_id: 1, eid: `BIG-${String(id).padStart(4, '0')}`,
+    name: `Animal ${String(id).padStart(4, '0')}`, species: index % 2 ? 'Sheep' : 'Cattle',
+    sex: '', dob: '', weight_kg: null, health: 'healthy', health_notes: '',
+    area_id: areaId, lat: feature.points[0][0] + 0.0001, lng: feature.points[0][1] + 0.0001,
+    version: 1, deleted_at: null, created_at: '',
+  });
+}
+const farms = [{ id: 1, name: 'Big farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, version: 1, created_at: '' }];
+let serverOffline = false;
+const patchCalls = [];
+const bodyOf = (init) => (init.body ? JSON.parse(init.body) : {});
+window.fetch = async (input, init = {}) => {
+  if (serverOffline) throw new TypeError('Failed to fetch');
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const body = bodyOf(init);
+  if (resource === 'farms') {
+    if (method === 'PATCH') return json(farms[0]);
+    return json(farms);
+  }
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== feature.version) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.',
+          code: 'stale_version', current: { ...feature } }, 409);
+      }
+      patchCalls.push({ resource: 'features', id, notes: body.notes });
+      const { base_version: _base, ...patch } = body;
+      Object.assign(feature, patch, { version: feature.version + 1 });
+      return json(feature);
+    }
+    return json(features);
+  }
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'reminders') return json([]);
+  if (resource === 'history' || resource === 'records' || resource === 'photos') return json([]);
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  return json({});
+};
+
+const log = [];
+const errors = [];
+await new Promise((resolve) => {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', resolve, { once: true });
+  else resolve();
+});
+await wait(20);
+tracking = true;
+window.addEventListener('error', (event) => errors.push(event.message));
+const baseListeners = liveGlobal.size;
+const baseTimers = pendingTimers.size;
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const listenerSummary = () => [...liveGlobal].reduce((acc, item) => {
+  const key = `${item.target === window ? 'window' : 'document'}:${item.type}`;
+  acc[key] = (acc[key] || 0) + 1;
+  return acc;
+}, {});
+const clearStorage = (prefix) => {
+  try {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith(prefix)) window.localStorage.removeItem(key);
+    }
+  } catch { /* storage may be blocked */ }
+};
+
+(async () => {
+  let editor = null;
+  try {
+    clearStorage('check-large-farm');
+    const t0 = Date.now();
+    editor = createFarmEditor(document.getElementById('farm'), {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Big farm', storageKey: 'check-large-farm',
+    });
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 200
+      && document.querySelectorAll('.fe-animal-row').length === 200, 'large farm rows', 12000);
+    const loadMs = Date.now() - t0;
+    const state = editor.getState();
+    const canvas = document.querySelector('[data-el="canvas"]');
+    const baseNodes = document.querySelectorAll('*').length;
+    check(
+      'a farm with hundreds of items loads with list caps and a drawing map',
+      state.features.length === FEATURE_COUNT && state.animals.length === ANIMAL_COUNT
+        && document.querySelectorAll('.fe-feature-row').length === 200
+        && document.querySelectorAll('.fe-animal-row').length === 200
+        && Boolean(document.querySelector('[data-action="show-more-features"]'))
+        && Boolean(document.querySelector('[data-action="show-more-animals"]'))
+        && canvas && canvas.width > 100 && canvas.height > 100
+        && loadMs < 6000,
+      `load ${loadMs}ms, canvas ${canvas?.width}x${canvas?.height}, nodes ${baseNodes}`,
+    );
+    check('the loaded page keeps the DOM node count bounded',
+      baseNodes < 30000, `${baseNodes} nodes`);
+
+    /* ------------------------------ panning -------------------------------- */
+    const viewBefore = editor.getState().view;
+    const panStart = performance.now();
+    for (let index = 0; index < 30; index += 1) {
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    }
+    await wait(80);
+    const panMs = performance.now() - panStart;
+    const viewAfter = editor.getState().view;
+    const panNodes = document.querySelectorAll('*').length;
+    check(
+      'the map pans smoothly with hundreds of areas and does not add DOM nodes',
+      Math.abs(viewAfter.lng - viewBefore.lng) > 1e-7 && panMs < 2000
+        && panNodes <= baseNodes + 5,
+      `pan ${Math.round(panMs)}ms, lng ${viewBefore.lng} -> ${viewAfter.lng}, nodes ${panNodes}/${baseNodes}`,
+    );
+
+    /* ----------------------------- selection and save ----------------------- */
+    const selectStart = performance.now();
+    click(document.querySelector('[data-feature-row="1"]'));
+    await until(() => editor.getState().selectedFeatureId === 1
+      && document.querySelector('form[data-form="feature"]'), 'large farm selection');
+    const selectMs = performance.now() - selectStart;
+    const selectNodes = document.querySelectorAll('*').length;
+    check(
+      'selecting an area on a large farm updates the inspector quickly',
+      selectMs < 2500 && selectNodes <= baseNodes + 1200
+        && document.querySelector('form[data-form="feature"] input[name="name"]')?.value === 'Area 0001',
+      `select ${Math.round(selectMs)}ms, nodes ${selectNodes}/${baseNodes}`,
+    );
+
+    const saveStart = performance.now();
+    const form = document.querySelector('form[data-form="feature"]');
+    change(form.querySelector('textarea[name="notes"]'), 'Large farm note');
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => features.find((item) => item.id === 1)?.notes === 'Large farm note'
+      && editor.getState().features.find((item) => item.id === 1)?.notes === 'Large farm note', 'large farm save');
+    const saveMs = performance.now() - saveStart;
+    check(
+      'saving an edit on a large farm completes without a stall or extra DOM growth',
+      saveMs < 2500 && patchCalls.filter((call) => call.id === 1 && call.notes === 'Large farm note').length === 1
+        && document.querySelectorAll('*').length <= baseNodes + 1200,
+      `save ${Math.round(saveMs)}ms, calls ${patchCalls.length}`,
+    );
+
+    /* ------------------------------ offline sync ---------------------------- */
+    serverOffline = true;
+    const offlineStart = performance.now();
+    const offlineForm = document.querySelector('form[data-form="feature"]');
+    change(offlineForm.querySelector('textarea[name="notes"]'), 'Large offline note');
+    offlineForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => editor.getState().offlineQueue.length === 1
+      && editor.getState().features.find((item) => item.id === 1)?.notes === 'Large offline note', 'large offline queue');
+    const offlineMs = performance.now() - offlineStart;
+    serverOffline = false;
+    const syncStart = performance.now();
+    click(await until(() => document.querySelector('[data-action="sync-offline"]'), 'large farm sync button'));
+    await until(() => editor.getState().offlineQueue.length === 0
+      && features.find((item) => item.id === 1)?.notes === 'Large offline note', 'large farm sync');
+    const syncMs = performance.now() - syncStart;
+    const finalNodes = document.querySelectorAll('*').length;
+    check(
+      'an offline edit on a large farm syncs quickly and leaves the DOM bounded',
+      offlineMs < 2500 && syncMs < 3000 && editor.getState().features.length === FEATURE_COUNT
+        && editor.getState().animals.length === ANIMAL_COUNT
+        && document.querySelectorAll('.fe-feature-row').length === 200
+        && document.querySelectorAll('.fe-animal-row').length === 200
+        && finalNodes <= baseNodes + 1200 && finalNodes < 30000,
+      `offline ${Math.round(offlineMs)}ms, sync ${Math.round(syncMs)}ms, nodes ${finalNodes}/${baseNodes}`,
+    );
+
+    /* --------------------------- shape edit timing -------------------------- */
+    const shapeBefore = JSON.stringify(features[0].points);
+    const shapeVersionBefore = features[0].version;
+    click(await until(() => document.querySelector('[data-shape-edit]'), 'large shape edit'));
+    await until(() => document.querySelector('[data-shape-edit]')?.getAttribute('aria-pressed') === 'true', 'large shape editing');
+    click(await until(() => document.querySelector('[data-point-step="-1"]'), 'large point step'));
+    await until(() => /Point \d+ of 4/.test(document.querySelector('[data-point-label]')?.textContent || ''), 'large point chosen');
+    const shapeTimingStart = performance.now();
+    for (let index = 0; index < 8; index += 1) {
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    }
+    const shapeTimingMs = performance.now() - shapeTimingStart;
+    await until(() => features[0].version > shapeVersionBefore && JSON.stringify(features[0].points) !== shapeBefore, 'large nudge saved');
+    check(
+      'shape warnings and shared edge checks stay quick on a large farm',
+      shapeTimingMs < 2500 && Boolean(document.querySelector('[data-shape-history]')),
+      `shape nudges ${Math.round(shapeTimingMs)}ms`,
+    );
+    const warningUndoStart = performance.now();
+    const versionBeforeUndo = features[0].version;
+    click(await until(() => document.querySelector('[data-undo-shape]:not([disabled])'), 'large warning undo'));
+    await until(() => features[0].version > versionBeforeUndo
+      && JSON.stringify(features[0].points) === shapeBefore
+      && JSON.stringify(editor.getState().features.find((item) => item.id === 1)?.points) === shapeBefore,
+    'large warning undo restored');
+    const warningUndoMs = performance.now() - warningUndoStart;
+    check(
+      'undoing a shape on a large farm refreshes warnings quickly',
+      warningUndoMs < 2500 && JSON.stringify(features[0].points) === shapeBefore
+        && document.querySelectorAll('*').length < 30000,
+      `undo ${Math.round(warningUndoMs)}ms`,
+    );
+
+    /* --------------------------- mount and destroy -------------------------- */
+    const loadedListeners = liveGlobal.size;
+    editor.destroy();
+    editor = null;
+    await wait(100);
+    const settledListeners = liveGlobal.size;
+    check(
+      'destroying the editor removes its own global listeners and timers',
+      loadedListeners > settledListeners && settledListeners <= baseListeners + 10
+        && pendingTimers.size === baseTimers
+        && document.querySelectorAll('[data-el="canvas"]').length === 0,
+      `listeners ${loadedListeners} -> ${settledListeners} (page base ${baseListeners}) ${JSON.stringify(listenerSummary())}, timers ${pendingTimers.size}/${baseTimers}`,
+    );
+
+    const cycles = [];
+    for (let cycle = 0; cycle < 4; cycle += 1) {
+      const mount = document.createElement('div');
+      mount.className = 'cycle-mount';
+      mount.dataset.farmEditor = '';
+      mount.dataset.api = '../api.php';
+      mount.dataset.icons = '../icons';
+      mount.dataset.farmName = 'Big farm';
+      mount.dataset.storageKey = `check-large-farm-cycle-${cycle}`;
+      document.body.appendChild(mount);
+      clearStorage(`check-large-farm-cycle-${cycle}`);
+      const cyclic = createFarmEditor(mount, {
+        apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Big farm',
+        storageKey: `check-large-farm-cycle-${cycle}`,
+      });
+      await until(() => mount.querySelectorAll('.fe-feature-row').length === 200
+        && mount.querySelectorAll('.fe-animal-row').length === 200, `mount cycle ${cycle}`);
+      const during = { listeners: liveGlobal.size, timers: pendingTimers.size,
+        nodes: mount.querySelectorAll('*').length };
+      cyclic.destroy();
+      await wait(100);
+      const after = { listeners: liveGlobal.size, timers: pendingTimers.size, html: mount.innerHTML.length };
+      mount.remove();
+      cycles.push({ during, after });
+    }
+    const maxDuring = Math.max(...cycles.map((item) => item.during.listeners));
+    const afterDestroy = cycles.map((item) => item.after.listeners);
+    const afterTimers = cycles.map((item) => item.after.timers);
+    check(
+      'repeated mount and destroy cycles do not leak global listeners or timers',
+      maxDuring > settledListeners
+        && afterDestroy.every((count) => count === settledListeners)
+        && afterTimers.every((count) => count <= baseTimers)
+        && cycles.every((item) => item.after.html === 0)
+        && liveGlobal.size === settledListeners,
+      JSON.stringify({ baseListeners, settledListeners, baseTimers, maxDuring, afterDestroy, afterTimers,
+        summary: listenerSummary(), nodes: cycles.map((item) => item.during.nodes) }),
+    );
+    check(
+      'each mount creates one canvas and keeps its own DOM bounded',
+      cycles.every((item) => item.during.nodes > 0 && item.during.nodes < 20000)
+        && document.querySelectorAll('.cycle-mount').length === 0 && document.querySelectorAll('canvas').length === 0,
+      JSON.stringify(cycles.map((item) => item.during.nodes)),
+    );
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + ' :: targets ' + JSON.stringify(listenerSummary())
+      + ' timers ' + pendingTimers.size + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+  } finally {
+    try { editor?.destroy(); } catch { /* ignore */ }
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `LARGE FARM ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

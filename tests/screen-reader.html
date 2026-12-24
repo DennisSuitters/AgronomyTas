@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screen-reader smoke check</title>
+<!--
+  Small page for the optional real screen-reader smoke check. It mounts the
+  editor with fake API data and exposes helpers that open the restore preview
+  and the medicine report so Orca can speak their names. No farm data is read.
+  Run: bash tests/screen-reader/run.sh
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html, body { height: 100%; margin: 0; }
+#farm { height: 100%; }
+dialog.aurorabox, dialog.aurorabox .ab-panel, dialog.aurorabox .fe-dialog-card, ab-dialog {
+  transition: none !important; animation: none !important;
+}
+</style>
+</head>
+<body data-theme="light">
+<button id="sr-start" type="button" style="position:fixed;left:8px;top:8px;z-index:10000;width:160px;height:64px">Start screen-reader check</button>
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-screen-reader"></div>
+<div id="worker-farm" style="position:fixed;left:-10000px;top:0;width:900px;height:700px"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 9000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+const box = (lat, lng, widthM, heightM) => {
+  const dLat = heightM / 110574;
+  const dLng = widthM / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+};
+const points = box(-37.65, 144.75, 40, 30);
+const features = [{
+  id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: 'Electric', color: '#8a9a5b', notes: '', points,
+  gates: [], area_sqm: 1200, length_m: 0, svg: '', version: 1,
+}];
+const animals = [{
+  id: 50, farm_id: 1, eid: '982000012345699', name: 'Daisy', species: 'Cattle',
+  sex: 'female', dob: '', weight_kg: 450, health: 'healthy', health_notes: '',
+  area_id: 1, lat: -37.65 + 6 / 110574, lng: 144.75 + 6 / perLng(-37.65),
+}];
+const farms = [{
+  id: 1, name: 'Check farm', area_unit: 'sqm', distance_unit: 'm',
+  created_at: '', feature_count: 1, animal_count: 1,
+}];
+const apiTokens = [{
+  id: 40, label: 'Weather app', scope: 'read', expires_at: '2027-01-19', expired: false,
+  created_at: '2026-12-01 10:00:00', last_used_at: '2026-12-18 09:00:00',
+  last_used_ip: '203.0.113.5', revoked_at: null,
+}];
+const webhooks = [{
+  id: 50, label: 'Farm hook', url: 'https://example.com/hook', secret: 'hook_secret_check',
+  active: true, last_status: 200, last_error: '', created_at: '2026-12-01 10:00:00',
+  secret_rotated_at: null,
+}];
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  if (resource === 'farms') return json(method === 'PATCH' ? farms[0] : farms);
+  if (resource === 'features') return json(features);
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'api-tokens') return json(apiTokens);
+  if (resource === 'webhooks') return json(webhooks);
+  if (resource === 'backup') {
+    if (method === 'GET') return json({
+      snapshots: [],
+      automatic: {
+        available: true, created_at: '2026-12-19 06:00:00', filename: 'auto.json',
+        encrypted: true, remote_configured: true, remote_uploaded_at: '2026-12-19 06:01:00',
+        last_verified_at: '2026-12-19 06:05:00', remote_checked_at: '2026-12-19 06:06:00',
+        remote_check_ok: true, remote_checksum: 'abc123def4567890abcdef1234567890',
+        last_drill_at: '2026-12-19 06:10:00', drill_ok: false, drill_error: 'The backup file is not readable.',
+        needs_attention: true, warning: 'The last restore drill failed.', legacy_files: 0,
+      },
+      migration: { schema_version: 22, target_version: 22 },
+    });
+    if (url.searchParams.get('preview') === '1') {
+      return json({
+        features: 1, animals: 1, records: 0, photos: 0, reminders: 0,
+        animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0,
+        saved_views: 0, has_farm_settings: false, name: 'Check farm', version: 20,
+        current: { features: 2, animals: 3, records: 0, photos: 0, reminders: 0, animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0, saved_views: 0 },
+        changes: {
+          features: { backup: 1, current: 2, delta: -1 },
+          animals: { backup: 1, current: 3, delta: -2 },
+        },
+        removed: { features: 1, animals: 2 },
+      });
+    }
+    return json({ features, animals });
+  }
+  if (resource === 'medicine-report') {
+    return json({
+      from: '', to: '', species: '', medicine: '',
+      total_treatments: 1,
+      groups: [{
+        medicine: 'Penicillin', species: 'Cattle', treatment_count: 1, animals_treated: 1,
+        first_date: '2026-12-18', last_date: '2026-12-18',
+        latest_meat_withdrawal: '2026-12-28', latest_milk_withdrawal: '2026-12-23',
+        treatments: [
+          { animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699', record_date: '2026-12-18', dose: '10 ml', withdrawal_until: '2026-12-28', meat_withdrawal_until: '2026-12-28', milk_withdrawal_until: '2026-12-23', note: 'Check treatment' },
+        ],
+      }],
+    });
+  }
+  if (resource === 'notifications') {
+    return json({
+      configured: true, count: 1, last_sent_at: '2026-12-19 08:00:00',
+      last_run_at: '2026-12-19 09:00:00', last_run_ok: false,
+      last_run_error: 'SMTP login failed', warning: 'The alert job has not run for 36 hours.',
+    });
+  }
+  if (resource === 'history') {
+    return json([
+      { id: 1, entity_type: 'feature', entity_id: 1, action: 'create', actor: 'Manager One', summary: 'Created North paddock', created_at: '2026-12-19 08:00:00' },
+    ]);
+  }
+  if (['records', 'photos', 'trash', 'animal-records', 'reminders', 'treatment-rules', 'rainfall'].includes(resource)) return json([]);
+  return json({});
+};
+
+window.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 0);
+window.cancelAnimationFrame = (id) => clearTimeout(id);
+createFarmEditor(document.getElementById('farm'), {
+  apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm', storageKey: 'check-screen-reader',
+});
+await until(() => document.querySelectorAll('.fe-feature-row').length === 1
+  && document.querySelectorAll('.fe-animal-row').length === 1, 'farm load');
+
+window.__sr = {
+  async openRestore() {
+    const input = document.querySelector('[data-el="backup-input"]');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify({ features: [features[0]], animals: [animals[0]] })], 'check-backup.json', { type: 'application/json' }));
+    Object.defineProperty(input, 'files', { configurable: true, value: transfer.files });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const dialog = await until(() => {
+      const node = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+      return node && node.open && document.getElementById('fe-restore-preview-summary') ? node : null;
+    }, 'restore preview open');
+    await until(() => document.activeElement === document.getElementById('fe-restore-preview-title'), 'restore heading focus');
+    return { open: true, focus: document.activeElement?.id || document.activeElement?.tagName || '' };
+  },
+  closeDialog() {
+    document.querySelector('dialog.aurorabox[open] [data-action="close-dialog"]')?.click();
+  },
+  async openMedicine() {
+    const panel = document.querySelector('[data-el="layers-panel"]');
+    if (panel.hidden) document.querySelector('[data-action="toggle-layers"]').click();
+    await until(() => !panel.hidden && panel.querySelector('[data-action="medicine-report"]'), 'layers panel open');
+    panel.querySelector('[data-action="medicine-report"]').click();
+    const report = await until(() => {
+      const node = document.querySelector('[data-el="report"]');
+      return node && !node.hidden && node.querySelector('[data-report-kind="medicine"]')
+        && node.querySelector('.fe-medicine-group') ? node : null;
+    }, 'medicine report open');
+    await until(() => document.activeElement === report.querySelector('[data-report-print]'), 'report focus');
+    return { open: true, focus: document.activeElement?.textContent?.trim() || document.activeElement?.tagName || '' };
+  },
+  closeReport() {
+    document.querySelector('[data-report-close]')?.click();
+  },
+  async focusBackupWarning() {
+    const panel = await window.__sr.openLayers();
+    const warning = await until(() => panel.querySelector('[data-backup-warning]'), 'backup warning');
+    warning.tabIndex = -1;
+    warning.focus();
+    return warning.textContent.trim();
+  },
+  async focusOfflineGuide() {
+    const panel = await window.__sr.openLayers();
+    const guide = panel.querySelector('[data-offline-guide]');
+    guide.tabIndex = -1;
+    guide.focus();
+    return guide.textContent.trim();
+  },
+  async focusPatternToggle() {
+    const panel = await window.__sr.openLayers();
+    const toggle = panel.querySelector('[data-layer-toggle="patterns"]');
+    toggle.focus();
+    return toggle.closest('label')?.textContent?.trim() || '';
+  },
+  async openAudit() {
+    const panel = await window.__sr.openLayers();
+    panel.querySelector('[data-action="audit-report"]')?.click();
+    const report = await until(() => {
+      const node = document.querySelector('[data-el="report"]');
+      return node && !node.hidden && node.querySelector('[data-report-kind="audit"]')
+        && node.querySelector('[data-audit-table] tbody tr') ? node : null;
+    }, 'audit report open');
+    await until(() => document.activeElement === report.querySelector('[data-report-print]'), 'audit report focus');
+    return { open: true, focus: document.activeElement?.textContent?.trim() || '' };
+  },
+  async focusWorkerBanner() {
+    if (!window.__workerStarted) {
+      window.__workerStarted = true;
+      createFarmEditor(document.getElementById('worker-farm'), {
+        apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+        storageKey: 'check-screen-reader-worker', role: 'worker',
+      });
+      await until(() => document.querySelectorAll('#worker-farm .fe-feature-row').length === 1, 'worker load');
+    }
+    const banner = await until(() => {
+      const node = document.querySelector('#worker-farm [data-el="worker-banner"]');
+      return node && !node.hidden ? node : null;
+    }, 'worker banner');
+    banner.tabIndex = -1;
+    banner.focus();
+    return banner.textContent.trim();
+  },
+  async openLayers() {
+    const panel = document.querySelector('[data-el="layers-panel"]');
+    if (panel.hidden) document.querySelector('[data-action="toggle-layers"]').click();
+    return await until(() => {
+      const node = document.querySelector('[data-el="layers-panel"]');
+      return node && !node.hidden && node.querySelector('[data-offline-guide]') ? node : null;
+    }, 'layers panel open');
+  },
+};
+window.__srReady = true;
+</script>
+</body>
+</html>

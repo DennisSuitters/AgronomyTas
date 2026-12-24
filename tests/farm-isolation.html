@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Farm isolation check</title>
+<!--
+  Check that two farms keep their own data, labels, selections, forms, Bin
+  and waiting offline changes. The page fakes the API, so it reads no farm data.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom http://127.0.0.1:8790/tests/farm-isolation.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Isolation farm" data-storage-key="check-farm-isolation"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+function square(lat, lng, metres = 60) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function feature(id, farmId, name) {
+  const points = square(-37.65 - id * 0.001, 144.75 + id * 0.001);
+  return {
+    id, farm_id: farmId, name, category: 'pasture', geometry_type: 'polygon',
+    crop_type: '', fence_type: '', asset_type: '', irrigation_type: '', water_supply_type: '',
+    color: '#8a9a5b', notes: '', planted_on: '', harvest_on: '', gates: [], points,
+    area_sqm: polygonAreaSqm(points), length_m: 0, svg: '', version: 1,
+    created_at: '', updated_at: '',
+  };
+}
+function animal(id, farmId, eid, name, areaId) {
+  return {
+    id, farm_id: farmId, eid, name, species: 'Cattle', sex: 'female', dob: '',
+    weight_kg: null, health: 'healthy', health_notes: '', area_id: areaId, lat: null, lng: null,
+    version: 1, created_at: '', updated_at: '',
+  };
+}
+function reminder(id, farmId, title) {
+  return { id, farm_id: farmId, title, kind: 'other', due_on: '2027-02-01', note: '', done: false, version: 1 };
+}
+
+const farms = [
+  { id: 1, name: 'Farm One', area_unit: 'acres', distance_unit: 'm', label_mode: 'always', label_names_only: false, layer_labels: { pasture: true }, version: 1, created_at: '' },
+  { id: 2, name: 'Farm Two', area_unit: 'hectares', distance_unit: 'm', label_mode: 'off', label_names_only: false, layer_labels: { pasture: false }, version: 1, created_at: '' },
+];
+const data = {
+  1: {
+    features: [feature(11, 1, 'Old farm area'), feature(12, 1, 'Old farm second')],
+    animals: [animal(31, 1, 'OLD-1', 'Old animal', 11)],
+    reminders: [reminder(41, 1, 'Old farm reminder')],
+    trash: {
+      features: [{ id: 101, farm_id: 1, name: 'Old bin area', category: 'pasture', geometry_type: 'polygon', deleted_at: '2026-12-01 10:00:00' }],
+      animals: [],
+    },
+  },
+  2: {
+    features: [feature(21, 2, 'New farm area'), feature(22, 2, 'New farm second')],
+    animals: [animal(32, 2, 'NEW-1', 'New animal', 21)],
+    reminders: [reminder(42, 2, 'New farm reminder')],
+    trash: {
+      features: [{ id: 201, farm_id: 2, name: 'New bin area', category: 'pasture', geometry_type: 'polygon', deleted_at: '2026-12-02 10:00:00' }],
+      animals: [],
+    },
+  },
+};
+const calls = [];
+let mockOffline = false;
+window.confirm = () => true;
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const farm = Number(url.searchParams.get('farm') || 0);
+  const body = init.body ? JSON.parse(init.body) : {};
+  calls.push({ method, resource, farm, id, body });
+  if (mockOffline) throw new TypeError('Failed to fetch');
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const row = farms.find((item) => item.id === id);
+      if (!row) return json({ error: 'Farm not found.' }, 404);
+      Object.assign(row, body);
+      delete row.base_version;
+      row.version += 1;
+      return json(row);
+    }
+    return json(farms);
+  }
+  const bucket = data[farm] || data[1];
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const row = bucket.features.find((item) => item.id === id);
+      if (!row) return json({ error: 'Area or feature not found.' }, 404);
+      const patch = { ...body };
+      delete patch.base_version;
+      Object.assign(row, patch);
+      row.version += 1;
+      return json(row);
+    }
+    return json(bucket.features);
+  }
+  if (resource === 'livestock') return json(bucket.animals);
+  if (resource === 'reminders') return json(bucket.reminders);
+  if (resource === 'trash') return json({ features: bucket.trash.features, animals: bucket.trash.animals });
+  if (['records', 'animal-records', 'history', 'photos'].includes(resource)) return json([]);
+  return json({});
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+const check = (name, ok, detail = '') => {
+  document.body.dataset.lastCheck = name;
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+const oldNames = ['Old farm area', 'Old farm second', 'Old animal', 'Old farm reminder', 'Old bin area', 'Half typed old note'];
+
+(async () => {
+  let editor = null;
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 2, 'old farm list');
+
+    /* ----------------------- pending offline edit blocks switch -------------- */
+    mockOffline = true;
+    click(document.querySelector('[data-feature-row="11"]'));
+    const offlineForm = await until(() => document.querySelector('form[data-form="feature"]'), 'old farm edit form');
+    offlineForm.querySelector('[name="notes"]').value = 'Queued old edit';
+    offlineForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => editor.getState().offlineQueue.length === 1, 'old farm edit queued');
+    const switchStart = calls.length;
+    change(document.querySelector('[data-el="farm-select"]'), '2');
+    await until(() => /Sync or remove waiting changes before you switch farms/.test(document.querySelector('.aurora-toast')?.textContent || ''), 'switch blocked message');
+    const blockedState = editor.getState();
+    const savedQueue = JSON.parse(localStorage.getItem('check-farm-isolation-offline-queue') || 'null');
+    check(
+      'a waiting offline change stops the farm switch and stays on the old farm',
+      blockedState.farmId === 1 && blockedState.offlineQueue.length === 1
+        && savedQueue?.farmId === 1
+        && document.querySelector('[data-el="farm-select"]')?.value === '1'
+        && calls.slice(switchStart).every((call) => call.farm !== 2),
+      `farm ${blockedState.farmId}, queue ${blockedState.offlineQueue.length}, saved ${savedQueue?.farmId}`,
+    );
+    mockOffline = false;
+    click(document.querySelector('[data-el="offline-banner"] [data-action="sync-offline"]'));
+    await until(() => editor.getState().offlineQueue.length === 0
+      && data[1].features.find((item) => item.id === 11)?.notes === 'Queued old edit', 'old farm queue synced');
+    const syncCalls = calls.slice(switchStart);
+    check(
+      'the waiting edit synced to the old farm and made no change to the new farm',
+      syncCalls.some((call) => call.method === 'PATCH' && call.resource === 'features' && call.farm === 1 && call.id === 11)
+        && syncCalls.every((call) => call.farm !== 2 || call.method === 'GET')
+        && data[2].features.find((item) => item.id === 21)?.notes === '',
+      JSON.stringify(syncCalls.filter((call) => call.farm === 2)),
+    );
+
+    /* -------------------- half form, selection, open Layers ------------------ */
+    const secondRow = await until(() => document.querySelector('[data-feature-row="12"]'), 'second old row');
+    secondRow.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true, cancelable: true }));
+    await until(() => editor.getState().selectedFeatureIds.includes(12), 'old farm row selected');
+    click(document.querySelector('[data-feature-row="11"]'));
+    const halfForm = await until(() => document.querySelector('form[data-form="feature"]'), 'half filled form');
+    halfForm.querySelector('[name="notes"]').value = 'Half typed old note';
+    click(document.querySelector('[data-action="toggle-layers"]'));
+    const oldBinPanel = await until(() => {
+      const panel = document.querySelector('[data-el="layers-panel"]');
+      return panel && !panel.hidden && panel.querySelector('[data-bin-row="feature:101"]') ? panel : null;
+    }, 'old bin open');
+    const preSwitch = editor.getState();
+    check(
+      'the old farm keeps its labels, selection, half form and Bin before the switch',
+      preSwitch.labelMode === 'always' && preSwitch.layerLabels.pasture === true
+        && oldBinPanel.querySelector('[data-label-mode]')?.value === 'always'
+        && oldBinPanel.querySelector('[data-layer-labels="pasture"]')?.getAttribute('aria-pressed') === 'true'
+        && preSwitch.selectedFeatureId === 11 && preSwitch.selectedFeatureIds.includes(11)
+        && document.querySelector('form[data-form="feature"] textarea[name="notes"]')?.value === 'Half typed old note'
+        && Boolean(oldBinPanel.querySelector('[data-bin-row="feature:101"]')),
+      `label ${preSwitch.labelMode}, selected ${preSwitch.selectedFeatureId}/${preSwitch.selectedFeatureIds.join(',')}`,
+    );
+
+    /* ------------------------------ switch farms ---------------------------- */
+    const secondSwitchStart = calls.length;
+    change(document.querySelector('[data-el="farm-select"]'), '2');
+    await until(() => editor.getState().farmId === 2
+      && editor.getState().features.some((item) => item.id === 21), 'new farm loaded');
+    const newBinPanel = await until(() => {
+      const panel = document.querySelector('[data-el="layers-panel"]');
+      return panel && !panel.hidden && panel.querySelector('[data-bin-row="feature:201"]') ? panel : null;
+    }, 'new bin loaded');
+    const after = editor.getState();
+    const app = document.getElementById('farm');
+    const domHasOld = oldNames.filter((name) => app.textContent.includes(name)
+      || [...app.querySelectorAll('input,textarea')].some((field) => field.value.includes(name)));
+    check(
+      'switching farms clears the old data, selection, half form and waiting changes',
+      after.farmId === 2
+        && after.features.length === 2 && after.features.every((item) => item.farm_id === 2)
+        && after.animals.length === 1 && after.animals.every((item) => item.farm_id === 2)
+        && after.reminders.length === 1 && after.reminders.every((item) => item.farm_id === 2)
+        && after.selectedFeatureId === null
+        && after.selectedFeatureIds.length === 0
+        && after.selectedAnimalIds.length === 0
+        && after.offlineQueue.length === 0
+        && domHasOld.length === 0
+        && !document.querySelector('form[data-form="feature"] textarea[name="notes"]'),
+      `farm ${after.farmId}, selected ${after.selectedFeatureId}/${after.selectedFeatureIds.join(',')}, old ${domHasOld.join(' | ')}`,
+    );
+    check(
+      'the open Layers panel shows only the new farm Bin after the switch',
+      !newBinPanel.hidden
+        && Boolean(newBinPanel.querySelector('[data-bin-row="feature:201"]'))
+        && !newBinPanel.querySelector('[data-bin-row="feature:101"]')
+        && !newBinPanel.textContent.includes('Old bin area'),
+      newBinPanel.querySelector('[data-bin-list]')?.textContent || '',
+    );
+    check(
+      'the labels change to the new farm settings',
+      after.labelMode === 'off' && after.layerLabels.pasture === false
+        && newBinPanel.querySelector('[data-label-mode]')?.value === 'off'
+        && newBinPanel.querySelector('[data-layer-labels="pasture"]')?.getAttribute('aria-pressed') === 'false',
+      `${after.labelMode}, pasture ${after.layerLabels.pasture}`,
+    );
+    const afterSwitchCalls = calls.slice(secondSwitchStart);
+    const newFarmWrites = afterSwitchCalls.filter((call) => call.method !== 'GET'
+      && (call.farm === 2 || (call.resource === 'farms' && call.id === 2)));
+    check(
+      'switching farms sends no old change or setting save to the new farm',
+      newFarmWrites.length === 0
+        && data[2].features.every((item) => !oldNames.includes(item.name) && item.notes === '')
+        && data[2].reminders.every((item) => !oldNames.includes(item.title)),
+      JSON.stringify(newFarmWrites),
+    );
+
+    /* --------------------------- switch back to farm one -------------------- */
+    change(document.querySelector('[data-el="farm-select"]'), '1');
+    await until(() => editor.getState().farmId === 1
+      && editor.getState().features.some((item) => item.id === 11), 'old farm loaded again');
+    await until(() => document.querySelector('[data-bin-row="feature:101"]')
+      && !document.querySelector('[data-bin-row="feature:201"]'), 'old bin restored');
+    const back = editor.getState();
+    check(
+      'switching back brings the old farm labels and Bin back with empty selection',
+      back.labelMode === 'always' && back.layerLabels.pasture === true
+        && back.selectedFeatureId === null && back.selectedFeatureIds.length === 0
+        && Boolean(document.querySelector('[data-bin-row="feature:101"]'))
+        && !document.querySelector('[data-bin-row="feature:201"]')
+        && document.querySelector('[data-label-mode]')?.value === 'always',
+      `label ${back.labelMode}, selected ${back.selectedFeatureId}/${back.selectedFeatureIds.join(',')}`,
+    );
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    editor.destroy();
+    editor = null;
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+    if (editor) editor.destroy();
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `FARM ISOLATION ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

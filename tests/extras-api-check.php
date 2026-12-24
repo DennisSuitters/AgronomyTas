@@ -1,0 +1,498 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Real-server check for the remaining follow-up features.
+ * Run: php tests/ten-followups-api-check.php
+ *
+ * It makes a temporary database, upload folder, backup folder and PHP server,
+ * then removes everything it made. It never opens the farm database.
+ * It checks automatic backup files and download data, share passcode limits
+ * and edits, treatment fields, record edit conflicts, grazing rotation, the
+ * herd report CSV, search data, unified Bin restore and farm archive.
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit("Run this check from the command line.\n");
+}
+
+require_once dirname(__DIR__) . '/lib/FarmStore.php';
+require_once dirname(__DIR__) . '/lib/FarmAccess.php';
+
+$config = require dirname(__DIR__) . '/config.php';
+$dsn = (string) ($config['dsn'] ?? '');
+$prefix = (string) ($config['prefix'] ?? 'farm_');
+preg_match('/dbname=([^;]+)/', $dsn, $match);
+$farmDb = $match[1] ?? '';
+$serverDsn = trim((string) preg_replace('/dbname=[^;]*;?/', '', $dsn), ';');
+$root = dirname(__DIR__);
+$tempDb = 'pasture_extras_check_' . bin2hex(random_bytes(4));
+$tempRoot = sys_get_temp_dir() . '/farm-extras-check-' . bin2hex(random_bytes(4));
+$uploadDir = $tempRoot . '/uploads';
+$backupDir = $tempRoot . '/automatic-backups';
+$serverLog = $tempRoot . '/server.log';
+$pdo = null;
+$proc = null;
+
+$checks = [];
+$check = static function (string $name, bool $ok, string $detail = '') use (&$checks): void {
+    $checks[] = ($ok ? 'PASS ' : 'FAIL ') . $name . ($ok || $detail === '' ? '' : ' :: ' . $detail);
+};
+$removeDir = static function (string $dir) use (&$removeDir): void {
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach (scandir($dir) ?: [] as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $path = $dir . '/' . $item;
+        if (is_dir($path)) {
+            $removeDir($path);
+        } else {
+            @unlink($path);
+        }
+    }
+    @rmdir($dir);
+};
+
+try {
+    $server = new PDO($serverDsn, $config['user'], $config['password'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    ]);
+    $server->exec("CREATE DATABASE `{$tempDb}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    $tempDsn = preg_match('/dbname=/', $dsn)
+        ? (string) preg_replace('/dbname=[^;]*/', 'dbname=' . $tempDb, $dsn)
+        : rtrim($dsn, ';') . ';dbname=' . $tempDb;
+    $pdo = new PDO($tempDsn, $config['user'], $config['password'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    foreach ([$tempRoot . '/lib', $uploadDir, $backupDir] as $folder) {
+        if (!mkdir($folder, 0777, true) && !is_dir($folder)) {
+            throw new RuntimeException('Could not make the temporary folder ' . $folder);
+        }
+    }
+    $setupConfig = $config;
+    $setupConfig['backups'] = ['dir' => $backupDir];
+    $setup = new FarmStore($pdo, $prefix, $setupConfig);
+    $setup->ensureSchema();
+    $setup->seedIfEmpty();
+    foreach (glob($backupDir . '/farm-1-*.json') ?: [] as $seedBackup) {
+        @unlink($seedBackup);
+    }
+    $pdo->exec("DELETE FROM `{$prefix}meta` WHERE name = 'auto_backup_at:1'");
+    foreach (['api.php', 'config.php'] as $file) {
+        if (!copy($root . '/' . $file, $tempRoot . '/' . $file)) {
+            throw new RuntimeException('Could not copy ' . $file);
+        }
+    }
+    foreach (['FarmStore.php', 'FarmApi.php', 'FarmAccounts.php', 'FarmMail.php', 'FarmAccess.php', 'password_compat.php', 'geometry.php'] as $file) {
+        if (!copy($root . '/lib/' . $file, $tempRoot . '/lib/' . $file)) {
+            throw new RuntimeException('Could not copy lib/' . $file);
+        }
+    }
+
+    $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+    if (!$socket) {
+        throw new RuntimeException('Could not find a free port: ' . $errstr);
+    }
+    $address = (string) stream_socket_get_name($socket, false);
+    fclose($socket);
+    $port = (int) substr($address, strrpos($address, ':') + 1);
+    if ($port <= 0) {
+        throw new RuntimeException('Could not get a free port.');
+    }
+
+    $users = [
+        'manager' => [
+            'name' => 'Manager One',
+            'password_hash' => password_hash('manager-pass', PASSWORD_DEFAULT),
+            'role' => 'manager',
+            'farms' => '*',
+        ],
+        'editor' => [
+            'name' => 'Editor Two',
+            'password_hash' => password_hash('editor-pass', PASSWORD_DEFAULT),
+            'role' => 'editor',
+            'farms' => '*',
+        ],
+    ];
+    $env = getenv();
+    if (!is_array($env)) {
+        $env = [];
+    }
+    $env['FARM_DSN'] = $tempDsn;
+    $env['FARM_DB_USER'] = (string) $config['user'];
+    $env['FARM_DB_PASSWORD'] = (string) $config['password'];
+    $env['FARM_TABLE_PREFIX'] = $prefix;
+    $env['FARM_UPLOAD_DIR'] = $uploadDir;
+    $env['FARM_BACKUP_DIR'] = $backupDir;
+    $env['FARM_AUTH_MODE'] = 'login';
+    $env['FARM_AUTH_USERS'] = json_encode($users, JSON_UNESCAPED_SLASHES);
+    $env['FARM_SESSION_NAME'] = 'farm_ten_check_' . bin2hex(random_bytes(3));
+    $env['FARM_AUTH_IDLE_TIMEOUT'] = '1800';
+    $env['FARM_AUTH_ABSOLUTE_TIMEOUT'] = '86400';
+    $env['FARM_AUTH_MAX_FAILED'] = '3';
+    $env['FARM_AUTH_LOCKOUT_SECONDS'] = '60';
+    $env['FARM_AUTH_IP_MAX_FAILED'] = '20';
+    $env['FARM_AUTH_IP_LOCKOUT_SECONDS'] = '600';
+    $env['FARM_PHOTO_QUOTA_BYTES'] = '52428800';
+    $env['FARM_BACKUP_KEY'] = 'extras-check-key-123456';
+    $env['FARM_NOTIFY_EMAIL'] = '';
+    $env['FARM_NOTIFY_WEBHOOK'] = '';
+    $env['FARM_WEBHOOK_ALLOW_PRIVATE'] = '1';
+    unset($env['FARM_SHARE_SECRET']);
+
+    $proc = proc_open(
+        [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $tempRoot],
+        [
+            0 => ['pipe', 'r'],
+            1 => ['file', $serverLog, 'a'],
+            2 => ['file', $serverLog, 'a'],
+        ],
+        $pipes,
+        $tempRoot,
+        $env,
+    );
+    if (!is_resource($proc)) {
+        throw new RuntimeException('Could not start the temporary PHP server.');
+    }
+    if (isset($pipes[0]) && is_resource($pipes[0])) {
+        fclose($pipes[0]);
+    }
+
+    $base = 'http://127.0.0.1:' . $port;
+    $ready = false;
+    $context = stream_context_create(['http' => ['timeout' => 1, 'ignore_errors' => true]]);
+    for ($attempt = 0; $attempt < 100; $attempt += 1) {
+        $raw = @file_get_contents($base . '/api.php?resource=auth', false, $context);
+        $httpStatus = 0;
+        foreach ($http_response_header ?? [] as $line) {
+            if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m)) {
+                $httpStatus = (int) $m[1];
+                break;
+            }
+        }
+        if ($raw !== false && $httpStatus > 0) {
+            $ready = true;
+            break;
+        }
+        usleep(100000);
+    }
+    if (!$ready) {
+        throw new RuntimeException('The temporary PHP server did not start. ' . @file_get_contents($serverLog));
+    }
+
+    $cookies = [];
+    $csrfTokens = [];
+    $http = static function (string $who, string $method, string $path, ?array $body = null, array $headers = []) use ($base, &$cookies, &$csrfTokens, $tempRoot): array {
+        $ch = curl_init($base . $path);
+        $cookie = $cookies[$who] ?? ($tempRoot . '/cookie-' . preg_replace('/[^a-z0-9_-]/i', '-', $who) . '.txt');
+        $cookies[$who] = $cookie;
+        $headerList = ['Content-Type: application/json'];
+        foreach ($headers as $key => $value) {
+            $headerList[] = $key . ': ' . $value;
+        }
+        if (!in_array($method, ['GET', 'HEAD'], true) && !array_key_exists('X-Farm-CSRF', $headers) && !empty($csrfTokens[$who])) {
+            $headerList[] = 'X-Farm-CSRF: ' . $csrfTokens[$who];
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HEADER => true,
+            CURLOPT_HTTPHEADER => $headerList,
+            CURLOPT_COOKIEJAR => $cookie,
+            CURLOPT_COOKIEFILE => $cookie,
+            CURLOPT_TIMEOUT => 10,
+        ]);
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_UNESCAPED_SLASHES));
+        }
+        $raw = (string) curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+        $responseHeaders = substr($raw, 0, $headerSize);
+        $responseBody = substr($raw, $headerSize);
+        curl_close($ch);
+        if (preg_match('/^X-Farm-CSRF:\s*([A-Fa-f0-9]+)\s*$/mi', $responseHeaders, $tokenMatch)) {
+            $csrfTokens[$who] = $tokenMatch[1];
+        }
+        return [$status, json_decode($responseBody, true), $responseBody, $responseHeaders];
+    };
+    $write = ['X-Farm-Request' => '1'];
+    $login = static function (string $who, string $username, string $password) use ($http, $write): array {
+        return $http($who, 'POST', '/api.php?resource=auth', ['username' => $username, 'password' => $password], $write);
+    };
+
+
+    $suffix = bin2hex(random_bytes(4));
+    $today = gmdate('Y-m-d');
+    $hasId = static function (mixed $list, int $id): bool {
+        foreach (is_array($list) ? $list : [] as $row) {
+            if ((int) ($row['id'] ?? 0) === $id) return true;
+        }
+        return false;
+    };
+
+    [$status] = $login('manager', 'manager', 'manager-pass');
+    if ($status !== 200) {
+        throw new RuntimeException('The manager could not sign in: ' . $status);
+    }
+
+    /* ------------------------- treatment rules and animals ------------------ */
+    [$ruleStatus, $rule] = $http('manager', 'POST', '/api.php?resource=treatment-rules&farm=1', [
+        'species' => 'Cattle', 'medicine' => 'Oxytet ' . $suffix, 'meat_days' => 14, 'milk_days' => 7, 'note' => 'Check rule',
+    ], $write);
+    [$animalStatus, $animal] = $http('manager', 'POST', '/api.php?resource=livestock&farm=1', [
+        'eid' => 'EXTRA-' . $suffix, 'name' => 'Extras cow', 'species' => 'Cattle', 'status' => 'active', 'status_note' => 'Bred',
+    ], $write);
+    $animalId = (int) ($animal['id'] ?? 0);
+    [$parentStatus, $parentSaved] = $http('manager', 'POST', '/api.php?resource=livestock&farm=1', [
+        'eid' => 'PARENT-' . $suffix, 'name' => 'Extras bull', 'species' => 'Cattle', 'sex' => 'male',
+    ], $write);
+    $parentId = (int) ($parentSaved['id'] ?? 0);
+    $animalVersion = (int) ($animal['version'] ?? 1);
+    if ($parentId > 0 && $animalId > 0) {
+        [$linkStatus, $linked] = $http('manager', 'PATCH', '/api.php?resource=livestock&farm=1&id=' . $animalId, [
+            'sire_id' => $parentId, 'base_version' => $animalVersion,
+        ], $write);
+        $animalVersion = (int) ($linked['version'] ?? $animalVersion + 1);
+    } else {
+        $linkStatus = 0; $linked = [];
+    }
+    [$treatStatus, $treatment] = $http('manager', 'POST', '/api.php?resource=animal-records&farm=1', [
+        'animal_id' => $animalId, 'kind' => 'treatment', 'record_date' => $today,
+        'medicine' => 'Oxytet ' . $suffix, 'dose' => '20 ml',
+    ], $write);
+    $expectMeat = gmdate('Y-m-d', strtotime($today . ' +14 days'));
+    $expectMilk = gmdate('Y-m-d', strtotime($today . ' +7 days'));
+    $check(
+        'treatment rules fill meat and milk withdrawal dates',
+        $ruleStatus === 201 && ($rule['id'] ?? 0) > 0
+            && $treatStatus === 201 && ($treatment['meat_withdrawal_until'] ?? '') === $expectMeat
+            && ($treatment['milk_withdrawal_until'] ?? '') === $expectMilk
+            && ($treatment['withdrawal_until'] ?? '') === $expectMeat,
+        "rule {$ruleStatus}, treatment {$treatStatus}, body " . json_encode($treatment),
+    );
+    $dueSource = gmdate('Y-m-d', strtotime('-10 days'));
+    $dueDate = gmdate('Y-m-d', strtotime('+4 days'));
+    [$dueTreatStatus, $dueTreatment] = $http('manager', 'POST', '/api.php?resource=animal-records&farm=1', [
+        'animal_id' => $animalId, 'kind' => 'treatment', 'record_date' => $dueSource,
+        'medicine' => 'Oxytet ' . $suffix, 'dose' => '5 ml',
+    ], $write);
+    [$digestStatus, $digest] = $http('manager', 'GET', '/api.php?resource=notifications&farm=1');
+    $withdrawalItems = array_values(array_filter(
+        is_array($digest['digest'] ?? null) ? $digest['digest'] : [],
+        static fn (array $item): bool => ($item['kind'] ?? '') === 'withdrawal'
+            && ($item['date'] ?? '') === $dueDate
+            && str_contains((string) ($item['detail'] ?? ''), 'Oxytet ' . $suffix),
+    ));
+    $check(
+        'the notification digest lists one withdrawal item per due date',
+        $dueTreatStatus === 201 && ($dueTreatment['meat_withdrawal_until'] ?? '') === $dueDate
+            && ($dueTreatment['withdrawal_until'] ?? '') === $dueDate
+            && $digestStatus === 200 && count($withdrawalItems) === 1,
+        "treatment {$dueTreatStatus}, digest {$digestStatus}, items " . json_encode($withdrawalItems),
+    );
+    $check(
+        'an animal keeps its status, dam/sire links and lifecycle fields',
+        $animalStatus === 201 && $parentStatus === 201
+            && $linkStatus === 200 && (int) ($linked['sire_id'] ?? 0) === $parentId
+            && ($linked['status'] ?? '') === 'active' && ($linked['status_note'] ?? '') === 'Bred',
+        "animal {$animalStatus}, parent {$parentStatus}, link {$linkStatus}, body " . json_encode($linked),
+    );
+    [$paddockStatus, $paddock] = $http('manager', 'POST', '/api.php?resource=features&farm=1', [
+        'name' => 'Extras move paddock ' . $suffix, 'category' => 'pasture',
+        'points' => [[-37.615, 144.77], [-37.615, 144.771], [-37.616, 144.771], [-37.616, 144.77]],
+    ], $write);
+    $paddockId = (int) ($paddock['id'] ?? 0);
+    $moveDate = gmdate('Y-m-d', strtotime('-1 day'));
+    [$moveStatus, $movement] = $http('manager', 'POST', '/api.php?resource=animal-movements&farm=1', [
+        'animal_id' => $animalId, 'move_date' => $moveDate, 'kind' => 'move',
+        'to_area_id' => $paddockId, 'note' => 'Rotate paddock',
+    ], $write);
+    [, $animalAfterMove] = $http('manager', 'GET', '/api.php?resource=livestock&farm=1');
+    $movedRow = null;
+    foreach (is_array($animalAfterMove) ? $animalAfterMove : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $animalId) { $movedRow = $row; break; }
+    }
+    $check(
+        'a move movement keeps its date and note and changes the animal area',
+        $paddockStatus === 201 && $moveStatus === 201 && ($movement['kind'] ?? '') === 'move'
+            && ($movement['move_date'] ?? '') === $moveDate && ($movement['note'] ?? '') === 'Rotate paddock'
+            && ($movement['to_area_id'] ?? 0) === $paddockId
+            && is_array($movedRow) && (int) ($movedRow['area_id'] ?? 0) === $paddockId
+            && ($movedRow['area_since'] ?? '') === $moveDate,
+        "paddock {$paddockStatus}, move {$moveStatus}, row " . json_encode($movedRow),
+    );
+    [$blockedSaleStatus, $blockedSale] = $http('manager', 'POST', '/api.php?resource=animal-movements&farm=1', [
+        'animal_id' => $animalId, 'move_date' => $today, 'kind' => 'sale', 'note' => 'Sold at market',
+    ], $write);
+    [$saleStatus, $movement] = $http('manager', 'POST', '/api.php?resource=animal-movements&farm=1', [
+        'animal_id' => $animalId, 'move_date' => $today, 'kind' => 'sale', 'note' => 'Sold at market',
+        'confirm_withdrawal' => true,
+    ], $write);
+    [, $animalAfterSale] = $http('manager', 'GET', '/api.php?resource=livestock&farm=1');
+    $soldRow = null;
+    foreach (is_array($animalAfterSale) ? $animalAfterSale : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $animalId) { $soldRow = $row; break; }
+    }
+    [$moveListStatus, $moveList] = $http('manager', 'GET', '/api.php?resource=animal-movements&farm=1&animal=' . $animalId);
+    $check(
+        'a sale during a withdrawal is blocked until it is confirmed, then marks the animal as sold',
+        $blockedSaleStatus === 409 && ($blockedSale['code'] ?? '') === 'withdrawal_active'
+            && $saleStatus === 201 && ($movement['kind'] ?? '') === 'sale'
+            && $moveListStatus === 200 && count(is_array($moveList) ? $moveList : []) >= 1
+            && is_array($soldRow) && ($soldRow['status'] ?? '') === 'sold',
+        "blocked {$blockedSaleStatus}, move {$saleStatus}, list {$moveListStatus}, animal " . json_encode($soldRow['status'] ?? null),
+    );
+
+    /* ------------------------------- rainfall ------------------------------- */
+    [$rainStatus, $rain] = $http('manager', 'POST', '/api.php?resource=rainfall&farm=1', [
+        'rain_date' => $today, 'amount_mm' => 12.5, 'note' => 'Check rain ' . $suffix,
+    ], $write);
+    [$rainListStatus, $rainList] = $http('manager', 'GET', '/api.php?resource=rainfall&farm=1');
+    [$rainSummaryStatus, $rainSummary] = $http('manager', 'GET', '/api.php?resource=rainfall&farm=1&summary=1&since=' . $today);
+    $check(
+        'rainfall records save, list and sum for a period',
+        $rainStatus === 201 && (float) ($rain['amount_mm'] ?? 0) === 12.5
+            && $rainListStatus === 200 && count(is_array($rainList) ? $rainList : []) >= 1
+            && $rainSummaryStatus === 200 && (float) ($rainSummary['mm'] ?? 0) >= 12.5 && (int) ($rainSummary['days'] ?? 0) >= 1,
+        "create {$rainStatus}, list {$rainListStatus}, summary {$rainSummaryStatus} " . json_encode($rainSummary),
+    );
+
+    /* ------------------------- read-only token access ----------------------- */
+    [$tokenStatus, $tokenData] = $http('manager', 'POST', '/api.php?resource=api-tokens&farm=1', ['label' => 'Extras check'], $write);
+    $token = (string) ($tokenData['token'] ?? '');
+    $tokenId = (int) ($tokenData['id'] ?? 0);
+    $tokenHeaders = ['Authorization' => 'Bearer ' . $token, 'X-Farm-Request' => '1'];
+    [$tokenReadStatus, $tokenRead] = $http('token', 'GET', '/api.php?resource=livestock&farm=1', null, $tokenHeaders);
+    [$tokenWriteStatus] = $http('token', 'POST', '/api.php?resource=livestock&farm=1', ['eid' => 'NOPE-' . $suffix], $tokenHeaders);
+    [$tokenDeniedStatus] = $http('token', 'GET', '/api.php?resource=api-tokens&farm=1', null, $tokenHeaders);
+    $check(
+        'an API token reads farm data and cannot write or read secrets',
+        $tokenStatus === 201 && $token !== '' && $tokenId > 0
+            && $tokenReadStatus === 200 && is_array($tokenRead)
+            && $tokenWriteStatus === 403 && $tokenDeniedStatus === 403,
+        "create {$tokenStatus}, read {$tokenReadStatus}, write {$tokenWriteStatus}, secrets {$tokenDeniedStatus}",
+    );
+    $revokeStatus = $http('manager', 'DELETE', '/api.php?resource=api-tokens&farm=1&id=' . $tokenId, null, $write)[0];
+    [$tokenAfterRevoke] = $http('token', 'GET', '/api.php?resource=livestock&farm=1', null, $tokenHeaders);
+    $check(
+        'a revoked API token is refused',
+        $revokeStatus === 204 && $tokenAfterRevoke === 401,
+        "revoke {$revokeStatus}, after {$tokenAfterRevoke}",
+    );
+
+    /* ------------------------------- webhooks ------------------------------- */
+    [$hookStatus, $hook] = $http('manager', 'POST', '/api.php?resource=webhooks&farm=1', [
+        'label' => 'Extras hook', 'url' => 'http://127.0.0.1:9/hook',
+    ], $write);
+    $hookId = (int) ($hook['id'] ?? 0);
+    [$hookPauseStatus, $hookPaused] = $http('manager', 'PATCH', '/api.php?resource=webhooks&farm=1&id=' . $hookId, ['active' => false], $write);
+    [$hookListStatus, $hookList] = $http('manager', 'GET', '/api.php?resource=webhooks&farm=1');
+    $hookDeleteStatus = $http('manager', 'DELETE', '/api.php?resource=webhooks&farm=1&id=' . $hookId, null, $write)[0];
+    $check(
+        'a webhook can be added, paused, listed and deleted',
+        $hookStatus === 201 && $hookId > 0 && ($hook['secret'] ?? '') !== ''
+            && $hookPauseStatus === 200 && ($hookPaused['active'] ?? true) === false
+            && $hookListStatus === 200 && count(is_array($hookList) ? $hookList : []) >= 1
+            && $hookDeleteStatus === 204,
+        "create {$hookStatus}, pause {$hookPauseStatus}, list {$hookListStatus}, delete {$hookDeleteStatus}",
+    );
+
+    /* ---------------------- backup safety and notifications ----------------- */
+    [$featureStatus] = $http('manager', 'POST', '/api.php?resource=features&farm=1', [
+        'name' => 'Extras paddock ' . $suffix, 'category' => 'pasture',
+        'points' => [[-37.62, 144.78], [-37.62, 144.781], [-37.621, 144.781], [-37.621, 144.78]],
+    ], $write);
+    $files = glob($backupDir . '/farm-1-*.json') ?: [];
+    $newest = $files ? $files[count($files) - 1] : '';
+    $rawBackup = $newest !== '' ? (string) file_get_contents($newest) : '';
+    [$verifyStatus, $verify] = $http('manager', 'POST', '/api.php?resource=backup&farm=1', ['verify' => true], $write);
+    $check(
+        'an automatic backup is encrypted and can be verified',
+        $featureStatus === 201 && $rawBackup !== '' && str_starts_with($rawBackup, 'FARMENC1:')
+            && $verifyStatus === 200 && ($verify['ok'] ?? false) === true
+            && (int) ($verify['summary']['features'] ?? 0) >= 1,
+        "feature {$featureStatus}, encrypted " . (str_starts_with($rawBackup, 'FARMENC1:') ? 'yes' : 'no') . ", verify " . json_encode($verify),
+    );
+    if (!is_dir($tempRoot . '/backups')) {
+        mkdir($tempRoot . '/backups', 0777, true);
+    }
+    file_put_contents($tempRoot . '/backups/farm-legacy-' . $suffix . '.json', '{}');
+    [$legacyListStatus, $legacyList] = $http('manager', 'GET', '/api.php?resource=backup&list=1&farm=1');
+    [$legacyMoveStatus, $legacyMove] = $http('manager', 'POST', '/api.php?resource=backup&farm=1', ['move_legacy' => true, 'confirm' => true], $write);
+    $check(
+        'old public backup files are reported and move to the private folder',
+        $legacyListStatus === 200 && (int) ($legacyList['automatic']['legacy_files'] ?? 0) >= 1
+            && $legacyMoveStatus === 200 && (int) ($legacyMove['moved'] ?? 0) >= 1
+            && is_file($backupDir . '/legacy/farm-legacy-' . $suffix . '.json'),
+        "list " . json_encode($legacyList['automatic'] ?? null) . ", move {$legacyMoveStatus} " . json_encode($legacyMove),
+    );
+    [$notifyStatus, $notify] = $http('manager', 'GET', '/api.php?resource=notifications&farm=1');
+    [$notifySendStatus] = $http('manager', 'POST', '/api.php?resource=notifications&farm=1', ['force' => true], $write);
+    $check(
+        'notification status reports settings and a send needs a channel',
+        $notifyStatus === 200 && ($notify['configured'] ?? true) === false && is_array($notify['digest'] ?? null)
+            && $notifySendStatus === 400,
+        "status {$notifyStatus}, body " . json_encode($notify) . ", send {$notifySendStatus}",
+    );
+
+    /* --------------------- archived farm export and delete ------------------ */
+    $archiveName = 'Extras archive ' . $suffix;
+    [$farmCreateStatus, $farmNew] = $http('manager', 'POST', '/api.php?resource=farms&farm=1', ['name' => $archiveName], $write);
+    $farmNewId = (int) ($farmNew['id'] ?? 0);
+    [, $farmArchived] = $http('manager', 'PATCH', '/api.php?resource=farms&farm=1&id=' . $farmNewId, [
+        'archived' => true, 'confirm_name' => $archiveName, 'base_version' => (int) ($farmNew['version'] ?? 1),
+    ], $write);
+    [$exportStatus, $exportData] = $http('manager', 'GET', '/api.php?resource=farms&farm=1&export=1&id=' . $farmNewId);
+    [$badDeleteStatus] = $http('manager', 'DELETE', '/api.php?resource=farms&farm=1&id=' . $farmNewId, ['confirm_name' => 'Wrong'], $write);
+    [$deleteStatus] = $http('manager', 'DELETE', '/api.php?resource=farms&farm=1&id=' . $farmNewId, ['confirm_name' => $archiveName], $write);
+    $check(
+        'an archived farm exports as JSON and deletes only with its typed name',
+        $farmCreateStatus === 201 && ($farmArchived['archived'] ?? false) === true
+            && $exportStatus === 200 && ($exportData['format'] ?? '') === 'farm-map-backup'
+            && ($exportData['farm']['name'] ?? '') === $archiveName
+            && $badDeleteStatus === 400 && $deleteStatus === 200 && ($exportData['farm']['archived_at'] ?? null) !== null,
+        "create {$farmCreateStatus}, archive " . json_encode($farmArchived['archived'] ?? null) . ", export {$exportStatus}, bad delete {$badDeleteStatus}, delete {$deleteStatus}",
+    );
+
+    /* -------------------- backup restore keeps parent links ----------------- */
+    [, $backupData] = $http('manager', 'GET', '/api.php?resource=backup&farm=1');
+    [$restoreStatus, $restored] = $http('manager', 'POST', '/api.php?resource=backup&farm=1', is_array($backupData) ? $backupData : [], $write);
+    $restoredAnimal = null;
+    $restoredParent = null;
+    foreach (is_array($restored['animals'] ?? null) ? $restored['animals'] : [] as $row) {
+        if (($row['eid'] ?? '') === 'EXTRA-' . $suffix) { $restoredAnimal = $row; }
+        if (($row['eid'] ?? '') === 'PARENT-' . $suffix) { $restoredParent = $row; }
+    }
+    $check(
+        'restoring a backup keeps dam and sire links',
+        $restoreStatus === 200 && is_array($restoredAnimal) && is_array($restoredParent)
+            && (int) ($restoredParent['id'] ?? 0) > 0
+            && (int) ($restoredAnimal['sire_id'] ?? 0) === (int) $restoredParent['id'],
+        "restore {$restoreStatus}, animal " . json_encode($restoredAnimal) . ", parent " . json_encode($restoredParent),
+    );
+} catch (Throwable $error) {
+    $check('the check completes', false, $error->getMessage());
+} finally {
+    if (is_resource($proc)) {
+        @proc_terminate($proc, 15);
+        @proc_close($proc);
+    }
+    if ($pdo instanceof PDO) {
+        $pdo = null;
+    }
+    if (isset($server) && $server instanceof PDO && preg_match('/^pasture_extras_check_[a-f0-9]+$/', $tempDb)) {
+        $server->exec("DROP DATABASE IF EXISTS `{$tempDb}`");
+    }
+    $removeDir($tempRoot);
+}
+
+$failed = count(array_filter($checks, static fn (string $line): bool => str_starts_with($line, 'FAIL')));
+echo implode("\n", $checks), "\n";
+echo 'EXTRAS API CHECK ' . (count($checks) - $failed) . '/' . count($checks) . ' ' . ($failed ? 'FAIL' : 'PASS') . "\n";
+exit($failed ? 1 : 0);

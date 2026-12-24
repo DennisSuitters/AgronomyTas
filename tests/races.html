@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Race check</title>
+<!--
+  Check slow and failed requests: double clicks must not send duplicate
+  changes, old farm responses must not reach a new farm, and a failed save
+  must recover. The page fakes the API, so it reads no farm data.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom http://127.0.0.1:8790/tests/races.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Race farm" data-storage-key="check-races"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+function square(lat, lng, metres = 60) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function feature(id, farmId, name, extra = {}) {
+  const points = extra.points || square(-37.65 - id * 0.002, 144.75 + id * 0.002);
+  return {
+    id, farm_id: farmId, name, category: 'pasture', geometry_type: 'polygon',
+    crop_type: '', fence_type: '', asset_type: '', irrigation_type: '', water_supply_type: '',
+    color: '#8a9a5b', notes: '', planted_on: '', harvest_on: '', gates: [], points,
+    area_sqm: polygonAreaSqm(points), length_m: 0, svg: '', version: 1,
+    created_at: '', updated_at: '', ...extra,
+  };
+}
+function animal(id, farmId, eid, name) {
+  return {
+    id, farm_id: farmId, eid, name, species: 'Cattle', sex: 'female', dob: '',
+    weight_kg: null, health: 'healthy', health_notes: '', area_id: null, lat: null, lng: null,
+    version: 1, created_at: '', updated_at: '',
+  };
+}
+
+const farms = [
+  { id: 1, name: 'Race farm one', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, version: 1, created_at: '' },
+  { id: 2, name: 'Race farm two', area_unit: 'hectares', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, version: 1, created_at: '' },
+];
+const data = {
+  1: {
+    features: [feature(1, 1, 'North paddock'), feature(2, 1, 'South paddock')],
+    animals: [animal(11, 1, 'RACE-1', 'Bess')],
+    reminders: [],
+    trash: { features: [{ id: 3, farm_id: 1, name: 'Deleted paddock', category: 'pasture', geometry_type: 'polygon', deleted_at: '2026-12-01 10:00:00' }], animals: [] },
+  },
+  2: {
+    features: [feature(201, 2, 'East paddock'), feature(202, 2, 'West paddock')],
+    animals: [animal(211, 2, 'RACE-2', 'Daisy')],
+    reminders: [],
+    trash: { features: [], animals: [] },
+  },
+};
+let nextAnimalId = 300;
+let nextFeatureId = 400;
+const calls = [];
+let mockOffline = false;
+let failNextFeaturePatch = false;
+let featurePatchDelay = 0;
+let featureDeleteDelay = 0;
+let trashRestoreDelay = 0;
+let livestockCreateDelay = 0;
+let livestockPatchDelay = 0;
+let animalDeleteDelay = 0;
+let featureLoadDelays = { 1: 0, 2: 0 };
+window.confirm = () => true;
+
+async function delayed(ms) {
+  if (ms > 0) await wait(ms);
+}
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  const farm = Number(url.searchParams.get('farm') || 1);
+  const body = init.body ? JSON.parse(init.body) : {};
+  const bucket = data[farm] || data[1];
+  calls.push({ method, resource, farm, id, body });
+  if (mockOffline) throw new TypeError('Failed to fetch');
+
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const row = farms.find((item) => item.id === id);
+      if (!row) return json({ error: 'Farm not found.' }, 404);
+      Object.assign(row, body);
+      delete row.base_version;
+      row.version += 1;
+      return json(row);
+    }
+    return json(farms);
+  }
+  if (resource === 'features') {
+    if (method === 'POST') {
+      const created = feature(nextFeatureId++, farm, body.name || 'New area', { ...body, points: body.points || square(-37.65, 144.75) });
+      bucket.features.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      if (failNextFeaturePatch) {
+        failNextFeaturePatch = false;
+        return json({ error: 'Temporary server problem.' }, 500);
+      }
+      await delayed(featurePatchDelay);
+      const row = bucket.features.find((item) => item.id === id);
+      if (!row) return json({ error: 'Area or feature not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== row.version) {
+        return json({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...row } }, 409);
+      }
+      const patch = { ...body };
+      delete patch.base_version;
+      Object.assign(row, patch);
+      row.version += 1;
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      await delayed(featureDeleteDelay);
+      const index = bucket.features.findIndex((item) => item.id === id);
+      if (index < 0) return json({ error: 'Area or feature not found.' }, 404);
+      const [removed] = bucket.features.splice(index, 1);
+      removed.deleted_at = '2026-12-16 10:00:00';
+      bucket.trash.features.push(removed);
+      return new Response(null, { status: 204 });
+    }
+    await delayed(featureLoadDelays[farm] || 0);
+    return json(bucket.features);
+  }
+  if (resource === 'livestock') {
+    if (method === 'POST') {
+      await delayed(livestockCreateDelay);
+      if (bucket.animals.some((item) => item.eid === body.eid)) {
+        return json({ error: 'That eID is already registered.' }, 409);
+      }
+      const created = animal(nextAnimalId++, farm, body.eid, body.name || '');
+      bucket.animals.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      await delayed(livestockPatchDelay);
+      const row = bucket.animals.find((item) => item.id === id);
+      if (!row) return json({ error: 'Animal not found.' }, 404);
+      const patch = { ...body };
+      delete patch.base_version;
+      Object.assign(row, patch);
+      row.version += 1;
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      await delayed(animalDeleteDelay);
+      const index = bucket.animals.findIndex((item) => item.id === id);
+      if (index < 0) return json({ error: 'Animal not found.' }, 404);
+      const [removed] = bucket.animals.splice(index, 1);
+      bucket.trash.animals.push({ ...removed, deleted_at: '2026-12-16 10:00:00' });
+      return new Response(null, { status: 204 });
+    }
+    return json(bucket.animals);
+  }
+  if (resource === 'reminders') return json(bucket.reminders);
+  if (resource === 'trash') {
+    if (method === 'POST') {
+      await delayed(trashRestoreDelay);
+      const list = body.entity_type === 'animal' ? bucket.trash.animals : bucket.trash.features;
+      const index = list.findIndex((item) => item.id === Number(body.id));
+      if (index < 0) return json({ error: 'That item is not in the bin.' }, 404);
+      const [restored] = list.splice(index, 1);
+      delete restored.deleted_at;
+      bucket.features.push(restored);
+      return json(restored);
+    }
+    return json({ features: bucket.trash.features, animals: bucket.trash.animals });
+  }
+  if (['records', 'animal-records', 'history', 'photos'].includes(resource)) return json([]);
+  return json({});
+};
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+const check = (name, ok, detail = '') => {
+  document.body.dataset.lastCheck = name;
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+const countCalls = (from, filter) => calls.slice(from).filter(filter).length;
+
+(async () => {
+  let editor = null;
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 2, 'feature list');
+
+    /* --------------------------- double Submit create ----------------------- */
+    click(document.querySelector('[data-action="add-animal"]'));
+    const animalForm = await until(() => document.querySelector('form[data-form="animal"]'), 'new animal form');
+    animalForm.querySelector('[name="eid"]').value = 'DOUBLE-1';
+    animalForm.querySelector('[name="name"]').value = 'Double calf';
+    const createStart = calls.length;
+    livestockCreateDelay = 250;
+    const animalSubmit = animalForm.querySelector('button[type="submit"]');
+    animalSubmit.click();
+    animalSubmit.click();
+    await until(() => editor.getState().animals.some((item) => item.eid === 'DOUBLE-1'), 'animal created');
+    await wait(300);
+    livestockCreateDelay = 0;
+    const createCalls = countCalls(createStart, (call) => call.method === 'POST' && call.resource === 'livestock' && call.body.eid === 'DOUBLE-1');
+    check(
+      'a double click on Save creates one animal',
+      createCalls === 1 && editor.getState().animals.filter((item) => item.eid === 'DOUBLE-1').length === 1,
+      `calls ${createCalls}`,
+    );
+
+    /* --------------------------- double Submit update ----------------------- */
+    click(document.querySelector('[data-feature-row="1"]'));
+    const editForm = await until(() => document.querySelector('form[data-form="feature"]'), 'edit form');
+    editForm.querySelector('[name="name"]').value = 'Saved once';
+    const saveStart = calls.length;
+    featurePatchDelay = 250;
+    const saveButton = editForm.querySelector('button[type="submit"]');
+    saveButton.click();
+    saveButton.click();
+    await until(() => editor.getState().features.find((item) => item.id === 1)?.name === 'Saved once', 'area saved');
+    await wait(300);
+    featurePatchDelay = 0;
+    const saveCalls = countCalls(saveStart, (call) => call.method === 'PATCH' && call.resource === 'features' && call.id === 1);
+    check(
+      'a double click on Save sends one area update',
+      saveCalls === 1,
+      `calls ${saveCalls}`,
+    );
+
+    /* --------------------------- double click Delete ------------------------ */
+    click(document.querySelector('[data-feature-row="2"]'));
+    const deleteButton = await until(() => document.querySelector('[data-delete-feature="2"]'), 'delete button');
+    const deleteStart = calls.length;
+    featureDeleteDelay = 250;
+    click(deleteButton);
+    click(deleteButton);
+    await until(() => !editor.getState().features.some((item) => item.id === 2), 'area deleted');
+    await wait(350);
+    featureDeleteDelay = 0;
+    const deleteCalls = countCalls(deleteStart, (call) => call.method === 'DELETE' && call.resource === 'features' && call.id === 2);
+    check(
+      'a double click on Delete sends one delete',
+      deleteCalls === 1 && !editor.getState().features.some((item) => item.id === 2),
+      `calls ${deleteCalls}`,
+    );
+
+    /* --------------------------- double click Restore ----------------------- */
+    click(document.querySelector('[data-action="toggle-layers"]'));
+    const binPanel = await until(() => {
+      const panel = document.querySelector('[data-el="layers-panel"]');
+      return panel && !panel.hidden && panel.querySelector('[data-bin-list] [data-restore="3"]') ? panel : null;
+    }, 'bin panel');
+    const restoreButton = binPanel.querySelector('[data-bin-list] [data-restore="3"]');
+    const restoreStart = calls.length;
+    trashRestoreDelay = 250;
+    click(restoreButton);
+    click(restoreButton);
+    await until(() => editor.getState().features.some((item) => item.id === 3), 'area restored');
+    await wait(300);
+    trashRestoreDelay = 0;
+    const restoreCalls = countCalls(restoreStart, (call) => call.method === 'POST' && call.resource === 'trash' && Number(call.body.id) === 3);
+    check(
+      'a double click on Restore sends one restore',
+      restoreCalls === 1 && editor.getState().features.filter((item) => item.id === 3).length === 1,
+      `calls ${restoreCalls}`,
+    );
+    click(binPanel.querySelector('.fe-layer-close'));
+    await until(() => document.querySelector('[data-el="layers-panel"]')?.hidden, 'bin closed');
+
+    /* ----------------------------- double click Sync ------------------------ */
+    mockOffline = true;
+    click(document.querySelector('[data-feature-row="1"]'));
+    const syncForm = await until(() => document.querySelector('form[data-form="feature"]'), 'offline sync form');
+    syncForm.querySelector('[name="notes"]').value = 'Sync once';
+    syncForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => editor.getState().offlineQueue.length === 1, 'offline item queued');
+    mockOffline = false;
+    featurePatchDelay = 250;
+    const syncStart = calls.length;
+    const syncButton = await until(() => document.querySelector('[data-el="offline-banner"] [data-action="sync-offline"]'), 'sync button');
+    click(syncButton);
+    click(syncButton);
+    await until(() => editor.getState().offlineQueue.length === 0
+      && editor.getState().features.find((item) => item.id === 1)?.notes === 'Sync once', 'queue synced');
+    await wait(300);
+    featurePatchDelay = 0;
+    const syncCalls = countCalls(syncStart, (call) => call.method === 'PATCH' && call.resource === 'features' && call.id === 1);
+    check(
+      'a double click on Sync sends the waiting change once',
+      syncCalls === 1 && editor.getState().offlineQueue.length === 0,
+      `calls ${syncCalls}`,
+    );
+
+    /* ------------------------- failed request recovery ---------------------- */
+    click(document.querySelector('[data-feature-row="1"]'));
+    const retryForm = await until(() => document.querySelector('form[data-form="feature"]'), 'retry form');
+    retryForm.querySelector('[name="notes"]').value = 'Recovered note';
+    failNextFeaturePatch = true;
+    retryForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => {
+      const err = document.querySelector('form[data-form="feature"] .fe-form-error');
+      return err && !err.hidden && /Temporary server problem/.test(err.textContent);
+    }, 'save error shown');
+    const retryButton = document.querySelector('form[data-form="feature"] button[type="submit"]');
+    check(
+      'a failed save shows the error and enables Save again',
+      retryButton && !retryButton.disabled,
+      `disabled ${retryButton?.disabled}`,
+    );
+    retryButton.click();
+    await until(() => editor.getState().features.find((item) => item.id === 1)?.notes === 'Recovered note', 'retry saved');
+    check(
+      'a retry after a failed save saves the change',
+      editor.getState().features.find((item) => item.id === 1)?.notes === 'Recovered note'
+        && !document.querySelector('form[data-form="feature"] .fe-form-error:not([hidden])'),
+      editor.getState().features.find((item) => item.id === 1)?.notes || '',
+    );
+
+    /* ---------------------- rapid farm switch during load ------------------- */
+    featureLoadDelays = { 1: 350, 2: 0 };
+    const staleStart = calls.length;
+    const staleLoad = editor.refresh();
+    await until(() => calls.slice(staleStart).some((call) => call.method === 'GET'
+      && call.resource === 'features' && call.farm === 1), 'old farm load request started');
+    change(document.querySelector('[data-el="farm-select"]'), '2');
+    await until(() => editor.getState().farmId === 2
+      && editor.getState().features.some((item) => item.id === 201), 'farm two loaded');
+    await staleLoad;
+    await wait(80);
+    const afterLoadSwitch = editor.getState();
+    check(
+      'old farm data does not replace the new farm after a quick switch',
+      afterLoadSwitch.farmId === 2
+        && afterLoadSwitch.features.every((item) => item.farm_id === 2)
+        && !document.querySelector('[data-feature-row="1"]'),
+      `farm ${afterLoadSwitch.farmId}, ${afterLoadSwitch.features.map((item) => item.name).join(', ')}`,
+    );
+    featureLoadDelays = { 1: 0, 2: 0 };
+
+    /* ---------------------- rapid farm switch during save ------------------- */
+    change(document.querySelector('[data-el="farm-select"]'), '1');
+    await until(() => editor.getState().farmId === 1
+      && editor.getState().features.some((item) => item.id === 1), 'farm one loaded again');
+    click(document.querySelector('[data-feature-row="1"]'));
+    const switchForm = await until(() => document.querySelector('form[data-form="feature"]'), 'switch save form');
+    switchForm.querySelector('[name="notes"]').value = 'Save while switching';
+    featurePatchDelay = 350;
+    const saveStartSwitch = calls.length;
+    switchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => countCalls(saveStartSwitch, (call) => call.method === 'PATCH' && call.resource === 'features' && call.farm === 1) === 1, 'farm one save in flight');
+    change(document.querySelector('[data-el="farm-select"]'), '2');
+    await until(() => editor.getState().farmId === 2
+      && editor.getState().features.some((item) => item.id === 201), 'farm two loaded during save');
+    await wait(400);
+    featurePatchDelay = 0;
+    const afterSaveSwitch = editor.getState();
+    check(
+      'an old farm save reply does not change the new farm view',
+      afterSaveSwitch.farmId === 2
+        && afterSaveSwitch.features.every((item) => item.farm_id === 2)
+        && afterSaveSwitch.selectedFeatureId === null
+        && afterSaveSwitch.selectedAnimalIds.length === 0
+        && !document.querySelector('[data-feature-row="1"]'),
+      `selected ${afterSaveSwitch.selectedFeatureId}, rows ${afterSaveSwitch.features.map((item) => item.name).join(', ')}`,
+    );
+
+    /* -------------------- rapid farm switch during animal save ---------------- */
+    change(document.querySelector('[data-el="farm-select"]'), '1');
+    await until(() => editor.getState().farmId === 1
+      && editor.getState().animals.some((item) => item.id === 11), 'farm one animals loaded');
+    click(document.querySelector('[data-animal-row="11"]'));
+    const animalSwitchForm = await until(() => document.querySelector('form[data-form="animal"]'), 'animal switch form');
+    animalSwitchForm.querySelector('input[name="name"]').value = 'Animal save while switching';
+    livestockPatchDelay = 350;
+    const animalSaveStart = calls.length;
+    animalSwitchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => countCalls(animalSaveStart, (call) => call.method === 'PATCH' && call.resource === 'livestock' && call.farm === 1) === 1, 'animal save in flight');
+    change(document.querySelector('[data-el="farm-select"]'), '2');
+    await until(() => editor.getState().farmId === 2
+      && editor.getState().animals.some((item) => item.id === 211), 'farm two loaded during animal save');
+    await wait(400);
+    livestockPatchDelay = 0;
+    const afterAnimalSave = editor.getState();
+    check(
+      'an old farm animal save reply does not change the new farm view',
+      afterAnimalSave.farmId === 2
+        && afterAnimalSave.animals.every((item) => item.farm_id === 2)
+        && afterAnimalSave.animals.find((item) => item.id === 211)?.name === 'Daisy'
+        && afterAnimalSave.selectedAnimalIds.length === 0,
+      `names ${afterAnimalSave.animals.map((item) => item.name).join(', ')}`,
+    );
+
+    /* ------------------ rapid farm switch during animal delete ---------------- */
+    change(document.querySelector('[data-el="farm-select"]'), '1');
+    await until(() => editor.getState().farmId === 1
+      && editor.getState().animals.some((item) => item.id === 11), 'farm one animal delete ready');
+    click(document.querySelector('[data-animal-row="11"]'));
+    const animalDelete = await until(() => document.querySelector('[data-delete-animal="11"]'), 'animal delete button');
+    animalDeleteDelay = 350;
+    const animalDeleteStart = calls.length;
+    click(animalDelete);
+    await until(() => countCalls(animalDeleteStart, (call) => call.method === 'DELETE' && call.resource === 'livestock' && call.farm === 1) === 1, 'animal delete in flight');
+    change(document.querySelector('[data-el="farm-select"]'), '2');
+    await until(() => editor.getState().farmId === 2
+      && editor.getState().animals.some((item) => item.id === 211), 'farm two loaded during animal delete');
+    await wait(400);
+    animalDeleteDelay = 0;
+    const animalDeleteUndo = JSON.parse(localStorage.getItem('check-races-undo') || 'null');
+    check(
+      'an old farm animal delete reply does not touch the new farm or undo list',
+      editor.getState().farmId === 2
+        && editor.getState().animals.every((item) => item.farm_id === 2)
+        && !(animalDeleteUndo?.list || []).some((record) => record.items?.some((item) => item.type === 'animal' && item.id === 11)),
+      JSON.stringify({ animals: editor.getState().animals.map((item) => item.name), undo: animalDeleteUndo }),
+    );
+
+    /* ------------------- rapid farm switch during area delete ----------------- */
+    change(document.querySelector('[data-el="farm-select"]'), '1');
+    await until(() => editor.getState().farmId === 1
+      && editor.getState().features.some((item) => item.id === 1), 'farm one area delete ready');
+    click(document.querySelector('[data-feature-row="1"]'));
+    const areaDelete = await until(() => document.querySelector('[data-delete-feature="1"]'), 'area delete button');
+    featureDeleteDelay = 350;
+    const areaDeleteStart = calls.length;
+    click(areaDelete);
+    await until(() => countCalls(areaDeleteStart, (call) => call.method === 'DELETE' && call.resource === 'features' && call.farm === 1) === 1, 'area delete in flight');
+    change(document.querySelector('[data-el="farm-select"]'), '2');
+    await until(() => editor.getState().farmId === 2
+      && editor.getState().features.some((item) => item.id === 201), 'farm two loaded during area delete');
+    await wait(400);
+    featureDeleteDelay = 0;
+    const areaDeleteUndo = JSON.parse(localStorage.getItem('check-races-undo') || 'null');
+    check(
+      'an old farm area delete reply does not touch the new farm or undo list',
+      editor.getState().farmId === 2
+        && editor.getState().features.every((item) => item.farm_id === 2)
+        && !(areaDeleteUndo?.list || []).some((record) => record.items?.some((item) => item.type === 'feature' && item.id === 1)),
+      JSON.stringify({ features: editor.getState().features.map((item) => item.name), undo: areaDeleteUndo }),
+    );
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    editor.destroy();
+    editor = null;
+  } catch (error) {
+    log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+    if (editor) editor.destroy();
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `RACES ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

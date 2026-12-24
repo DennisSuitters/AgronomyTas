@@ -1,0 +1,3819 @@
+import {
+  polygonAreaSqm,
+  polygonCentroid,
+  polylineLengthM,
+  perimeterM,
+  lineMidpoint,
+  pointInPolygon,
+  formatArea,
+  formatAreaAuto,
+  formatLength,
+  healthColor,
+  spreadPosition,
+  clamp,
+  categoryLabel,
+  fenceDash,
+  gateGeometry,
+  gateLabel,
+  perimeterFractionNear,
+  shapeCheck,
+} from './geo.js';
+
+const TILE = 256;
+const MIN_ZOOM = 3;
+const MAX_ZOOM = 24;
+const WHEEL_ZOOM_STEP = 80;
+const WHEEL_ZOOM_COOLDOWN = 220;
+const GRID_MAX_MPP = 0.12;
+const VEIL_MAX_MPP = 0.04;
+const GATE_HANDLE_RADIUS = 7;
+const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+export const THEMES = {
+  light: {
+    mapBg: '#dfe6ec',
+    grid: 'rgba(27, 39, 52, 0.2)',
+    gridStrong: 'rgba(27, 39, 52, 0.38)',
+    veil: 0.35,
+    labelBg: 'rgba(255, 255, 255, 0.97)',
+    labelBorder: 'rgba(26, 39, 54, 0.55)',
+    labelText: '#1b2734',
+    labelMuted: '#5d6b79',
+    accent: '#2f5d8a',
+    halo: 'rgba(255, 255, 255, 0.9)',
+    vertexFill: '#ffffff',
+    draft: '#2f5d8a',
+    attributionBg: 'rgba(255, 255, 255, 0.88)',
+    attributionText: '#405060',
+    markerRing: '#ffffff',
+    gate: '#a05a2c',
+    gateFill: 'rgba(160, 90, 44, 0.32)',
+    warning: '#b42318',
+    conflictMine: '#c2410c',
+    conflictServer: '#2f5d8a',
+  },
+  dark: {
+    mapBg: '#151c24',
+    grid: 'rgba(233, 238, 244, 0.24)',
+    gridStrong: 'rgba(233, 238, 244, 0.46)',
+    veil: 0.5,
+    labelBg: 'rgba(24, 32, 41, 0.96)',
+    labelBorder: 'rgba(214, 228, 242, 0.5)',
+    labelText: '#e9eef4',
+    labelMuted: '#9fb0bf',
+    accent: '#7fb3e8',
+    halo: 'rgba(10, 16, 22, 0.8)',
+    vertexFill: '#151c24',
+    draft: '#7fb3e8',
+    attributionBg: 'rgba(18, 25, 33, 0.9)',
+    attributionText: '#c3d0db',
+    markerRing: '#0f151b',
+    gate: '#e0a06a',
+    gateFill: 'rgba(224, 160, 106, 0.34)',
+    warning: '#ff8a80',
+    conflictMine: '#ff9a62',
+    conflictServer: '#7fb3e8',
+  },
+  hc: {
+    mapBg: '#000000',
+    grid: 'rgba(255, 255, 255, 0.42)',
+    gridStrong: 'rgba(255, 255, 255, 0.8)',
+    veil: 0.7,
+    labelBg: '#000000',
+    labelBorder: '#ffffff',
+    labelText: '#ffffff',
+    labelMuted: '#f2f2f2',
+    accent: '#ffd400',
+    halo: '#000000',
+    vertexFill: '#000000',
+    draft: '#ffd400',
+    attributionBg: '#000000',
+    attributionText: '#ffffff',
+    markerRing: '#000000',
+    gate: '#ffd400',
+    gateFill: 'rgba(255, 212, 0, 0.42)',
+    warning: '#ffd400',
+    conflictMine: '#ffffff',
+    conflictServer: '#ffd400',
+  },
+};
+
+export const DEFAULT_BASEMAPS = {
+  satellite: {
+    label: 'Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    labelsUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+    maxZoom: 20,
+  },
+  streets: {
+    label: 'Streets',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '© OpenStreetMap contributors',
+    maxZoom: 19,
+  },
+};
+
+const lonToX = (lng, zoom) => ((lng + 180) / 360) * 2 ** zoom * TILE;
+
+const latToY = (lat, zoom) => {
+  const sin = Math.sin((lat * Math.PI) / 180);
+  return (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 2 ** zoom * TILE;
+};
+
+const xToLon = (x, zoom) => (x / (2 ** zoom * TILE)) * 360 - 180;
+
+const yToLat = (y, zoom) => {
+  const n = Math.PI - (2 * Math.PI * y) / (2 ** zoom * TILE);
+  return (180 / Math.PI) * Math.atan((Math.exp(n) - Math.exp(-n)) / 2);
+};
+
+export class MapEngine {
+  constructor(canvas, options = {}, callbacks = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.cb = callbacks;
+    this.theme = THEMES[options.theme] ? options.theme : 'light';
+    this.palette = THEMES[this.theme];
+    this.basemaps = { ...DEFAULT_BASEMAPS, ...(options.basemaps || {}) };
+    this.mapStyle = this.basemaps[options.mapStyle] ? options.mapStyle : 'satellite';
+
+    this.state = {
+      features: [],
+      animals: [],
+      selectedFeatureId: null,
+      selectedFeatureIds: [],
+      selectedAnimalIds: [],
+      tool: 'edit',
+      pendingGeometry: null,
+      preview: [],
+      conflictPreview: [],
+      shapeEditing: false,
+      removingVertex: false,
+      selectedVertex: null,
+      selectedVertices: [],
+      visibleCategories: null,
+      // hover: a label shows for the item under the pointer. always, off.
+      labelMode: 'hover',
+      // Show only the name of each item, in one line.
+      labelNamesOnly: false,
+      // The layers that show labels. Null means every layer.
+      labelCategories: null,
+      // Add clear hatch patterns so areas are not told apart by colour alone.
+      patterns: false,
+      showAnimals: true,
+      snapCorners: true,
+      straightGuides: false,
+      groupPick: false,
+      keepSquare: false,
+      userLocation: null,
+      mapPhotos: [],
+    mapIssues: [],
+    };
+    this.view = { lat: -37.654, lng: 144.754, zoom: 15 };
+    this.size = { w: 0, h: 0, dpr: 1 };
+    this.tiles = new Map();
+    this.emptyTiles = new Set();
+    this.draft = [];
+    this.cursor = null;
+    this.pointer = null;
+    // The item that the last draw named, so a small move need not draw again.
+    this.hoverId = null;
+    this.hoverAnimalId = null;
+    this.hoverCheck = 0;
+    this.screenCache = new Map();
+    this.longPressTimer = 0;
+    this.longPressStart = null;
+    this.longPressShown = false;
+    this.liveGeometry = null;
+    this.snapMark = null;
+    this.guide = null;
+    this.touchDrag = null;
+    this.drag = null;
+    this.marquee = null;
+    this.rect = null;
+    this.placing = null;
+    this.measure = [];
+    this.tapVertex = null;
+    this.selectBox = false;
+    this.moveDelta = null;
+    this.dragPositions = new Map();
+    this.touchPoints = new Map();
+    this.pinch = null;
+    this.wheel = { delta: 0, at: -Infinity, last: -Infinity };
+    this.zooming = false;
+    this.zoomTimer = 0;
+    this.labelMeasureCache = new Map();
+    this.hiddenLabelCount = 0;
+    this.raf = 0;
+    this.lastViewKey = '';
+    this.fontScale = 1;
+
+    this.onPointerDown = this.onPointerDown.bind(this);
+    this.onPointerMove = this.onPointerMove.bind(this);
+    this.onPointerUp = this.onPointerUp.bind(this);
+    this.onPointerLeave = this.onPointerLeave.bind(this);
+    this.onWheel = this.onWheel.bind(this);
+    this.onDoubleClick = this.onDoubleClick.bind(this);
+    this.onKeyDown = this.onKeyDown.bind(this);
+    this.onContextMenu = this.onContextMenu.bind(this);
+    this.resize = this.resize.bind(this);
+
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+    canvas.addEventListener('pointerleave', this.onPointerLeave);
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    canvas.addEventListener('dblclick', this.onDoubleClick);
+    canvas.addEventListener('keydown', this.onKeyDown);
+    canvas.addEventListener('contextmenu', this.onContextMenu);
+
+    this.resizeObserver = new ResizeObserver(this.resize);
+    if (canvas.parentElement) this.resizeObserver.observe(canvas.parentElement);
+    this.resize();
+  }
+
+  destroy() {
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
+    this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
+    this.canvas.removeEventListener('wheel', this.onWheel);
+    this.canvas.removeEventListener('dblclick', this.onDoubleClick);
+    this.canvas.removeEventListener('keydown', this.onKeyDown);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+    this.resizeObserver.disconnect();
+    this.touchPoints.clear();
+    this.pinch = null;
+    cancelAnimationFrame(this.raf);
+    if (this.hoverCheck) cancelAnimationFrame(this.hoverCheck);
+    if (this.zoomTimer) clearTimeout(this.zoomTimer);
+    this.cancelLongPress();
+  }
+
+  setTheme(theme) {
+    this.theme = THEMES[theme] ? theme : 'light';
+    this.palette = THEMES[this.theme];
+    this.requestDraw();
+  }
+
+  /** Set the map text scale from the browser font size. */
+  setFontScale(scale) {
+    const next = clamp(Number(scale) || 1, 1, 2);
+    if (next === this.fontScale) return;
+    this.fontScale = next;
+    this.labelMeasureCache.clear();
+    this.requestDraw();
+  }
+
+  /** Set a canvas font with the current map text scale. */
+  setFont(ctx, weight, size) {
+    const scaled = Math.round(size * this.fontScale * 10) / 10;
+    ctx.font = `${weight} ${scaled}px ${FONT}`;
+  }
+
+  /** Turn the colour-blind and print-safe map patterns on or off. */
+  setPatterns(on) {
+    const next = Boolean(on);
+    if (this.state.patterns === next) return;
+    this.state.patterns = next;
+    this.requestDraw();
+  }
+
+  /** A dark pattern stroke that stays clear in light, dark and high-contrast themes. */
+  patternStroke() {
+    if (this.theme === 'hc') return 'rgba(255, 255, 255, 0.62)';
+    if (this.theme === 'dark') return 'rgba(255, 255, 255, 0.38)';
+    return 'rgba(0, 0, 0, 0.3)';
+  }
+
+  setMapStyle(style) {
+    if (!this.basemaps[style]) return;
+    this.mapStyle = style;
+    this.requestDraw();
+  }
+
+  /** With the box mode on, a plain drag selects several items, without the Shift key. */
+  setSelectBox(value) {
+    this.selectBox = Boolean(value);
+    this.updateCursor();
+  }
+
+  /** True when a point is on the part of the map you can see. */
+  isPointInView(point) {
+    if (!Array.isArray(point)) return false;
+    const { x, y } = this.toScreen(point);
+    return x >= 0 && x <= this.size.w && y >= 0 && y <= this.size.h;
+  }
+
+  /** The change in latitude and longitude for a movement in screen pixels. */
+  latLngDelta(dxPixels, dyPixels) {
+    const zoom = this.view.zoom;
+    return [
+      yToLat(latToY(this.view.lat, zoom) + dyPixels, zoom) - this.view.lat,
+      xToLon(lonToX(this.view.lng, zoom) + dxPixels, zoom) - this.view.lng,
+    ];
+  }
+
+  setState(patch) {
+    const previous = this.state;
+    this.state = { ...this.state, ...patch };
+
+    const selectionChanged =
+      'selectedFeatureId' in patch && patch.selectedFeatureId !== previous.selectedFeatureId;
+    const featuresChanged = 'features' in patch && !(this.drag && this.drag.type === 'vertex');
+    const labelModeChanged = 'labelMode' in patch && patch.labelMode !== previous.labelMode;
+    const pointEditingOff = selectionChanged || Boolean(patch.removingVertex)
+      || patch.shapeEditing === false || ('tool' in patch && patch.tool !== 'edit');
+    if (pointEditingOff) {
+      this.tapVertex = null;
+      this.snapMark = null;
+      this.guide = null;
+      this.touchDrag = null;
+      this.state.selectedVertex = null;
+      this.state.selectedVertices = [];
+    } else if ('selectedVertices' in patch || 'selectedVertex' in patch) {
+      const raw = 'selectedVertices' in patch
+        ? (Array.isArray(patch.selectedVertices) ? patch.selectedVertices : [])
+        : (Number.isInteger(patch.selectedVertex) ? [patch.selectedVertex] : []);
+      const valid = [];
+      for (const index of raw) {
+        if (Number.isInteger(index) && !valid.includes(index)) valid.push(index);
+      }
+      this.state.selectedVertices = valid;
+      this.state.selectedVertex = valid.length ? valid[valid.length - 1] : null;
+    }
+    if (selectionChanged || featuresChanged) this.syncLiveGeometry();
+    this.state.selectedVertices = this.state.selectedVertices.filter((index) => this.liveGeometry
+      && index >= 0 && index < this.liveGeometry.length);
+    if (!this.state.selectedVertices.includes(this.state.selectedVertex)) {
+      this.state.selectedVertex = this.state.selectedVertices.length
+        ? this.state.selectedVertices[this.state.selectedVertices.length - 1] : null;
+    }
+
+    if (labelModeChanged || (this.state.labelMode !== 'off' && (featuresChanged || 'animals' in patch))) {
+      this.checkHover();
+    }
+
+    if ('groupPick' in patch && patch.groupPick) {
+      this.tapVertex = null;
+      this.touchDrag = null;
+    }
+
+    if ('tool' in patch && patch.tool !== previous.tool) {
+      this.draft = [];
+      this.cursor = null;
+      this.measure = [];
+      this.tapVertex = null;
+      this.cb.onDraftChange?.(0);
+    }
+
+    if (!(this.drag && (this.drag.type === 'animals' || this.drag.type === 'features'))) {
+      this.dragPositions.clear();
+    }
+
+    this.updateCursor();
+    this.requestDraw();
+  }
+
+  updateCursor() {
+    if (this.marquee) this.canvas.style.cursor = 'crosshair';
+    else if (this.drag) this.canvas.style.cursor = this.drag.type === 'features' ? 'move' : 'grabbing';
+    else if (this.placing || this.gatePreview) this.canvas.style.cursor = 'crosshair';
+    else if (this.drawMode() || this.rectMode() || this.measureMode() || this.state.shapeEditing) this.canvas.style.cursor = 'crosshair';
+    else this.canvas.style.cursor = 'grab';
+  }
+
+  drawMode() {
+    return this.state.tool === 'area';
+  }
+
+  /** The rectangle tool makes an area with one drag. */
+  rectMode() {
+    return this.state.tool === 'rect';
+  }
+
+  /** The measure tool reads the distance between two places. */
+  measureMode() {
+    return this.state.tool === 'measure';
+  }
+
+  /** A shape that follows the pointer until the next click, such as a copy. */
+  setPlacing(placing) {
+    if (!placing) {
+      this.placing = null;
+    } else {
+      this.placing = { points: placing.points, closed: placing.closed !== false, at: null };
+    }
+    this.updateCursor();
+    this.requestDraw();
+  }
+
+  /** A gate that follows the pointer along the boundary, before it is placed. */
+  setGatePreview(gate) {
+    this.gatePreview = gate || null;
+    this.updateCursor();
+    this.requestDraw();
+  }
+
+  clearMeasure() {
+    if (!this.measure.length) return;
+    this.measure = [];
+    this.requestDraw();
+  }
+
+  metresPerPixel() {
+    return (156543.03392 * Math.cos((this.view.lat * Math.PI) / 180)) / 2 ** this.view.zoom;
+  }
+
+  categoryVisible(feature) {
+    const visible = this.state.visibleCategories;
+    if (!Array.isArray(visible) || visible.length === 0) return true;
+    return visible.includes(feature.category);
+  }
+
+  syncLiveGeometry() {
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    this.liveGeometry = feature ? feature.points.map((point) => [point[0], point[1]]) : null;
+    this.screenCache.clear();
+  }
+
+  mapPoints() {
+    const points = [];
+    for (const feature of this.state.features) points.push(...feature.points);
+    for (const animal of this.state.animals) {
+      if (typeof animal.lat === 'number' && typeof animal.lng === 'number') {
+        points.push([animal.lat, animal.lng]);
+      }
+    }
+    return points;
+  }
+
+  hasPoints() {
+    return this.mapPoints().length > 0;
+  }
+
+  fitAll() {
+    const points = this.mapPoints();
+    if (!points.length) return false;
+    this.fitPoints(points);
+    return true;
+  }
+
+  fitFeature(feature) {
+    if (feature?.points?.length) this.fitPoints(feature.points);
+  }
+
+  fitPoints(points) {
+    const { w, h } = this.size;
+    if (!points.length || w < 20 || h < 20) return;
+    const padding = clamp(Math.min(w, h) * 0.16, 40, 110);
+    let chosen = null;
+
+    for (let zoom = MAX_ZOOM; zoom >= MIN_ZOOM; zoom -= 1) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [lat, lng] of points) {
+        const x = lonToX(lng, zoom);
+        const y = latToY(lat, zoom);
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
+      }
+      if (maxX - minX <= w - padding * 2 && maxY - minY <= h - padding * 2) {
+        chosen = { zoom, minX, minY, maxX, maxY };
+        break;
+      }
+    }
+
+    if (!chosen) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [lat, lng] of points) {
+        const x = lonToX(lng, MIN_ZOOM);
+        const y = latToY(lat, MIN_ZOOM);
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
+      }
+      chosen = { zoom: MIN_ZOOM, minX, minY, maxX, maxY };
+    }
+
+    this.view.zoom = chosen.zoom;
+    this.view.lng = xToLon((chosen.minX + chosen.maxX) / 2, chosen.zoom);
+    this.view.lat = yToLat((chosen.minY + chosen.maxY) / 2, chosen.zoom);
+    this.clearHover();
+    this.requestDraw();
+  }
+
+  zoomBy(delta) {
+    this.zoomAt(this.size.w / 2, this.size.h / 2, delta);
+  }
+
+  getCenter() {
+    return [this.view.lat, this.view.lng];
+  }
+
+  finishDraft() {
+    if (!this.drawMode() || this.draft.length === 0) return;
+    const cleaned = [];
+    for (const point of this.draft) {
+      if (!cleaned.length || this.screenDistance(cleaned[cleaned.length - 1], point) > 4) {
+        cleaned.push(point);
+      }
+    }
+    while (cleaned.length > 1 && this.screenDistance(cleaned[cleaned.length - 1], cleaned[0]) < 4) {
+      cleaned.pop();
+    }
+
+    if (cleaned.length < 3) {
+      this.cb.onDraftError?.('Add at least 3 corners to make an area.');
+      return;
+    }
+
+    this.draft = [];
+    this.cursor = null;
+    this.cb.onDraftChange?.(0);
+    this.cb.onDraftFinished?.({ points: cleaned });
+    this.requestDraw();
+  }
+
+  cancelDraft() {
+    if (!this.draft.length) return;
+    this.draft = [];
+    this.cursor = null;
+    this.cb.onDraftChange?.(0);
+    this.requestDraw();
+  }
+
+  /** Add one corner to the area in hand, with the pointer duplicate rule. */
+  addDraftPoint(latLng) {
+    if (!this.drawMode() || !Array.isArray(latLng)) return false;
+    const point = [Number(latLng[0]), Number(latLng[1])];
+    if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) return false;
+    const last = this.draft[this.draft.length - 1];
+    if (last && this.screenDistance(last, point) <= 4) return false;
+    this.draft.push(point);
+    this.cb.onDraftChange?.(this.draft.length, this.draft.map((item) => [item[0], item[1]]));
+    this.requestDraw();
+    return true;
+  }
+
+  /** Add a corner at the current map centre, for keyboard use. */
+  addDraftPointAtCenter() {
+    return this.addDraftPoint([this.view.lat, this.view.lng]);
+  }
+
+  /* ------------------------------- geometry ------------------------------- */
+
+  resize() {
+    const host = this.canvas.parentElement;
+    if (!host) return;
+    const rect = host.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    this.size = { w, h, dpr };
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.requestDraw();
+  }
+
+  toScreen(point) {
+    const { lat, lng, zoom } = this.view;
+    return {
+      x: lonToX(point[1], zoom) - lonToX(lng, zoom) + this.size.w / 2,
+      y: latToY(point[0], zoom) - latToY(lat, zoom) + this.size.h / 2,
+    };
+  }
+
+  latLngAt(x, y) {
+    const { lat, lng, zoom } = this.view;
+    const worldX = lonToX(lng, zoom) + x - this.size.w / 2;
+    const worldY = latToY(lat, zoom) + y - this.size.h / 2;
+    return [clamp(yToLat(worldY, zoom), -85, 85), xToLon(worldX, zoom)];
+  }
+
+  screenDistance(a, b) {
+    const first = this.toScreen(a);
+    const second = this.toScreen(b);
+    return Math.hypot(first.x - second.x, first.y - second.y);
+  }
+
+  localPoint(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  animalPoint(animal) {
+    const override = this.dragPositions.get(animal.id);
+    if (override) return override;
+    if (typeof animal.lat === 'number' && typeof animal.lng === 'number') {
+      return [animal.lat, animal.lng];
+    }
+    const area = this.state.features.find((item) => item.id === animal.area_id);
+    if (!area || area.geometry_type === 'line') return null;
+    const herd = this.state.animals.filter((item) => item.area_id === area.id);
+    const index = Math.max(0, herd.findIndex((item) => item.id === animal.id));
+    return spreadPosition(polygonCentroid(area.points), index, herd.length, 16);
+  }
+
+  /** The point on a screen line nearest to another point. */
+  projectOnSegment(point, start, end) {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = dx * dx + dy * dy;
+    if (!length) return { x: start.x, y: start.y };
+    const t = clamp(((point.x - start.x) * dx + (point.y - start.y) * dy) / length, 0, 1);
+    return { x: start.x + t * dx, y: start.y + t * dy };
+  }
+
+  segmentDistance(point, start, end) {
+    const near = this.projectOnSegment(point, start, end);
+    return Math.hypot(point.x - near.x, point.y - near.y);
+  }
+
+  /** The screen positions and box of a feature, kept for the current view. */
+  screenGeometryFor(feature) {
+    const viewKey = `${this.view.lat}|${this.view.lng}|${this.view.zoom}|${this.size.w}|${this.size.h}`;
+    const live = this.liveGeometry && feature.id === this.state.selectedFeatureId
+      ? this.liveGeometry
+      : null;
+    let points = live || feature.points;
+    const shift = this.featureMoveShift(feature);
+    if (shift) points = points.map((point) => [point[0] + shift[0], point[1] + shift[1]]);
+    const box = (source) => {
+      const screen = source.map((point) => this.toScreen(point));
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const point of screen) {
+        if (point.x < minX) minX = point.x;
+        if (point.x > maxX) maxX = point.x;
+        if (point.y < minY) minY = point.y;
+        if (point.y > maxY) maxY = point.y;
+      }
+      return { viewKey, points: source, screen, minX, minY, maxX, maxY };
+    };
+    // The shape in hand changes as it is edited, so it is never cached.
+    if (live || shift) return box(points);
+    const cached = this.screenCache.get(feature.id);
+    if (cached && cached.viewKey === viewKey && cached.points === feature.points) return cached;
+    const entry = box(points);
+    this.screenCache.set(feature.id, entry);
+    return entry;
+  }
+
+  featureAt(lat, lng) {
+    const point = this.toScreen([lat, lng]);
+    let lineHit = null;
+    let areaHit = null;
+    const reach = 10;
+
+    for (let index = this.state.features.length - 1; index >= 0; index -= 1) {
+      const feature = this.state.features[index];
+      if (!feature.points?.length) continue;
+      if (!this.categoryVisible(feature)) continue;
+      if (feature.geometry_type === 'line') {
+        if (lineHit) continue;
+        const geo = this.screenGeometryFor(feature);
+        if (point.x < geo.minX - reach || point.x > geo.maxX + reach
+          || point.y < geo.minY - reach || point.y > geo.maxY + reach) continue;
+        for (let i = 1; i < geo.screen.length; i += 1) {
+          if (this.segmentDistance(point, geo.screen[i - 1], geo.screen[i]) <= reach) {
+            lineHit = feature;
+            break;
+          }
+        }
+      } else if (!areaHit) {
+        const geo = this.screenGeometryFor(feature);
+        if (point.x < geo.minX - reach || point.x > geo.maxX + reach
+          || point.y < geo.minY - reach || point.y > geo.maxY + reach) continue;
+        if (pointInPolygon(lat, lng, geo.points)) areaHit = feature;
+      }
+    }
+
+    return lineHit || areaHit;
+  }
+
+  animalAreaAt(lat, lng) {
+    for (let index = this.state.features.length - 1; index >= 0; index -= 1) {
+      const feature = this.state.features[index];
+      if (!this.categoryVisible(feature)) continue;
+      if (feature.geometry_type === 'line') continue;
+      if (!['pasture', 'crop', 'garden', 'other'].includes(feature.category)) continue;
+      if (pointInPolygon(lat, lng, feature.points)) return feature;
+    }
+    return null;
+  }
+
+  hitAnimal(x, y) {
+    if (!this.state.showAnimals) return null;
+    let found = null;
+    let best = 13 * 13;
+    for (const animal of this.state.animals) {
+      const position = this.animalPoint(animal);
+      if (!position) continue;
+      const point = this.toScreen(position);
+      const distance = (point.x - x) ** 2 + (point.y - y) ** 2;
+      if (distance < best) {
+        best = distance;
+        found = animal;
+      }
+    }
+    return found;
+  }
+
+  hitIssue(x, y, reach = 14) {
+    const issues = Array.isArray(this.state.mapIssues) ? this.state.mapIssues : [];
+    let found = null;
+    let best = reach * reach;
+    for (const issue of issues) {
+      const lat = Number(issue?.lat);
+      const lng = Number(issue?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const point = this.toScreen([lat, lng]);
+      const distance = (point.x - x) ** 2 + (point.y - y) ** 2;
+      if (distance < best) {
+        best = distance;
+        found = issue;
+      }
+    }
+    return found;
+  }
+
+  /** The nearest point of the shape in hand and its distance from the pointer. */
+  vertexAt(x, y, reach = 11) {
+    if (this.state.tool !== 'edit' || this.state.selectedFeatureId === null || !this.liveGeometry) {
+      return null;
+    }
+    let found = null;
+    let best = reach;
+    for (let index = 0; index < this.liveGeometry.length; index += 1) {
+      const point = this.toScreen(this.liveGeometry[index]);
+      const distance = Math.hypot(point.x - x, point.y - y);
+      if (distance < best) {
+        best = distance;
+        found = { index, distance };
+      }
+    }
+    return found;
+  }
+
+  hitVertex(x, y, reach = 11) {
+    return this.vertexAt(x, y, reach)?.index ?? null;
+  }
+
+  /** Choose a point of the shape in hand, or clear the choice. */
+  selectVertex(index, notify = true) {
+    this.tapVertex = null;
+    this.setSelectedVertex(index, notify);
+  }
+
+  setSelectedVertex(index, notify = true) {
+    this.setSelectedVertices(Number.isInteger(index) ? [index] : [], notify);
+  }
+
+  /** Choose several points of the shape in hand. The last one is the main point. */
+  setSelectedVertices(indexes, notify = true) {
+    const count = this.liveGeometry ? this.liveGeometry.length : 0;
+    const valid = [];
+    for (const index of Array.isArray(indexes) ? indexes : []) {
+      if (Number.isInteger(index) && index >= 0 && index < count && !valid.includes(index)) {
+        valid.push(index);
+      }
+    }
+    const primary = valid.length ? valid[valid.length - 1] : null;
+    const same = this.state.selectedVertex === primary
+      && valid.length === this.state.selectedVertices.length
+      && valid.every((index, at) => this.state.selectedVertices[at] === index);
+    if (same) return;
+    this.state.selectedVertices = valid;
+    this.state.selectedVertex = primary;
+    if (notify) this.cb.onVertexSelected?.(primary, [...valid]);
+    this.requestDraw();
+  }
+
+  hitSegment(x, y) {
+    if (!this.liveGeometry || this.liveGeometry.length < 2) return null;
+    const points = this.liveGeometry.map((point) => this.toScreen(point));
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    const closed = feature?.geometry_type !== 'line';
+    const total = closed ? points.length : points.length - 1;
+    let best = 9;
+    let index = null;
+    for (let i = 0; i < total; i += 1) {
+      const start = points[i];
+      const end = points[(i + 1) % points.length];
+      const distance = this.segmentDistance({ x, y }, start, end);
+      if (distance <= best) {
+        best = distance;
+        index = i;
+      }
+    }
+    return index;
+  }
+
+  /** A point on one edge of the selected shape, at the place nearest the pointer. */
+  segmentLatLng(index, x, y) {
+    if (!this.liveGeometry || this.liveGeometry.length < 2) return this.latLngAt(x, y);
+    const points = this.liveGeometry.map((point) => this.toScreen(point));
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    const closed = feature?.geometry_type !== 'line';
+    const start = points[clamp(index, 0, points.length - 1)];
+    const end = closed ? points[(index + 1) % points.length] : points[clamp(index + 1, 0, points.length - 1)];
+    const near = this.projectOnSegment({ x, y }, start, end);
+    return this.latLngAt(near.x, near.y);
+  }
+
+  /** Snap a dragged point to a corner of another area, within a few pixels. */
+  snapToCorner(latLng) {
+    const target = this.toScreen(latLng);
+    let best = 11;
+    let found = null;
+    for (const feature of this.state.features) {
+      if (feature.id === this.state.selectedFeatureId) continue;
+      if (!feature.points?.length || !this.categoryVisible(feature)) continue;
+      for (const corner of feature.points) {
+        const point = this.toScreen(corner);
+        const distance = Math.hypot(point.x - target.x, point.y - target.y);
+        if (distance < best) {
+          best = distance;
+          found = corner;
+        }
+      }
+    }
+    return found ? [found[0], found[1]] : latLng;
+  }
+
+  /** How a point will snap, and where it will land. */
+  snapInfo(latLng) {
+    if (this.state.snapCorners === false) return { point: latLng, kind: null };
+    const corner = this.snapToCorner(latLng);
+    if (corner !== latLng) return { point: corner, kind: 'corner' };
+    const edge = this.snapToEdge(latLng);
+    if (edge) return { point: edge, kind: 'edge' };
+    const grid = this.snapToGrid(latLng);
+    if (grid) return { point: grid, kind: 'grid' };
+    return { point: latLng, kind: null };
+  }
+
+  /** Snap to a corner, then to an edge, then to the metre grid. */
+  snapPoint(latLng) {
+    return this.snapInfo(latLng).point;
+  }
+
+  /** Snap to the nearest point on an edge of another area, within a few pixels. */
+  snapToEdge(latLng) {
+    const target = this.toScreen(latLng);
+    let best = 9;
+    let found = null;
+    for (const feature of this.state.features) {
+      if (feature.id === this.state.selectedFeatureId) continue;
+      if (!feature.points?.length || !this.categoryVisible(feature)) continue;
+      const screenPoints = feature.points.map((point) => this.toScreen(point));
+      const closed = feature.geometry_type !== 'line';
+      const total = closed ? screenPoints.length : screenPoints.length - 1;
+      for (let index = 0; index < total; index += 1) {
+        const near = this.projectOnSegment(
+          target,
+          screenPoints[index],
+          screenPoints[(index + 1) % screenPoints.length],
+        );
+        const distance = Math.hypot(target.x - near.x, target.y - near.y);
+        if (distance < best) {
+          best = distance;
+          found = this.latLngAt(near.x, near.y);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** Snap a dragged point to a line through the shape corners or along an old edge. */
+  guideSnap(latLng, drag) {
+    if (!drag?.base || !Array.isArray(drag.indexes) || drag.indexes.length !== 1) return null;
+    const raw = this.toScreen(latLng);
+    const threshold = 7;
+    let bestLat = null;
+    let bestLng = null;
+    let bestLatDistance = threshold + 1;
+    let bestLngDistance = threshold + 1;
+    drag.base.forEach((point) => {
+      if (!point) return;
+      const screen = this.toScreen(point);
+      const dy = Math.abs(raw.y - screen.y);
+      if (dy <= threshold && dy < bestLatDistance) {
+        bestLatDistance = dy;
+        bestLat = point[0];
+      }
+      const dx = Math.abs(raw.x - screen.x);
+      if (dx <= threshold && dx < bestLngDistance) {
+        bestLngDistance = dx;
+        bestLng = point[1];
+      }
+    });
+    const axisDistance = Math.min(bestLatDistance, bestLngDistance);
+    let bestLineDistance = threshold + 1;
+    let bestLinePoint = null;
+    let bestLine = null;
+    const count = drag.base.length;
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    const ring = feature?.geometry_type !== 'line';
+    const total = ring ? count : count - 1;
+    for (let index = 0; index < total; index += 1) {
+      const a = drag.base[index];
+      const b = drag.base[(index + 1) % count];
+      if (!a || !b) continue;
+      const start = this.toScreen(a);
+      const end = this.toScreen(b);
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const lengthSq = dx * dx + dy * dy;
+      if (lengthSq < 1) continue;
+      const t = ((raw.x - start.x) * dx + (raw.y - start.y) * dy) / lengthSq;
+      const x = start.x + dx * t;
+      const y = start.y + dy * t;
+      const distance = Math.hypot(raw.x - x, raw.y - y);
+      if (distance <= threshold && distance < bestLineDistance) {
+        bestLineDistance = distance;
+        bestLinePoint = this.latLngAt(x, y);
+        bestLine = { kind: 'line', a, b };
+      }
+    }
+    if (bestLine && bestLineDistance <= axisDistance) {
+      return { point: bestLinePoint, guide: bestLine };
+    }
+    if (bestLat !== null || bestLng !== null) {
+      return {
+        point: [bestLat ?? latLng[0], bestLng ?? latLng[1]],
+        guide: { kind: 'axis', lat: bestLat, lng: bestLng },
+      };
+    }
+    return null;
+  }
+
+  /** Snap to a whole metre on the grid that is drawn for close work. */
+  snapToGrid(latLng) {
+    const mpp = this.metresPerPixel();
+    if (mpp > GRID_MAX_MPP) return null;
+    const zoom = this.view.zoom;
+    const step = mpp < 0.02 ? 1 : 2;
+    const gap = step / mpp;
+    const x = Math.round(lonToX(latLng[1], zoom) / gap) * gap;
+    const y = Math.round(latToY(latLng[0], zoom) / gap) * gap;
+    return [clamp(yToLat(y, zoom), -85, 85), xToLon(x, zoom)];
+  }
+
+  /** A copy of the shape at the start of a point drag, for the square rule. */
+  baseGeometry() {
+    return this.liveGeometry ? this.liveGeometry.map((point) => [point[0], point[1]]) : null;
+  }
+
+  /**
+   * Keep a four corner area a rectangle while one corner moves.
+   * The corner moves with the pointer, the corner across from it stays put,
+   * and the other two follow, so every corner stays square.
+   */
+  keepSquareFrom(index, base) {
+    const points = this.liveGeometry;
+    if (!points || points.length !== 4 || !base || base.length !== 4) return;
+    const far = (index + 2) % 4;
+    const next = (index + 1) % 4;
+    const prev = (index + 3) % 4;
+    const screen = points.map((point) => this.toScreen(point));
+    const baseScreen = base.map((point) => this.toScreen(point));
+    const opposite = screen[far];
+    const dragged = screen[index];
+    const centre = { x: (opposite.x + dragged.x) / 2, y: (opposite.y + dragged.y) / 2 };
+    const half = { x: dragged.x - centre.x, y: dragged.y - centre.y };
+    const baseCentre = {
+      x: (baseScreen[index].x + baseScreen[far].x) / 2,
+      y: (baseScreen[index].y + baseScreen[far].y) / 2,
+    };
+    const side = -half.y * (baseScreen[next].x - baseCentre.x) + half.x * (baseScreen[next].y - baseCentre.y) < 0 ? -1 : 1;
+    const perp = { x: -half.y * side, y: half.x * side };
+    points[next] = this.latLngAt(centre.x + perp.x, centre.y + perp.y);
+    points[prev] = this.latLngAt(centre.x - perp.x, centre.y - perp.y);
+  }
+
+  /** True when the pointer is inside the selected area, so a drag moves the whole area. */
+  hitInsideSelected(x, y) {
+    if (!this.state.shapeEditing || this.state.tool !== 'edit') return false;
+    if (this.state.selectedFeatureId === null || !this.liveGeometry) return false;
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    if (!feature || feature.geometry_type === 'line' || this.liveGeometry.length < 3) return false;
+    const latLng = this.latLngAt(x, y);
+    return pointInPolygon(latLng[0], latLng[1], this.liveGeometry);
+  }
+
+  insertVertex(index, point) {
+    if (!this.liveGeometry) return null;
+    const target = clamp(index + 1, 0, this.liveGeometry.length);
+    this.liveGeometry.splice(target, 0, [point[0], point[1]]);
+    this.requestDraw();
+    return this.liveGeometry.map((item) => [item[0], item[1]]);
+  }
+
+  removeVertex(index) {
+    if (!this.liveGeometry) return null;
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    const minimum = feature?.geometry_type === 'line' ? 2 : 3;
+    if (this.liveGeometry.length <= minimum) return null;
+    if (index < 0 || index >= this.liveGeometry.length) return null;
+    this.liveGeometry.splice(index, 1);
+    this.requestDraw();
+    return this.liveGeometry.map((item) => [item[0], item[1]]);
+  }
+
+  /** Remove the chosen points of the selected shape and tell the editor. */
+  removeVerticesAt(indexes, x, y) {
+    if (!this.liveGeometry) return null;
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    const minimum = feature?.geometry_type === 'line' ? 2 : 3;
+    const chosen = [...new Set(indexes)]
+      .filter((index) => Number.isInteger(index) && index >= 0 && index < this.liveGeometry.length)
+      .sort((a, b) => b - a);
+    if (!chosen.length || this.liveGeometry.length - chosen.length < minimum) {
+      this.cb.onDraftError?.(
+        feature?.geometry_type === 'line' ? 'A fence needs at least 2 points.' : 'An area needs at least 3 points.',
+      );
+      return null;
+    }
+    chosen.forEach((index) => this.liveGeometry.splice(index, 1));
+    this.tapVertex = null;
+    this.setSelectedVertices([]);
+    this.requestDraw();
+    const points = this.liveGeometry.map((item) => [item[0], item[1]]);
+    this.cb.onFeatureGeometry?.(this.state.selectedFeatureId, points, 'remove');
+    this.refreshHoverAt(x, y);
+    return points;
+  }
+
+  /** Remove one point of the selected shape and tell the editor. */
+  removeVertexAt(index, x, y) {
+    return this.removeVerticesAt([index], x, y);
+  }
+
+  /** Move the chosen points by a distance in metres. */
+  nudgeVertex(dxMetres, dyMetres) {
+    if (!this.liveGeometry || !this.state.selectedVertices.length) return;
+    const mpp = this.metresPerPixel();
+    const [dLat, dLng] = this.latLngDelta(dxMetres / mpp, -dyMetres / mpp);
+    this.state.selectedVertices.forEach((at) => {
+      const point = this.liveGeometry[at];
+      if (point) this.liveGeometry[at] = [clamp(point[0] + dLat, -85, 85), point[1] + dLng];
+    });
+    this.requestDraw();
+    this.cb.onFeatureGeometry?.(
+      this.state.selectedFeatureId,
+      this.liveGeometry.map((item) => [item[0], item[1]]),
+      'nudge',
+    );
+  }
+
+  /* ------------------------------ rendering ------------------------------ */
+
+  notifyViewChange() {
+    const view = this.getView();
+    const key = `${view.lat}|${view.lng}|${view.zoom}`;
+    if (key === this.lastViewKey) return;
+    this.lastViewKey = key;
+    this.cb.onViewChange?.(view);
+  }
+
+  requestDraw() {
+    this.notifyViewChange();
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      this.draw();
+    });
+  }
+
+  draw() {
+    const ctx = this.ctx;
+    const { w, h, dpr } = this.size;
+    if (!ctx || !w || !h) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = this.palette.mapBg;
+    ctx.fillRect(0, 0, w, h);
+
+    if (!this.skipTiles) this.drawTiles(ctx);
+    this.drawGrid(ctx);
+    this.gateLabelRects = [];
+    this.gateLabelJobs = [];
+    this.placedLabelRects = [];
+    const animalDraws = this.animalDraws();
+    const markerRects = animalDraws.map(({ point }) => ({
+      left: point.x - 10, top: point.y - 10, width: 20, height: 20,
+    }));
+    this.drawFeatures(ctx, animalDraws, markerRects);
+    this.drawGuides(ctx);
+    this.drawSnapMark(ctx);
+    this.drawMarquee(ctx);
+    this.drawPreview(ctx);
+    this.drawConflictPreview(ctx);
+    this.drawPending(ctx);
+    this.drawDraft(ctx);
+    this.drawRect(ctx);
+    this.drawMeasure(ctx);
+    this.drawPlacing(ctx);
+    this.drawGatePreview(ctx);
+    this.flushGateLabels(ctx);
+    this.drawAnimals(ctx, animalDraws, markerRects);
+    this.drawPhotoMarkers(ctx);
+    this.drawIssueMarkers(ctx);
+    this.drawUserLocation(ctx);
+    this.drawHiddenLabelNotice(ctx);
+    this.drawEditMeasure(ctx);
+    this.drawShapeIssue(ctx);
+    this.drawScale(ctx);
+    this.drawAttribution(ctx);
+  }
+
+  /** A metre grid for close work, where the stretched picture is soft. */
+  drawGrid(ctx) {
+    const { w, h } = this.size;
+    const { lat, lng, zoom } = this.view;
+    const mpp = this.metresPerPixel();
+    if (mpp > GRID_MAX_MPP) return;
+    const step = mpp < 0.02 ? 1 : 2;
+    const gap = step / mpp;
+    const left = lonToX(lng, zoom) - w / 2;
+    const top = latToY(lat, zoom) - h / 2;
+    ctx.save();
+    if (mpp < VEIL_MAX_MPP) {
+      ctx.globalAlpha = this.palette.veil ?? 0.35;
+      ctx.fillStyle = this.palette.mapBg;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = 1;
+    }
+    ctx.lineWidth = 1;
+    const line = (strong, x1, y1, x2, y2) => {
+      ctx.strokeStyle = strong ? this.palette.gridStrong : this.palette.grid;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    };
+    for (let x = Math.ceil(left / gap) * gap - left; x < w; x += gap) {
+      const at = Math.round(x) + 0.5;
+      line(Math.round((x + left) / gap) % 5 === 0, at, 0, at, h);
+    }
+    for (let y = Math.ceil(top / gap) * gap - top; y < h; y += gap) {
+      const at = Math.round(y) + 0.5;
+      line(Math.round((y + top) / gap) % 5 === 0, 0, at, w, at);
+    }
+    ctx.restore();
+  }
+
+  /** Live area and length while the shape in hand is edited. */
+  drawEditMeasure(ctx) {
+    if (!this.state.shapeEditing || this.state.tool !== 'edit'
+      || this.state.selectedFeatureId === null || !this.liveGeometry || this.liveGeometry.length < 2) return;
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    if (!feature) return;
+    const text = feature.geometry_type === 'line'
+      ? `Length ${formatLength(polylineLengthM(this.liveGeometry))}`
+      : `Area ${formatAreaAuto(polygonAreaSqm(this.liveGeometry))} · Perimeter ${formatLength(perimeterM(this.liveGeometry))}`;
+    ctx.save();
+    this.setFont(ctx, 600, 10.5);
+    const width = ctx.measureText(text).width + 18;
+    ctx.restore();
+    const left = clamp(this.size.w - width - 6, 6, 10);
+    this.drawLabelBox(ctx, { left, top: 10, width, height: 22 }, text, this.palette.labelBorder, 1.25, 6);
+  }
+
+  /** Show a shape problem and its crossing edges while a point is dragged. */
+  drawShapeIssue(ctx) {
+    if (this.drag?.type !== 'vertex' || !this.state.shapeEditing
+      || this.state.selectedFeatureId === null || !this.liveGeometry) return;
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    if (!feature) return;
+    const ring = feature.geometry_type !== 'line';
+    const check = shapeCheck(this.liveGeometry, ring);
+    if (check.crossingEdges.length) {
+      ctx.save();
+      ctx.strokeStyle = this.palette.warning;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      check.crossingEdges.forEach((index) => {
+        const a = this.toScreen(this.liveGeometry[index]);
+        const b = this.toScreen(this.liveGeometry[(index + 1) % this.liveGeometry.length]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+    if (!check.problem) return;
+    ctx.save();
+    this.setFont(ctx, 600, 10.5);
+    const width = ctx.measureText(check.problem).width + 18;
+    ctx.restore();
+    const left = Math.max(6, (this.size.w - width) / 2);
+    this.drawLabelBox(ctx, { left, top: 38, width, height: 22 }, check.problem, this.palette.warning, 1.5, 6);
+  }
+
+  /** Dashed guide lines while a point drag uses straight guides. */
+  drawGuides(ctx) {
+    if (!this.guide || !this.state.straightGuides || this.drag?.type !== 'vertex'
+      || !this.state.shapeEditing || this.state.tool !== 'edit') return;
+    const { w, h } = this.size;
+    ctx.save();
+    ctx.strokeStyle = this.palette.accent;
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.85;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    if (this.guide.kind === 'axis') {
+      if (Number.isFinite(this.guide.lat)) {
+        const y = this.toScreen([this.guide.lat, this.view.lng]).y;
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+      }
+      if (Number.isFinite(this.guide.lng)) {
+        const x = this.toScreen([this.view.lat, this.guide.lng]).x;
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+      }
+    } else if (this.guide.kind === 'line') {
+      const a = this.toScreen(this.guide.a);
+      const b = this.toScreen(this.guide.b);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const length = Math.hypot(dx, dy) || 1;
+      const ux = dx / length;
+      const uy = dy / length;
+      const reach = Math.hypot(w, h);
+      ctx.moveTo(a.x - ux * reach, a.y - uy * reach);
+      ctx.lineTo(a.x + ux * reach, a.y + uy * reach);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Show the corner, edge or metre line that a dragged point will snap to. */
+  drawSnapMark(ctx) {
+    if (!this.snapMark || this.drag?.type !== 'vertex' || !this.state.shapeEditing || this.state.tool !== 'edit') return;
+    const point = this.toScreen(this.snapMark.point);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = this.palette.halo;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = this.palette.accent;
+    ctx.stroke();
+    ctx.beginPath();
+    if (this.snapMark.kind === 'corner') {
+      ctx.rect(point.x - 4, point.y - 4, 8, 8);
+    } else if (this.snapMark.kind === 'edge' || this.snapMark.kind === 'guide') {
+      ctx.moveTo(point.x, point.y - 5);
+      ctx.lineTo(point.x + 5, point.y);
+      ctx.lineTo(point.x, point.y + 5);
+      ctx.lineTo(point.x - 5, point.y);
+      ctx.closePath();
+    } else {
+      ctx.moveTo(point.x - 5, point.y);
+      ctx.lineTo(point.x + 5, point.y);
+      ctx.moveTo(point.x, point.y - 5);
+      ctx.lineTo(point.x, point.y + 5);
+    }
+    ctx.fillStyle = this.palette.vertexFill;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = this.palette.accent;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** A scale bar in the chosen distance unit. */
+  drawScale(ctx) {
+    const { w, h } = this.size;
+    if (w < 260 || h < 200) return;
+    const mpp = this.metresPerPixel();
+    const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+    let metres = steps[0];
+    for (const step of steps) {
+      metres = step;
+      if (step / mpp >= 60) break;
+    }
+    const width = clamp(metres / mpp, 30, 170);
+    const label = formatLength(metres);
+    const x = 14;
+    const y = h - 44;
+    ctx.save();
+    this.setFont(ctx, 600, 10.5);
+    const boxWidth = Math.max(width, ctx.measureText(label).width) + 12;
+    ctx.fillStyle = this.palette.attributionBg;
+    ctx.fillRect(x, y, boxWidth, 30);
+    ctx.strokeStyle = this.palette.labelBorder;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, boxWidth - 1, 29);
+    ctx.fillStyle = this.palette.attributionText;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + 6, y + 9);
+    ctx.strokeStyle = this.palette.attributionText;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x + 6, y + 22);
+    ctx.lineTo(x + 6 + width, y + 22);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  tileUrl(template, x, y, z) {
+    return template
+      .replace(/\{z\}/g, String(z))
+      .replace(/\{x\}/g, String(x))
+      .replace(/\{y\}/g, String(y));
+  }
+
+  getTile(key, url, checkEmpty = false) {
+    let image = this.tiles.get(key);
+    if (!image) {
+      image = new Image();
+      image.decoding = 'async';
+      let retried = false;
+      // The default tile hosts allow CORS, so the page can read the pixels of a tile.
+      if (checkEmpty) image.crossOrigin = 'anonymous';
+      if (this.emptyTiles.has(key)) image.__auroraEmpty = true;
+      image.onload = () => {
+        if (checkEmpty && this.isEmptyTile(image)) {
+          image.__auroraEmpty = true;
+          this.emptyTiles.add(key);
+          if (this.emptyTiles.size > 700) {
+            this.emptyTiles.delete(this.emptyTiles.values().next().value);
+          }
+        }
+        this.requestDraw();
+      };
+      image.onerror = () => {
+        // A host without CORS cannot be read back. Load it again without CORS.
+        if (checkEmpty && !retried) {
+          retried = true;
+          image.removeAttribute('crossorigin');
+          image.src = url;
+        }
+      };
+      image.src = url;
+      this.tiles.set(key, image);
+      if (this.tiles.size > 700) {
+        const oldest = this.tiles.keys().next().value;
+        if (oldest) this.tiles.delete(oldest);
+      }
+    }
+    return image;
+  }
+
+  /** An image tile that the map can draw now. */
+  tileReady(image) {
+    return Boolean(image) && image.complete && image.naturalWidth > 0 && !image.__auroraEmpty;
+  }
+
+  /**
+   * Esri answers a tile that has no picture for an area with a 200 OK
+   * "Map data not yet available" box: a flat grey tile with white text.
+   * Treat it as missing, so a lower zoom level can fill the place.
+   */
+  isEmptyTile(image) {
+    try {
+      const probe = document.createElement('canvas');
+      probe.width = 16;
+      probe.height = 16;
+      const ctx = probe.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(image, 0, 0, 16, 16);
+      const data = ctx.getImageData(0, 0, 16, 16).data;
+      let flat = 0;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 16) continue;
+        count += 1;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const low = Math.min(r, g, b);
+        const high = Math.max(r, g, b);
+        // A light neutral grey, with text or noise that the small probe blurs.
+        if (high - low <= 8 && low >= 140 && low <= 250) flat += 1;
+      }
+      return count > 0 && flat / count > 0.65;
+    } catch {
+      // The browser does not let the page read the pixels of this image.
+      return false;
+    }
+  }
+
+  /** The current tile grid: style, zoom and the range of visible tiles. */
+  tileGrid() {
+    const style = this.basemaps[this.mapStyle] || this.basemaps.satellite;
+    const { w, h } = this.size;
+    const { lat, lng, zoom } = this.view;
+    const tileZoom = Math.min(zoom, style.maxZoom || MAX_ZOOM);
+    const scale = 2 ** (zoom - tileZoom);
+    const size = TILE * scale;
+    const max = 2 ** tileZoom;
+    const left = lonToX(lng, tileZoom) * scale - w / 2;
+    const top = latToY(lat, tileZoom) * scale - h / 2;
+    return {
+      style, tileZoom, size, max, left, top,
+      startX: Math.floor(left / size),
+      endX: Math.floor((left + w) / size),
+      startY: Math.max(0, Math.floor(top / size)),
+      endY: Math.min(max - 1, Math.floor((top + h) / size)),
+    };
+  }
+
+  /** The tile URLs for the current view, so the browser can save them for offline use. */
+  visibleTileUrls() {
+    if (!this.size.w || !this.size.h) return [];
+    const { style, tileZoom, max, startX, endX, startY, endY } = this.tileGrid();
+    const urls = new Set();
+    for (let y = startY; y <= endY; y += 1) {
+      for (let x = startX; x <= endX; x += 1) {
+        const wrappedX = ((x % max) + max) % max;
+        if (style.url) urls.add(this.tileUrl(style.url, wrappedX, y, tileZoom));
+        if (style.labelsUrl) urls.add(this.tileUrl(style.labelsUrl, wrappedX, y, tileZoom));
+      }
+    }
+    return [...urls];
+  }
+
+  /** The latitude and longitude box of the current view. */
+  viewBounds() {
+    if (Number(this.size.w) > 0 && Number(this.size.h) > 0) {
+      const [north, west] = this.latLngAt(0, 0);
+      const [south, east] = this.latLngAt(this.size.w, this.size.h);
+      return {
+        north: Math.max(north, south), south: Math.min(north, south),
+        west: Math.min(west, east), east: Math.max(west, east),
+      };
+    }
+    const span = 0.01;
+    return { north: this.view.lat + span / 2, south: this.view.lat - span / 2, west: this.view.lng - span / 2, east: this.view.lng + span / 2 };
+  }
+
+  /** Tile URLs for a map box and zoom range, up to a tile limit. */
+  tileUrlsForBounds(bounds, minZoom, maxZoom, limit = 1600) {
+    const north = Number(bounds?.north);
+    const south = Number(bounds?.south);
+    const west = Number(bounds?.west);
+    const east = Number(bounds?.east);
+    if (![north, south, west, east, minZoom, maxZoom].every(Number.isFinite)) return null;
+    if (south >= north || west >= east || north > 85 || south < -85 || west < -180 || east > 180) return null;
+    const style = this.basemaps[this.mapStyle] || this.basemaps.satellite;
+    const topZoom = Math.min(style.maxZoom || MAX_ZOOM, 19);
+    const low = clamp(Math.round(Number(minZoom)), 1, topZoom);
+    const high = clamp(Math.round(Number(maxZoom)), low, topZoom);
+    const urls = new Set();
+    let count = 0;
+    for (let z = low; z <= high; z += 1) {
+      const max = 2 ** z;
+      const xMin = Math.floor(lonToX(west, z) / TILE);
+      const xMax = Math.floor(lonToX(east, z) / TILE);
+      const yMin = clamp(Math.floor(latToY(north, z) / TILE), 0, max - 1);
+      const yMax = clamp(Math.floor(latToY(south, z) / TILE), 0, max - 1);
+      for (let y = yMin; y <= yMax; y += 1) {
+        for (let x = xMin; x <= xMax; x += 1) {
+          count += 1;
+          if (count > limit) return { urls: [], count, limit, overLimit: true, low, high };
+          const wrappedX = ((x % max) + max) % max;
+          if (style.url) urls.add(this.tileUrl(style.url, wrappedX, y, z));
+          if (style.labelsUrl) urls.add(this.tileUrl(style.labelsUrl, wrappedX, y, z));
+        }
+      }
+    }
+    return { urls: [...urls], count: urls.size, limit, overLimit: false, low, high };
+  }
+
+  drawUserLocation(ctx) {
+    const location = this.state.userLocation;
+    if (!location || !Number.isFinite(location.lat) || !Number.isFinite(location.lng)) return;
+    const { x, y } = this.toScreen([location.lat, location.lng]);
+    if (x < -40 || y < -40 || x > this.size.w + 40 || y > this.size.h + 40) return;
+    ctx.save();
+    const accuracy = Number(location.accuracy) || 0;
+    if (accuracy > 0) {
+      const radius = clamp(accuracy / Math.max(this.metresPerPixel(), 0.001), 6, Math.max(this.size.w, this.size.h));
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(47, 93, 138, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(47, 93, 138, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, 9, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#2f5d8a';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawTiles(ctx) {
+    // Close-up views go past the deepest tile level. Stretch the last level of tiles.
+    const { style, tileZoom, size, max, left, top, startX, endX, startY, endY } = this.tileGrid();
+    for (let y = startY; y <= endY; y += 1) {
+      for (let x = startX; x <= endX; x += 1) {
+        const wrappedX = ((x % max) + max) % max;
+        const leftPx = Math.round(x * size - left);
+        const topPx = Math.round(y * size - top);
+        const tilePx = size + 1;
+        if (style.url) {
+          const image = this.getTile(
+            `${this.mapStyle}|base|${tileZoom}/${wrappedX}/${y}`,
+            this.tileUrl(style.url, wrappedX, y, tileZoom),
+            true,
+          );
+          if (this.tileReady(image)) {
+            ctx.drawImage(image, leftPx, topPx, tilePx, tilePx);
+          } else if (image.complete || typeof navigator === 'undefined' || navigator.onLine !== false) {
+            // The tile is still loading, or it does not exist at this level.
+            // Offline, wait for a loading tile instead of asking for uncached lower levels.
+            this.drawStretchedParent(ctx, style, wrappedX, y, tileZoom, leftPx, topPx, tilePx);
+          }
+        }
+        if (style.labelsUrl) {
+          const labels = this.getTile(
+            `${this.mapStyle}|labels|${tileZoom}/${wrappedX}/${y}`,
+            this.tileUrl(style.labelsUrl, wrappedX, y, tileZoom),
+            true,
+          );
+          if (this.tileReady(labels)) {
+            ctx.drawImage(labels, leftPx, topPx, tilePx, tilePx);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Draw a lower level tile over the ground of a missing tile.
+   * A level 20 tile that does not exist then shows the level 19 picture, stretched.
+   */
+  drawStretchedParent(ctx, style, x, y, z, leftPx, topPx, tilePx) {
+    if (!style.url) return false;
+    for (let up = 1; up <= 4; up += 1) {
+      const parentZoom = z - up;
+      if (parentZoom < MIN_ZOOM) return false;
+      const factor = 2 ** up;
+      const parentX = Math.floor(x / factor);
+      const parentY = Math.floor(y / factor);
+      const parentMax = 2 ** parentZoom;
+      if (parentX < 0 || parentY < 0 || parentX >= parentMax || parentY >= parentMax) return false;
+      const image = this.getTile(
+        `${this.mapStyle}|base|${parentZoom}/${parentX}/${parentY}`,
+        this.tileUrl(style.url, parentX, parentY, parentZoom),
+        true,
+      );
+      if (!this.tileReady(image)) continue;
+      const partWidth = image.naturalWidth / factor;
+      const partHeight = image.naturalHeight / factor;
+      const sx = (x - parentX * factor) * partWidth;
+      const sy = (y - parentY * factor) * partHeight;
+      ctx.drawImage(image, sx, sy, partWidth, partHeight, leftPx, topPx, tilePx, tilePx);
+      return true;
+    }
+    return false;
+  }
+
+  roundRect(ctx, x, y, width, height, radius) {
+    const r = Math.min(radius, width / 2, height / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + width - r, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+    ctx.lineTo(x + width, y + height - r);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+    ctx.lineTo(x + r, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  /** The latitude and longitude shift of a feature that moves with the pointer. */
+  featureMoveShift(feature) {
+    if (this.drag?.type !== 'features' || !this.moveDelta) return null;
+    return this.drag.ids.includes(feature.id) ? this.moveDelta : null;
+  }
+
+  featureScreenPoints(feature) {
+    const base = this.liveGeometry && feature.id === this.state.selectedFeatureId
+      ? this.liveGeometry
+      : feature.points;
+    const shift = this.featureMoveShift(feature);
+    const points = shift
+      ? base.map((point) => [point[0] + shift[0], point[1] + shift[1]])
+      : base;
+    return points.map((point) => this.toScreen(point));
+  }
+
+  drawFeatures(ctx, animalDraws, markerRects) {
+    const selectedId = this.state.selectedFeatureId;
+    const selectedIds = new Set(this.state.selectedFeatureIds);
+    if (selectedId !== null) selectedIds.add(selectedId);
+    const ordered = [...this.state.features].sort((a, b) => {
+      const rank = (feature) => {
+        if (selectedIds.has(feature.id)) return 100;
+        if (feature.geometry_type === 'line') return 50;
+        if (feature.category === 'building') return 40;
+        if (feature.category === 'road') return 30;
+        return 10;
+      };
+      return rank(a) - rank(b);
+    });
+    const labels = [];
+    const labelMode = this.state.labelMode;
+    const compact = this.state.labelNamesOnly;
+    // The item under the pointer names itself, under On hover and Always.
+    const hoveredId = labelMode === 'off' ? null : this.hoverId;
+    const hoveredAnimalId = labelMode === 'off' ? null : this.hoverAnimalId;
+    // Labels wait while the map moves, so they do not jump about.
+    const labelsHidden = this.labelsHidden();
+    let hiddenLabels = 0;
+
+    for (const feature of ordered) {
+      if (!feature.points?.length) continue;
+      if (!this.categoryVisible(feature)) continue;
+      const selected = selectedIds.has(feature.id);
+      const isHovered = hoveredId === feature.id;
+      const screenPoints = this.featureScreenPoints(feature);
+      const allowed = this.state.labelCategories;
+      const showNames = !labelsHidden && labelMode !== 'off'
+        && (!Array.isArray(allowed) || allowed.includes(feature.category));
+      // Gate widths show for the hovered or selected item under On hover,
+      // for every item under Always, and for the gate in hand.
+      if (feature.gates?.length) {
+        const showWidths = !labelsHidden && labelMode !== 'off' && (labelMode === 'always' || selected || isHovered);
+        this.drawFeatureGates(ctx, feature, showWidths);
+      }
+
+      if (feature.geometry_type === 'line') {
+        this.drawFence(ctx, feature, screenPoints, selected);
+        const length = this.polylineScreenLength(screenPoints);
+        if (showNames && (selected || isHovered || (labelMode === 'always' && length > 55))) {
+          const mid = this.lineScreenMidpoint(screenPoints);
+          labels.push({ item: feature, selected, hovered: isHovered, cx: mid.x, cy: mid.y, size: length });
+        }
+      } else {
+        this.drawPolygon(ctx, feature, screenPoints, selected);
+        const xs = screenPoints.map((p) => p.x);
+        const ys = screenPoints.map((p) => p.y);
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const minY = Math.min(...ys);
+        const maxY = Math.max(...ys);
+        if (showNames && (selected || isHovered
+          || (labelMode === 'always' && maxX - minX >= 52 && maxY - minY >= 34))) {
+          const shift = this.featureMoveShift(feature) || [0, 0];
+          const base = polygonCentroid(this.liveGeometry && selected ? this.liveGeometry : feature.points);
+          const centre = this.toScreen([base[0] + shift[0], base[1] + shift[1]]);
+          labels.push({ item: feature, selected, hovered: isHovered, cx: centre.x, cy: centre.y, size: (maxX - minX) * (maxY - minY) });
+        }
+      }
+    }
+
+    // Markers go over the shapes, then the name labels go over the markers.
+    // A label also moves clear of a marker, so the marker stays in view.
+    this.drawAnimalMarkers(ctx, animalDraws);
+    if (!labelsHidden && hoveredAnimalId !== null) {
+      const draw = animalDraws.find((item) => item.animal.id === hoveredAnimalId);
+      const name = draw && (draw.animal.name || draw.animal.eid);
+      if (name) {
+        const detail = compact ? '' : this.mapDetail(draw.animal);
+        const metrics = this.measureFeatureLabel(ctx, name, detail);
+        labels.push({
+          item: draw.animal,
+          selected: draw.selected,
+          hovered: true,
+          cx: draw.point.x,
+          cy: draw.point.y + 16 + metrics.height / 2,
+          size: 0,
+        });
+      }
+    }
+
+    // The hovered label comes first, so another label never hides it.
+    // A label that would sit on another one moves up or down a little.
+    labels.sort((a, b) => Number(b.hovered) - Number(a.hovered)
+      || Number(b.selected) - Number(a.selected)
+      || b.size - a.size);
+    const placed = [];
+    const labelDraws = [];
+    const edge = 6;
+    for (const label of labels) {
+      const name = label.item.name || label.item.eid || '';
+      const text = compact ? '' : this.mapDetail(label.item);
+      const metrics = this.measureFeatureLabel(ctx, name, text);
+      const down = metrics.height + 6;
+      const side = metrics.width + 6;
+      const shifts = [[0, 0], [0, -down], [0, down], [-side, 0], [side, 0]];
+      let spot = null;
+      for (const [dx, dy] of shifts) {
+        const left = clamp(
+          label.cx + dx - metrics.width / 2,
+          edge,
+          Math.max(edge, this.size.w - metrics.width - edge),
+        );
+        const top = clamp(
+          label.cy + dy - metrics.height / 2,
+          edge,
+          Math.max(edge, this.size.h - metrics.height - edge),
+        );
+        const rect = { left, top, width: metrics.width, height: metrics.height };
+        const blocked = placed.some((other) => this.rectsOverlap(rect, other, 4))
+          || this.gateLabelRects.some((other) => this.rectsOverlap(rect, other, 4))
+          || markerRects.some((other) => this.rectsOverlap(rect, other, 4));
+        if (!blocked) {
+          spot = rect;
+          break;
+        }
+      }
+      if (!spot) {
+        hiddenLabels += 1;
+        continue;
+      }
+      placed.push(spot);
+      labelDraws.push({ label, name, text, rect: spot });
+    }
+    this.placedLabelRects = placed;
+    this.hiddenLabelCount = labelMode === 'always' && !labelsHidden ? hiddenLabels : 0;
+
+    // Edge lengths go under the name labels, and stay clear of them.
+    if (this.state.shapeEditing && selectedId !== null && this.liveGeometry && this.state.tool === 'edit') {
+      const edgeFeature = this.state.features.find((item) => item.id === selectedId);
+      if (edgeFeature && edgeFeature.geometry_type !== 'line') {
+        const shift = this.featureMoveShift(edgeFeature) || [0, 0];
+        this.drawEdgeLengths(
+          ctx,
+          this.liveGeometry.map((item) => this.toScreen([item[0] + shift[0], item[1] + shift[1]])),
+          placed,
+        );
+      }
+    }
+
+    for (const draw of labelDraws) {
+      const x = draw.rect.left + draw.rect.width / 2;
+      const y = draw.rect.top + draw.rect.height / 2;
+      this.drawFeatureLabel(ctx, x, y, draw.name, draw.text, draw.label.selected);
+    }
+    this.flushGateLabels(ctx);
+
+    if (selectedId !== null && this.liveGeometry && this.state.tool === 'edit') {
+      const handleFeature = this.state.features.find((item) => item.id === selectedId);
+      const shift = (handleFeature && this.featureMoveShift(handleFeature)) || [0, 0];
+      const handlePoints = this.liveGeometry.map((item) => this.toScreen([item[0] + shift[0], item[1] + shift[1]]));
+      handlePoints.forEach((point, index) => {
+        const chosen = this.state.selectedVertices.includes(index);
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, chosen ? 7 : 6, 0, Math.PI * 2);
+        ctx.fillStyle = this.palette.vertexFill;
+        ctx.fill();
+        ctx.lineWidth = chosen ? 2.5 : 2;
+        ctx.strokeStyle = this.palette.accent;
+        ctx.stroke();
+        if (chosen) {
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, 11, 0, Math.PI * 2);
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = this.palette.accent;
+          ctx.stroke();
+        }
+      });
+      const line = handleFeature?.geometry_type === 'line';
+      const edgeCount = line ? handlePoints.length - 1 : handlePoints.length;
+      for (let index = 0; !this.state.removingVertex && index < edgeCount; index += 1) {
+        const a = handlePoints[index];
+        const b = handlePoints[(index + 1) % handlePoints.length];
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 16) continue;
+        ctx.beginPath();
+        ctx.arc((a.x + b.x) / 2, (a.y + b.y) / 2, 3, 0, Math.PI * 2);
+        ctx.fillStyle = this.palette.vertexFill;
+        ctx.fill();
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = this.palette.accent;
+        ctx.stroke();
+      }
+      ctx.save();
+      this.setFont(ctx, 700, 10);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      handlePoints.forEach((point, index) => {
+        const text = String(index + 1);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = this.palette.halo;
+        ctx.strokeText(text, point.x + 7, point.y - 5);
+        ctx.fillStyle = this.palette.accent;
+        ctx.fillText(text, point.x + 7, point.y - 5);
+      });
+      ctx.restore();
+    }
+  }
+
+
+  /** Drop the hover. A true result means the map must draw again. */
+  clearHover() {
+    if (this.hoverCheck) {
+      cancelAnimationFrame(this.hoverCheck);
+      this.hoverCheck = 0;
+    }
+    if (this.hoverId === null && this.hoverAnimalId === null) return false;
+    this.hoverId = null;
+    this.hoverAnimalId = null;
+    this.cb.onHoverLabel?.(null);
+    return true;
+  }
+
+  /** True while the map moves, so labels wait for the view to settle. */
+  labelsHidden() {
+    return this.drag?.type === 'pan' || this.zooming;
+  }
+
+  /** Look once under the pointer. Draw only when the named item changes. */
+  checkHover() {
+    const active = this.state.labelMode !== 'off' && this.pointer;
+    const point = active ? this.toScreen(this.pointer) : null;
+    const animal = active ? this.hitAnimal(point.x, point.y) : null;
+    const feature = active && !animal ? this.featureAt(this.pointer[0], this.pointer[1]) : null;
+    const featureId = feature ? feature.id : null;
+    const animalId = animal ? animal.id : null;
+    if (featureId === this.hoverId && animalId === this.hoverAnimalId) return;
+    this.hoverId = featureId;
+    this.hoverAnimalId = animalId;
+    this.cb.onHoverLabel?.(animal || feature || null);
+    this.requestDraw();
+  }
+
+  /** A long press on a touch screen shows the name of the item under the finger. */
+  startLongPress(x, y) {
+    this.cancelLongPress();
+    this.longPressStart = { x, y };
+    this.longPressTimer = setTimeout(() => {
+      this.longPressTimer = 0;
+      if (!this.longPressStart || this.state.labelMode === 'off') return;
+      const latLng = this.latLngAt(x, y);
+      const animal = this.hitAnimal(x, y);
+      const feature = animal ? null : this.featureAt(latLng[0], latLng[1]);
+      const item = animal || feature;
+      if (!item) return;
+      this.pointer = latLng;
+      this.hoverId = feature ? feature.id : null;
+      this.hoverAnimalId = animal ? animal.id : null;
+      this.longPressShown = true;
+      this.cb.onHoverLabel?.(item);
+      this.requestDraw();
+    }, 550);
+  }
+
+  cancelLongPress() {
+    if (this.longPressTimer) clearTimeout(this.longPressTimer);
+    this.longPressTimer = 0;
+    this.longPressStart = null;
+  }
+
+  /** End the long press. A true result means the named item must be dropped. */
+  endLongPress() {
+    this.cancelLongPress();
+    if (!this.longPressShown) return false;
+    this.longPressShown = false;
+    return true;
+  }
+
+  /** Ask for a hover check. Many moves in one frame cost one lookup. */
+  updateHover() {
+    if (this.hoverCheck) return;
+    this.hoverCheck = requestAnimationFrame(() => {
+      this.hoverCheck = 0;
+      this.checkHover();
+    });
+  }
+
+  /** Look up the hover again at a screen point after an edit. */
+  refreshHoverAt(x, y) {
+    this.screenCache.clear();
+    this.pointer = this.latLngAt(x, y);
+    if (this.state.labelMode !== 'off') this.checkHover();
+  }
+
+  /** The gate near this screen point, if there is one. */
+  gateAt(x, y, reach = 9) {
+    let best = null;
+    const handleReach = reach + 4;
+    this.state.features.forEach((feature) => {
+      if (!feature.gates?.length) return;
+      const ring = feature.geometry_type !== 'line';
+      const points = this.liveGeometry && feature.id === this.state.selectedFeatureId
+        ? this.liveGeometry
+        : feature.points;
+      feature.gates.forEach((gate, index) => {
+        const shape = gateGeometry(points, gate, { ring });
+        if (!shape) return;
+        const [start, end] = shape.opening.map((point) => this.toScreen(point));
+        const handle = this.toScreen(shape.centre);
+        const lineDistance = this.segmentDistance({ x, y }, start, end);
+        const handleDistance = Math.hypot(x - handle.x, y - handle.y);
+        const onHandle = handleDistance <= handleReach;
+        if (!onHandle && lineDistance > reach) return;
+        const distance = onHandle ? handleDistance : lineDistance;
+        if (!best || distance < best.distance) {
+          best = {
+            featureId: feature.id,
+            index,
+            at: gate.at,
+            distance,
+            handle: onHandle,
+          };
+        }
+      });
+    });
+    return best;
+  }
+
+  /** The gates of one area or fence line, with the swing area of each leaf. */
+  drawFeatureGates(ctx, feature, showWidths = true) {
+    const points = this.liveGeometry && feature.id === this.state.selectedFeatureId
+      ? this.liveGeometry
+      : feature.points;
+    const ring = feature.geometry_type !== 'line';
+    const shift = this.featureMoveShift(feature) || [0, 0];
+    const moved = shift[0] || shift[1]
+      ? points.map(([lat, lng]) => [lat + shift[0], lng + shift[1]])
+      : points;
+    const drag = this.gateDrag;
+    feature.gates.forEach((gate, index) => {
+      const active = Boolean(drag && drag.featureId === feature.id && drag.index === index);
+      const at = active ? drag.at : gate.at;
+      this.drawGate(ctx, moved, { ...gate, at }, 1, ring, showWidths || active);
+    });
+  }
+
+  drawGate(ctx, points, gate, alpha = 1, ring = true, showWidth = true) {
+    const shape = gateGeometry(points, gate, { ring });
+    if (!shape) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const leaf = shape.leaf;
+    const sector = leaf.sector.map((point) => this.toScreen(point));
+    ctx.beginPath();
+    sector.forEach((point, index) => (index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y)));
+    ctx.closePath();
+    ctx.fillStyle = this.palette.gateFill;
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = this.palette.gate;
+    ctx.stroke();
+
+    const arc = leaf.arc.map((point) => this.toScreen(point));
+    ctx.beginPath();
+    arc.forEach((point, index) => (index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y)));
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = this.palette.gate;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const hinge = this.toScreen(leaf.hinge);
+    const tip = this.toScreen(leaf.tip);
+    ctx.beginPath();
+    ctx.moveTo(hinge.x, hinge.y);
+    ctx.lineTo(tip.x, tip.y);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = this.palette.gate;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(hinge.x, hinge.y, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = this.palette.gate;
+    ctx.fill();
+
+    const [first, second] = shape.opening.map((point) => this.toScreen(point));
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.y);
+    ctx.lineTo(second.x, second.y);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = this.palette.gate;
+    ctx.stroke();
+    // A round handle in the middle of the opening is easy to see and grab.
+    const handle = this.toScreen(shape.centre);
+    ctx.beginPath();
+    ctx.arc(handle.x, handle.y, GATE_HANDLE_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = this.palette.gate;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = this.palette.vertexFill;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(handle.x, handle.y, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = this.palette.vertexFill;
+    ctx.fill();
+    if (showWidth) this.drawGateLabel(ctx, points, shape, gate);
+    ctx.restore();
+  }
+
+  /**
+   * The width of a gate, in a small box beside the opening.
+   * The box is left out when the opening is too small for it, or when it would
+   * land on the box of another gate. The box waits for the name labels, so the
+   * two never cover each other.
+   */
+  drawGateLabel(ctx, points, shape, gate) {
+    const [first, second] = shape.opening.map((point) => this.toScreen(point));
+    const mid = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+    const centre = this.toScreen(polygonCentroid(points));
+    let nx = mid.x - centre.x;
+    let ny = mid.y - centre.y;
+    const length = Math.hypot(nx, ny) || 1;
+    nx /= length;
+    ny /= length;
+
+    const text = gateLabel(gate.width);
+    ctx.save();
+    this.setFont(ctx, 600, 10.5);
+    const textWidth = ctx.measureText(text).width;
+    ctx.restore();
+    const width = textWidth + 10;
+    const height = 15;
+    if (Math.hypot(second.x - first.x, second.y - first.y) < 14) return;
+    const x = mid.x + nx * 15;
+    const y = mid.y + ny * 15;
+    const rect = { left: x - width / 2, top: y - height / 2, width, height };
+    if (this.gateLabelRects.some((other) => this.rectsOverlap(rect, other, 3))) return;
+    this.gateLabelRects.push(rect);
+    this.gateLabelJobs.push({ x, y, text, rect });
+  }
+
+  /** Draw the gate width boxes that stay clear of the name labels. */
+  flushGateLabels(ctx) {
+    if (!this.gateLabelJobs.length) return;
+    const jobs = this.gateLabelJobs;
+    this.gateLabelJobs = [];
+    for (const job of jobs) {
+      if (this.placedLabelRects.some((other) => this.rectsOverlap(job.rect, other, 4))) continue;
+      this.drawLabelBox(ctx, job.rect, job.text, this.palette.gate);
+    }
+  }
+
+  /** Show the next gate on the boundary, or fence line, nearest the pointer. */
+  drawGatePreview(ctx) {
+    if (!this.gatePreview || this.state.selectedFeatureId === null) return;
+    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    if (!feature) return;
+    const ring = feature.geometry_type !== 'line';
+    const points = this.liveGeometry || feature.points;
+    const at = this.pointer ? perimeterFractionNear(points, this.pointer, ring) : 0;
+    this.drawGate(ctx, points, { ...this.gatePreview, at }, 0.75, ring);
+  }
+
+  drawPolygon(ctx, feature, screenPoints, selected) {
+    ctx.beginPath();
+    screenPoints.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.closePath();
+
+    const alpha =
+      feature.category === 'building' ? 0.55 : feature.category === 'road' ? 0.45 : feature.category === 'garden' ? 0.38 : 0.24;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = feature.color;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    if (this.state.patterns) {
+      this.drawPolygonPattern(ctx, feature, screenPoints);
+      ctx.beginPath();
+      screenPoints.forEach((point, index) => {
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      ctx.closePath();
+    }
+
+    ctx.lineJoin = 'round';
+    if (selected) {
+      ctx.strokeStyle = this.palette.halo;
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.strokeStyle = this.palette.accent;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = feature.color;
+      ctx.lineWidth = feature.category === 'building' ? 2.5 : 2;
+      ctx.stroke();
+    }
+  }
+
+  /** The length of each edge, in the chosen distance unit, clear of the name labels. */
+  drawEdgeLengths(ctx, screenPoints, avoid = []) {
+    ctx.save();
+    this.setFont(ctx, 600, 10.5);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const taken = avoid.map((rect) => ({ ...rect }));
+    const height = 16;
+    const centre = {
+      x: screenPoints.reduce((sum, point) => sum + point.x, 0) / screenPoints.length,
+      y: screenPoints.reduce((sum, point) => sum + point.y, 0) / screenPoints.length,
+    };
+
+    for (let index = 0; index < screenPoints.length; index += 1) {
+      const a = screenPoints[index];
+      const b = screenPoints[(index + 1) % screenPoints.length];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 34) continue;
+      const metres = polylineLengthM([this.latLngAt(a.x, a.y), this.latLngAt(b.x, b.y)]);
+      const text = formatLength(metres);
+      const width = ctx.measureText(text).width + 12;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const out = { x: -(b.y - a.y), y: b.x - a.x };
+      const outLength = Math.hypot(out.x, out.y) || 1;
+      const away = (mid.x - centre.x) * out.x + (mid.y - centre.y) * out.y < 0 ? -1 : 1;
+
+      // The middle of the edge first, then nearer a corner, then just outside the bed.
+      const spots = [
+        mid,
+        { x: a.x + (b.x - a.x) * 0.3, y: a.y + (b.y - a.y) * 0.3 },
+        { x: a.x + (b.x - a.x) * 0.7, y: a.y + (b.y - a.y) * 0.7 },
+        { x: mid.x + (out.x / outLength) * away * 20, y: mid.y + (out.y / outLength) * away * 20 },
+      ];
+
+      let spot = null;
+      for (const candidate of spots) {
+        const rect = { left: candidate.x - width / 2, top: candidate.y - height / 2, width, height };
+        const clear = taken.every(
+          (other) => rect.left > other.left + other.width + 4
+            || rect.left + rect.width + 4 < other.left
+            || rect.top > other.top + other.height + 4
+            || rect.top + rect.height + 4 < other.top,
+        );
+        if (clear) {
+          spot = { ...candidate, rect };
+          break;
+        }
+      }
+      if (!spot) continue;
+
+      taken.push(spot.rect);
+      this.drawLabelBox(ctx, spot.rect, text);
+    }
+    ctx.restore();
+  }
+
+  /** Draw a cheap hatch or dot pattern clipped to one polygon. */
+  drawPolygonPattern(ctx, feature, screenPoints) {
+    if (screenPoints.length < 3) return;
+    const category = feature.category || 'pasture';
+    if (category === 'road') return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const point of screenPoints) {
+      minX = Math.min(minX, point.x);
+      minY = Math.min(minY, point.y);
+      maxX = Math.max(maxX, point.x);
+      maxY = Math.max(maxY, point.y);
+    }
+    if (maxX - minX < 4 || maxY - minY < 4) return;
+    const width = maxX - minX;
+    const height = maxY - minY;
+    const step = category === 'garden' ? 8 : category === 'irrigator' ? 10 : 11;
+    ctx.save();
+    ctx.beginPath();
+    screenPoints.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.closePath();
+    ctx.clip();
+    ctx.strokeStyle = this.patternStroke();
+    ctx.fillStyle = this.patternStroke();
+    ctx.lineWidth = 1;
+    ctx.setLineDash([]);
+
+    if (category === 'irrigator') {
+      for (let y = minY + step / 2; y <= maxY; y += step) {
+        for (let x = minX + step / 2; x <= maxX; x += step) {
+          ctx.beginPath();
+          ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+      return;
+    }
+
+    const lineAt = (angle, spacing, dash = null) => {
+      ctx.setLineDash(dash || []);
+      ctx.beginPath();
+      if (angle === 'v') {
+        for (let x = minX; x <= maxX + spacing; x += spacing) {
+          ctx.moveTo(x + 0.5, minY);
+          ctx.lineTo(x + 0.5, maxY);
+        }
+      } else if (angle === 'h') {
+        for (let y = minY; y <= maxY + spacing; y += spacing) {
+          ctx.moveTo(minX, y + 0.5);
+          ctx.lineTo(maxX, y + 0.5);
+        }
+      } else {
+        const slant = angle === 'd1' ? 1 : -1;
+        const span = width + height;
+        for (let offset = -height; offset <= span + spacing; offset += spacing) {
+          ctx.moveTo(minX + offset, slant > 0 ? maxY : minY);
+          ctx.lineTo(minX + offset + slant * height, slant > 0 ? minY : maxY);
+        }
+      }
+      ctx.stroke();
+    };
+
+    if (category === 'crop') {
+      lineAt('d1', 12);
+      lineAt('d2', 12);
+    } else if (category === 'garden') {
+      lineAt('v', 8);
+    } else if (category === 'building' || category === 'structure') {
+      lineAt('v', category === 'structure' ? 9 : 10);
+      lineAt('h', category === 'structure' ? 9 : 10);
+    } else if (category === 'water') {
+      lineAt('h', 9, [5, 4]);
+    } else if (category === 'other') {
+      lineAt('v', 12, [5, 5]);
+    } else if (category === 'fence') {
+      lineAt('d2', 13);
+    } else {
+      lineAt('d1', 11);
+    }
+    ctx.restore();
+  }
+
+  drawFence(ctx, feature, screenPoints, selected) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const paint = (colour, width) => {
+      ctx.beginPath();
+      screenPoints.forEach((point, index) => {
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = width;
+      ctx.setLineDash(fenceDash(feature.fence_type));
+      ctx.stroke();
+    };
+
+    paint(this.palette.halo, selected ? 9 : 7);
+    if (selected) {
+      paint(this.palette.accent, 5);
+    } else {
+      paint(feature.color, 3.5);
+    }
+    if (this.state.patterns) {
+      ctx.strokeStyle = this.patternStroke();
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([1.5, 6]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    if (feature.category === 'building' || feature.category === 'road') {
+      // no special handling; kept for future-focused styles
+    }
+    ctx.restore();
+  }
+
+  polylineScreenLength(points) {
+    let total = 0;
+    for (let i = 1; i < points.length; i += 1) {
+      total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    }
+    return total;
+  }
+
+  lineScreenMidpoint(points) {
+    if (!points.length) return { x: 0, y: 0 };
+    if (points.length === 1) return points[0];
+    const mid = (points.length - 1) / 2;
+    const low = Math.floor(mid);
+    const high = Math.ceil(mid);
+    if (low === high) return points[low];
+    const t = mid - low;
+    return {
+      x: points[low].x + (points[high].x - points[low].x) * t,
+      y: points[low].y + (points[high].y - points[low].y) * t,
+    };
+  }
+
+  mapDetail(feature) {
+    if (!feature.geometry_type) return feature.species || 'Animal';
+    if (feature.geometry_type === 'line') {
+      return `${feature.fence_type || 'Fence'} · ${formatLength(feature.length_m)}`;
+    }
+    const fence = feature.fence_type ? ` · ${feature.fence_type}` : '';
+    if (feature.category === 'crop' || feature.category === 'garden') {
+      return `${feature.crop_type || categoryLabel(feature.category)} · ${formatAreaAuto(feature.area_sqm)}${fence}`;
+    }
+    return `${categoryLabel(feature.category)} · ${formatAreaAuto(feature.area_sqm)}${fence}`;
+  }
+
+  measureFeatureLabel(ctx, name, detail) {
+    const key = `${name}|${detail}`;
+    const cached = this.labelMeasureCache.get(key);
+    if (cached) return cached;
+    ctx.save();
+    this.setFont(ctx, 600, 12);
+    const nameWidth = ctx.measureText(name).width;
+    let detailWidth = 0;
+    if (detail) {
+      this.setFont(ctx, 500, 10.5);
+      detailWidth = ctx.measureText(detail).width;
+    }
+    ctx.restore();
+    const metrics = { width: Math.max(nameWidth, detailWidth) + 18, height: detail ? 36 : 22 };
+    if (this.labelMeasureCache.size > 500) this.labelMeasureCache.clear();
+    this.labelMeasureCache.set(key, metrics);
+    return metrics;
+  }
+
+  /** True when two boxes touch or sit closer than the gap. */
+  rectsOverlap(a, b, gap = 0) {
+    return a.left < b.left + b.width + gap
+      && a.left + a.width + gap > b.left
+      && a.top < b.top + b.height + gap
+      && a.top + a.height + gap > b.top;
+  }
+
+  /** A small rounded box with one centered line, used by map labels. */
+  drawLabelBox(ctx, rect, text, color = this.palette.labelBorder, lineWidth = 1, radius = 5) {
+    ctx.save();
+    this.roundRect(ctx, rect.left, rect.top, rect.width, rect.height, radius);
+    ctx.fillStyle = this.palette.labelBg;
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+    ctx.fillStyle = this.palette.labelText;
+    this.setFont(ctx, 600, 10.5);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, rect.left + rect.width / 2, rect.top + rect.height / 2 + 0.5);
+    ctx.restore();
+  }
+
+  drawFeatureLabel(ctx, x, y, name, detail, selected) {
+    const { width, height } = this.measureFeatureLabel(ctx, name, detail);
+    const left = x - width / 2;
+    const top = y - height / 2;
+    ctx.save();
+    this.roundRect(ctx, left, top, width, height, 8);
+    ctx.fillStyle = this.palette.labelBg;
+    ctx.fill();
+    ctx.strokeStyle = selected ? this.palette.accent : this.palette.labelBorder;
+    ctx.lineWidth = selected ? 1.75 : 1.25;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = this.palette.labelText;
+    this.setFont(ctx, 600, 12);
+    if (!detail) {
+      ctx.fillText(name, x, y + 0.5);
+      ctx.restore();
+      return;
+    }
+    ctx.fillText(name, x, top + 13);
+    this.setFont(ctx, 500, 10.5);
+    ctx.fillStyle = this.palette.labelMuted;
+    ctx.fillText(detail, x, top + 26);
+    ctx.restore();
+  }
+
+  /* -------------------------------- marquee -------------------------------- */
+
+  pointInRect(point, rect) {
+    return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+  }
+
+  segmentsCross(a, b, c, d) {
+    const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    const first = cross(c, d, a);
+    const second = cross(c, d, b);
+    const third = cross(a, b, c);
+    const fourth = cross(a, b, d);
+    return ((first > 0 && second < 0) || (first < 0 && second > 0))
+      && ((third > 0 && fourth < 0) || (third < 0 && fourth > 0));
+  }
+
+  segmentHitsRect(a, b, rect) {
+    if (this.pointInRect(a, rect) || this.pointInRect(b, rect)) return true;
+    const corners = [
+      { x: rect.left, y: rect.top },
+      { x: rect.right, y: rect.top },
+      { x: rect.right, y: rect.bottom },
+      { x: rect.left, y: rect.bottom },
+    ];
+    for (let index = 0; index < corners.length; index += 1) {
+      if (this.segmentsCross(a, b, corners[index], corners[(index + 1) % corners.length])) return true;
+    }
+    return false;
+  }
+
+  /** True when any part of the feature is inside the screen rectangle. */
+  /** True when every point of the feature is inside the screen rectangle. */
+  featureInsideRect(feature, rect) {
+    const points = this.featureScreenPoints(feature);
+    return points.length > 0 && points.every((point) => this.pointInRect(point, rect));
+  }
+
+  featureInRect(feature, rect) {
+    const points = this.featureScreenPoints(feature);
+    if (points.some((point) => this.pointInRect(point, rect))) return true;
+    for (let index = 1; index < points.length; index += 1) {
+      if (this.segmentHitsRect(points[index - 1], points[index], rect)) return true;
+    }
+    if (feature.geometry_type === 'line') return false;
+    const centre = this.latLngAt((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+    return pointInPolygon(centre[0], centre[1], feature.points);
+  }
+
+  marqueeRect(box, end) {
+    return {
+      left: Math.min(box.startX, end.x),
+      right: Math.max(box.startX, end.x),
+      top: Math.min(box.startY, end.y),
+      bottom: Math.max(box.startY, end.y),
+    };
+  }
+
+  drawMarquee(ctx) {
+    if (!this.marquee) return;
+    const rect = this.marqueeRect(this.marquee, this.marquee);
+    ctx.save();
+    ctx.fillStyle = this.palette.accent;
+    ctx.globalAlpha = 0.12;
+    ctx.fillRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = this.palette.accent;
+    ctx.strokeRect(rect.left + 0.5, rect.top + 0.5, rect.right - rect.left - 1, rect.bottom - rect.top - 1);
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  /** Report the visible features and animals inside the rectangle. */
+  finishMarquee(box, end) {
+    const rect = this.marqueeRect(box, end);
+    if (rect.right - rect.left < 4 && rect.bottom - rect.top < 4) {
+      const latLng = this.latLngAt(end.x, end.y);
+      const feature = this.featureAt(latLng[0], latLng[1]);
+      this.cb.onSelectFeature?.(feature ? feature.id : null);
+      return;
+    }
+
+    // Alt keeps only the items that sit fully inside the box.
+    const insideOnly = Boolean(box.insideOnly);
+    const featureIds = [];
+    for (const feature of this.state.features) {
+      if (!feature.points?.length || !this.categoryVisible(feature)) continue;
+      const hit = insideOnly ? this.featureInsideRect(feature, rect) : this.featureInRect(feature, rect);
+      if (hit) featureIds.push(feature.id);
+    }
+
+    const animalIds = [];
+    if (this.state.showAnimals) {
+      for (const animal of this.state.animals) {
+        const position = this.animalPoint(animal);
+        if (!position) continue;
+        if (this.pointInRect(this.toScreen(position), rect)) animalIds.push(animal.id);
+      }
+    }
+
+    this.cb.onMarqueeSelect?.({ featureIds, animalIds });
+  }
+
+  /** Dashed outlines of a planned change, such as the parts of a divide. */
+  drawPreview(ctx) {
+    const preview = this.state.preview;
+    if (!Array.isArray(preview) || !preview.length) return;
+    ctx.save();
+    ctx.setLineDash([6, 5]);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = this.palette.draft;
+    ctx.fillStyle = this.palette.draft;
+    preview.forEach((points, partIndex) => {
+      if (!Array.isArray(points) || points.length < 3) return;
+      const screenPoints = points.map((point) => this.toScreen(point));
+      ctx.beginPath();
+      screenPoints.forEach((point, index) => {
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      ctx.closePath();
+      ctx.globalAlpha = 0.18;
+      ctx.fill();
+      ctx.globalAlpha = 0.85;
+      ctx.stroke();
+
+      const centre = this.toScreen(polygonCentroid(points));
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      this.setFont(ctx, 700, 13);
+      ctx.fillStyle = this.palette.draft;
+      ctx.fillText(String(partIndex + 1), centre.x, centre.y);
+    });
+    ctx.restore();
+  }
+
+  /** Solid outline for the local shape and dashed outline for the server shape. */
+  drawConflictPreview(ctx) {
+    const items = this.state.conflictPreview;
+    if (!Array.isArray(items) || !items.length) return;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.5;
+    for (const item of items) {
+      const points = item?.points;
+      if (!Array.isArray(points) || points.length < 2) continue;
+      const mine = item.kind === 'mine';
+      const color = mine ? this.palette.conflictMine : this.palette.conflictServer;
+      const ring = item.ring !== false && points.length >= 3;
+      const screenPoints = points.map((point) => this.toScreen(point));
+      ctx.beginPath();
+      screenPoints.forEach((point, index) => {
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      if (ring) ctx.closePath();
+      ctx.setLineDash(mine ? [] : [7, 5]);
+      ctx.fillStyle = color;
+      if (ring) {
+        ctx.globalAlpha = 0.14;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+      if (item.label) {
+        const centre = ring ? polygonCentroid(points) : lineMidpoint(points);
+        const at = this.toScreen(centre);
+        ctx.setLineDash([]);
+        this.setFont(ctx, 700, 11);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = this.palette.halo;
+        ctx.strokeText(item.label, at.x, at.y + (mine ? -9 : 9));
+        ctx.fillStyle = color;
+        ctx.fillText(item.label, at.x, at.y + (mine ? -9 : 9));
+      }
+    }
+    ctx.restore();
+  }
+
+  drawPending(ctx) {
+    const pending = this.state.pendingGeometry;
+    if (!pending || !pending.points?.length) return;
+    const screenPoints = pending.points.map((point) => this.toScreen(point));
+
+    ctx.save();
+    ctx.beginPath();
+    screenPoints.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.closePath();
+    ctx.globalAlpha = 0.14;
+    ctx.fillStyle = this.palette.accent;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([8, 6]);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = this.palette.accent;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (const point of screenPoints) {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.vertexFill;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = this.palette.accent;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawDraft(ctx) {
+    if (!this.draft.length) return;
+    const screenPoints = this.draft.map((point) => this.toScreen(point));
+
+    ctx.save();
+    ctx.beginPath();
+    screenPoints.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = this.palette.draft;
+    ctx.stroke();
+
+    if (this.cursor && this.drawMode()) {
+      const last = screenPoints[screenPoints.length - 1];
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(this.cursor.x, this.cursor.y);
+      if (screenPoints.length >= 2) {
+        ctx.lineTo(screenPoints[0].x, screenPoints[0].y);
+      }
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = this.palette.draft;
+      ctx.globalAlpha = 0.75;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([]);
+    }
+
+    screenPoints.forEach((point, index) => {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, index === 0 ? 6 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.vertexFill;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = this.palette.draft;
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  /** A rectangle that is being dragged out with the rectangle tool. */
+  drawRect(ctx) {
+    if (!this.rect) return;
+    const { startX, startY, x, y } = this.rect;
+    const left = Math.min(startX, x);
+    const top = Math.min(startY, y);
+    const width = Math.abs(x - startX);
+    const height = Math.abs(y - startY);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = this.palette.draft;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (width > 40 && height > 24) {
+      const mpp = this.metresPerPixel();
+      const text = `${formatLength(width * mpp)} × ${formatLength(height * mpp)}`;
+      this.setFont(ctx, 600, 10.5);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const boxWidth = ctx.measureText(text).width + 12;
+      const cx = left + width / 2;
+      const cy = top + height / 2;
+      this.drawLabelBox(ctx, { left: cx - boxWidth / 2, top: cy - 9, width: boxWidth, height: 18 }, text);
+    }
+    ctx.restore();
+  }
+
+  startRect(x, y) {
+    this.rect = { startX: x, startY: y, x, y, start: this.latLngAt(x, y) };
+    this.canvas.style.cursor = 'crosshair';
+    this.requestDraw();
+  }
+
+  cancelRect() {
+    if (!this.rect) return;
+    this.rect = null;
+    this.requestDraw();
+  }
+
+  /** Make a four corner area from the dragged rectangle. */
+  finishRect() {
+    if (!this.rect) return;
+    const box = this.rect;
+    this.rect = null;
+    this.requestDraw();
+    const end = this.latLngAt(box.x, box.y);
+    if (this.screenDistance(box.start, end) < 8) {
+      this.cb.onDraftError?.('Drag on the map to make a rectangle.');
+      return;
+    }
+    this.cb.onDraftFinished?.({
+      points: [
+        [box.start[0], box.start[1]],
+        [box.start[0], end[1]],
+        [end[0], end[1]],
+        [end[0], box.start[1]],
+      ],
+    });
+  }
+
+  /** The tape line of the measure tool. */
+  drawMeasure(ctx) {
+    if (!this.measure.length) return;
+    ctx.save();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = this.palette.accent;
+    ctx.fillStyle = this.palette.vertexFill;
+    const points = this.measure.map((point) => this.toScreen(point));
+    for (const point of points) {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.lineWidth = 2;
+    }
+    if (points.length === 2) {
+      const [a, b] = points;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.setLineDash([6, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const metres = polylineLengthM(this.measure);
+      const text = formatLength(metres);
+      this.setFont(ctx, 600, 11);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const width = ctx.measureText(text).width + 12;
+      const cx = (a.x + b.x) / 2;
+      const cy = (a.y + b.y) / 2;
+      this.roundRect(ctx, cx - width / 2, cy - 9, width, 18, 5);
+      ctx.fillStyle = this.palette.labelBg;
+      ctx.fill();
+      ctx.strokeStyle = this.palette.labelBorder;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = this.palette.labelText;
+      ctx.fillText(text, cx, cy + 0.5);
+    }
+    ctx.restore();
+  }
+
+  /** A shape that follows the pointer, such as a copy waiting for a click. */
+  drawPlacing(ctx) {
+    const placing = this.placing;
+    if (!placing || !placing.at || !placing.points?.length) return;
+    const centre = polygonCentroid(placing.points);
+    const dLat = placing.at[0] - centre[0];
+    const dLng = placing.at[1] - centre[1];
+    const screen = placing.points.map((point) => this.toScreen([point[0] + dLat, point[1] + dLng]));
+    ctx.save();
+    ctx.beginPath();
+    screen.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    if (placing.closed) ctx.closePath();
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = this.palette.draft;
+    if (placing.closed) ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = this.palette.draft;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  /** The animals in view, with selected ones last so they stay on top. */
+  animalDraws() {
+    if (!this.state.showAnimals) return [];
+    const selectedIds = this.state.selectedAnimalIds;
+    const ordered = [...this.state.animals].sort(
+      (a, b) => Number(selectedIds.includes(a.id)) - Number(selectedIds.includes(b.id)),
+    );
+    const draws = [];
+    for (const animal of ordered) {
+      const position = this.animalPoint(animal);
+      if (!position) continue;
+      const point = this.toScreen(position);
+      if (point.x < -40 || point.y < -40 || point.x > this.size.w + 40 || point.y > this.size.h + 40) continue;
+      draws.push({ animal, point, selected: selectedIds.includes(animal.id) });
+    }
+    return draws;
+  }
+
+  /** Animal markers sit over the shapes and under the name labels. */
+  drawAnimalMarkers(ctx, draws) {
+    for (const { animal, point, selected } of draws) {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y + 1.5, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15, 22, 29, 0.24)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.markerRing;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = healthColor(animal.health);
+      ctx.fill();
+
+      if (selected) {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 11.5, 0, Math.PI * 2);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = this.palette.accent;
+        ctx.stroke();
+      }
+    }
+  }
+
+  /** Small pins for photos that have a saved place. */
+  drawPhotoMarkers(ctx) {
+    const photos = Array.isArray(this.state.mapPhotos) ? this.state.mapPhotos : [];
+    if (!photos.length) return;
+    for (const photo of photos) {
+      const lat = Number(photo?.lat);
+      const lng = Number(photo?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const point = this.toScreen([lat, lng]);
+      if (point.x < -14 || point.y < -14 || point.x > this.size.w + 14 || point.y > this.size.h + 14) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#1f6f78';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(point.x - 3, point.y - 2, 6, 4);
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 1.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#1f6f78';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /** Red pins for open scouting issues that have a saved place. */
+  drawIssueMarkers(ctx) {
+    const issues = Array.isArray(this.state.mapIssues) ? this.state.mapIssues : [];
+    if (!issues.length) return;
+    for (const issue of issues) {
+      const lat = Number(issue?.lat);
+      const lng = Number(issue?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const point = this.toScreen([lat, lng]);
+      if (point.x < -14 || point.y < -14 || point.x > this.size.w + 14 || point.y > this.size.h + 14) continue;
+      const fill = issue.severity === 'high' ? '#b91c1c' : issue.severity === 'low' ? '#a16207' : '#d97706';
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(point.x, point.y - 9);
+      ctx.lineTo(point.x + 8, point.y);
+      ctx.lineTo(point.x, point.y + 9);
+      ctx.lineTo(point.x - 8, point.y);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 2.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  drawAnimals(ctx, draws, markerRects) {
+    if (!draws.length || this.labelsHidden() || this.state.labelMode === 'off') return;
+    const always = this.state.labelMode === 'always';
+    for (const { animal, point, selected } of draws) {
+      if (animal.id === this.hoverAnimalId) continue;
+      if (!selected && !always) continue;
+      const name = animal.name || animal.eid || '';
+      if (!name) continue;
+      const detail = this.state.labelNamesOnly ? '' : `${animal.species || 'Animal'}${animal.withdrawal?.active ? ' · Withdrawal' : ''}`;
+      const metrics = this.measureFeatureLabel(ctx, name, detail);
+      const edge = 6;
+      const left = clamp(point.x - metrics.width / 2, edge, Math.max(edge, this.size.w - metrics.width - edge));
+      const top = clamp(point.y + 16, edge, Math.max(edge, this.size.h - metrics.height - edge));
+      const box = { left, top, width: metrics.width, height: metrics.height };
+      const blocked = [...this.placedLabelRects, ...this.gateLabelRects, ...markerRects]
+        .some((other) => this.rectsOverlap(box, other, 4));
+      if (blocked) {
+        if (always) this.hiddenLabelCount += 1;
+        continue;
+      }
+      this.drawFeatureLabel(ctx, left + metrics.width / 2, top + metrics.height / 2, name, detail, selected);
+      this.placedLabelRects.push(box);
+    }
+  }
+
+  /** Say how many names had no room on the map. */
+  drawHiddenLabelNotice(ctx) {
+    if (!this.hiddenLabelCount) return;
+    const text = this.hiddenLabelCount === 1 ? '+1 name' : `+${this.hiddenLabelCount} names`;
+    ctx.save();
+    this.setFont(ctx, 600, 10.5);
+    const width = ctx.measureText(text).width + 16;
+    ctx.restore();
+    const x = clamp(this.size.w - width - 8, 6, Math.max(6, this.size.w - width - 6));
+    const y = clamp(this.size.h - 50, 6, Math.max(6, this.size.h - 24));
+    this.drawLabelBox(ctx, { left: x, top: y, width, height: 18 }, text, this.palette.labelBorder, 1.25, 6);
+  }
+
+  drawAttribution(ctx) {
+    const style = this.basemaps[this.mapStyle] || this.basemaps.satellite;
+    const text = style.attribution || '';
+    if (!text) return;
+    ctx.save();
+    this.setFont(ctx, 500, 10);
+    const width = ctx.measureText(text).width + 14;
+    const x = this.size.w - width - 8;
+    const y = this.size.h - 26;
+    this.roundRect(ctx, x, y, width, 18, 6);
+    ctx.fillStyle = this.palette.attributionBg;
+    ctx.fill();
+    ctx.fillStyle = this.palette.attributionText;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + 7, y + 9);
+    ctx.restore();
+  }
+
+  /* ----------------------------- interaction ----------------------------- */
+
+  startPan(x, y) {
+    if (this.clearHover()) this.requestDraw();
+    this.drag = {
+      type: 'pan',
+      startX: x,
+      startY: y,
+      centerX: lonToX(this.view.lng, this.view.zoom),
+      centerY: latToY(this.view.lat, this.view.zoom),
+    };
+    this.canvas.style.cursor = 'grabbing';
+  }
+
+  onPointerDown(event) {
+    if (event.button !== 0 && event.button !== 1) return;
+    const { x, y } = this.localPoint(event);
+    if (event.pointerType === 'touch') this.touchDrag = null;
+    if (event.pointerType === 'touch' && event.button === 0) {
+      this.touchPoints.set(event.pointerId, { x, y });
+      if (this.touchPoints.size >= 2) {
+        this.cancelLongPress();
+        this.drag = null;
+        this.snapMark = null;
+        this.guide = null;
+        this.touchDrag = null;
+        this.marquee = null;
+        this.rect = null;
+        const [first, second] = [...this.touchPoints.values()];
+        this.pinch = {
+          distance: Math.max(1, Math.hypot(first.x - second.x, first.y - second.y)),
+          zoom: this.view.zoom,
+        };
+        this.updateCursor();
+        this.requestDraw();
+        return;
+      }
+      this.startLongPress(x, y);
+    }
+    try {
+      this.canvas.setPointerCapture(event.pointerId);
+    } catch {
+      /* pointer capture is optional */
+    }
+
+    if (this.gatePreview && event.button === 0) {
+      this.pointer = this.latLngAt(x, y);
+      this.cb.onPlaceAt?.(this.pointer);
+      return;
+    }
+
+    if (this.placing && event.button === 0) {
+      this.cb.onPlaceAt?.(this.latLngAt(x, y));
+      return;
+    }
+
+    if (this.measureMode() && event.button === 0) {
+      this.measure.push(this.latLngAt(x, y));
+      if (this.measure.length > 2) this.measure = [this.measure[this.measure.length - 1]];
+      this.requestDraw();
+      return;
+    }
+
+    if (this.rectMode() && event.button === 0) {
+      this.startRect(x, y);
+      return;
+    }
+
+    if (this.drawMode() && event.button === 0) {
+      this.addDraftPoint(this.latLngAt(x, y));
+      return;
+    }
+
+    if (event.button === 1 || event.altKey) {
+      this.startPan(x, y);
+      return;
+    }
+
+    if (event.button === 0 && !this.state.shapeEditing) {
+      const issue = this.hitIssue(x, y, event.pointerType === 'touch' ? 18 : 14);
+      if (issue) {
+        this.cancelLongPress();
+        this.cb.onSelectIssue?.(issue.id);
+        return;
+      }
+    }
+
+    const touch = event.pointerType === 'touch';
+    // In remove point mode, the next point that is clicked or tapped goes away.
+    // A gate handle that is closer than the point keeps the tap.
+    if (this.state.removingVertex && this.state.shapeEditing && event.button === 0) {
+      this.cancelLongPress();
+      const target = this.vertexAt(x, y, touch ? 20 : 11);
+      const gate = target ? this.gateAt(x, y, touch ? 20 : 9) : null;
+      this.setSelectedVertex(null);
+      if (target && !(gate?.handle && gate.distance < target.distance)) {
+        this.removeVertexAt(target.index, x, y);
+      }
+      return;
+    }
+
+    // A point or edge in work wins over a gate, so a point can sit at a gate.
+    const vertexHit = event.button === 0 ? this.vertexAt(x, y, touch ? 20 : 11) : null;
+    let gateHit = event.button === 0 && this.tapVertex === null
+      ? this.gateAt(x, y, touch ? 20 : 9)
+      : null;
+    if (gateHit && vertexHit && !(gateHit.handle && gateHit.distance < vertexHit.distance)) {
+      gateHit = null;
+    }
+    if (gateHit && this.state.shapeEditing && this.state.tool === 'edit' && !gateHit.handle
+      && gateHit.featureId === this.state.selectedFeatureId && this.hitSegment(x, y) !== null) {
+      gateHit = null;
+    }
+    if (!gateHit && vertexHit === null && this.tapVertex === null && this.state.selectedVertices.length) {
+      this.setSelectedVertices([]);
+    }
+    if (gateHit) {
+      if (gateHit.featureId !== this.state.selectedFeatureId) this.cb.onSelectFeature?.(gateHit.featureId);
+      this.drag = { type: 'gate', featureId: gateHit.featureId, index: gateHit.index, at: gateHit.at, moved: false };
+      this.gateDrag = { featureId: gateHit.featureId, index: gateHit.index, at: gateHit.at };
+      this.canvas.style.cursor = 'grabbing';
+      this.requestDraw();
+      return;
+    }
+
+    const vertex = vertexHit ? vertexHit.index : null;
+    // On a touch screen a tap picks a point, and the next tap places it.
+    if (this.tapVertex !== null) {
+      const index = this.tapVertex;
+      if (vertex === index) {
+        this.tapVertex = null;
+        this.setSelectedVertex(null);
+        this.requestDraw();
+        return;
+      }
+      this.tapVertex = null;
+      this.touchDrag = null;
+      if (this.liveGeometry && index < this.liveGeometry.length) {
+        this.liveGeometry[index] = this.snapPoint(this.latLngAt(x, y));
+        this.snapMark = null;
+        this.guide = null;
+        this.requestDraw();
+        this.setSelectedVertex(index);
+        this.cb.onFeatureGeometry?.(
+          this.state.selectedFeatureId,
+          this.liveGeometry.map((point) => [point[0], point[1]]),
+          'place',
+        );
+        this.refreshHoverAt(x, y);
+      }
+      return;
+    }
+
+    const animal = this.hitAnimal(x, y);
+    if (animal) {
+      if (event.shiftKey) {
+        this.cb.onSelectAnimal?.(animal.id, true);
+        return;
+      }
+      const alreadySelected = this.state.selectedAnimalIds.includes(animal.id);
+      const ids = alreadySelected ? [...this.state.selectedAnimalIds] : [animal.id];
+      if (!alreadySelected) this.cb.onSelectAnimal?.(animal.id, false);
+
+      const base = new Map();
+      for (const animalId of ids) {
+        const item = this.state.animals.find((entry) => entry.id === animalId);
+        if (!item) continue;
+        const position = this.animalPoint(item);
+        if (position) base.set(animalId, position);
+      }
+
+      this.drag = {
+        type: 'animals',
+        startX: x,
+        startY: y,
+        startLatLng: this.latLngAt(x, y),
+        ids,
+        base,
+        moved: false,
+      };
+      this.canvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    if (vertex !== null) {
+      if (this.state.groupPick) {
+        const current = [...this.state.selectedVertices];
+        this.tapVertex = null;
+        this.touchDrag = null;
+        this.setSelectedVertices(
+          current.includes(vertex)
+            ? current.filter((index) => index !== vertex)
+            : [...current, vertex],
+        );
+        return;
+      }
+      if (event.pointerType === 'touch' && this.state.shapeEditing) {
+        const chosenNow = [...this.state.selectedVertices];
+        const grouped = chosenNow.includes(vertex) && chosenNow.length > 1;
+        if (grouped) {
+          this.tapVertex = null;
+          this.touchDrag = {
+            pointerId: event.pointerId, index: vertex, indexes: chosenNow,
+            startX: x, startY: y, base: this.baseGeometry(),
+          };
+        } else {
+          this.setSelectedVertex(vertex);
+          this.tapVertex = vertex;
+          this.touchDrag = {
+            pointerId: event.pointerId, index: vertex, indexes: [vertex],
+            startX: x, startY: y, base: this.baseGeometry(),
+          };
+        }
+        this.canvas.style.cursor = 'grabbing';
+        this.requestDraw();
+        return;
+      }
+      const current = [...this.state.selectedVertices];
+      // Shift-click adds or removes one point. Shift-drag moves without snapping.
+      if (event.shiftKey) {
+        const grouped = current.includes(vertex);
+        const group = grouped ? current : [...current, vertex];
+        if (!grouped) this.setSelectedVertices(group);
+        this.drag = {
+          type: 'vertex', index: vertex, indexes: group, moved: false,
+          startX: x, startY: y, base: this.baseGeometry(),
+          toggleOff: grouped ? vertex : null,
+        };
+        this.canvas.style.cursor = 'grabbing';
+        return;
+      }
+      const grouped = current.includes(vertex) && current.length > 1;
+      if (!grouped) this.setSelectedVertices([vertex]);
+      this.drag = {
+        type: 'vertex', index: vertex, indexes: grouped ? current : [vertex], moved: false,
+        startX: x, startY: y, base: this.baseGeometry(), collapseOnClick: grouped,
+      };
+      this.canvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    if (this.state.shapeEditing && this.state.selectedFeatureId !== null) {
+      const segment = this.hitSegment(x, y);
+      if (segment !== null) {
+        const editing = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+        if (editing?.geometry_type === 'line') {
+          // A click on the fence adds a point; a drag moves the whole fence.
+          this.dragPositions.clear();
+          this.drag = {
+            type: 'features',
+            ids: [editing.id],
+            base: new Map(),
+            startX: x,
+            startY: y,
+            startLatLng: this.latLngAt(x, y),
+            moved: false,
+            insertSegment: segment,
+          };
+          this.moveDelta = [0, 0];
+          this.canvas.style.cursor = 'move';
+          return;
+        }
+        const inserted = this.insertVertex(segment, this.segmentLatLng(segment, x, y));
+        if (inserted) {
+          this.setSelectedVertex(segment + 1);
+          this.drag = {
+            type: 'vertex',
+            index: segment + 1,
+            indexes: [segment + 1],
+            moved: false,
+            inserted: true,
+            startX: x,
+            startY: y,
+          };
+          this.canvas.style.cursor = 'grabbing';
+          return;
+        }
+      }
+    }
+
+    // A drag inside the selected area moves every point of the area together.
+    if (this.hitInsideSelected(x, y)) {
+      this.dragPositions.clear();
+      this.drag = {
+        type: 'features',
+        ids: [this.state.selectedFeatureId],
+        base: new Map(),
+        startX: x,
+        startY: y,
+        startLatLng: this.latLngAt(x, y),
+        moved: false,
+      };
+      this.moveDelta = [0, 0];
+      this.canvas.style.cursor = 'move';
+      return;
+    }
+
+    const latLng = this.latLngAt(x, y);
+    const feature = this.featureAt(latLng[0], latLng[1]);
+
+    // Shift and drag draws a selection rectangle. A shift click selects one item.
+    if ((event.shiftKey || this.selectBox) && event.button === 0) {
+      this.marquee = { startX: x, startY: y, x, y, insideOnly: event.altKey };
+      this.canvas.style.cursor = 'crosshair';
+      this.requestDraw();
+      return;
+    }
+
+    // A drag that starts on a group selection moves the whole selection.
+    if (this.canStartGroupMove(feature)) {
+      this.dragPositions.clear();
+      const ids = [...this.state.selectedFeatureIds];
+      const base = new Map();
+      for (const animal of this.state.animals) {
+        if (!ids.includes(animal.area_id)) continue;
+        const position = this.animalPoint(animal);
+        if (position) base.set(animal.id, position);
+      }
+      this.drag = {
+        type: 'features',
+        ids,
+        base,
+        startX: x,
+        startY: y,
+        startLatLng: latLng,
+        moved: false,
+      };
+      this.moveDelta = [0, 0];
+      this.canvas.style.cursor = 'move';
+      return;
+    }
+
+    this.cb.onSelectFeature?.(feature ? feature.id : null);
+    this.startPan(x, y);
+  }
+
+  /** True when a drag on this feature should move the whole selection. */
+  canStartGroupMove(feature) {
+    if (!feature || !this.state.selectedFeatureIds.includes(feature.id)) return false;
+    return this.state.selectedFeatureIds.length > 1 || this.state.selectedAnimalIds.length > 0;
+  }
+
+  /** The pointer left the map: drop the hover, and its label with it. */
+  onPointerLeave() {
+    const ended = this.endLongPress();
+    this.pointer = null;
+    if (this.clearHover() || ended) this.requestDraw();
+  }
+
+  onPointerMove(event) {
+    const { x, y } = this.localPoint(event);
+    if (event.pointerType === 'touch' && this.touchPoints.has(event.pointerId)) {
+      this.touchPoints.set(event.pointerId, { x, y });
+      if (this.pinch && this.touchPoints.size >= 2) {
+        const [first, second] = [...this.touchPoints.values()];
+        const distance = Math.hypot(first.x - second.x, first.y - second.y);
+        const targetZoom = clamp(this.pinch.zoom + Math.log2(distance / this.pinch.distance), MIN_ZOOM, MAX_ZOOM);
+        const centerX = (first.x + second.x) / 2;
+        const centerY = (first.y + second.y) / 2;
+        if (Math.abs(targetZoom - this.view.zoom) > 1e-4) {
+          this.zoomAt(centerX, centerY, targetZoom - this.view.zoom);
+        }
+        return;
+      }
+    }
+    if (this.touchDrag && !this.drag && event.pointerId === this.touchDrag.pointerId) {
+      const start = this.touchDrag;
+      if (Math.hypot(x - start.startX, y - start.startY) <= 8) return;
+      this.touchDrag = null;
+      this.tapVertex = null;
+      this.cancelLongPress();
+      this.drag = {
+        type: 'vertex', index: start.index, indexes: start.indexes,
+        startX: start.startX, startY: start.startY, base: start.base, moved: false,
+      };
+      this.canvas.style.cursor = 'grabbing';
+    }
+    if (this.longPressStart
+      && Math.hypot(x - this.longPressStart.x, y - this.longPressStart.y) > 8) {
+      if (this.endLongPress() && this.clearHover()) this.requestDraw();
+    }
+
+    if (this.marquee) {
+      this.marquee.x = x;
+      this.marquee.y = y;
+      this.requestDraw();
+      return;
+    }
+
+    if (this.rect) {
+      this.rect.x = x;
+      this.rect.y = y;
+      this.requestDraw();
+      return;
+    }
+
+    if (this.placing) {
+      this.placing.at = this.latLngAt(x, y);
+      this.requestDraw();
+      return;
+    }
+
+    if (this.gatePreview) {
+      this.pointer = this.latLngAt(x, y);
+      this.requestDraw();
+      return;
+    }
+
+    if (this.drag?.type === 'gate') {
+      const feature = this.state.features.find((item) => item.id === this.drag.featureId);
+      if (feature) {
+        const points = this.liveGeometry && feature.id === this.state.selectedFeatureId
+          ? this.liveGeometry
+          : feature.points;
+        const at = perimeterFractionNear(points, this.latLngAt(x, y));
+        this.gateDrag = { featureId: feature.id, index: this.drag.index, at };
+        if (Math.abs(at - this.drag.at) > 0.0005) this.drag.moved = true;
+        this.requestDraw();
+      }
+      return;
+    }
+
+    if (!this.drag) {
+      this.pointer = this.latLngAt(x, y);
+      if (this.drawMode() && this.draft.length) this.cursor = { x, y };
+      // A label that shows on hover follows the item under the pointer.
+      if (this.state.labelMode === 'hover' || this.state.labelMode === 'always') this.updateHover();
+      if (this.drawMode() && this.draft.length) this.requestDraw();
+      return;
+    }
+
+    if (this.drag.type === 'pan') {
+      this.view.lng = xToLon(this.drag.centerX - (x - this.drag.startX), this.view.zoom);
+      this.view.lat = clamp(
+        yToLat(this.drag.centerY - (y - this.drag.startY), this.view.zoom),
+        -85,
+        85,
+      );
+      this.requestDraw();
+      return;
+    }
+
+    if (this.drag.type === 'vertex') {
+      if (!this.liveGeometry) return;
+      const nextPoint = this.latLngAt(x, y);
+      // Shift lets a point go anywhere, without snapping to a grid, corner or edge.
+      const snapped = event.shiftKey ? { point: nextPoint, kind: null } : this.snapInfo(nextPoint);
+      const indexes = this.drag.indexes;
+      let target = snapped.point;
+      let snapKind = snapped.kind;
+      this.guide = null;
+      if (!event.shiftKey && this.state.straightGuides && indexes.length === 1
+        && (!snapKind || snapKind === 'grid')) {
+        const guided = this.guideSnap(nextPoint, this.drag);
+        if (guided) {
+          target = guided.point;
+          snapKind = 'guide';
+          this.guide = guided.guide;
+        }
+      }
+      this.snapMark = snapKind ? { point: target, kind: snapKind } : null;
+      const basePoint = this.drag.base?.[this.drag.index];
+      if (indexes.length > 1 && basePoint) {
+        const dLat = target[0] - basePoint[0];
+        const dLng = target[1] - basePoint[1];
+        indexes.forEach((index) => {
+          const base = this.drag.base?.[index];
+          if (base) this.liveGeometry[index] = [clamp(base[0] + dLat, -85, 85), base[1] + dLng];
+        });
+      } else {
+        this.liveGeometry[this.drag.index] = target;
+      }
+      if (this.state.keepSquare && indexes.length === 1) {
+        this.keepSquareFrom(this.drag.index, this.drag.base);
+      }
+      if (Math.hypot(x - this.drag.startX, y - this.drag.startY) > 1) this.drag.moved = true;
+      this.pointer = this.latLngAt(x, y);
+      if (this.state.labelMode === 'hover' || this.state.labelMode === 'always') this.checkHover();
+      this.requestDraw();
+      return;
+    }
+
+    // An animal drag and a group drag both shift the animals by the pointer delta.
+    if (this.drag.type === 'animals' || this.drag.type === 'features') {
+      const current = this.latLngAt(x, y);
+      const deltaLat = current[0] - this.drag.startLatLng[0];
+      const deltaLng = current[1] - this.drag.startLatLng[1];
+      if (this.drag.type === 'features') {
+        this.moveDelta = [deltaLat, deltaLng];
+        this.pointer = current;
+        if (this.state.labelMode === 'hover' || this.state.labelMode === 'always') this.checkHover();
+      }
+      this.dragPositions.clear();
+      for (const [animalId, base] of this.drag.base) {
+        this.dragPositions.set(animalId, [base[0] + deltaLat, base[1] + deltaLng]);
+      }
+      if (Math.hypot(x - this.drag.startX, y - this.drag.startY) > 3) this.drag.moved = true;
+      this.requestDraw();
+    }
+  }
+
+  onPointerUp(event) {
+    const { x, y } = this.localPoint(event);
+    if (this.touchDrag && event.pointerId === this.touchDrag.pointerId) this.touchDrag = null;
+    if (event.pointerType === 'touch' && this.touchPoints.has(event.pointerId)) {
+      this.touchPoints.delete(event.pointerId);
+      if (this.pinch) {
+        if (this.touchPoints.size < 2) this.pinch = null;
+        this.drag = null;
+        this.guide = null;
+        this.updateCursor();
+        return;
+      }
+    }
+    if (this.endLongPress() && this.clearHover()) this.requestDraw();
+
+    if (this.marquee) {
+      const box = this.marquee;
+      this.marquee = null;
+      this.updateCursor();
+      this.requestDraw();
+      this.finishMarquee(box, { x, y });
+      return;
+    }
+
+    if (this.rect) {
+      this.rect.x = x;
+      this.rect.y = y;
+      this.finishRect();
+      return;
+    }
+
+    const drag = this.drag;
+    if (!drag) return;
+    this.drag = null;
+
+    if (drag.type === 'gate') {
+      const moved = drag.moved ? this.gateDrag : null;
+      this.gateDrag = null;
+      this.updateCursor();
+      this.requestDraw();
+      if (moved) {
+        this.cb.onGateMoved?.({ featureId: drag.featureId, index: drag.index, at: moved.at });
+      }
+      this.refreshHoverAt(x, y);
+      return;
+    }
+
+    if (drag.type === 'vertex') {
+      this.snapMark = null;
+      this.guide = null;
+      if (Number.isInteger(drag.toggleOff) && !drag.moved && !drag.inserted) {
+        this.setSelectedVertices(this.state.selectedVertices.filter((index) => index !== drag.toggleOff));
+      }
+      if (drag.collapseOnClick && !drag.moved && !drag.inserted) {
+        this.setSelectedVertices([drag.index]);
+      }
+      if ((drag.moved || drag.inserted) && this.liveGeometry && this.state.selectedFeatureId !== null) {
+        this.cb.onFeatureGeometry?.(
+          this.state.selectedFeatureId,
+          this.liveGeometry.map((point) => [point[0], point[1]]),
+          drag.inserted ? 'add' : 'drag',
+        );
+      }
+      this.updateCursor();
+      this.requestDraw();
+      this.refreshHoverAt(x, y);
+      return;
+    }
+
+    if (drag.type === 'features') {
+      if (!drag.moved && drag.insertSegment !== undefined) {
+        this.moveDelta = null;
+        this.dragPositions.clear();
+        const inserted = this.insertVertex(
+          drag.insertSegment,
+          this.segmentLatLng(drag.insertSegment, x, y),
+        );
+        this.updateCursor();
+        this.requestDraw();
+        if (inserted) {
+          this.setSelectedVertex(drag.insertSegment + 1);
+          this.cb.onFeatureGeometry?.(drag.ids[0], inserted, 'add');
+        }
+        this.refreshHoverAt(x, y);
+        return;
+      }
+      const delta = this.moveDelta || [0, 0];
+      this.moveDelta = null;
+      this.dragPositions.clear();
+      this.updateCursor();
+      this.requestDraw();
+      if (drag.moved && (delta[0] !== 0 || delta[1] !== 0)) {
+        this.cb.onFeaturesMoved?.({ ids: drag.ids, deltaLat: delta[0], deltaLng: delta[1] });
+      }
+      this.refreshHoverAt(x, y);
+      return;
+    }
+
+    if (drag.type === 'animals') {
+      if (drag.moved) {
+        // drop handling below
+        const drop = this.latLngAt(x, y);
+        const animalArea = this.animalAreaAt(drop[0], drop[1]);
+        const anyFeature = this.featureAt(drop[0], drop[1]);
+        const total = drag.ids.length;
+        const moves = drag.ids.map((animalId, index) => {
+          const [lat, lng] = total === 1 ? drop : spreadPosition(drop, index, total, 12);
+          const move = { id: animalId, lat, lng };
+          if (animalArea) {
+            move.areaId = animalArea.id;
+          } else if (!anyFeature) {
+            move.areaId = null;
+          }
+          return move;
+        });
+        this.cb.onAnimalsMoved?.(moves);
+      }
+      this.updateCursor();
+      this.requestDraw();
+      return;
+    }
+
+    if (drag.type === 'pan') {
+      this.updateCursor();
+      this.requestDraw();
+    }
+  }
+
+  zoomAt(x, y, delta) {
+    const before = this.latLngAt(x, y);
+    this.view.zoom = clamp(this.view.zoom + delta, MIN_ZOOM, MAX_ZOOM);
+    const after = this.latLngAt(x, y);
+    this.view.lat = clamp(this.view.lat + before[0] - after[0], -85, 85);
+    this.view.lng += before[1] - after[1];
+    this.clearHover();
+    this.zooming = true;
+    if (this.zoomTimer) clearTimeout(this.zoomTimer);
+    this.zoomTimer = setTimeout(() => {
+      this.zoomTimer = 0;
+      this.zooming = false;
+      this.requestDraw();
+    }, 150);
+    this.requestDraw();
+  }
+
+  onWheel(event) {
+    event.preventDefault();
+    const now = performance.now();
+    const { x, y } = this.localPoint(event);
+    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+    const delta = event.deltaY * scale;
+    if (now - this.wheel.last > 180) this.wheel.delta = 0;
+    this.wheel.last = now;
+    if (this.wheel.delta && Math.sign(delta) !== Math.sign(this.wheel.delta)) this.wheel.delta = 0;
+    this.wheel.delta += delta;
+    if (now - this.wheel.at < WHEEL_ZOOM_COOLDOWN) return;
+    if (Math.abs(this.wheel.delta) < WHEEL_ZOOM_STEP) return;
+    this.zoomAt(x, y, this.wheel.delta < 0 ? 1 : -1);
+    this.wheel.delta = 0;
+    this.wheel.at = now;
+  }
+
+  /** A right-click asks the editor for a short list of actions on the item under it. */
+  onContextMenu(event) {
+    event.preventDefault();
+    const { x, y } = this.localPoint(event);
+    const latLng = this.latLngAt(x, y);
+    const feature = this.featureAt(latLng[0], latLng[1]);
+    this.cb.onContextMenu?.({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      featureId: feature ? feature.id : null,
+    });
+  }
+
+  onDoubleClick(event) {
+    if (this.drawMode()) {
+      event.preventDefault();
+      this.finishDraft();
+      return;
+    }
+
+    if (!this.state.shapeEditing || this.state.selectedFeatureId === null || this.state.removingVertex) return;
+    event.preventDefault();
+    const { x, y } = this.localPoint(event);
+    const vertex = this.hitVertex(x, y);
+    if (vertex === null) return;
+    this.removeVertexAt(vertex, x, y);
+  }
+
+  panByPixels(dx, dy) {
+    const zoom = this.view.zoom;
+    this.view.lng = xToLon(lonToX(this.view.lng, zoom) + dx, zoom);
+    this.view.lat = clamp(yToLat(latToY(this.view.lat, zoom) + dy, zoom), -85, 85);
+    this.clearHover();
+    this.requestDraw();
+  }
+
+  onKeyDown(event) {
+    // Ctrl+A selects every area and animal. Other key combinations belong to the browser.
+    if ((event.key === 'a' || event.key === 'A') && (event.ctrlKey || event.metaKey)) {
+      this.cb.onSelectAll?.();
+      event.preventDefault();
+      return;
+    }
+    // Ctrl+Z puts the newest change back. Ctrl+Shift+Z and Ctrl+Y put it forward again.
+    if ((event.key === 'z' || event.key === 'Z') && (event.ctrlKey || event.metaKey)) {
+      if (event.shiftKey) this.cb.onRedo?.();
+      else this.cb.onUndo?.();
+      event.preventDefault();
+      return;
+    }
+    if ((event.key === 'y' || event.key === 'Y') && (event.ctrlKey || event.metaKey)) {
+      this.cb.onRedo?.();
+      event.preventDefault();
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const step = 80;
+    // With a selection the arrow keys walk the items; with none they pan the map.
+    const hasSelection = (this.state.selectedFeatureIds || []).length > 0
+      || (this.state.selectedAnimalIds || []).length > 0;
+
+    // Arrow keys nudge the chosen point. Shift gives a smaller step.
+    if (this.state.shapeEditing && this.state.selectedVertex !== null && event.key.startsWith('Arrow')) {
+      const stepMetres = event.shiftKey ? 0.1 : 1;
+      const dx = event.key === 'ArrowLeft' ? -stepMetres : event.key === 'ArrowRight' ? stepMetres : 0;
+      const dy = event.key === 'ArrowUp' ? stepMetres : event.key === 'ArrowDown' ? -stepMetres : 0;
+      this.nudgeVertex(dx, dy);
+      event.preventDefault();
+      return;
+    }
+
+    // Shift and an arrow key moves the selection a little.
+    if (hasSelection && event.shiftKey && event.key.startsWith('Arrow')) {
+      const nudge = 12;
+      const dx = event.key === 'ArrowLeft' ? -nudge : event.key === 'ArrowRight' ? nudge : 0;
+      const dy = event.key === 'ArrowUp' ? -nudge : event.key === 'ArrowDown' ? nudge : 0;
+      const [deltaLat, deltaLng] = this.latLngDelta(dx, dy);
+      this.cb.onNudgeSelection?.({ deltaLat, deltaLng });
+      event.preventDefault();
+      return;
+    }
+
+    switch (event.key) {
+      case 'Escape': {
+        const hadPoint = this.tapVertex !== null || this.state.selectedVertices.length > 0;
+        this.tapVertex = null;
+        this.clearMeasure();
+        if (hadPoint) {
+          this.setSelectedVertices([]);
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+      case 'ArrowLeft':
+        if (hasSelection) { this.cb.onStepSelection?.(-1); break; }
+        this.panByPixels(-step, 0); break;
+      case 'ArrowRight':
+        if (hasSelection) { this.cb.onStepSelection?.(1); break; }
+        this.panByPixels(step, 0); break;
+      case 'ArrowUp':
+        if (hasSelection) { this.cb.onStepSelection?.(-1); break; }
+        this.panByPixels(0, -step); break;
+      case 'ArrowDown':
+        if (hasSelection) { this.cb.onStepSelection?.(1); break; }
+        this.panByPixels(0, step); break;
+      case '+':
+      case '=': this.zoomBy(1); break;
+      case '-':
+      case '_': this.zoomBy(-1); break;
+      case '0': this.fitAll(); break;
+      case 'n': this.cb.onStepSelection?.(1); break;
+      case 'N': this.cb.onStepSelection?.(-1); break;
+      case 'a': this.cb.onAddToSelection?.(); break;
+      case 'A': this.cb.onSelectInView?.(); break;
+      case 'l':
+      case 'L': this.cb.onCycleLabelMode?.(); break;
+      case 'Delete':
+      case 'Backspace':
+        if (this.state.shapeEditing && this.state.selectedVertices.length) {
+          const indexes = [...this.state.selectedVertices];
+          const point = this.liveGeometry?.[this.state.selectedVertex];
+          if (point) {
+            const screen = this.toScreen(point);
+            this.removeVerticesAt(indexes, screen.x, screen.y);
+          }
+          break;
+        }
+        if (!hasSelection) return;
+        this.cb.onDeleteSelection?.();
+        break;
+      default: return;
+    }
+    event.preventDefault();
+  }
+
+  /** Move the map centre to a point and keep the zoom. */
+  centerOn(point) {
+    if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) return;
+    this.view.lat = clamp(point[0], -85, 85);
+    this.view.lng = point[1];
+    this.clearHover();
+    this.requestDraw();
+  }
+
+  getView() {
+    return { ...this.view };
+  }
+
+  /** A PNG picture of the current map for the printable report. */
+  snapshot() {
+    this.draw();
+    try {
+      return this.canvas.toDataURL('image/png');
+    } catch {
+      this.skipTiles = true;
+      try {
+        this.draw();
+        return this.canvas.toDataURL('image/png');
+      } catch {
+        return '';
+      } finally {
+        this.skipTiles = false;
+        this.requestDraw();
+      }
+    }
+  }
+
+  setView(view) {
+    if (!view) return;
+    if (Number.isFinite(view.lat)) this.view.lat = clamp(view.lat, -85, 85);
+    if (Number.isFinite(view.lng)) this.view.lng = view.lng;
+    if (Number.isFinite(view.zoom)) this.view.zoom = clamp(view.zoom, MIN_ZOOM, MAX_ZOOM);
+    this.clearHover();
+    this.requestDraw();
+  }
+}

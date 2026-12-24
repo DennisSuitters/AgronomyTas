@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cross-browser check</title>
+<!--
+  Check browser font scaling (default font size 32 px, not page zoom) and
+  keyboard map use in Chrome, Firefox and WebKit/Safari.
+  Run: tests/cross-browser/run.sh
+  The page turns green when all checks pass and red when one fails.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html, body { height: 100%; margin: 0; }
+#farm { height: 100%; }
+dialog.aurorabox, dialog.aurorabox .ab-panel, dialog.aurorabox .fe-dialog-card, ab-dialog {
+  transition: none !important; animation: none !important;
+}
+#cross-result {
+  position: fixed; inset: 0; z-index: 99999; display: flex; align-items: center; justify-content: center;
+  padding: 20px; overflow: auto; text-align: center; white-space: pre-wrap;
+  font: 700 24px/1.4 system-ui, sans-serif; color: #fff; background: #d9a400;
+}
+#cross-result.is-pass { background: #008000; }
+#cross-result.is-fail { background: #cc0000; }
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Cross browser farm" data-storage-key="check-cross-browser"></div>
+<div id="cross-result" role="status">CHECKING…</div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 6000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(25);
+  }
+  throw new Error('timeout: ' + label);
+};
+
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+const box = (lat, lng, widthM, heightM) => {
+  const dLat = heightM / 110574;
+  const dLng = widthM / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+};
+const points = box(-37.65, 144.75, 40, 30);
+const features = [{
+  id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: 'Electric', color: '#8a9a5b', notes: '', points,
+  gates: [{ at: 0.14, width: 2.4, swing: 'in', hinge: 'left' }],
+  area_sqm: 1200, length_m: 0, svg: '', version: 1,
+}];
+const animals = [{
+  id: 50, farm_id: 1, eid: '982000012345699', name: 'Daisy', species: 'Cattle',
+  sex: 'female', dob: '', weight_kg: 450, health: 'healthy', health_notes: '',
+  area_id: 1, lat: -37.65 + 6 / 110574, lng: 144.75 + 6 / perLng(-37.65),
+}];
+const farms = [{
+  id: 1, name: 'Cross browser farm', area_unit: 'sqm', distance_unit: 'm',
+  created_at: '', feature_count: 1, animal_count: 1,
+}];
+const apiTokens = [{
+  id: 40, label: 'Weather app', scope: 'read', expires_at: '2027-01-19', expired: false,
+  created_at: '2026-12-01 10:00:00', last_used_at: '2026-12-18 09:00:00',
+  last_used_ip: '203.0.113.5', revoked_at: null,
+}];
+const webhooks = [{
+  id: 50, label: 'Farm hook', url: 'https://example.com/hook', secret: 'hook_secret_check',
+  active: true, last_status: 200, last_error: '', created_at: '2026-12-01 10:00:00',
+  secret_rotated_at: null,
+}];
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  if (resource === 'farms') return json(method === 'PATCH' ? farms[0] : farms);
+  if (resource === 'features') return json(method === 'PATCH' ? features[0] : features);
+  if (resource === 'livestock') return json(method === 'PATCH' ? animals[0] : animals);
+  if (resource === 'api-tokens') return json(apiTokens);
+  if (resource === 'webhooks') return json(webhooks);
+  if (resource === 'notifications') {
+    return json({
+      configured: true, email: 'alerts@example.com', webhook: true, count: 1,
+      last_sent_at: '2026-12-18 07:00:00', last_error: '',
+      channels: {
+        webhook: { status: 'failed', error: 'HTTP 500', at: '2026-12-18 07:00:00' },
+        email: { status: 'sent', error: '', at: '2026-12-18 07:00:00' },
+      },
+      recent_deliveries: [
+        { id: 2, channel: 'webhook', status: 'failed', error: 'HTTP 500', item_count: 2, created_at: '2026-12-18 07:00:00' },
+      ],
+    });
+  }
+  if (resource === 'backup') {
+    if (method === 'GET') return json({ snapshots: [], automatic: null, migration: { schema_version: 20, target_version: 20 } });
+    if (url.searchParams.get('preview') === '1') {
+      return json({
+        features: 2, animals: 3, records: 0, photos: 0, reminders: 0,
+        animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0,
+        saved_views: 0, has_farm_settings: false, name: 'Cross browser farm', version: 20,
+        current: { features: 1, animals: 1, records: 0, photos: 0, reminders: 0, animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0, saved_views: 0 },
+        changes: { features: { backup: 2, current: 1, delta: 1 }, animals: { backup: 3, current: 1, delta: 2 } },
+        removed: { features: 0, animals: 0 },
+      });
+    }
+    return json({ features, animals });
+  }
+  if (resource === 'medicine-report') {
+    return json({
+      from: '', to: '', species: url.searchParams.get('species') || '', medicine: url.searchParams.get('medicine') || '',
+      total_treatments: 1,
+      groups: [{
+        medicine: url.searchParams.get('medicine') || 'Penicillin', species: 'Cattle',
+        treatment_count: 1, animals_treated: 1, first_date: '2026-12-18', last_date: '2026-12-18',
+        latest_meat_withdrawal: '2026-12-28', latest_milk_withdrawal: '2026-12-23',
+        treatments: [{
+          animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699',
+          record_date: '2026-12-18', dose: '10 ml', withdrawal_until: '2026-12-28',
+          meat_withdrawal_until: '2026-12-28', milk_withdrawal_until: '2026-12-23', note: 'Check treatment',
+        }],
+      }],
+    });
+  }
+  if (['records', 'photos', 'history', 'trash', 'animal-records', 'reminders', 'treatment-rules', 'rainfall'].includes(resource)) return json([]);
+  return json({});
+};
+
+const log = [];
+const errors = [];
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const rect = (el) => el.getBoundingClientRect();
+const boxText = (b) => `${Math.round(b.left)},${Math.round(b.top)} ${Math.round(b.width)}x${Math.round(b.height)}`;
+const px = (el, prop) => parseFloat(el.ownerDocument.defaultView.getComputedStyle(el)[prop]) || 0;
+const visible = (el) => {
+  const box = rect(el);
+  const cs = el.ownerDocument.defaultView.getComputedStyle(el);
+  return cs.display !== 'none' && cs.visibility !== 'hidden' && box.width > 0 && box.height > 0 && !el.closest('[hidden]');
+};
+const inside = (box, outer, pad = 1) => box.left >= outer.left - pad && box.right <= outer.right + pad
+  && box.top >= outer.top - pad && box.bottom <= outer.bottom + pad;
+const press = (target, key, options = {}) => {
+  const win = target.ownerDocument?.defaultView || window;
+  const event = new win.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+  target.dispatchEvent(event);
+  return event;
+};
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + (event.reason?.message || event.reason)));
+
+const result = document.getElementById('cross-result');
+let editor = null;
+try {
+  window.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 0);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+  editor = createFarmEditor(document.getElementById('farm'), {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Cross browser farm',
+    storageKey: 'check-cross-browser',
+  });
+  await until(() => document.querySelectorAll('.fe-feature-row').length === 1
+    && document.querySelectorAll('.fe-animal-row').length === 1, 'farm load');
+
+  const viewport = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight, width: window.innerWidth, height: window.innerHeight };
+  const app = document.querySelector('.fe-app');
+  const rootSize = px(document.documentElement, 'fontSize');
+  const appSize = px(app, 'fontSize');
+  const mapFontScale = editor.getState().mapFontScale;
+  check('browser font scaling is active without page zoom and map text scales',
+    rootSize >= 32 && appSize >= 28 && mapFontScale >= 1.9
+      && Math.abs((window.visualViewport?.scale || 1) - 1) < 0.01 && window.devicePixelRatio === 1,
+    `root ${rootSize} px, app ${appSize} px, map ${mapFontScale}, scale ${window.visualViewport?.scale}, ratio ${window.devicePixelRatio}`);
+
+  document.querySelector('[data-action="toggle-layers"]').click();
+  const panel = await until(() => {
+    const node = document.querySelector('[data-el="layers-panel"]');
+    return node && !node.hidden && node.querySelector('[data-action="medicine-report"]') ? node : null;
+  }, 'layers panel open');
+  await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
+    && panel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
+    && panel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'layers extras');
+  await wait(40);
+  const closeButton = panel.querySelector('.fe-layer-close');
+  const closeReachable = visible(closeButton) && inside(rect(closeButton), rect(panel)) && rect(closeButton).height >= 24;
+  const panelBox = rect(panel);
+  panel.scrollTop = panel.scrollHeight;
+  await wait(20);
+  const lastButton = panel.querySelector('[data-action="bin-refresh"]');
+  const lastBox = rect(lastButton);
+  const panelAfter = rect(panel);
+  check('the Layers panel fits with large browser text and its actions stay reachable',
+    inside(panelBox, viewport) && panel.scrollWidth <= panel.clientWidth + 1
+      && closeReachable && visible(lastButton) && inside(lastBox, panelAfter)
+      && (panel.scrollHeight <= panel.clientHeight + 1 || panel.scrollTop > 0)
+      && document.documentElement.scrollWidth <= window.innerWidth,
+    `panel ${boxText(panelBox)} width ${panel.scrollWidth}/${panel.clientWidth}, close ${closeReachable}, last ${boxText(lastBox)}`);
+
+  panel.querySelector('[data-action="medicine-report"]').click();
+  const report = await until(() => {
+    const node = document.querySelector('[data-el="report"]');
+    return node && !node.hidden && node.querySelector('[data-report-kind="medicine"]')
+      && node.querySelector('.fe-medicine-group') && node.textContent.includes('Check treatment') ? node : null;
+  }, 'medicine report open');
+  await wait(40);
+  const reportBox = rect(report);
+  const reportCard = report.querySelector('.fe-report-card');
+  const reportTitle = report.querySelector('#fe-report-title');
+  const reportActions = [...report.querySelectorAll('.fe-report-actions > *')].filter((node) => node.matches('button, input, select'));
+  const reportTopOk = report.scrollTop === 0 && visible(reportTitle)
+    && rect(reportTitle).top >= reportBox.top - 1 && rect(reportTitle).top < reportBox.top + 190;
+  const reportActionsOk = reportActions.length >= 4
+    && reportActions.every((node) => visible(node) && inside(rect(node), reportBox) && rect(node).height >= 24);
+  const lastGroup = [...report.querySelectorAll('.fe-medicine-group')].pop();
+  report.scrollTop = report.scrollHeight;
+  await wait(20);
+  const lastGroupBox = rect(lastGroup);
+  const reportAfter = rect(report);
+  check('the medicine report fits with large browser text and its actions stay reachable',
+    inside(reportBox, viewport) && report.scrollWidth <= report.clientWidth + 1
+      && reportCard.scrollWidth <= reportCard.clientWidth + 1 && reportTopOk && reportActionsOk
+      && (report.scrollHeight <= report.clientHeight + 1 || report.scrollTop > 0)
+      && lastGroupBox.bottom <= reportAfter.bottom + 1
+      && document.documentElement.scrollWidth <= window.innerWidth,
+    `report ${boxText(reportBox)} title ${reportTopOk}, actions ${reportActionsOk} (${reportActions.length}), scroll ${report.scrollTop}/${report.scrollHeight - report.clientHeight}`);
+  report.querySelector('[data-report-close]').click();
+  await until(() => report.hidden, 'medicine report closed');
+
+  const backupInput = document.querySelector('[data-el="backup-input"]');
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([JSON.stringify({ features: [features[0]], animals: [animals[0]] })], 'check-backup.json', { type: 'application/json' }));
+  Object.defineProperty(backupInput, 'files', { configurable: true, value: transfer.files });
+  backupInput.dispatchEvent(new Event('change', { bubbles: true }));
+  const dialog = await until(() => {
+    const node = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+    return node && node.open && node.querySelector('#fe-restore-preview-title') && node.querySelector('#fe-restore-preview-summary') ? node : null;
+  }, 'restore preview open');
+  await wait(40);
+  const dialogPanel = dialog.querySelector('.ab-panel.fe-ab-panel');
+  const dialogCard = dialog.querySelector('.fe-dialog-card');
+  const dialogTitle = dialog.querySelector('#fe-restore-preview-title');
+  const dialogActions = [...dialog.querySelectorAll('.fe-dialog-actions button')];
+  const dialogTitleOk = dialogCard.scrollTop === 0 && visible(dialogTitle)
+    && rect(dialogTitle).top >= rect(dialogPanel).top - 1 && rect(dialogTitle).top < rect(dialogPanel).top + 150;
+  dialogCard.scrollTop = dialogCard.scrollHeight;
+  await wait(20);
+  const dialogCardBox = rect(dialogCard);
+  const dialogActionsOk = dialogActions.length === 2
+    && dialogActions.every((button) => visible(button) && inside(rect(button), dialogCardBox)
+      && inside(rect(button), viewport) && rect(button).height >= 24);
+  check('the restore preview fits with large browser text and its actions stay reachable',
+    inside(rect(dialogPanel), viewport) && dialogPanel.scrollWidth <= dialogPanel.clientWidth + 1
+      && dialogCard.scrollWidth <= dialogCard.clientWidth + 1 && dialogTitleOk
+      && (dialogCard.scrollHeight <= dialogCard.clientHeight + 1 || dialogCard.scrollTop > 0)
+      && dialogActionsOk && document.documentElement.scrollWidth <= window.innerWidth,
+    `panel ${boxText(rect(dialogPanel))} card ${boxText(dialogCardBox)} title ${dialogTitleOk}, actions ${dialogActionsOk}, scroll ${dialogCard.scrollTop}/${dialogCard.scrollHeight - dialogCard.clientHeight}`);
+  dialog.querySelector('[data-action="close-dialog"]').click();
+  await until(() => !document.querySelector('dialog[open]'), 'restore preview closed');
+
+  /* ------------------------------ map keys ------------------------------ */
+  const canvas = document.querySelector('[data-el="canvas"]');
+  canvas.focus();
+  const canvasLabel = canvas.getAttribute('aria-label') || '';
+  const panBefore = { ...editor.getState().view };
+  press(canvas, 'ArrowRight');
+  await until(() => Math.abs(editor.getState().view.lng - panBefore.lng) > 1e-7, 'map pans');
+  const zoomBefore = editor.getState().view.zoom;
+  press(canvas, '+');
+  await until(() => editor.getState().view.zoom > zoomBefore, 'map zooms');
+  check('the map canvas is focusable and keyboard pan and zoom work',
+    document.activeElement === canvas && canvas.tabIndex === 0
+      && /Arrow keys/.test(canvasLabel) && /N and Shift\+N/.test(canvasLabel) && /Delete/.test(canvasLabel)
+      && editor.getState().view.lng > panBefore.lng && editor.getState().view.zoom > zoomBefore,
+    `focus ${document.activeElement === canvas}, lng ${panBefore.lng} to ${editor.getState().view.lng}, zoom ${zoomBefore} to ${editor.getState().view.zoom}`);
+  press(canvas, '0');
+  await wait(40);
+
+  /* ------------------------- keyboard area draw ------------------------- */
+  document.querySelector('[data-tool="area"]').click();
+  await wait(40);
+  const canvasBox = canvas.getBoundingClientRect();
+  const pointer = (type, x, y) => {
+    const Ctor = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+    const event = new Ctor(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0,
+      clientX: x, clientY: y, pointerId: 7, pointerType: 'mouse', isPrimary: true,
+    });
+    (type === 'pointerdown' ? canvas : window).dispatchEvent(event);
+  };
+  const drawPoints = [
+    [canvasBox.left + canvasBox.width * 0.35, canvasBox.top + canvasBox.height * 0.35],
+    [canvasBox.left + canvasBox.width * 0.55, canvasBox.top + canvasBox.height * 0.35],
+    [canvasBox.left + canvasBox.width * 0.45, canvasBox.top + canvasBox.height * 0.55],
+  ];
+  for (const [x, y] of drawPoints) {
+    pointer('pointerdown', x, y);
+    pointer('pointerup', x, y);
+    await wait(25);
+  }
+  let draftPoints = [];
+  try {
+    await until(() => editor.getState().draftPoints.length === 3, 'draft points', 2500);
+    draftPoints = editor.getState().draftPoints;
+  } catch { /* reported below */ }
+  press(window, 'Enter');
+  let drawnForm = null;
+  try {
+    drawnForm = await until(() => document.querySelector('form[data-form="feature"][data-id=""]'), 'drawn area form', 2500);
+  } catch { /* reported below */ }
+  const drawnOk = Boolean(drawnForm) && !editor.getState().preview?.length;
+  if (drawnForm) {
+    press(window, 'Escape');
+    await until(() => !document.querySelector('form[data-form="feature"][data-id=""]'), 'drawn area cancelled', 2500);
+  }
+  check('keyboard Enter finishes a drawn area and Escape cancels it',
+    draftPoints.length === 3 && drawnOk && !document.querySelector('form[data-form="feature"][data-id=""]'),
+    `draft ${draftPoints.length}, form ${Boolean(drawnForm)}`);
+
+  /* --------------------- keyboard P corner placement --------------------- */
+  document.querySelector('[data-tool="area"]').click();
+  await wait(40);
+  canvas.focus();
+  press(canvas, 'p');
+  await wait(40);
+  press(canvas, 'ArrowRight');
+  await wait(60);
+  press(canvas, 'p');
+  await wait(40);
+  press(canvas, 'ArrowLeft');
+  press(canvas, 'ArrowDown');
+  await wait(60);
+  press(canvas, 'p');
+  await wait(80);
+  let pDraft = [];
+  try {
+    await until(() => editor.getState().draftPoints.length === 3, 'P draft points', 2500);
+    pDraft = editor.getState().draftPoints;
+  } catch { /* reported below */ }
+  const pStatus = document.querySelector('[data-el="sr-status"]')?.textContent || '';
+  press(window, 'Enter');
+  let pForm = null;
+  try {
+    pForm = await until(() => document.querySelector('form[data-form="feature"][data-id=""]'), 'P drawn area form', 2500);
+  } catch { /* reported below */ }
+  if (pForm) {
+    canvas.focus();
+    press(canvas, 'Escape');
+    await until(() => !document.querySelector('form[data-form="feature"][data-id=""]'), 'P drawn area cancelled', 2500);
+  }
+  check('P adds corners at the map centre and announces the count',
+    pDraft.length === 3 && /3 draft points placed/.test(pStatus) && Boolean(pForm)
+      && !document.querySelector('form[data-form="feature"][data-id=""]'),
+    `draft ${pDraft.length}, status "${pStatus}", form ${Boolean(pForm)}`);
+
+  check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+} catch (error) {
+  log.push('FAIL harness ' + error.message + (errors.length ? ' :: ' + errors.join(' | ') : ''));
+}
+const failed = log.filter((line) => line.startsWith('FAIL')).length;
+const title = `CROSS BROWSER ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+document.title = title;
+document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+result.textContent = `${title}\n${log.join('\n')}`;
+result.className = failed ? 'is-fail' : 'is-pass';
+const out = document.createElement('pre');
+out.id = 'check-output';
+out.hidden = true;
+out.textContent = log.join('\n');
+document.body.appendChild(out);
+try { await fetch('/__cross_done', { cache: 'no-store' }); } catch { /* Firefox load waiter */ }
+try { editor?.destroy(); } catch { /* ignore */ }
+</script>
+<img src="/__cross_wait" alt="" aria-hidden="true" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">
+</body>
+</html>

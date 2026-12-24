@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Keyboard and focus check</title>
+<!--
+  Check keyboard use and focus handling: modal focus entry and return, Tab trap,
+  Escape handling, map keys, the Layers panel, the mobile list panel, and focus
+  after a keyboard-triggered rerender.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom http://127.0.0.1:8790/tests/keyboard.html
+  The page fakes the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html, body { height: 100%; margin: 0; }
+#farm { height: 900px; }
+#frames { position: fixed; left: -10000px; top: 0; }
+iframe { border: 0; }
+dialog.aurorabox, dialog.aurorabox .ab-panel, dialog.aurorabox .fe-dialog-card, ab-dialog {
+  transition: none !important; animation: none !important;
+}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-keyboard"></div>
+<div id="frames"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const params = new URLSearchParams(location.search);
+const frameMode = params.has('frame');
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const key = (node, keyName, options = {}) => {
+  const event = new KeyboardEvent('keydown', { key: keyName, bubbles: true, cancelable: true, ...options });
+  node.dispatchEvent(event);
+  return event;
+};
+
+function square(lat, lng, metres = 60) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function makeFeature(id, name, category, extra = {}) {
+  const points = extra.points || square(-37.65 - id * 0.002, 144.75 + id * 0.002);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    planted_on: '', harvest_on: '', fence_type: '', asset_type: '',
+    irrigation_type: '', water_supply_type: '', color: '#8a9a5b',
+    notes: '', points, area_sqm: polygonAreaSqm(points), length_m: 0, svg: '',
+    gates: [], version: 1, created_at: '', updated_at: '', ...extra,
+  };
+}
+
+const features = [
+  makeFeature(1, 'North paddock', 'pasture'),
+  makeFeature(2, 'South crop', 'crop', { crop_type: 'Oats' }),
+];
+const animals = [{
+  id: 50, farm_id: 1, eid: '982000012345699', name: 'Daisy', species: 'Cattle',
+  sex: 'female', dob: '', weight_kg: 450, health: 'healthy', health_notes: '',
+  area_id: 1, lat: -37.651, lng: 144.753, version: 1,
+}];
+const farms = [{
+  id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {},
+  version: 1, created_at: '', feature_count: 2, animal_count: 1,
+}];
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  if (resource === 'farms') return json(method === 'PATCH' ? farms[0] : farms);
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const id = Number(url.searchParams.get('id'));
+      const body = init.body ? JSON.parse(init.body) : {};
+      const index = features.findIndex((item) => item.id === id);
+      if (index >= 0) {
+        features[index] = {
+          ...features[index],
+          ...(body.gates ? { gates: body.gates } : {}),
+          version: (features[index].version || 1) + 1,
+        };
+        return json(features[index]);
+      }
+    }
+    return json(features);
+  }
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'reminders') return json([]);
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (['records', 'photos', 'history', 'animal-records'].includes(resource)) return json([]);
+  return json({});
+};
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const isVisible = (node) => {
+  const box = node.getBoundingClientRect();
+  const style = node.ownerDocument.defaultView.getComputedStyle(node);
+  return style.display !== 'none' && style.visibility !== 'hidden' && box.width > 0 && box.height > 0
+    && !node.closest('[hidden]') && !node.disabled;
+};
+const tabbables = (root) => [...root.querySelectorAll(FOCUSABLE)].filter(isVisible);
+const activeText = (doc = document) => {
+  const node = doc.activeElement;
+  if (!node || node === doc.body) return 'body';
+  const label = node.getAttribute?.('aria-label') || node.dataset?.featureRow || node.dataset?.action
+    || node.getAttribute?.('data-el') || node.textContent || node.tagName;
+  return `${node.tagName.toLowerCase()}:${String(label).trim().replace(/\s+/g, ' ').slice(0, 30)}`;
+};
+const focusableInside = (node) => {
+  let current = node;
+  while (current) {
+    if (current.getAttribute?.('tabindex') === '-1') return false;
+    current = current.parentElement;
+  }
+  return true;
+};
+
+if (frameMode) {
+  document.body.classList.add('frame');
+  window.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 0);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+  createFarmEditor(document.getElementById('farm'), {
+    storageKey: `check-keyboard-${params.get('frame') || 'frame'}`,
+  });
+} else {
+  const log = [];
+  const errors = [];
+  window.addEventListener('error', (event) => errors.push(event.message));
+  window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+  const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+  const cancelEvent = (dialog) => dialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+
+  const makeFrame = (query) => new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    frame.style.width = '390px';
+    frame.style.height = '844px';
+    frame.src = `keyboard.html?${query}`;
+    frame.addEventListener('load', async () => {
+      try {
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        await until(() => doc.querySelectorAll('.fe-feature-row').length === features.length
+          && doc.querySelectorAll('.fe-animal-row').length === animals.length, `frame ${query}`);
+        win.addEventListener('error', (event) => errors.push(`frame ${query}: ${event.message}`));
+        win.addEventListener('unhandledrejection', (event) => errors.push(`frame ${query}: ${event.reason?.message || event.reason}`));
+        resolve({ frame, doc, win });
+      } catch (error) {
+        reject(error);
+      }
+    }, { once: true });
+    document.getElementById('frames').appendChild(frame);
+  });
+
+  async function expectClosed(dialog, opener, label) {
+    let closed = false;
+    try {
+      await until(() => !dialog.isConnected || !dialog.open, label, 2500);
+      closed = true;
+    } catch { /* reported below */ }
+    if (!closed) {
+      const closeButton = dialog.querySelector('[data-action="close-dialog"]');
+      if (closeButton) click(closeButton);
+      await wait(300);
+    }
+    return closed && (!opener || document.activeElement === opener);
+  }
+
+  (async () => {
+    try {
+      for (const keyName of Object.keys(window.localStorage)) {
+        if (keyName.startsWith('check-keyboard')) window.localStorage.removeItem(keyName);
+      }
+      const conflictQueue = {
+        farmId: 1,
+        items: [{
+          resource: 'features',
+          method: 'PATCH',
+          id: 1,
+          body: { name: 'My name', base_version: 1 },
+          params: {},
+          opId: 'keyboard-op-1',
+          state: 'conflict',
+          error: 'This record changed in another tab or session. Reload it and try again.',
+          current: { ...features[0], name: 'Server copy', version: 2 },
+        }],
+      };
+      window.localStorage.setItem('check-keyboard-offline-queue', JSON.stringify(conflictQueue));
+
+      const editor = createFarmEditor(document.getElementById('farm'), { storageKey: 'check-keyboard' });
+      await until(() => document.querySelectorAll('.fe-feature-row').length === features.length, 'desktop rows');
+      await until(() => document.querySelector('[data-el="offline-banner"] [data-action="review-conflicts"]'), 'review button');
+
+      /* ---------------------------- farm rename dialog ------------------------- */
+      const renameOpener = document.querySelector('[data-action="rename-farm"]');
+      renameOpener.focus();
+      click(renameOpener);
+      const farmDialog = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="farm-dialog"]');
+        return dialog && dialog.open ? dialog : null;
+      }, 'farm dialog open');
+      const farmInput = await until(() => {
+        const input = farmDialog.querySelector('input[name="name"]');
+        return input && document.activeElement === input ? input : null;
+      }, 'farm input focused');
+      check(
+        'the farm rename dialog opens with focus on its name field',
+        farmInput !== null && farmDialog.contains(document.activeElement)
+          && farmInput.value === 'Check farm',
+        `${activeText()} in ${farmDialog ? 'dialog' : 'none'}`,
+      );
+      const farmButtons = [...farmDialog.querySelectorAll('.fe-dialog-card button')].filter(isVisible);
+      let farmReachable = true;
+      for (const button of farmButtons) {
+        button.focus();
+        if (!focusableInside(button) || document.activeElement !== button) {
+          farmReachable = false;
+          break;
+        }
+      }
+      farmInput.focus();
+      check(
+        'every button in the farm rename dialog is reachable with the keyboard',
+        farmButtons.length === 2 && farmReachable,
+        farmButtons.map((button) => button.textContent.trim()).join(', '),
+      );
+      renameOpener.focus();
+      const farmInert = farmDialog.contains(document.activeElement);
+      check(
+        'the farm rename dialog is modal and keeps focus inside it',
+        farmInert && farmDialog.matches(':modal') && farmDialog.contains(document.activeElement)
+          && tabbables(farmDialog).length >= 3,
+        activeText(),
+      );
+      const farmTabNodes = tabbables(farmDialog);
+      const farmFirstTab = farmTabNodes[0];
+      const farmLastTab = farmTabNodes[farmTabNodes.length - 1];
+      farmLastTab.focus();
+      const farmForwardEvent = key(farmLastTab, 'Tab');
+      const farmForwardWrap = document.activeElement === farmFirstTab && farmForwardEvent.defaultPrevented;
+      farmFirstTab.focus();
+      const farmBackEvent = key(farmFirstTab, 'Tab', { shiftKey: true });
+      const farmBackWrap = document.activeElement === farmLastTab && farmBackEvent.defaultPrevented;
+      check(
+        'Tab and Shift+Tab wrap at both ends of a modal dialog',
+        farmTabNodes.length >= 3 && farmForwardWrap && farmBackWrap,
+        `${farmTabNodes.length} controls, forward ${farmForwardWrap}, back ${farmBackWrap}, active ${activeText()}`,
+      );
+      cancelEvent(farmDialog);
+      const farmClosed = await expectClosed(farmDialog, renameOpener, 'farm dialog closed');
+      check(
+        'Escape closes the farm rename dialog and returns focus to Rename',
+        farmClosed && document.activeElement === renameOpener,
+        activeText(),
+      );
+
+      /* ----------------------------- import dialog --------------------------- */
+      const layersChip = document.querySelector('[data-action="toggle-layers"]');
+      if (document.querySelector('[data-el="layers-panel"]')?.hidden) click(layersChip);
+      const layersPanel = await until(() => {
+        const panel = document.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden ? panel : null;
+      }, 'layers panel for import');
+      const importOpener = await until(() => layersPanel.querySelector('[data-action="import-csv"]'), 'import button');
+      importOpener.focus();
+      const csv = 'name,points\n"South paddock","[[-37.66,144.75],[-37.66,144.751],[-37.661,144.751]]"\n';
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([csv], 'areas.csv', { type: 'text/csv' }));
+      const fileInput = document.querySelector('[data-el="import-input"]');
+      fileInput.files = transfer.files;
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      const importDialog = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="import-dialog"]');
+        return dialog && dialog.open && dialog.querySelector('[data-el="import-preview"]') ? dialog : null;
+      }, 'import dialog open');
+      check(
+        'the CSV preview dialog opens with focus inside it',
+        importDialog.contains(document.activeElement) && isVisible(document.activeElement),
+        activeText(),
+      );
+      const importButtons = [...importDialog.querySelectorAll('.fe-dialog-card button')].filter(isVisible);
+      let importReachable = true;
+      for (const button of importButtons) {
+        button.focus();
+        if (!focusableInside(button) || document.activeElement !== button) {
+          importReachable = false;
+          break;
+        }
+      }
+      check(
+        'Cancel and Import are reachable in the CSV preview dialog',
+        importButtons.length === 2 && importReachable
+          && importButtons.some((button) => /Cancel/.test(button.textContent))
+          && importButtons.some((button) => /^Import /.test(button.textContent)),
+        importButtons.map((button) => button.textContent.trim()).join(', '),
+      );
+      importOpener.focus();
+      check(
+        'the CSV preview dialog is modal and keeps focus inside it',
+        importDialog.contains(document.activeElement) && importDialog.matches(':modal')
+          && tabbables(importDialog).length >= 2,
+        activeText(),
+      );
+      cancelEvent(importDialog);
+      const importClosed = await expectClosed(importDialog, importOpener, 'import dialog closed');
+      check(
+        'Escape closes the CSV preview dialog and returns focus to Import CSV',
+        importClosed && document.activeElement === importOpener,
+        activeText(),
+      );
+
+      /* ----------------------------- conflict dialog -------------------------- */
+      const reviewOpener = document.querySelector('[data-el="offline-banner"] [data-action="review-conflicts"]');
+      reviewOpener.focus();
+      click(reviewOpener);
+      const conflictDialog = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]');
+        return dialog && dialog.open && dialog.querySelector('[data-conflict-index]') ? dialog : null;
+      }, 'conflict dialog open');
+      check(
+        'the conflict dialog opens with focus inside it',
+        conflictDialog.contains(document.activeElement) && isVisible(document.activeElement),
+        activeText(),
+      );
+      const conflictButtons = [...conflictDialog.querySelectorAll('.fe-dialog-card button')].filter(isVisible);
+      let conflictReachable = true;
+      for (const button of conflictButtons) {
+        button.focus();
+        if (!focusableInside(button) || document.activeElement !== button) {
+          conflictReachable = false;
+          break;
+        }
+      }
+      check(
+        'every conflict action and Close are reachable with the keyboard',
+        conflictButtons.length >= 3 && conflictReachable
+          && conflictButtons.some((button) => /Close/.test(button.textContent)),
+        conflictButtons.map((button) => button.textContent.trim()).join(', '),
+      );
+      reviewOpener.focus();
+      check(
+        'the conflict dialog is modal and keeps focus inside it',
+        conflictDialog.contains(document.activeElement) && conflictDialog.matches(':modal')
+          && tabbables(conflictDialog).length >= 3,
+        activeText(),
+      );
+      cancelEvent(conflictDialog);
+      const conflictClosed = await expectClosed(conflictDialog, reviewOpener, 'conflict dialog closed');
+      check(
+        'Escape closes the conflict dialog and returns focus to Review',
+        conflictClosed && document.activeElement === reviewOpener,
+        activeText(),
+      );
+
+      /* ------------------------------- map keys ------------------------------ */
+      const canvas = document.querySelector('[data-el="canvas"]');
+      canvas.focus();
+      const canvasLabel = canvas.getAttribute('aria-label') || '';
+      check(
+        'the map canvas is focusable and explains its keys',
+        document.activeElement === canvas && canvas.tabIndex === 0
+          && /Arrow keys/.test(canvasLabel) && /N and Shift\+N/.test(canvasLabel) && /Delete/.test(canvasLabel),
+        canvasLabel.slice(0, 100),
+      );
+      const panBefore = { ...editor.getState().view };
+      key(canvas, 'ArrowRight');
+      await until(() => Math.abs(editor.getState().view.lng - panBefore.lng) > 1e-6, 'map pans with ArrowRight');
+      const zoomBefore = editor.getState().view.zoom;
+      key(canvas, '+');
+      await until(() => editor.getState().view.zoom > zoomBefore, 'map zooms with plus');
+      check(
+        'ArrowRight pans and plus zooms from the focused map canvas',
+        editor.getState().view.lng > panBefore.lng && editor.getState().view.zoom > zoomBefore,
+        `lng ${panBefore.lng} to ${editor.getState().view.lng}, zoom ${zoomBefore} to ${editor.getState().view.zoom}`,
+      );
+      key(canvas, '0');
+      await wait(80);
+      key(canvas, 'n');
+      await until(() => editor.getState().selectedFeatureId !== null
+        || editor.getState().selectedAnimalIds.length > 0, 'N selects an item');
+      check(
+        '0 fits the farm and N selects the nearest item',
+        editor.getState().selectedFeatureId !== null || editor.getState().selectedAnimalIds.length > 0,
+        `selected ${editor.getState().selectedFeatureId}/${editor.getState().selectedAnimalIds.join(',')}`,
+      );
+      // Clear selection before the context menu test.
+      key(canvas, 'Escape');
+      await wait(60);
+      const rowOne = document.querySelector('[data-feature-row="1"]');
+      click(rowOne);
+      await until(() => editor.getState().selectedFeatureId === 1, 'feature selected for menu');
+      click(document.querySelector('[data-action="zoom-selection"]'));
+      await wait(450);
+      const canvasBox = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, button: 2,
+        clientX: canvasBox.left + canvasBox.width / 2,
+        clientY: canvasBox.top + canvasBox.height / 2,
+      }));
+      const menu = await until(() => {
+        const node = document.querySelector('[data-el="map-menu"]');
+        return node && !node.hidden && node.querySelector('[role="menuitem"]') ? node : null;
+      }, 'map menu open');
+      const menuItems = [...menu.querySelectorAll('[role="menuitem"]')];
+      const menuOpened = document.activeElement === menuItems[0];
+      key(document.activeElement, 'ArrowDown');
+      const menuMoved = document.activeElement === menuItems[1];
+      key(document.activeElement, 'Escape');
+      await until(() => menu.hidden, 'map menu closed');
+      check(
+        'the map menu focuses its first item, moves with arrows and returns focus on Escape',
+        menuOpened && menuMoved && menu.hidden && document.activeElement === canvas,
+        `opened ${menuOpened}, moved ${menuMoved}, focus ${activeText()}`,
+      );
+
+      /* -------------------------- keyboard drawing --------------------------- */
+      click(document.querySelector('[data-tool="area"]'));
+      await wait(60);
+      canvas.focus();
+      key(canvas, 'p');
+      await wait(60);
+      key(canvas, 'ArrowRight');
+      await wait(80);
+      key(canvas, 'p');
+      await wait(60);
+      key(canvas, 'ArrowLeft');
+      key(canvas, 'ArrowDown');
+      await wait(80);
+      key(canvas, 'p');
+      await wait(100);
+      const pDraft = editor.getState().draftPoints.length;
+      const pStatus = document.querySelector('[data-el="sr-status"]')?.textContent || '';
+      check(
+        'P adds draft corners at the map centre and announces the count',
+        pDraft === 3 && /3 draft points placed/.test(pStatus),
+        `${pDraft} draft, status "${pStatus}"`,
+      );
+      key(canvas, 'Enter');
+      let pForm = null;
+      try {
+        pForm = await until(() => document.querySelector('form[data-form="feature"][data-id=""]'), 'keyboard area form', 2500);
+      } catch { /* reported below */ }
+      canvas.focus();
+      key(canvas, 'Escape');
+      let pCancelled = false;
+      try {
+        await until(() => !document.querySelector('form[data-form="feature"][data-id=""]'), 'keyboard area cancelled', 2500);
+        pCancelled = true;
+      } catch { /* reported below */ }
+      check(
+        'Enter finishes the keyboard-drawn area and Escape cancels it',
+        Boolean(pForm) && pCancelled && editor.getState().draftPoints.length === 0,
+        `form ${Boolean(pForm)}, cancelled ${pCancelled}, draft ${editor.getState().draftPoints.length}`,
+      );
+
+      /* ----------------------------- gate keyboard --------------------------- */
+      const rowForGate = await until(() => document.querySelector('[data-feature-row="1"]'), 'row for gate');
+      click(rowForGate);
+      const addGate = await until(() => document.querySelector('[data-add-gate]'), 'add gate button');
+      const gatesBefore = features[0].gates.length;
+      click(addGate);
+      canvas.focus();
+      key(canvas, 'Enter');
+      const toastLiveText = () => [...document.querySelectorAll('.aurora-toasts-live')]
+        .map((node) => node.textContent || '').join(' ');
+      let gateAdded = false;
+      try {
+        await until(() => features[0].gates.length === gatesBefore + 1
+          && /Gate added/.test(toastLiveText()), 'gate added by Enter', 3000);
+        gateAdded = true;
+      } catch { /* reported below */ }
+      check(
+        'Enter places a gate at the map centre from Add gate and announces it',
+        gateAdded && /Gate added/.test(toastLiveText()),
+        `gates ${gatesBefore} to ${features[0].gates.length}, toast "${toastLiveText()}"`,
+      );
+
+      /* ----------------------------- Layers panel ---------------------------- */
+      const panel = document.querySelector('[data-el="layers-panel"]');
+      if (!panel.hidden) {
+        click(panel.querySelector('.fe-layer-close'));
+        await until(() => panel.hidden, 'layers panel closed before test');
+      }
+      layersChip.focus();
+      click(layersChip);
+      await until(() => !panel.hidden, 'layers panel open');
+      const allTabNodes = tabbables(document);
+      const chipIndex = allTabNodes.indexOf(layersChip);
+      const nextAfterChip = chipIndex >= 0 ? allTabNodes[chipIndex + 1] : null;
+      check(
+        'the open Layers panel follows its chip in the Tab order',
+        layersChip.getAttribute('aria-expanded') === 'true'
+          && Boolean(nextAfterChip) && panel.contains(nextAfterChip),
+        `next ${nextAfterChip ? (nextAfterChip.getAttribute('aria-label') || nextAfterChip.textContent.trim().slice(0, 30)) : 'none'}`,
+      );
+      const layerButtons = [...panel.querySelectorAll('button')].filter(isVisible);
+      let layerReachable = true;
+      for (const button of layerButtons) {
+        button.focus();
+        if (!focusableInside(button) || document.activeElement !== button) {
+          layerReachable = false;
+          break;
+        }
+      }
+      check(
+        'the Layers panel buttons are reachable with the keyboard',
+        layerButtons.length >= 5 && layerReachable,
+        `${layerButtons.length} buttons, focus ${activeText()}`,
+      );
+      const layerCheckbox = panel.querySelector('input[data-layer="pasture"]');
+      layerCheckbox.focus();
+      click(layerCheckbox);
+      await wait(60);
+      check(
+        'toggling a layer keeps focus on its checkbox',
+        document.activeElement === layerCheckbox && layerCheckbox.isConnected,
+        activeText(),
+      );
+      const labelSelect = panel.querySelector('[data-label-mode]');
+      labelSelect.focus();
+      await editor.refresh();
+      const refreshedSelect = panel.querySelector('[data-label-mode]');
+      check(
+        'a full editor refresh keeps focus on the same Layers panel control',
+        document.activeElement === refreshedSelect && refreshedSelect !== labelSelect
+          && !panel.hidden,
+        `${activeText()} (replaced ${refreshedSelect !== labelSelect})`,
+      );
+      const emptyDialog = document.createElement('dialog');
+      emptyDialog.setAttribute('open', '');
+      emptyDialog.innerHTML = '<p>No controls here.</p>';
+      document.body.appendChild(emptyDialog);
+      const emptyTabEvent = key(document.body, 'Tab');
+      check(
+        'an open dialog with no focusable controls stops Tab from leaving it',
+        emptyTabEvent.defaultPrevented,
+        'defaultPrevented ' + emptyTabEvent.defaultPrevented,
+      );
+      emptyDialog.remove();
+      const layerButton = panel.querySelector('.fe-layer-close');
+      layerButton.focus();
+      key(layerButton, 'Escape');
+      let panelClosed = false;
+      try {
+        await until(() => panel.hidden, 'layers panel closed by Escape', 1500);
+        panelClosed = true;
+      } catch { /* reported below */ }
+      check(
+        'Escape closes the Layers panel and returns focus to the Layers chip',
+        panelClosed && document.activeElement === layersChip,
+        `hidden ${panel.hidden}, focus ${activeText()}`,
+      );
+      if (!panel.hidden) {
+        click(layersChip);
+        await until(() => panel.hidden, 'layers panel closed for cleanup');
+      }
+
+      /* ----------------------- focus after a rerender ------------------------ */
+      const rowForKeyboard = await until(() => document.querySelector('[data-feature-row="1"]'), 'row one');
+      rowForKeyboard.focus();
+      key(rowForKeyboard, 'Enter');
+      await until(() => editor.getState().selectedFeatureId === 1
+        && document.querySelector('form[data-form="feature"]'), 'area selected by keyboard');
+      const afterRerender = document.activeElement;
+      const selectedRowNow = document.querySelector('[data-feature-row="1"]');
+      const inspector = document.querySelector('[data-el="inspector"]');
+      check(
+        'focus stays on the row or moves into the form after a keyboard rerender',
+        afterRerender !== document.body && afterRerender?.isConnected
+          && (afterRerender === selectedRowNow || inspector.contains(afterRerender)),
+        activeText(),
+      );
+
+      /* --------------------------- mobile list panel ------------------------- */
+      const mobile = await makeFrame('frame=390');
+      const mdoc = mobile.doc;
+      const mwin = mobile.win;
+      const leftToggle = mdoc.querySelector('.fe-left-toggle');
+      leftToggle.focus();
+      click(leftToggle);
+      await until(() => mdoc.querySelector('.fe-app').classList.contains('show-left'), 'mobile list open');
+      const leftPanel = mdoc.querySelector('#fe-left-panel');
+      const visibleInFrame = (node) => {
+        const box = node.getBoundingClientRect();
+        const style = mwin.getComputedStyle(node);
+        return style.display !== 'none' && style.visibility !== 'hidden' && box.width > 0 && box.height > 0;
+      };
+      const mobilePanelTabbables = [...leftPanel.querySelectorAll(FOCUSABLE)]
+        .filter((node) => !node.disabled && !node.closest('[hidden]') && visibleInFrame(node));
+      const closeButton = leftPanel.querySelector('.fe-left-close');
+      const firstRow = leftPanel.querySelector('[data-feature-row="1"]');
+      check(
+        'the open mobile list panel has reachable controls and rows',
+        leftToggle.getAttribute('aria-expanded') === 'true'
+          && visibleInFrame(closeButton) && visibleInFrame(firstRow)
+          && mobilePanelTabbables.includes(closeButton) && mobilePanelTabbables.includes(firstRow),
+        `${mobilePanelTabbables.length} controls`,
+      );
+      firstRow.focus();
+      const mobileEscape = new mwin.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      firstRow.dispatchEvent(mobileEscape);
+      let mobileClosed = false;
+      try {
+        await until(() => !mdoc.querySelector('.fe-app').classList.contains('show-left'), 'mobile list closed by Escape', 1500);
+        mobileClosed = true;
+      } catch { /* reported below */ }
+      check(
+        'Escape closes the mobile list panel and returns focus to its toggle',
+        mobileClosed && mdoc.activeElement === leftToggle,
+        `closed ${mobileClosed}, focus ${activeText(mdoc)}`,
+      );
+      if (mdoc.querySelector('.fe-app').classList.contains('show-left')) click(closeButton);
+
+      check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    } catch (error) {
+      log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
+    }
+
+    const failed = log.filter((line) => line.startsWith('FAIL')).length;
+    document.title = `KEYBOARD ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+    document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+    const out = document.createElement('pre');
+    out.id = 'check-output';
+    out.textContent = log.join('\n');
+    document.body.appendChild(out);
+  })();
+}
+</script>
+</body>
+</html>

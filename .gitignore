@@ -1,0 +1,16 @@
+# Local settings that hold database logins, secrets and keys.
+config.local.php
+.env
+.env.*
+
+data/
+*.log
+*.pem
+*.key
+.DS_Store
+
+# Private data folders and user uploads.
+backups/
+uploads/login/*
+!uploads/login/.htaccess
+uploads/photos/

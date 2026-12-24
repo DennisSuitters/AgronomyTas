@@ -1,0 +1,16 @@
+{
+  "name": "aurorabox",
+  "version": "2.0.0",
+  "files": {
+    "aurorabox.min.js": {
+      "bytes": 62483,
+      "sha256": "1d2d5c376a876ca04bebe889fb7a6bad93454eaa5052ccd9e9e52b94f59570f3",
+      "sri": "sha384-jSxkxTZC6twvfBxOi4oPb/YXfT2l8uHBJpMaAH1eoxEAGrOQDA6s0gfJrWRPZlOy"
+    },
+    "aurorabox.min.css": {
+      "bytes": 11543,
+      "sha256": "6b82ef4a20fe747774f18c81279147e85134cd3bf0654113dd304a887d4a1f40",
+      "sri": "sha384-L6GtspNhGtczbXasLuJGIov8JXb+L8e2ua8Bw/bPEcAh/7crvgQM/fyrqMtJXHOS"
+    }
+  }
+}

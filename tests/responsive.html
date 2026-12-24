@@ -1,0 +1,846 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Responsive check</title>
+<!--
+  Check the narrow-window layout: the map toolbar at 320 px and near the
+  sidebar breakpoint, the close control on the mobile list panel, controls
+  that must be at least 24 px, the restore preview, token, webhook and alert
+  rows, the medicine report on phone-width frames, short screens and 200% zoom,
+  and safe-area padding. The page fakes the API.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/responsive.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+html, body { height: 100%; margin: 0; }
+#farm { display: none; }
+body.frame #farm { display: block; height: 100%; }
+iframe { position: fixed; left: -10000px; top: 0; border: 0; }
+</style>
+</head>
+<body>
+<div id="farm"></div>
+<div id="frames"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const params = new URLSearchParams(location.search);
+const frameMode = params.has('frame');
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error('timeout: ' + label);
+};
+
+if (frameMode) {
+  document.body.classList.add('frame');
+  window.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 0);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+
+  const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+  const box = (lat, lng, widthM, heightM) => {
+    const dLat = heightM / 110574;
+    const dLng = widthM / perLng(lat);
+    return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+  };
+  const points = box(-37.65, 144.75, 40, 30);
+  const features = [{
+    id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+    crop_type: '', fence_type: 'Electric', color: '#8a9a5b', notes: '', points,
+    gates: [{ at: 0.14, width: 2.4, swing: 'in', hinge: 'left' }],
+    area_sqm: 1200, length_m: 0, svg: '', version: 1,
+  }];
+  const animals = [{
+    id: 50, farm_id: 1, eid: '982000012345699', name: 'Daisy', species: 'Cattle',
+    sex: 'female', dob: '', weight_kg: 450, health: 'healthy', health_notes: '',
+    area_id: 1, lat: -37.65 + 6 / 110574, lng: 144.75 + 6 / perLng(-37.65),
+  }];
+  const farms = [{
+    id: 1, name: 'Check farm', area_unit: 'sqm', distance_unit: 'm',
+    created_at: '', feature_count: 1, animal_count: 1,
+  }];
+  const json = (data, status = 200) => new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const apiTokens = [{
+    id: 40, label: 'Weather app', scope: 'read', expires_at: '2027-01-19', expired: false,
+    created_at: '2026-12-01 10:00:00', last_used_at: '2026-12-18 09:00:00',
+    last_used_ip: '203.0.113.5', revoked_at: null,
+  }];
+  const webhooks = [{
+    id: 50, label: 'Farm hook', url: 'https://example.com/hook', secret: 'hook_secret_check',
+    active: true, last_status: 200, last_error: '', created_at: '2026-12-01 10:00:00',
+    secret_rotated_at: null,
+  }];
+  window.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+    const resource = url.searchParams.get('resource');
+    const method = (init.method || 'GET').toUpperCase();
+    if (resource === 'farms') return json(method === 'PATCH' ? farms[0] : farms);
+    if (resource === 'features') return json(method === 'PATCH' ? features[0] : features);
+    if (resource === 'livestock') return json(method === 'PATCH' ? animals[0] : animals);
+    if (resource === 'api-tokens') return json(apiTokens);
+    if (resource === 'webhooks') return json(webhooks);
+    if (resource === 'notifications') {
+      return json({
+        configured: true, email: 'alerts@example.com', webhook: true, count: 2,
+        last_sent_at: '2026-12-18 07:00:00', last_error: '',
+        channels: {
+          webhook: { status: 'failed', error: 'HTTP 500', at: '2026-12-18 07:00:00' },
+          email: { status: 'sent', error: '', at: '2026-12-18 07:00:00' },
+        },
+        recent_deliveries: [
+          { id: 2, channel: 'webhook', status: 'failed', error: 'HTTP 500', item_count: 2, created_at: '2026-12-18 07:00:00' },
+          { id: 1, channel: 'email', status: 'sent', error: '', item_count: 2, created_at: '2026-12-18 07:00:00' },
+        ],
+      });
+    }
+    if (resource === 'backup') {
+      if (method === 'GET') {
+        return json({ snapshots: [], automatic: null, migration: { schema_version: 20, target_version: 20 } });
+      }
+      if (method === 'POST' && url.searchParams.get('preview') === '1') {
+        return json({
+          features: 1, animals: 1, records: 0, photos: 0, reminders: 0,
+          animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0,
+          saved_views: 0, has_farm_settings: true, name: 'Check farm', version: 20,
+          current: { features: 1, animals: 1, records: 0, photos: 0, reminders: 0, animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0, saved_views: 0 },
+          changes: {
+            features: { backup: 2, current: 1, delta: 1 },
+            animals: { backup: 3, current: 1, delta: 2 },
+          },
+          removed: { features: 0, animals: 0 },
+        });
+      }
+      return json({ features, animals });
+    }
+    if (resource === 'medicine-report') {
+      const species = url.searchParams.get('species') || 'Cattle';
+      const medicine = url.searchParams.get('medicine') || 'Penicillin';
+      return json({
+        from: '', to: '', species: url.searchParams.get('species') || '', medicine: url.searchParams.get('medicine') || '',
+        total_treatments: 2,
+        groups: [{
+          medicine, species, treatment_count: 2, animals_treated: 1,
+          first_date: '2026-12-01', last_date: '2026-12-18',
+          latest_meat_withdrawal: '2026-12-28', latest_milk_withdrawal: '2026-12-23',
+          treatments: [
+            { animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699', record_date: '2026-12-18', dose: '10 ml', withdrawal_until: '2026-12-28', meat_withdrawal_until: '2026-12-28', milk_withdrawal_until: '2026-12-23', note: 'Check treatment' },
+            { animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699', record_date: '2026-12-10', dose: '8 ml', withdrawal_until: '2026-12-20', meat_withdrawal_until: '2026-12-20', milk_withdrawal_until: '2026-12-15', note: '' },
+          ],
+        }],
+      });
+    }
+    if (['records', 'photos', 'history', 'trash'].includes(resource)) return json([]);
+    return json({});
+  };
+  createFarmEditor(document.getElementById('farm'), {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    storageKey: `check-responsive-${params.get('frame') || 'frame'}-${params.get('tag') || 'main'}`,
+  });
+} else {
+  document.getElementById('farm').remove();
+  const log = [];
+  const errors = [];
+  const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+
+  const rect = (el) => el.getBoundingClientRect();
+  const boxText = (box) => `${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)}`;
+  const visible = (el) => {
+    const cs = el.ownerDocument.defaultView.getComputedStyle(el);
+    const box = rect(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && box.width > 0 && box.height > 0 && !el.closest('[hidden]');
+  };
+  const controlsIn = (root) => [...root.querySelectorAll('button,a[href],input,select,textarea')].filter(visible);
+  const smallIn = (root) => controlsIn(root).filter((el) => {
+    const box = rect(el);
+    return box.width < 24 || box.height < 24;
+  });
+  const nameOf = (el) => (el.getAttribute('aria-label') || el.textContent || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+  const overlap = (a, b) => !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+  const setFile = (input, name, content, type = 'application/json') => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([content], name, { type }));
+    Object.defineProperty(input, 'files', { configurable: true, value: transfer.files });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const outsideMap = (root, map) => {
+    const box = rect(map);
+    return [...root.querySelectorAll('button')].filter(visible).filter((el) => {
+      const b = rect(el);
+      return b.left < box.left - 1 || b.right > box.right + 1;
+    });
+  };
+
+  const makeFrame = (width, height, tag = '') => new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    frame.style.width = `${width}px`;
+    frame.style.height = `${height}px`;
+    frame.src = `responsive.html?frame=${width}${tag ? `&tag=${tag}` : ''}`;
+    const label = `${width}${tag ? `-${tag}` : ''}`;
+    frame.addEventListener('load', async () => {
+      try {
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        await until(() => doc.querySelectorAll('.fe-feature-row').length === 1
+          && doc.querySelectorAll('.fe-animal-row').length === 1, `frame ${label}`);
+        win.addEventListener('error', (event) => errors.push(`frame ${label}: ${event.message}`));
+        win.addEventListener('unhandledrejection', (event) => errors.push(`frame ${label}: ${event.reason?.message || event.reason}`));
+        resolve({ width, doc, win });
+      } catch (error) {
+        reject(error);
+      }
+    }, { once: true });
+    document.getElementById('frames').appendChild(frame);
+  });
+
+  (async () => {
+    try {
+      const f320 = await makeFrame(320, 844);
+      const doc320 = f320.doc;
+      const map320 = doc320.querySelector('.fe-map-pane');
+      const toolbar320 = doc320.querySelector('.fe-map-toolbar');
+      const t320 = rect(toolbar320);
+      const m320 = rect(map320);
+      const clipped320 = outsideMap(toolbar320, map320);
+      const small320 = smallIn(doc320.querySelector('.fe-app'));
+      const basemap320 = rect(doc320.querySelector('.fe-basemap-switch'));
+      const chip320 = rect(doc320.querySelector('[data-action="toggle-layers"]'));
+      check('the map toolbar fits at 320 px without clipped controls',
+        toolbar320.scrollWidth <= toolbar320.clientWidth + 1
+          && t320.right <= m320.right + 1
+          && clipped320.length === 0
+          && doc320.documentElement.scrollWidth <= doc320.documentElement.clientWidth,
+        `scroll ${toolbar320.scrollWidth}/${toolbar320.clientWidth}, map right ${Math.round(m320.right)}, toolbar right ${Math.round(t320.right)}, clipped ${clipped320.map(nameOf).join(', ')}`);
+      check('the map controls are at least 24 px at 320 px',
+        small320.length === 0, small320.map(nameOf).join(', '));
+      check('the wrapped toolbar stays clear of the map buttons',
+        !overlap(t320, basemap320),
+        `toolbar bottom ${Math.round(t320.bottom)}, basemap top ${Math.round(basemap320.top)}`);
+      check('the Layers button sits inside the map style toolbar',
+        chip320.left >= basemap320.left && chip320.right <= basemap320.right
+          && chip320.top >= basemap320.top && chip320.bottom <= basemap320.bottom,
+        `chip ${boxText(chip320)}, toolbar ${boxText(basemap320)}`);
+
+      doc320.querySelector('.fe-left-toggle').click();
+      await until(() => doc320.querySelector('.fe-app').classList.contains('show-left'), '320 left panel open');
+      doc320.querySelector('[data-action="add-reminder"]').click();
+      await until(() => doc320.querySelector('.fe-reminder-form'), '320 reminder form');
+      await wait(60);
+      const reminder320 = doc320.querySelector('.fe-reminder-form');
+      const row320 = reminder320.querySelector('.fe-reminder-form-row');
+      const cols320 = doc320.defaultView.getComputedStyle(row320).gridTemplateColumns.split(' ').filter(Boolean);
+      const left320 = doc320.querySelector('.fe-sidebar.fe-left');
+      check('the reminder form stacks and fits at 320 px',
+        cols320.length === 1
+          && left320.scrollWidth <= left320.clientWidth + 1
+          && doc320.documentElement.scrollWidth <= doc320.documentElement.clientWidth,
+        `cols ${cols320.length}, panel scroll ${left320.scrollWidth}/${left320.clientWidth}, page scroll ${doc320.documentElement.scrollWidth}/${doc320.documentElement.clientWidth}`);
+
+      setFile(doc320.querySelector('[data-el="backup-input"]'), 'check-backup.json', JSON.stringify({ features: [{}], animals: [{}] }));
+      const restoreDialog320 = await until(() => {
+        const box = doc320.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+        return box && box.open && box.textContent.includes('Backup restore counts') ? box : null;
+      }, '320 restore preview open');
+      await wait(60);
+      const restorePanel320 = restoreDialog320.querySelector('.ab-panel.fe-ab-panel');
+      const restorePanelBox320 = rect(restorePanel320);
+      const restoreCard320 = restoreDialog320.querySelector('.fe-dialog-card');
+      const restoreCardBox320 = rect(restoreCard320);
+      const restoreHeading320 = restoreDialog320.querySelector('#fe-restore-preview-title');
+      const restoreSummary320 = restoreDialog320.querySelector('#fe-restore-preview-summary');
+      const restoreWrap320 = restoreDialog320.querySelector('.fe-restore-table');
+      check('the restore preview fits the 320 px screen with its title and summary visible',
+        restorePanelBox320.left >= -1 && restorePanelBox320.right <= f320.win.innerWidth + 1
+          && restorePanelBox320.top >= -1 && restorePanelBox320.bottom <= f320.win.innerHeight + 1
+          && restorePanel320.scrollWidth <= restorePanel320.clientWidth + 1
+          && restoreCard320.scrollTop === 0
+          && restoreCard320.scrollWidth <= restoreCard320.clientWidth + 1
+          && visible(restoreHeading320) && rect(restoreHeading320).top >= restorePanelBox320.top - 1
+          && rect(restoreHeading320).top < restorePanelBox320.top + 160
+          && visible(restoreSummary320)
+          && rect(restoreSummary320).left >= restoreCardBox320.left - 1
+          && rect(restoreSummary320).right <= restoreCardBox320.right + 1
+          && f320.win.getComputedStyle(restoreWrap320).overflowX === 'auto'
+          && rect(restoreWrap320).left >= restoreCardBox320.left - 1
+          && rect(restoreWrap320).right <= restoreCardBox320.right + 1
+          && doc320.documentElement.scrollWidth <= f320.win.innerWidth,
+        `panel ${boxText(restorePanelBox320)} viewport ${f320.win.innerWidth}x${f320.win.innerHeight}, panel ${restorePanel320.scrollWidth}/${restorePanel320.clientWidth}, card ${restoreCard320.scrollWidth}/${restoreCard320.clientWidth}, heading ${Math.round(rect(restoreHeading320).top)}, wrap ${boxText(rect(restoreWrap320))}`);
+      restoreDialog320.querySelector('[data-action="close-dialog"]').click();
+      await until(() => !doc320.querySelector('dialog[open]'), '320 restore preview closed');
+
+      const f390 = await makeFrame(390, 844);
+      const doc390 = f390.doc;
+      const win390 = f390.win;
+      const toggle390 = doc390.querySelector('.fe-left-toggle');
+      check('the mobile list toggle names its panel and starts closed',
+        toggle390.getAttribute('aria-expanded') === 'false'
+          && toggle390.getAttribute('aria-controls') === 'fe-left-panel'
+          && !toggle390.hasAttribute('aria-pressed')
+          && doc390.querySelector('#fe-left-panel') !== null,
+        `${toggle390.getAttribute('aria-expanded')}, ${toggle390.getAttribute('aria-controls')}, pressed ${toggle390.hasAttribute('aria-pressed')}`);
+      toggle390.click();
+      await until(() => doc390.querySelector('.fe-app').classList.contains('show-left'), 'left panel open');
+      await wait(60);
+      const left390 = doc390.querySelector('.fe-sidebar.fe-left');
+      const close390 = doc390.querySelector('.fe-left-close');
+      const closeBox = rect(close390);
+      const leftSmall = smallIn(left390);
+      check('the mobile list panel has a visible close control',
+        visible(close390) && closeBox.width >= 24 && closeBox.height >= 24
+          && close390.getAttribute('aria-label') === 'Close the areas and livestock list',
+        `${Math.round(closeBox.width)}x${Math.round(closeBox.height)} ${close390.getAttribute('aria-label')}`);
+      check('the mobile list panel controls are at least 24 px',
+        leftSmall.length === 0, leftSmall.map(nameOf).join(', '));
+      close390.click();
+      await until(() => !doc390.querySelector('.fe-app').classList.contains('show-left'), 'left panel closed');
+      check('the mobile list close control closes the panel',
+        toggle390.getAttribute('aria-expanded') === 'false'
+          && !toggle390.hasAttribute('aria-pressed')
+          && doc390.defaultView.getComputedStyle(left390).display === 'none',
+        `${toggle390.getAttribute('aria-expanded')}, pressed ${toggle390.hasAttribute('aria-pressed')}`);
+
+      doc390.querySelector('[data-action="toggle-layers"]').click();
+      await until(() => !doc390.querySelector('#fe-layers-panel').hidden, 'layers panel open');
+      await wait(60);
+      const panel390 = doc390.querySelector('#fe-layers-panel');
+      const style390 = rect(doc390.querySelector('.fe-basemap-switch'));
+      const panelBox390 = rect(panel390);
+      const layerSmall = smallIn(panel390);
+      const layerClose = rect(doc390.querySelector('.fe-layer-close'));
+      const layerLabel = rect(doc390.querySelector('.fe-layer-labels-btn'));
+      check('the mobile Layers panel controls are at least 24 px',
+        layerSmall.length === 0 && layerClose.width >= 24 && layerClose.height >= 24
+          && layerLabel.width >= 24 && layerLabel.height >= 24,
+        `${layerSmall.map(nameOf).join(', ')} close ${Math.round(layerClose.width)}x${Math.round(layerClose.height)}, labels ${Math.round(layerLabel.width)}x${Math.round(layerLabel.height)}`);
+      check('the Layers panel opens under the map style toolbar',
+        panelBox390.top >= style390.bottom && panelBox390.right <= style390.right + 1
+          && panelBox390.right >= style390.right - 1,
+        `panel ${boxText(panelBox390)}, toolbar ${boxText(style390)}`);
+
+      await until(() => panel390.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
+        && panel390.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook'), '390 tokens and webhooks loaded');
+      const tokenRow390 = panel390.querySelector('.fe-token-row');
+      const webhookRow390 = panel390.querySelector('.fe-webhook-row');
+      const tokenButton390 = tokenRow390?.querySelector('button');
+      const webhookActions390 = webhookRow390?.querySelector('.fe-webhook-actions');
+      const webhookButtons390 = webhookActions390 ? [...webhookActions390.querySelectorAll('button')] : [];
+      const layerBox390 = rect(panel390);
+      const inLayer390 = (node) => {
+        if (!node) return false;
+        const box = rect(node);
+        return box.left >= layerBox390.left - 1 && box.right <= layerBox390.right + 1;
+      };
+      check('the token and webhook rows stack inside the 390 px Layers panel',
+        Boolean(tokenRow390 && webhookRow390 && tokenButton390 && webhookActions390)
+          && win390.getComputedStyle(tokenRow390).flexDirection === 'column'
+          && win390.getComputedStyle(webhookRow390).flexDirection === 'column'
+          && tokenRow390.getAttribute('role') === 'listitem'
+          && webhookRow390.getAttribute('role') === 'listitem'
+          && inLayer390(tokenRow390) && inLayer390(webhookRow390)
+          && inLayer390(tokenButton390) && inLayer390(webhookActions390)
+          && webhookButtons390.length === 3 && webhookButtons390.every(inLayer390)
+          && rect(webhookActions390).width >= rect(webhookRow390).width - 1
+          && webhookActions390.scrollWidth <= webhookActions390.clientWidth + 1
+          && panel390.scrollWidth <= panel390.clientWidth + 1
+          && doc390.documentElement.scrollWidth <= win390.innerWidth,
+        `token ${tokenRow390 ? win390.getComputedStyle(tokenRow390).flexDirection : 'missing'}, webhook ${webhookRow390 ? win390.getComputedStyle(webhookRow390).flexDirection : 'missing'}, actions ${webhookActions390 ? Math.round(rect(webhookActions390).width) : 0}/${webhookRow390 ? Math.round(rect(webhookRow390).width) : 0}, panel ${panel390.scrollWidth}/${panel390.clientWidth}`);
+      const tokenForm390 = panel390.querySelector('form[data-form="api-token"]');
+      const webhookForm390 = panel390.querySelector('form[data-form="webhook"]');
+      const oneColumn390 = (form) => Boolean(form) && [...form.querySelectorAll('.fe-form-row')].every((row) => {
+        const cols = win390.getComputedStyle(row).gridTemplateColumns.split(' ').filter(Boolean);
+        return cols.length === 1 && row.scrollWidth <= row.clientWidth + 1;
+      });
+      check('the token and webhook forms use one column at 390 px',
+        oneColumn390(tokenForm390) && oneColumn390(webhookForm390)
+          && inLayer390(tokenForm390) && inLayer390(webhookForm390),
+        `token ${tokenForm390 ? win390.getComputedStyle(tokenForm390.querySelector('.fe-form-row')).gridTemplateColumns : 'missing'}, webhook ${webhookForm390 ? win390.getComputedStyle(webhookForm390.querySelector('.fe-form-row')).gridTemplateColumns : 'missing'}`);
+
+      const alertBox390 = panel390.querySelector('[data-alert-status]');
+      await until(() => alertBox390?.textContent.includes('Webhook: failed'), '390 alert status loaded');
+      const alertRetry390 = panel390.querySelector('[data-action="alerts-retry"]');
+      const alertSend390 = panel390.querySelector('[data-action="alerts-send"]');
+      const deliveryList390 = panel390.querySelector('.fe-alert-deliveries');
+      const deliveryRows390 = deliveryList390 ? [...deliveryList390.querySelectorAll('li')] : [];
+      const alertInLayer390 = (node) => {
+        if (!node) return false;
+        const box = rect(node);
+        return box.left >= layerBox390.left - 1 && box.right <= layerBox390.right + 1;
+      };
+      check('the alert status, deliveries and buttons fit the 390 px Layers panel',
+        Boolean(alertBox390 && deliveryList390 && alertRetry390 && alertSend390)
+          && alertBox390.textContent.includes('Webhook: failed') && alertBox390.textContent.includes('HTTP 500')
+          && alertBox390.textContent.includes('Email: sent')
+          && deliveryRows390.length === 2 && deliveryRows390.every(alertInLayer390)
+          && alertInLayer390(alertBox390) && alertInLayer390(deliveryList390)
+          && alertInLayer390(alertRetry390) && alertInLayer390(alertSend390)
+          && !alertRetry390.hidden && !alertRetry390.disabled
+          && visible(alertRetry390) && rect(alertRetry390).height >= 36
+          && visible(alertSend390) && rect(alertSend390).height >= 36
+          && alertBox390.scrollWidth <= alertBox390.clientWidth + 1
+          && panel390.scrollWidth <= panel390.clientWidth + 1,
+        `box ${boxText(rect(alertBox390))}, deliveries ${deliveryRows390.map((row) => Math.round(rect(row).right)).join('/')}, retry ${alertRetry390 ? Math.round(rect(alertRetry390).width) + 'x' + Math.round(rect(alertRetry390).height) : 'missing'}, panel ${panel390.scrollWidth}/${panel390.clientWidth}`);
+
+      panel390.querySelector('[data-action="medicine-report"]').click();
+      const report390 = await until(() => {
+        const box = doc390.querySelector('[data-el="report"]');
+        return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]')
+          && box.textContent.includes('Penicillin') ? box : null;
+      }, '390 medicine report open');
+      await wait(60);
+      const reportBox390 = rect(report390);
+      const reportCard390 = report390.querySelector('.fe-report-card');
+      const cardBox390 = rect(reportCard390);
+      const summaryTable390 = report390.querySelector('section .fe-report-table');
+      const detailTable390 = report390.querySelector('.fe-medicine-group .fe-report-table');
+      const head390 = report390.querySelector('.fe-report-table thead');
+      const reportRows390 = [...report390.querySelectorAll('.fe-report-table tbody tr')];
+      const reportCells390 = [...report390.querySelectorAll('.fe-report-table tbody td')];
+      const filters390 = report390.querySelector('.fe-medicine-filters');
+      const filterLabels390 = filters390 ? [...filters390.querySelectorAll('label')] : [];
+      const reportTitle390 = report390.querySelector('#fe-report-title');
+      check('the medicine report fills the 390 px screen at the top without sideways overflow',
+        win390.getComputedStyle(report390).position === 'fixed'
+          && reportBox390.left >= -1 && reportBox390.right <= win390.innerWidth + 1
+          && reportBox390.top >= -1 && reportBox390.bottom <= win390.innerHeight + 1
+          && report390.scrollTop === 0
+          && reportCard390.scrollWidth <= reportCard390.clientWidth + 1
+          && doc390.documentElement.scrollWidth <= win390.innerWidth
+          && visible(reportTitle390) && rect(reportTitle390).top >= reportBox390.top
+          && rect(reportTitle390).top < reportBox390.top + 160,
+        `report ${boxText(reportBox390)} viewport ${win390.innerWidth}x${win390.innerHeight}, scrollTop ${report390.scrollTop}, card ${reportCard390.scrollWidth}/${reportCard390.clientWidth}, title top ${reportTitle390 ? Math.round(rect(reportTitle390).top) : 'missing'}`);
+      check('the medicine tables stack into cards at 390 px',
+        Boolean(summaryTable390 && detailTable390 && head390)
+          && win390.getComputedStyle(summaryTable390).display === 'block'
+          && win390.getComputedStyle(detailTable390).display === 'block'
+          && rect(head390).height <= 2
+          && reportRows390.length >= 3
+          && reportRows390.every((row) => win390.getComputedStyle(row).display === 'block'
+            && rect(row).left >= cardBox390.left - 1 && rect(row).right <= cardBox390.right + 1)
+          && reportCells390.length >= 8
+          && reportCells390.every((cell) => Boolean(cell.dataset.label)
+            && win390.getComputedStyle(cell).display === 'flex'
+            && rect(cell).right <= cardBox390.right + 1),
+        `summary ${summaryTable390 ? win390.getComputedStyle(summaryTable390).display : 'missing'}, detail ${detailTable390 ? win390.getComputedStyle(detailTable390).display : 'missing'}, head ${head390 ? Math.round(rect(head390).height) : 0}, rows ${reportRows390.length}, cells ${reportCells390.length}`);
+      check('the medicine filters stack on the phone and stay inside the report',
+        Boolean(filters390) && filterLabels390.length === 4
+          && new Set(filterLabels390.map((label) => Math.round(rect(label).top))).size === filterLabels390.length
+          && filterLabels390.every((label) => {
+            const box = rect(label);
+            return box.left >= cardBox390.left - 1 && box.right <= cardBox390.right + 1;
+          })
+          && rect(filters390).right <= cardBox390.right + 1,
+        `labels ${filterLabels390.length}, tops ${filterLabels390.map((label) => Math.round(rect(label).top)).join('/')}, card right ${Math.round(cardBox390.right)}`);
+      report390.querySelector('[data-report-close]').click();
+      await until(() => report390.hidden, '390 medicine report closed');
+      await wait(60);
+
+      doc390.querySelector('.fe-layer-close').click();
+      await until(() => panel390.hidden, 'layers panel closed');
+
+      setFile(doc390.querySelector('[data-el="backup-input"]'), 'check-backup.json', JSON.stringify({ features: [{}], animals: [{}] }));
+      const restoreDialog390 = await until(() => {
+        const box = doc390.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+        return box && box.open && box.textContent.includes('Backup restore counts') ? box : null;
+      }, '390 restore preview open');
+      await wait(60);
+      const restorePanel390 = restoreDialog390.querySelector('.ab-panel.fe-ab-panel');
+      const restorePanelBox390 = rect(restorePanel390);
+      const restoreCard390 = restoreDialog390.querySelector('.fe-dialog-card');
+      const restoreCardBox390 = rect(restoreCard390);
+      const restoreHeading390 = restoreDialog390.querySelector('#fe-restore-preview-title');
+      const restoreSummary390 = restoreDialog390.querySelector('#fe-restore-preview-summary');
+      const restoreWrap390 = restoreDialog390.querySelector('.fe-restore-table');
+      const restoreActions390 = [...restoreDialog390.querySelectorAll('.fe-dialog-actions button')];
+      check('the restore preview fits the 390 px screen and shows its title at the top',
+        restorePanelBox390.left >= -1 && restorePanelBox390.right <= win390.innerWidth + 1
+          && restorePanelBox390.top >= -1 && restorePanelBox390.bottom <= win390.innerHeight + 1
+          && restorePanel390.scrollWidth <= restorePanel390.clientWidth + 1
+          && restoreCard390.scrollTop === 0
+          && restoreCard390.scrollWidth <= restoreCard390.clientWidth + 1
+          && visible(restoreHeading390) && rect(restoreHeading390).top >= restorePanelBox390.top - 1
+          && rect(restoreHeading390).top < restorePanelBox390.top + 140
+          && visible(restoreSummary390)
+          && rect(restoreSummary390).left >= restoreCardBox390.left - 1
+          && rect(restoreSummary390).right <= restoreCardBox390.right + 1
+          && doc390.documentElement.scrollWidth <= win390.innerWidth,
+        `panel ${boxText(restorePanelBox390)} viewport ${win390.innerWidth}x${win390.innerHeight}, panel ${restorePanel390.scrollWidth}/${restorePanel390.clientWidth}, card ${restoreCard390.scrollWidth}/${restoreCard390.clientWidth}, heading ${Math.round(rect(restoreHeading390).top)}`);
+      check('the restore preview table and buttons stay inside the 390 px dialog',
+        win390.getComputedStyle(restoreWrap390).overflowX === 'auto'
+          && rect(restoreWrap390).left >= restoreCardBox390.left - 1
+          && rect(restoreWrap390).right <= restoreCardBox390.right + 1
+          && restoreActions390.length === 2
+          && restoreActions390.every((button) => {
+            const box = rect(button);
+            return visible(button) && box.left >= restorePanelBox390.left - 1
+              && box.right <= restorePanelBox390.right + 1 && box.height >= 24;
+          }),
+        `wrap ${boxText(rect(restoreWrap390))} card ${boxText(restoreCardBox390)}, actions ${restoreActions390.map((button) => Math.round(rect(button).width) + 'x' + Math.round(rect(button).height)).join(',')}`);
+      restoreDialog390.querySelector('[data-action="close-dialog"]').click();
+      await until(() => !doc390.querySelector('dialog[open]'), '390 restore preview closed');
+      await wait(60);
+
+      doc390.querySelector('[data-feature-row="1"]').click();
+      await until(() => doc390.querySelector('.fe-gate-row') && doc390.querySelector('.fe-record-form'), 'selected area controls');
+      await wait(60);
+      const gateRemove = rect(doc390.querySelector('[data-gate-remove="0"]'));
+      const recordNote = rect(doc390.querySelector('.fe-record-form input[name="note"]'));
+      const inspectorSmall = smallIn(doc390.querySelector('.fe-sidebar.fe-right'));
+      check('the selected area controls are at least 24 px on mobile',
+        gateRemove.width >= 24 && gateRemove.height >= 24
+          && recordNote.width >= 24 && recordNote.height >= 24
+          && inspectorSmall.length === 0
+          && doc390.documentElement.scrollWidth <= doc390.documentElement.clientWidth,
+        `gate ${Math.round(gateRemove.width)}x${Math.round(gateRemove.height)}, note ${Math.round(recordNote.width)}x${Math.round(recordNote.height)}, small ${inspectorSmall.map(nameOf).join(', ')}`);
+
+      const f941 = await makeFrame(941, 900);
+      const doc941 = f941.doc;
+      const map941 = doc941.querySelector('.fe-map-pane');
+      const toolbar941 = doc941.querySelector('.fe-map-toolbar');
+      const t941 = rect(toolbar941);
+      const m941 = rect(map941);
+      const clipped941 = outsideMap(toolbar941, map941);
+      const small941 = smallIn(toolbar941);
+      check('the map toolbar fits at 941 px without clipped controls',
+        toolbar941.scrollWidth <= toolbar941.clientWidth + 1
+          && t941.right <= m941.right + 1
+          && clipped941.length === 0
+          && small941.length === 0
+          && doc941.defaultView.getComputedStyle(doc941.querySelector('.fe-sidebar.fe-left')).display === 'none',
+        `scroll ${toolbar941.scrollWidth}/${toolbar941.clientWidth}, map right ${Math.round(m941.right)}, toolbar right ${Math.round(t941.right)}, clipped ${clipped941.map(nameOf).join(', ')}`);
+      const style941 = rect(doc941.querySelector('.fe-basemap-switch'));
+      const toolbarButtons941 = controlsIn(toolbar941);
+      const buttonHeights941 = toolbarButtons941.map((el) => Math.round(rect(el).height));
+      check('the main map toolbar matches the map style toolbar size',
+        Math.abs(t941.height - style941.height) <= 1
+          && buttonHeights941.length > 0
+          && buttonHeights941.every((height) => Math.abs(height - 28) <= 1),
+        `main ${Math.round(t941.height)}, style ${Math.round(style941.height)}, buttons ${buttonHeights941.join(', ')}`);
+
+      const f950 = await makeFrame(950, 900);
+      const doc950 = f950.doc;
+      const map950 = doc950.querySelector('.fe-map-pane');
+      const toolbar950 = doc950.querySelector('.fe-map-toolbar');
+      const t950 = rect(toolbar950);
+      const m950 = rect(map950);
+      const clipped950 = outsideMap(toolbar950, map950);
+      const small950 = smallIn(toolbar950).filter((el) => rect(el).width < 24 || rect(el).height < 24);
+      check('the map toolbar fits at 950 px without clipped controls',
+        toolbar950.scrollWidth <= toolbar950.clientWidth + 1
+          && t950.right <= m950.right + 1
+          && clipped950.length === 0
+          && small950.length === 0
+          && doc950.defaultView.getComputedStyle(doc950.querySelector('.fe-sidebar.fe-left')).display === 'none',
+        `scroll ${toolbar950.scrollWidth}/${toolbar950.clientWidth}, map right ${Math.round(m950.right)}, toolbar right ${Math.round(t950.right)}, clipped ${clipped950.map(nameOf).join(', ')}`);
+
+      const f1024 = await makeFrame(1024, 900);
+      const doc1024 = f1024.doc;
+      const map1024 = doc1024.querySelector('.fe-map-pane');
+      const toolbar1024 = doc1024.querySelector('.fe-map-toolbar');
+      const t1024 = rect(toolbar1024);
+      const m1024 = rect(map1024);
+      const clipped1024 = outsideMap(toolbar1024, map1024);
+      check('the map toolbar fits beside the left list at 1024 px',
+        toolbar1024.scrollWidth <= toolbar1024.clientWidth + 1
+          && t1024.right <= m1024.right + 1
+          && clipped1024.length === 0
+          && doc1024.defaultView.getComputedStyle(doc1024.querySelector('.fe-sidebar.fe-left')).display === 'flex',
+        `scroll ${toolbar1024.scrollWidth}/${toolbar1024.clientWidth}, map right ${Math.round(m1024.right)}, toolbar right ${Math.round(t1024.right)}, clipped ${clipped1024.map(nameOf).join(', ')}`);
+
+      const f768 = await makeFrame(768, 600);
+      const doc768 = f768.doc;
+      doc768.querySelector('.fe-left-toggle').click();
+      await until(() => doc768.querySelector('.fe-app').classList.contains('show-left'), '768 left panel open');
+      doc768.querySelector('[data-feature-row="1"]').click();
+      await until(() => !doc768.querySelector('.fe-app').classList.contains('show-left') && doc768.querySelector('.fe-boundary-block'), '768 selected area');
+      await wait(60);
+      const right768 = doc768.querySelector('.fe-sidebar.fe-right');
+      const lineCount = (el) => {
+        const tops = new Set();
+        const range = doc768.createRange();
+        const walker = doc768.createTreeWalker(el, f768.win.NodeFilter.SHOW_TEXT, {
+          acceptNode: (node) => (node.textContent.trim() ? f768.win.NodeFilter.FILTER_ACCEPT : f768.win.NodeFilter.FILTER_REJECT),
+        });
+        while (walker.nextNode()) {
+          range.selectNodeContents(walker.currentNode);
+          for (const box of range.getClientRects()) {
+            if (box.width > 0 && box.height > 0) tops.add(Math.round(box.top));
+          }
+        }
+        return tops.size;
+      };
+      const wrapped768 = [...doc768.querySelectorAll('.fe-boundary-block button')].filter((button) => lineCount(button) > 1);
+      check('the selected area panel fits on a short 768 px screen',
+        doc768.documentElement.scrollWidth <= doc768.documentElement.clientWidth
+          && doc768.documentElement.scrollHeight <= doc768.documentElement.clientHeight + 1
+          && f768.win.scrollY === 0
+          && right768.scrollWidth <= right768.clientWidth + 1
+          && wrapped768.length === 0,
+        `page ${doc768.documentElement.scrollWidth}/${doc768.documentElement.clientWidth} x ${doc768.documentElement.scrollHeight}/${doc768.documentElement.clientHeight}, scrollY ${f768.win.scrollY}, panel ${right768.scrollWidth}/${right768.clientWidth}, wrapped ${wrapped768.map(nameOf).join(', ')}`);
+
+      const f667s = await makeFrame(667, 375);
+      const doc667s = f667s.doc;
+      doc667s.querySelector('.fe-left-toggle').click();
+      await until(() => doc667s.querySelector('.fe-app').classList.contains('show-left'), '667 short left panel open');
+      await wait(60);
+      const left667s = doc667s.querySelector('.fe-sidebar.fe-left');
+      const leftBox667s = rect(left667s);
+      const leftSmall667s = smallIn(left667s);
+      check('the short landscape phone list fills the screen and its controls fit',
+        leftBox667s.top <= 1 && leftBox667s.bottom >= f667s.win.innerHeight - 1
+          && leftBox667s.left >= -1 && leftBox667s.right <= f667s.win.innerWidth + 1
+          && left667s.scrollWidth <= left667s.clientWidth + 1
+          && doc667s.defaultView.getComputedStyle(left667s).overflowY === 'auto'
+          && leftSmall667s.length === 0
+          && doc667s.documentElement.scrollWidth <= f667s.win.innerWidth,
+        `left ${boxText(leftBox667s)}, viewport ${f667s.win.innerWidth}x${f667s.win.innerHeight}, scroll ${left667s.scrollWidth}/${left667s.clientWidth}, small ${leftSmall667s.map(nameOf).join(', ')}`);
+      doc667s.querySelector('[data-feature-row="1"]').click();
+      await until(() => !doc667s.querySelector('.fe-app').classList.contains('show-left') && doc667s.querySelector('.fe-boundary-block'), '667 short selected area');
+      await wait(60);
+      const right667s = doc667s.querySelector('.fe-sidebar.fe-right');
+      const rightSmall667s = smallIn(right667s);
+      const form667s = rect(doc667s.querySelector('.fe-record-form'));
+      check('the short landscape phone area panel fits without sideways overflow',
+        doc667s.documentElement.scrollWidth <= f667s.win.innerWidth
+          && right667s.scrollWidth <= right667s.clientWidth + 1
+          && rightSmall667s.length === 0
+          && form667s.left >= -1 && form667s.right <= f667s.win.innerWidth + 1,
+        `page ${doc667s.documentElement.scrollWidth}/${f667s.win.innerWidth}, right ${right667s.scrollWidth}/${right667s.clientWidth}, form ${boxText(form667s)}, small ${rightSmall667s.map(nameOf).join(', ')}`);
+
+      const f844s = await makeFrame(844, 390);
+      const doc844s = f844s.doc;
+      doc844s.querySelector('.fe-left-toggle').click();
+      await until(() => doc844s.querySelector('.fe-app').classList.contains('show-left'), '844 short left panel open');
+      await wait(60);
+      const left844s = doc844s.querySelector('.fe-sidebar.fe-left');
+      const leftBox844s = rect(left844s);
+      const leftSmall844s = smallIn(left844s);
+      check('the short landscape tablet list fills the screen and its controls fit',
+        leftBox844s.top <= 1 && leftBox844s.bottom >= f844s.win.innerHeight - 1
+          && leftBox844s.left >= -1 && leftBox844s.right <= f844s.win.innerWidth + 1
+          && left844s.scrollWidth <= left844s.clientWidth + 1
+          && doc844s.defaultView.getComputedStyle(left844s).overflowY === 'auto'
+          && leftSmall844s.length === 0
+          && doc844s.documentElement.scrollWidth <= f844s.win.innerWidth,
+        `left ${boxText(leftBox844s)}, viewport ${f844s.win.innerWidth}x${f844s.win.innerHeight}, scroll ${left844s.scrollWidth}/${left844s.clientWidth}, small ${leftSmall844s.map(nameOf).join(', ')}`);
+      doc844s.querySelector('[data-feature-row="1"]').click();
+      await until(() => !doc844s.querySelector('.fe-app').classList.contains('show-left') && doc844s.querySelector('.fe-boundary-block'), '844 short selected area');
+      await wait(60);
+      const right844s = doc844s.querySelector('.fe-sidebar.fe-right');
+      const rightSmall844s = smallIn(right844s);
+      const form844s = rect(doc844s.querySelector('.fe-record-form'));
+      check('the short landscape tablet area panel fits without sideways overflow',
+        doc844s.documentElement.scrollWidth <= f844s.win.innerWidth
+          && doc844s.documentElement.scrollHeight <= f844s.win.innerHeight + 1
+          && right844s.scrollWidth <= right844s.clientWidth + 1
+          && rightSmall844s.length === 0
+          && form844s.left >= -1 && form844s.right <= f844s.win.innerWidth + 1,
+        `page ${doc844s.documentElement.scrollWidth}/${f844s.win.innerWidth} x ${doc844s.documentElement.scrollHeight}/${f844s.win.innerHeight}, right ${right844s.scrollWidth}/${right844s.clientWidth}, form ${boxText(form844s)}, small ${rightSmall844s.map(nameOf).join(', ')}`);
+
+      const fShort = await makeFrame(390, 420, 'short');
+      const docShort = fShort.doc;
+      const winShort = fShort.win;
+      setFile(docShort.querySelector('[data-el="backup-input"]'), 'check-backup.json', JSON.stringify({ features: [{}], animals: [{}] }));
+      const shortDialog = await until(() => {
+        const box = docShort.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+        return box && box.open && box.querySelector('#fe-restore-preview-title') ? box : null;
+      }, 'short restore preview open');
+      await wait(60);
+      const shortPanel = shortDialog.querySelector('.ab-panel.fe-ab-panel');
+      const shortCard = shortDialog.querySelector('.fe-dialog-card');
+      const shortPanelBox = rect(shortPanel);
+      const shortTitle = shortDialog.querySelector('#fe-restore-preview-title');
+      const shortActions = [...shortDialog.querySelectorAll('.fe-dialog-actions button')];
+      const shortTitleVisible = shortCard.scrollTop === 0 && visible(shortTitle)
+        && rect(shortTitle).top >= shortPanelBox.top - 1
+        && rect(shortTitle).top < shortPanelBox.top + 160;
+      shortCard.scrollTop = shortCard.scrollHeight;
+      await wait(30);
+      const shortCardBox = rect(shortCard);
+      const shortActionsReachable = shortActions.length === 2 && shortActions.every((button) => {
+        const box = rect(button);
+        return visible(button) && box.left >= shortPanelBox.left - 1 && box.right <= shortPanelBox.right + 1
+          && box.top >= shortCardBox.top - 1 && box.bottom <= shortCardBox.bottom + 1 && box.height >= 24;
+      });
+      check('the restore preview fits a short 420 px phone screen and its actions scroll into view',
+        shortPanelBox.left >= -1 && shortPanelBox.right <= winShort.innerWidth + 1
+          && shortPanelBox.top >= -1 && shortPanelBox.bottom <= winShort.innerHeight + 1
+          && shortPanel.scrollWidth <= shortPanel.clientWidth + 1
+          && shortCard.scrollWidth <= shortCard.clientWidth + 1
+          && (shortCard.scrollHeight <= shortCard.clientHeight + 1 || shortCard.scrollTop > 0)
+          && shortTitleVisible && shortActionsReachable
+          && docShort.documentElement.scrollWidth <= winShort.innerWidth,
+        `panel ${boxText(shortPanelBox)} card ${boxText(shortCardBox)} scroll ${shortCard.scrollTop}/${shortCard.scrollHeight - shortCard.clientHeight}, title ${shortTitleVisible}, actions ${shortActionsReachable}`);
+      shortDialog.querySelector('[data-action="close-dialog"]').click();
+      await until(() => !docShort.querySelector('dialog[open]'), 'short restore preview closed');
+      await wait(60);
+
+      docShort.querySelector('[data-action="toggle-layers"]').click();
+      const shortPanelLayers = await until(() => {
+        const box = docShort.querySelector('[data-el="layers-panel"]');
+        return box && !box.hidden && box.querySelector('[data-action="medicine-report"]') ? box : null;
+      }, 'short layers panel open');
+      shortPanelLayers.querySelector('[data-action="medicine-report"]').click();
+      const shortReport = await until(() => {
+        const box = docShort.querySelector('[data-el="report"]');
+        return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]')
+          && box.querySelector('.fe-medicine-group') && box.textContent.includes('Check treatment') ? box : null;
+      }, 'short medicine report open');
+      await wait(60);
+      const shortReportBox = rect(shortReport);
+      const shortReportCard = shortReport.querySelector('.fe-report-card');
+      const shortReportTitle = shortReport.querySelector('#fe-report-title');
+      const shortReportPrint = shortReport.querySelector('[data-report-print]');
+      const shortReportClose = shortReport.querySelector('[data-report-close]');
+      const shortReportGroup = shortReport.querySelector('.fe-medicine-group');
+      const shortReportTopOk = shortReport.scrollTop === 0 && visible(shortReportTitle)
+        && rect(shortReportTitle).top >= shortReportBox.top - 1
+        && rect(shortReportTitle).top < shortReportBox.top + 160
+        && visible(shortReportPrint) && visible(shortReportClose);
+      shortReport.scrollTop = shortReport.scrollHeight;
+      await wait(30);
+      const shortGroupBox = rect(shortReportGroup);
+      check('the medicine report fills a short 420 px phone screen and scrolls to its last group',
+        winShort.getComputedStyle(shortReport).position === 'fixed'
+          && shortReportBox.left >= -1 && shortReportBox.right <= winShort.innerWidth + 1
+          && shortReportBox.top >= -1 && shortReportBox.bottom <= winShort.innerHeight + 1
+          && shortReport.scrollWidth <= shortReport.clientWidth + 1
+          && shortReportCard.scrollWidth <= shortReportCard.clientWidth + 1
+          && shortReportTopOk
+          && (shortReport.scrollHeight <= shortReport.clientHeight + 1 || shortReport.scrollTop > 0)
+          && shortGroupBox.bottom <= shortReportBox.bottom + 1
+          && docShort.documentElement.scrollWidth <= winShort.innerWidth,
+        `report ${boxText(shortReportBox)} scroll ${shortReport.scrollTop}/${shortReport.scrollHeight - shortReport.clientHeight}, top ${shortReportTopOk}, group bottom ${Math.round(shortGroupBox.bottom)}`);
+      shortReport.querySelector('[data-report-close]').click();
+      await until(() => shortReport.hidden, 'short medicine report closed');
+
+      const fZoom = await makeFrame(720, 500, 'zoom');
+      const docZoom = fZoom.doc;
+      const winZoom = fZoom.win;
+      docZoom.querySelector('[data-action="toggle-layers"]').click();
+      const zoomPanel = await until(() => {
+        const box = docZoom.querySelector('[data-el="layers-panel"]');
+        return box && !box.hidden && box.querySelector('[data-action="medicine-report"]') ? box : null;
+      }, 'zoom layers panel open');
+      await wait(60);
+      const zoomPanelBox = rect(zoomPanel);
+      const zoomPanelClose = zoomPanel.querySelector('.fe-layer-close');
+      zoomPanel.scrollTop = zoomPanel.scrollHeight;
+      await wait(30);
+      const zoomPanelLast = zoomPanel.querySelector('[data-action="bin-refresh"]');
+      const zoomPanelAfter = rect(zoomPanel);
+      const zoomLastBox = zoomPanelLast ? rect(zoomPanelLast) : null;
+      check('the Layers panel fits a 720 x 500 window at 200% zoom and scrolls to its last control',
+        zoomPanelBox.left >= -1 && zoomPanelBox.right <= winZoom.innerWidth + 1
+          && zoomPanelBox.top >= -1 && zoomPanelBox.bottom <= winZoom.innerHeight + 1
+          && zoomPanel.scrollWidth <= zoomPanel.clientWidth + 1
+          && visible(zoomPanelClose) && rect(zoomPanelClose).height >= 24
+          && Boolean(zoomPanelLast) && visible(zoomPanelLast) && zoomLastBox.bottom <= zoomPanelAfter.bottom + 1
+          && zoomLastBox.top >= zoomPanelAfter.top - 1
+          && (zoomPanel.scrollHeight <= zoomPanel.clientHeight + 1 || zoomPanel.scrollTop > 0)
+          && docZoom.documentElement.scrollWidth <= winZoom.innerWidth,
+        `panel ${boxText(zoomPanelBox)} scroll ${zoomPanel.scrollTop}/${zoomPanel.scrollHeight - zoomPanel.clientHeight}, last ${zoomLastBox ? boxText(zoomLastBox) : 'missing'}`);
+      zoomPanel.querySelector('[data-action="medicine-report"]').click();
+      const zoomReport = await until(() => {
+        const box = docZoom.querySelector('[data-el="report"]');
+        return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]')
+          && box.querySelector('.fe-medicine-group') && box.textContent.includes('Check treatment') ? box : null;
+      }, 'zoom medicine report open');
+      await wait(60);
+      const zoomReportBox = rect(zoomReport);
+      const zoomReportCard = zoomReport.querySelector('.fe-report-card');
+      const zoomReportTitle = zoomReport.querySelector('#fe-report-title');
+      const zoomReportPrint = zoomReport.querySelector('[data-report-print]');
+      const zoomReportTopOk = zoomReport.scrollTop === 0 && visible(zoomReportTitle)
+        && rect(zoomReportTitle).top >= zoomReportBox.top - 1
+        && rect(zoomReportTitle).top < zoomReportBox.top + 160 && visible(zoomReportPrint);
+      zoomReport.scrollTop = zoomReport.scrollHeight;
+      await wait(30);
+      const zoomGroupBox = rect(zoomReport.querySelector('.fe-medicine-group'));
+      check('the medicine report fills a 720 x 500 window at 200% zoom without sideways overflow',
+        winZoom.getComputedStyle(zoomReport).position === 'fixed'
+          && zoomReportBox.left >= -1 && zoomReportBox.right <= winZoom.innerWidth + 1
+          && zoomReportBox.top >= -1 && zoomReportBox.bottom <= winZoom.innerHeight + 1
+          && zoomReport.scrollWidth <= zoomReport.clientWidth + 1
+          && zoomReportCard.scrollWidth <= zoomReportCard.clientWidth + 1
+          && zoomReportTopOk
+          && (zoomReport.scrollHeight <= zoomReport.clientHeight + 1 || zoomReport.scrollTop > 0)
+          && zoomGroupBox.bottom <= zoomReportBox.bottom + 1
+          && docZoom.documentElement.scrollWidth <= winZoom.innerWidth,
+        `report ${boxText(zoomReportBox)} scroll ${zoomReport.scrollTop}/${zoomReport.scrollHeight - zoomReport.clientHeight}, card ${zoomReportCard.scrollWidth}/${zoomReportCard.clientWidth}, top ${zoomReportTopOk}`);
+      zoomReport.querySelector('[data-report-close]').click();
+      await until(() => zoomReport.hidden, 'zoom medicine report closed');
+      await wait(60);
+
+      setFile(docZoom.querySelector('[data-el="backup-input"]'), 'check-backup.json', JSON.stringify({ features: [{}], animals: [{}] }));
+      const zoomDialog = await until(() => {
+        const box = docZoom.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+        return box && box.open && box.querySelector('#fe-restore-preview-title') ? box : null;
+      }, 'zoom restore preview open');
+      await wait(60);
+      const zoomDialogPanel = zoomDialog.querySelector('.ab-panel.fe-ab-panel');
+      const zoomDialogCard = zoomDialog.querySelector('.fe-dialog-card');
+      const zoomPanelDialogBox = rect(zoomDialogPanel);
+      const zoomDialogTitle = zoomDialog.querySelector('#fe-restore-preview-title');
+      const zoomDialogActions = [...zoomDialog.querySelectorAll('.fe-dialog-actions button')];
+      const zoomDialogTitleOk = zoomDialogCard.scrollTop === 0 && visible(zoomDialogTitle)
+        && rect(zoomDialogTitle).top >= zoomPanelDialogBox.top - 1
+        && rect(zoomDialogTitle).top < zoomPanelDialogBox.top + 160;
+      zoomDialogCard.scrollTop = zoomDialogCard.scrollHeight;
+      await wait(30);
+      const zoomCardBox = rect(zoomDialogCard);
+      check('the restore preview fits a 720 x 500 window at 200% zoom and its actions scroll into view',
+        zoomPanelDialogBox.left >= -1 && zoomPanelDialogBox.right <= winZoom.innerWidth + 1
+          && zoomPanelDialogBox.top >= -1 && zoomPanelDialogBox.bottom <= winZoom.innerHeight + 1
+          && zoomDialogPanel.scrollWidth <= zoomDialogPanel.clientWidth + 1
+          && zoomDialogCard.scrollWidth <= zoomDialogCard.clientWidth + 1
+          && zoomDialogTitleOk
+          && (zoomDialogCard.scrollHeight <= zoomDialogCard.clientHeight + 1 || zoomDialogCard.scrollTop > 0)
+          && zoomDialogActions.length === 2 && zoomDialogActions.every((button) => {
+            const box = rect(button);
+            return visible(button) && box.left >= zoomPanelDialogBox.left - 1
+              && box.right <= zoomPanelDialogBox.right + 1
+              && box.top >= zoomCardBox.top - 1 && box.bottom <= zoomCardBox.bottom + 1 && box.height >= 24;
+          }),
+        `panel ${boxText(zoomPanelDialogBox)} card ${boxText(zoomCardBox)} scroll ${zoomDialogCard.scrollTop}/${zoomDialogCard.scrollHeight - zoomDialogCard.clientHeight}`);
+      zoomDialog.querySelector('[data-action="close-dialog"]').click();
+      await until(() => !docZoom.querySelector('dialog[open]'), 'zoom restore preview closed');
+
+      const [indexHtml, distHtml, styleCss] = await Promise.all([
+        fetch('../index.php').then((res) => res.text()),
+        fetch('../dist/index.html').then((res) => res.text()),
+        fetch('../assets/style.css').then((res) => res.text()),
+      ]);
+      check('the page viewport and fixed phone sheets keep clear of safe-area insets',
+        indexHtml.includes('viewport-fit=cover') && distHtml.includes('viewport-fit=cover')
+          && styleCss.includes('env(safe-area-inset-top)') && styleCss.includes('env(safe-area-inset-bottom)')
+          && styleCss.includes('max(10px, env(safe-area-inset-left))')
+          && styleCss.includes('body dialog.aurorabox[open]'),
+        `index ${indexHtml.includes('viewport-fit=cover')}, dist ${distHtml.includes('viewport-fit=cover')}, css ${styleCss.includes('env(safe-area-inset-top)')}`);
+
+      check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    } catch (error) {
+      log.push('FAIL harness ' + error.message);
+    }
+
+    const failed = log.filter((line) => line.startsWith('FAIL')).length;
+    document.title = `RESPONSIVE ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+    document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+    const out = document.createElement('pre');
+    out.id = 'check-output';
+    out.textContent = log.join('\n');
+    document.body.appendChild(out);
+  })();
+}
+</script>
+</body>
+</html>

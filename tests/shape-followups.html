@@ -1,0 +1,1945 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shape followups check</title>
+<!--
+  Focused check for shape drafts, linked conflicts, failure paths and point edits.
+  map preview, animal preview, cut direction, part names, narrow warning,
+  double submit guard, per-farm area unit and small-area units.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/shape-followups.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-area-extras"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import {
+  edgeLengthAndBearing, formatAreaAuto, movePointsByOffset, pointAtEdge,
+  polygonAreaSqm, polygonCentroid, resizeRectangle, shapeCollision, shapeProblem,
+  sharedEdgeLinks,
+} from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const abOpen = () => document.querySelector('dialog.aurorabox[open]');
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+};
+let confirmMessage = '';
+window.confirm = (message) => {
+  confirmMessage = message;
+  return true;
+};
+
+function square(lat, lng, acres) {
+  const side = Math.sqrt(acres * 4046.8564224);
+  const dLat = side / 110574;
+  const dLng = side / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+function rectangle(lat, lng, acres, ratio) {
+  const height = Math.sqrt((acres * 4046.8564224) / ratio);
+  const width = height * ratio;
+  const dLat = height / 110574;
+  const dLng = width / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+function makeFeature(id, name, points, fenceType = '') {
+  return {
+    id,
+    farm_id: 1,
+    name,
+    category: 'pasture',
+    geometry_type: 'polygon',
+    crop_type: '',
+    fence_type: fenceType,
+    color: '#8a9a5b',
+    notes: '',
+    points,
+    area_sqm: polygonAreaSqm(points),
+    length_m: 0,
+    svg: '',
+    version: 1,
+  };
+}
+
+let features = [
+  makeFeature(1, 'Fenced paddock', square(-37.65, 144.75, 6), 'Wallaby mesh'),
+  makeFeature(2, 'Long thin block', rectangle(-37.66, 144.76, 0.3, 60)),
+  makeFeature(3, 'Small garden bed', rectangle(-37.67, 144.77, 0.002, 2)),
+  makeFeature(4, 'North cut block', square(-37.68, 144.78, 4)),
+  makeFeature(5, 'East cut block', square(-37.69, 144.79, 4)),
+  makeFeature(6, 'Name block', square(-37.70, 144.80, 2)),
+  makeFeature(7, 'Double submit block', square(-37.71, 144.81, 2)),
+];
+let animals = [
+  {
+    id: 1, eid: 'CHECK-E1', name: 'Mid animal', species: 'Cattle', sex: 'female', dob: '',
+    weight_kg: null, health: 'healthy', health_notes: '', area_id: 1,
+    lat: -37.6491, lng: 144.7504, version: 1,
+  },
+];
+features.push({
+  id: 8,
+  farm_id: 1,
+  name: 'Boundary fence',
+  category: 'fence',
+  geometry_type: 'line',
+  crop_type: '',
+  fence_type: 'Electric',
+  color: '#b06a2c',
+  notes: '',
+  points: [[-37.72, 144.82], [-37.72 + 100 / 110574, 144.82]],
+  area_sqm: 0,
+  length_m: 100,
+  svg: '',
+  version: 1,
+});
+const farms = [
+  { id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm', created_at: '', feature_count: 0, animal_count: 0 },
+  { id: 2, name: 'Second farm', area_unit: 'acres', distance_unit: 'm', created_at: '', feature_count: 0, animal_count: 0 },
+];
+let trashFeatures = [];
+let deletedIds = [];
+let nextId = 100;
+let divideCalls = 0;
+let featurePatches = 0;
+let staleFeaturePatches = 0;
+let rejectNextMerge = false;
+let rejectNextDivide = false;
+let rejectNextFeaturePatch = false;
+let failFeaturePatchAfter = 0;
+let rejectNextFeatureDelete = false;
+let shapeBatchCalls = 0;
+let featurePatchRequests = 0;
+let networkDown = false;
+let editor = null;
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+window.fetch = async (input, init = {}) => {
+  if (networkDown) throw new TypeError('Failed to fetch');
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  if (resource === 'shape-batch') {
+    shapeBatchCalls += 1;
+    const payload = JSON.parse(init.body || '{}');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    if (rejectNextFeaturePatch || failFeaturePatchAfter > 0) {
+      rejectNextFeaturePatch = false;
+      failFeaturePatchAfter = 0;
+      return json({ error: 'Could not save shape.' }, 500);
+    }
+    if (!items.length) return json({ error: 'Choose shape changes to save together.' }, 400);
+    const seen = new Set();
+    for (const item of items) {
+      const id = Number(item?.id);
+      const feature = features.find((entry) => entry.id === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      if (seen.has(id)) return json({ error: 'Each shape can only appear once.' }, 400);
+      seen.add(id);
+      if (item.base_version !== undefined && Number(item.base_version) !== Number(feature.version)) {
+        staleFeaturePatches += 1;
+        const currents = items
+          .map((entry) => features.find((candidate) => candidate.id === Number(entry?.id)))
+          .filter(Boolean)
+          .map((candidate) => ({ ...candidate }));
+        return json({
+          error: 'This record changed in another tab or session. Reload it and try again.',
+          code: 'stale_version',
+          current: { ...feature },
+          currents,
+        }, 409);
+      }
+    }
+    const saved = items.map((item) => {
+      const feature = features.find((entry) => entry.id === Number(item.id));
+      const { id: _id, base_version: _baseVersion, ...patch } = item;
+      if (patch.points) featurePatches += 1;
+      Object.assign(feature, patch);
+      if (patch.points) feature.area_sqm = polygonAreaSqm(patch.points);
+      feature.svg = '';
+      feature.version += 1;
+      return feature;
+    });
+    return json({ features: saved });
+  }
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      const id = Number(url.searchParams.get('id'));
+      const body = JSON.parse(init.body || '{}');
+      const farm = farms.find((item) => item.id === id);
+      if (!farm) return json({ error: 'Farm not found.' }, 404);
+      if (typeof body.area_unit === 'string') farm.area_unit = body.area_unit;
+      if (typeof body.distance_unit === 'string') farm.distance_unit = body.distance_unit;
+      return json(farm);
+    }
+    return json(farms);
+  }
+  if (resource === 'merge') {
+    if (rejectNextMerge) {
+      rejectNextMerge = false;
+      return json({ error: 'Could not merge areas.' }, 500);
+    }
+    const body = JSON.parse(init.body || '{}');
+    const ids = (body.feature_ids || []).map(Number);
+    const sources = features.filter((feature) => ids.includes(feature.id));
+    if (sources.length !== ids.length) return json({ error: 'Area or feature not found.' }, 404);
+    const created = {
+      id: nextId += 1,
+      farm_id: 1,
+      geometry_type: 'polygon',
+      length_m: 0,
+      svg: '',
+      version: 1,
+      name: body.name || sources[0].name,
+      category: sources[0].category,
+      crop_type: '',
+      fence_type: sources[0].fence_type || '',
+      color: sources[0].color,
+      notes: '',
+      points: body.points,
+      area_sqm: polygonAreaSqm(body.points),
+    };
+    features = features.filter((feature) => !ids.includes(feature.id)).concat(created);
+    trashFeatures.push(...sources);
+    animals = animals.map((animal) => (ids.includes(animal.area_id) ? { ...animal, area_id: created.id } : animal));
+    return json({ feature: created, merged_ids: ids, moved_animals: sources.length }, 201);
+  }
+  if (resource === 'divide') {
+    if (rejectNextDivide) {
+      rejectNextDivide = false;
+      return json({ error: 'Could not divide area.' }, 500);
+    }
+    divideCalls += 1;
+    await wait(200);
+    const body = JSON.parse(init.body || '{}');
+    const original = features.find((feature) => feature.id === Number(body.feature_id));
+    if (!original || !Array.isArray(body.pieces)) return json({ error: 'Area not found.' }, 404);
+    const created = body.pieces.map((piece) => ({
+      id: nextId += 1,
+      farm_id: 1,
+      geometry_type: 'polygon',
+      length_m: 0,
+      svg: '',
+      version: 1,
+      ...piece,
+      area_sqm: polygonAreaSqm(piece.points),
+    }));
+    features = features.filter((feature) => feature.id !== original.id).concat(created);
+    trashFeatures.push(original);
+    animals = animals.map((animal) => {
+      if (animal.area_id !== original.id) return animal;
+      const piece = created.find((item) => {
+        const inside = animal.lat !== null && animal.lng !== null
+          && pointInPolygon(animal.lat, animal.lng, item.points);
+        return inside;
+      });
+      return { ...animal, area_id: piece ? piece.id : null, version: animal.version + 1 };
+    });
+    return json({ original_id: original.id, features: created }, 201);
+  }
+  if (resource === 'features') {
+    if (method === 'POST') {
+      const body = JSON.parse(init.body || '{}');
+      const isLine = body.category === 'fence';
+      const created = {
+        id: nextId += 1,
+        farm_id: 1,
+        geometry_type: isLine ? 'line' : 'polygon',
+        length_m: 0,
+        svg: '',
+        version: 1,
+        ...body,
+        area_sqm: isLine ? 0 : polygonAreaSqm(body.points),
+      };
+      features.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      featurePatchRequests += 1;
+      const id = Number(url.searchParams.get('id'));
+      const body = JSON.parse(init.body || '{}');
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      if (rejectNextFeaturePatch) {
+        rejectNextFeaturePatch = false;
+        return json({ error: 'Could not save shape.' }, 500);
+      }
+      if (failFeaturePatchAfter > 0) {
+        failFeaturePatchAfter -= 1;
+        if (failFeaturePatchAfter === 0) return json({ error: 'Could not save shape.' }, 500);
+      }
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(feature.version)) {
+        staleFeaturePatches += 1;
+        return json({
+          error: 'This record changed in another tab or session. Reload it and try again.',
+          code: 'stale_version',
+          current: { ...feature },
+        }, 409);
+      }
+      const { base_version: _baseVersion, ...patch } = body;
+      if (patch.points) featurePatches += 1;
+      Object.assign(feature, patch);
+      if (patch.points) feature.area_sqm = polygonAreaSqm(patch.points);
+      feature.svg = '';
+      feature.version += 1;
+      return json(feature);
+    }
+    if (method === 'DELETE') {
+      const id = Number(url.searchParams.get('id'));
+      deletedIds.push(id);
+      if (rejectNextFeatureDelete) {
+        rejectNextFeatureDelete = false;
+        return json({ error: 'Could not delete shape.' }, 500);
+      }
+      const feature = features.find((item) => item.id === id);
+      if (!feature) return json({ error: 'Area or feature not found.' }, 404);
+      features = features.filter((item) => item.id !== id);
+      if (url.searchParams.get('purge') !== '1') trashFeatures.push(feature);
+      animals = animals.map((animal) =>
+        animal.area_id === id ? { ...animal, area_id: null, version: animal.version + 1 } : animal,
+      );
+      return new Response(null, { status: 204 });
+    }
+    return json(features);
+  }
+  if (resource === 'livestock') {
+    if (method === 'PATCH') {
+      const id = Number(url.searchParams.get('id'));
+      const body = JSON.parse(init.body || '{}');
+      const animal = animals.find((item) => item.id === id);
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      if ('area_id' in body) animal.area_id = body.area_id === null ? null : Number(body.area_id);
+      animal.version += 1;
+      return json(animal);
+    }
+    return json(animals);
+  }
+  if (resource === 'trash') {
+    if (method === 'POST') {
+      const body = JSON.parse(init.body || '{}');
+      if (body.entity_type === 'feature') {
+        const feature = trashFeatures.find((item) => item.id === Number(body.id));
+        if (!feature) return json({ error: 'That item is not in the bin.' }, 404);
+        trashFeatures = trashFeatures.filter((item) => item.id !== Number(body.id));
+        features.push(feature);
+        return json(feature);
+      }
+      return json({});
+    }
+    if (method === 'DELETE') {
+      const id = Number(url.searchParams.get('id'));
+      trashFeatures = trashFeatures.filter((item) => item.id !== id);
+      return new Response(null, { status: 204 });
+    }
+    return json({ features: trashFeatures, animals: [] });
+  }
+  if (resource === 'history' || resource === 'records' || resource === 'photos') return json([]);
+  return json({});
+};
+
+function pointInPolygon(lat, lng, points) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
+    const [latI, lngI] = points[i];
+    const [latJ, lngJ] = points[j];
+    const crosses = (lngI > lng) !== (lngJ > lng);
+    if (crosses && lat < ((latJ - latI) * (lng - lngI)) / (lngJ - lngI) + latI) inside = !inside;
+  }
+  return inside;
+}
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+
+(async () => {
+  try {
+    check('AuroraBox is loaded', Boolean(window.AuroraBox));
+    const clearKeys = (prefix) => {
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(prefix)) localStorage.removeItem(key);
+      }
+    };
+    const toastHas = (text) => [...document.querySelectorAll('.aurora-toast')]
+      .some((node) => node.textContent.includes(text));
+    const tempIds = [9010, 9011, 9012, 9013, 9014, 9020, 9050, 9051, 9052, 9053, 9054, 9055, 9060, 9061, 9062, 9070];
+    const leftPoints = [[-37.5, 144.7], [-37.5, 144.701], [-37.51, 144.701], [-37.51, 144.7]];
+    const rightPoints = [[-37.5, 144.701], [-37.5, 144.702], [-37.51, 144.702], [-37.51, 144.701]];
+    const toolPoints = rectangle(-37.53, 144.7, 0.5, 2);
+    const toolCentre = polygonCentroid(toolPoints);
+    const overlapPoints = toolPoints.map(([lat, lng]) => [
+      toolCentre[0] + (lat - toolCentre[0]) * 0.4,
+      toolCentre[1] + (lng - toolCentre[1]) * 0.4,
+    ]);
+    const fencePoints = [
+      [toolCentre[0], toolPoints[0][1] - 0.0005],
+      [toolCentre[0], toolPoints[1][1] + 0.0005],
+    ];
+    const crossingFence = {
+      ...makeFeature(9014, 'Crossing fence', fencePoints),
+      category: 'fence', geometry_type: 'line', fence_type: 'Electric', area_sqm: 0, length_m: 0,
+    };
+    features.push(
+      makeFeature(9010, 'Tool block', toolPoints),
+      makeFeature(9011, 'Shared left', leftPoints),
+      makeFeature(9012, 'Shared right', rightPoints),
+      makeFeature(9013, 'Overlap block', overlapPoints),
+      crossingFence,
+      makeFeature(9020, 'History block', rectangle(-37.54, 144.7, 0.5, 2)),
+    );
+    const savedFeature = (id) => features.find((feature) => feature.id === id);
+    const samePoints = (left, right) => left.length === right.length
+      && left.every((point, index) => Math.abs(point[0] - right[index][0]) < 1e-12
+        && Math.abs(point[1] - right[index][1]) < 1e-12);
+    const draftTarget = features.find((feature) => feature.id === 9010);
+    const draftBase = draftTarget.points.map((point) => [point[0], point[1]]);
+    const resetDraftTarget = () => {
+      draftTarget.points = draftBase.map((point) => [point[0], point[1]]);
+      draftTarget.area_sqm = polygonAreaSqm(draftTarget.points);
+      draftTarget.version += 1;
+    };
+    const makeDraftHost = () => {
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:0;top:0;width:520px;height:360px';
+      document.body.appendChild(host);
+      return host;
+    };
+    const submitDivide = (dialog) => click(dialog.querySelector('[data-form="divide"] button[type="submit"]'));
+
+    /* -------------------- final follow-up checks -------------------- */
+
+    const openShapeRow = async (host, name) => {
+      const row = await until(
+        () => [...host.querySelectorAll('[data-feature-row]')].find((item) => item.textContent.includes(name)),
+        `row ${name}`,
+      );
+      click(row);
+      await until(() => host.querySelector('form[data-form="feature"] input[name="name"]')?.value === name, `form ${name}`);
+      await wait(60);
+    };
+    const openShapeEditor = async (host) => {
+      click(await until(() => host.querySelector('[data-shape-edit]'), 'shape edit button'));
+      await until(() => host.querySelector('[data-shape-edit]')?.getAttribute('aria-pressed') === 'true', 'shape edit on');
+    };
+    const spokenCount = (text) => {
+      const live = [...document.querySelectorAll('.aurora-toasts-live, [data-el="sr-status"]')]
+        .map((node) => node.textContent || '').join('\n');
+      return live.split(text).length - 1;
+    };
+
+    // A saved draft sends the version it was made from, so a newer server shape wins.
+    resetDraftTarget();
+    const pinKey = 'check-area-extras-final-pin';
+    clearKeys(pinKey);
+    const pinBase = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+    const pinVersion = savedFeature(9010).version;
+    const pinOldVersion = Math.max(0, pinVersion - 1);
+    const pinMoved = movePointsByOffset(pinBase, [0, 1, 2, 3], 1, 1);
+    localStorage.setItem(`${pinKey}-shape-drafts`, JSON.stringify({ farmId: 1, items: [{
+      farmId: 1, id: 9010, name: 'Tool block', label: 'Pinned draft', baseVersion: pinOldVersion,
+      points: pinMoved, gates: [], previousPoints: pinBase, previousGates: [], gatesChanged: false,
+    }] }));
+    const pinHost = makeDraftHost();
+    const pinEditor = createFarmEditor(pinHost, {
+      storageKey: pinKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => pinHost.querySelector('[data-retry-draft="9010"]'), 'pinned draft retry');
+      click(pinHost.querySelector('[data-retry-draft="9010"]'));
+      await until(() => pinHost.querySelector('[data-shape-conflict]'), 'pinned draft conflict');
+      const pinStored = JSON.parse(localStorage.getItem(`${pinKey}-shape-drafts`) || 'null')?.items || [];
+      check(
+        'a saved draft retries with the version it was made from',
+        savedFeature(9010).version === pinVersion && samePoints(savedFeature(9010).points, pinBase)
+          && (pinHost.querySelector('[data-shape-conflict]')?.textContent || '').includes('Your shape')
+          && pinStored.some((item) => item.id === 9010 && item.baseVersion === pinOldVersion),
+        `version ${savedFeature(9010).version}/${pinVersion}, stored ${pinStored[0]?.baseVersion}`,
+      );
+      click(pinHost.querySelector('[data-conflict-reload]'));
+      await until(() => !pinHost.querySelector('[data-shape-conflict]') && !pinHost.querySelector('[data-shape-drafts]')
+        && [...document.querySelectorAll('.aurora-toasts-live')]
+          .some((node) => (node.textContent || '').includes('Server shape kept. 0 unsaved shape edits.')), 'pinned conflict cleared');
+      check(
+        'Use server shape restores focus and speaks once',
+        pinHost.querySelector('[data-el="inspector"]')?.contains(document.activeElement)
+          && spokenCount('Server shape kept. 0 unsaved shape edits.') === 1,
+        `spoken ${spokenCount('Server shape kept. 0 unsaved shape edits.')} :: focus ${document.activeElement?.tagName}`,
+      );
+    } finally {
+      pinEditor.destroy();
+      pinHost.remove();
+      clearKeys(pinKey);
+    }
+
+    // A full store keeps no partial offline change and does not show a shape that did not save.
+    resetDraftTarget();
+    const fullKey = 'check-area-extras-final-full';
+    clearKeys(fullKey);
+    const fullHost = makeDraftHost();
+    const fullEditor = createFarmEditor(fullHost, {
+      storageKey: fullKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await openShapeRow(fullHost, 'Tool block');
+      await openShapeEditor(fullHost);
+      const fullBase = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+      const fullMoved = movePointsByOffset(fullBase, [0, 1, 2, 3], 1, 1);
+      const originalFullSetItem = Storage.prototype.setItem;
+      let fullBlocked = 0;
+      Storage.prototype.setItem = function blockedFullStorage(key, value) {
+        if (String(key).includes('-offline-queue') || String(key).includes('-shape-drafts')) {
+          fullBlocked += 1;
+          throw new Error('Quota');
+        }
+        return originalFullSetItem.call(this, key, value);
+      };
+      networkDown = true;
+      try {
+        fullHost.querySelector('[data-points-text]').value = fullMoved.map((point) => `${point[0]}, ${point[1]}`).join('\n');
+        click(fullHost.querySelector('[data-apply-points-text]'));
+        await until(() => toastHas('no room to save the change offline.'), 'full store error');
+      } finally {
+        networkDown = false;
+        Storage.prototype.setItem = originalFullSetItem;
+      }
+      const fullLocal = fullEditor.getState().features.find((feature) => feature.id === 9010);
+      const fullQueue = JSON.parse(localStorage.getItem(`${fullKey}-offline-queue`) || 'null')?.items || [];
+      check(
+        'a full store leaves no queued or half-shown offline shape',
+        fullBlocked >= 1 && fullEditor.getState().offlineQueue.length === 0 && fullQueue.length === 0
+          && localStorage.getItem(`${fullKey}-offline-base`) === null
+          && samePoints(fullLocal.points, fullBase)
+          && (fullHost.querySelector('[data-draft-warning]')?.textContent || '').includes('could not save the shape draft')
+          && toastHas('no room to save the change offline.'),
+        `${fullBlocked} blocked, queued ${fullQueue.length}, local ${fullLocal.points[0].join(',')}`,
+      );
+    } finally {
+      networkDown = false;
+      fullEditor.destroy();
+      fullHost.remove();
+      clearKeys(fullKey);
+    }
+
+    // One failed queued change does not hold later changes, and another tab sees the queue change.
+    resetDraftTarget();
+    const skipKey = 'check-area-extras-final-skip';
+    clearKeys(skipKey);
+    const skipHost = makeDraftHost();
+    const skipEditor = createFarmEditor(skipHost, {
+      storageKey: skipKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(
+        () => [...skipHost.querySelectorAll('[data-feature-row]')].some((row) => row.textContent.includes('Tool block')),
+        'skip rows',
+      );
+      const skipBaseA = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+      const skipBaseB = savedFeature(9020).points.map((point) => [point[0], point[1]]);
+      const skipVersionA = savedFeature(9010).version;
+      const skipVersionB = savedFeature(9020).version;
+      const skipMovedA = movePointsByOffset(skipBaseA, [0, 1, 2, 3], 1, 1);
+      const skipMovedB = movePointsByOffset(skipBaseB, [0, 1, 2, 3], 1, 1);
+      const skipQueue = {
+        farmId: 1,
+        items: [
+          { resource: 'features', method: 'PATCH', id: 9010, body: { points: skipMovedA, base_version: skipVersionA },
+            params: {}, opId: 'skip-a', state: 'pending', error: '', current: null },
+          { resource: 'features', method: 'PATCH', id: 9020, body: { points: skipMovedB, base_version: skipVersionB },
+            params: {}, opId: 'skip-b', state: 'pending', error: '', current: null },
+        ],
+      };
+      const skipRaw = JSON.stringify(skipQueue);
+      localStorage.setItem(`${skipKey}-offline-queue`, skipRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${skipKey}-offline-queue`, newValue: skipRaw }));
+      await until(() => skipEditor.getState().offlineQueue.length === 2, 'skip queue in state');
+      const skipBanner = skipHost.querySelector('[data-el="offline-banner"]');
+      check(
+        'another tab queue change shows at once and is announced',
+        Boolean(skipBanner) && skipBanner.hidden === false
+          && (skipHost.querySelector('[data-el="sr-status"]')?.textContent || '').includes('Offline changes changed in another tab.')
+          && skipEditor.getState().offlineQueue.some((item) => item.opId === 'skip-b'),
+        `${skipBanner?.hidden} :: ${skipHost.querySelector('[data-el="sr-status"]')?.textContent || 'no status'}`,
+      );
+      rejectNextFeaturePatch = true;
+      click(await until(() => skipHost.querySelector('[data-action="sync-offline"]'), 'skip sync'));
+      await until(
+        () => savedFeature(9020).version === skipVersionB + 1
+          && samePoints(savedFeature(9020).points, skipMovedB)
+          && skipEditor.getState().offlineQueue.length === 1,
+        'skip later queued change saved',
+      );
+      const skipLeft = skipEditor.getState().offlineQueue[0];
+      const skipMarkers = JSON.parse(localStorage.getItem(`${skipKey}-shape-edits`) || 'null')?.items || [];
+      check(
+        'one failed queued change does not block a later change and marks it for other tabs',
+        skipLeft.state === 'failed' && samePoints(savedFeature(9010).points, skipBaseA)
+          && savedFeature(9010).version === skipVersionA
+          && skipMarkers.some((marker) => marker.id === 9020 && marker.version === skipVersionB + 1),
+        `${skipLeft.state} :: ${skipMarkers.map((marker) => marker.id).join(',')}`,
+      );
+      rejectNextFeaturePatch = false;
+    } finally {
+      rejectNextFeaturePatch = false;
+      skipEditor.destroy();
+      skipHost.remove();
+      clearKeys(skipKey);
+    }
+
+    // Changing farm clears any open shape conflict and remote warning.
+    resetDraftTarget();
+    const switchKey = 'check-area-extras-final-switch';
+    clearKeys(switchKey);
+    const switchBase = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+    const switchMoved = movePointsByOffset(switchBase, [0, 1, 2, 3], 1, 1);
+    localStorage.setItem(`${switchKey}-shape-drafts`, JSON.stringify({ farmId: 1, items: [{
+      farmId: 1, id: 9010, name: 'Tool block', label: 'Switch draft', baseVersion: Math.max(0, savedFeature(9010).version - 1),
+      points: switchMoved, gates: [], previousPoints: switchBase, previousGates: [], gatesChanged: false,
+    }] }));
+    const switchHost = makeDraftHost();
+    const switchEditor = createFarmEditor(switchHost, {
+      storageKey: switchKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await openShapeRow(switchHost, 'Tool block');
+      await until(() => switchHost.querySelector('[data-retry-draft="9010"]'), 'switch draft retry');
+      click(switchHost.querySelector('[data-retry-draft="9010"]'));
+      await until(() => switchHost.querySelector('[data-shape-conflict]'), 'switch conflict');
+      const switchMarker = { id: 9010, version: savedFeature(9010).version + 1 };
+      const switchMarkerRaw = JSON.stringify({ version: 2, farms: { 1: [switchMarker] }, farmId: 1, items: [switchMarker] });
+      localStorage.setItem(`${switchKey}-shape-edits`, switchMarkerRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${switchKey}-shape-edits`, newValue: switchMarkerRaw }));
+      await until(() => switchHost.querySelector('[data-shape-remote]'), 'switch remote notice');
+      const switchSelect = switchHost.querySelector('[data-el="farm-select"]');
+      change(switchSelect, '2');
+      await until(() => switchEditor.getState().farmId === 2, 'switched farm');
+      await wait(100);
+      check(
+        'changing farm clears the open shape conflict, remote warning and preview',
+        !switchHost.querySelector('[data-shape-conflict]') && !switchHost.querySelector('[data-shape-remote]')
+          && switchEditor.getState().conflictPreview.length === 0
+          && switchEditor.getState().offlineQueue.length === 0,
+        `${switchHost.querySelector('[data-shape-conflict]') ? 'conflict' : 'clear'} / ${switchHost.querySelector('[data-shape-remote]') ? 'remote' : 'clear'}`,
+      );
+    } finally {
+      switchEditor.destroy();
+      switchHost.remove();
+      clearKeys(switchKey);
+    }
+
+    // A queued linked batch replays as one unit and shows outlines in the conflict dialog.
+    const groupKey = 'check-area-extras-final-group';
+    clearKeys(groupKey);
+    const groupHost = makeDraftHost();
+    const groupEditor = createFarmEditor(groupHost, {
+      storageKey: groupKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(
+        () => [...groupHost.querySelectorAll('[data-feature-row]')].some((row) => row.textContent.includes('Shared left')),
+        'group rows',
+      );
+      const groupBaseA = savedFeature(9011).points.map((point) => [point[0], point[1]]);
+      const groupBaseB = savedFeature(9012).points.map((point) => [point[0], point[1]]);
+      const groupVersionA = savedFeature(9011).version;
+      const groupVersionB = savedFeature(9012).version;
+      const groupMovedA = movePointsByOffset(groupBaseA, [0, 1, 2, 3], 1, 1);
+      const groupMovedB = movePointsByOffset(groupBaseB, [0, 1, 2, 3], 1, 1);
+      const groupRaw = JSON.stringify({ farmId: 1, items: [
+        { resource: 'features', method: 'PATCH', id: 9011, group: 'grp-1', body: { points: groupMovedA, base_version: groupVersionA },
+          params: {}, opId: 'group-a', state: 'pending', error: '', current: null },
+        { resource: 'features', method: 'PATCH', id: 9012, group: 'grp-1', body: { points: groupMovedB, base_version: groupVersionB },
+          params: {}, opId: 'group-b', state: 'pending', error: '', current: null },
+      ] });
+      localStorage.setItem(`${groupKey}-offline-queue`, groupRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${groupKey}-offline-queue`, newValue: groupRaw }));
+      await until(() => groupEditor.getState().offlineQueue.length === 2, 'group queue');
+      savedFeature(9012).version = groupVersionB + 1;
+      const groupBeforeBatch = shapeBatchCalls;
+      click(await until(() => groupHost.querySelector('[data-action="sync-offline"]'), 'group sync'));
+      await until(() => groupEditor.getState().offlineQueue.every((item) => item.state === 'conflict'), 'group conflict');
+      check(
+        'a stale queued linked batch leaves both server shapes unchanged',
+        shapeBatchCalls === groupBeforeBatch + 1
+          && samePoints(savedFeature(9011).points, groupBaseA) && savedFeature(9011).version === groupVersionA
+          && samePoints(savedFeature(9012).points, groupBaseB) && savedFeature(9012).version === groupVersionB + 1
+          && groupEditor.getState().offlineQueue.length === 2,
+        `batch ${shapeBatchCalls - groupBeforeBatch}, versions ${savedFeature(9011).version}/${savedFeature(9012).version}`,
+      );
+      click(groupHost.querySelector('[data-action="review-conflicts"]'));
+      const groupDialog = await until(() => {
+        const node = document.querySelector('dialog.aurorabox');
+        return node?.querySelector('[data-conflict-preview]') ? node : null;
+      }, 'group conflict dialog');
+      const groupOutline = groupDialog.querySelector('[data-conflict-preview]');
+      check(
+        'the offline conflict dialog shows a shape outline preview',
+        Boolean(groupOutline?.querySelector('polygon, polyline'))
+          && (groupOutline?.getAttribute('aria-label') || '').toLowerCase().includes('server shape'),
+        groupOutline?.outerHTML.replace(/\s+/g, ' ').slice(0, 140) || 'no outline',
+      );
+      click(groupDialog.querySelector('[data-action="queue-keep"]'));
+      await until(
+        () => groupEditor.getState().offlineQueue.length === 0
+          && samePoints(savedFeature(9011).points, groupMovedA)
+          && samePoints(savedFeature(9012).points, groupMovedB),
+        'group keep mine saved both',
+      );
+      const groupMarkers = JSON.parse(localStorage.getItem(`${groupKey}-shape-edits`) || 'null')?.items || [];
+      check(
+        'Keep mine replays both queued linked shapes in one batch and marks both for other tabs',
+        savedFeature(9011).version === groupVersionA + 1 && savedFeature(9012).version === groupVersionB + 2
+          && [9011, 9012].every((id) => groupMarkers.some((marker) => marker.id === id
+            && marker.version >= savedFeature(id).version)),
+        `versions ${savedFeature(9011).version}/${savedFeature(9012).version}, markers ${groupMarkers.map((marker) => marker.id).join(',')}`,
+      );
+    } finally {
+      groupEditor.destroy();
+      groupHost.remove();
+      clearKeys(groupKey);
+    }
+
+    // A linked batch save with gates undoes and redoes as one batch step.
+    const undoBatchKey = 'check-area-extras-final-undobatch';
+    clearKeys(undoBatchKey);
+    savedFeature(9011).gates = [{ at: 0.5, width: 3.6, swing: 'in', hinge: 'left' }];
+    const undoBatchHost = makeDraftHost();
+    const undoBatchEditor = createFarmEditor(undoBatchHost, {
+      storageKey: undoBatchKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await openShapeRow(undoBatchHost, 'Shared left');
+      await openShapeEditor(undoBatchHost);
+      click(await until(() => undoBatchHost.querySelector('[data-link-shared]'), 'undo batch link'));
+      await until(() => undoBatchHost.querySelector('[data-link-shared]')?.getAttribute('aria-pressed') === 'true', 'undo batch link on');
+      const ubLeft = savedFeature(9011).points.map((point) => [point[0], point[1]]);
+      const ubRight = savedFeature(9012).points.map((point) => [point[0], point[1]]);
+      const ubGate = savedFeature(9011).gates[0].at;
+      const ubLeftVersion = savedFeature(9011).version;
+      const ubRightVersion = savedFeature(9012).version;
+      const ubMoved = movePointsByOffset(ubLeft, [1], 2, 0);
+      const ubBeforeBatch = shapeBatchCalls;
+      undoBatchHost.querySelector('[data-points-text]').value = ubMoved.map((point) => `${point[0]}, ${point[1]}`).join('\n');
+      click(undoBatchHost.querySelector('[data-apply-points-text]'));
+      await until(
+        () => savedFeature(9011).version === ubLeftVersion + 1 && savedFeature(9012).version === ubRightVersion + 1
+          && undoBatchEditor.getState().features.find((item) => item.id === 9011)?.version === ubLeftVersion + 1,
+        'undo batch saved',
+      );
+      const ubGateAfter = savedFeature(9011).gates[0].at;
+      check(
+        'a linked batch save with a moved gate uses one batch request',
+        shapeBatchCalls === ubBeforeBatch + 1 && Math.abs(ubGateAfter - ubGate) > 1e-9
+          && samePoints(savedFeature(9011).points, ubMoved),
+        `gate ${ubGate} -> ${ubGateAfter}, batch ${shapeBatchCalls - ubBeforeBatch}`,
+      );
+      click(await until(() => undoBatchHost.querySelector('[data-undo-shape]:not([disabled])'), 'undo batch undo'));
+      await until(
+        () => savedFeature(9011).version === ubLeftVersion + 2 && savedFeature(9012).version === ubRightVersion + 2
+          && samePoints(savedFeature(9011).points, ubLeft)
+          && samePoints(undoBatchEditor.getState().features.find((item) => item.id === 9011)?.points || [], ubLeft),
+        'undo batch undone',
+      );
+      check(
+        'Undo puts back both linked shapes and the gate in one batch',
+        shapeBatchCalls === ubBeforeBatch + 2 && samePoints(savedFeature(9012).points, ubRight)
+          && savedFeature(9011).gates[0].at === ubGate,
+        `gate ${savedFeature(9011).gates[0].at}/${ubGate}, batch ${shapeBatchCalls - ubBeforeBatch}`,
+      );
+      savedFeature(9012).version = savedFeature(9012).version + 1;
+      click(await until(() => undoBatchHost.querySelector('[data-redo-shape]:not([disabled])'), 'undo batch redo'));
+      await until(() => undoBatchHost.querySelectorAll('[data-conflict-entry]').length === 2, 'undo batch redo conflict');
+      check(
+        'a stale redo of a linked batch shows both shapes in conflict and changes neither',
+        shapeBatchCalls === ubBeforeBatch + 3
+          && samePoints(savedFeature(9011).points, ubLeft)
+          && savedFeature(9012).version === ubRightVersion + 3
+          && (undoBatchHost.querySelector('[data-shape-conflict]')?.textContent || '').includes('Shared right'),
+        `batch ${shapeBatchCalls - ubBeforeBatch}, right version ${savedFeature(9012).version}`,
+      );
+    } finally {
+      undoBatchEditor.destroy();
+      undoBatchHost.remove();
+      clearKeys(undoBatchKey);
+      delete savedFeature(9011).gates;
+    }
+
+    // Cancelling the draft limit prompt keeps every old draft.
+    resetDraftTarget();
+    const cancelLimitKey = 'check-area-extras-final-cancel';
+    clearKeys(cancelLimitKey);
+    const cancelLimitHost = makeDraftHost();
+    const cancelLimitEditor = createFarmEditor(cancelLimitHost, {
+      storageKey: cancelLimitKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await openShapeRow(cancelLimitHost, 'Tool block');
+      const cBase = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+      const cMoved = movePointsByOffset(cBase, [0, 1, 2, 3], 1, 1);
+      const cOld = [1, 2, 3, 4, 5, 6].map((id) => ({
+        farmId: 1, id, name: `Old draft ${id}`, label: 'Old draft',
+        points: cBase, gates: [], previousPoints: cBase, previousGates: [], gatesChanged: false,
+      }));
+      const cRaw = JSON.stringify({ version: 2, farms: { 1: cOld }, farmId: 1, items: cOld });
+      localStorage.setItem(`${cancelLimitKey}-shape-drafts`, cRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${cancelLimitKey}-shape-drafts`, newValue: cRaw }));
+      await until(() => cancelLimitHost.querySelectorAll('[data-shape-draft]').length === 6, 'cancel limit drafts');
+      await openShapeEditor(cancelLimitHost);
+      const trueConfirm = (message) => { confirmMessage = message; return true; };
+      window.confirm = (message) => { confirmMessage = message; return false; };
+      rejectNextFeaturePatch = true;
+      try {
+        confirmMessage = '';
+        cancelLimitHost.querySelector('[data-points-text]').value = cMoved.map((point) => `${point[0]}, ${point[1]}`).join('\n');
+        click(cancelLimitHost.querySelector('[data-apply-points-text]'));
+        await until(
+          () => (cancelLimitHost.querySelector('[data-draft-warning]')?.textContent || '').includes('draft list is full'),
+          'cancel limit warning',
+        );
+      } finally {
+        window.confirm = trueConfirm;
+        rejectNextFeaturePatch = false;
+      }
+      const cStored = JSON.parse(localStorage.getItem(`${cancelLimitKey}-shape-drafts`) || 'null')?.items || [];
+      check(
+        'cancelling the draft limit prompt keeps all old drafts and saves no new one',
+        cStored.length === 6 && cStored.every((item) => item.id >= 1 && item.id <= 6)
+          && confirmMessage.includes('Only 6 shape drafts fit')
+          && (cancelLimitHost.querySelector('[data-draft-warning]')?.textContent || '').includes('The draft list is full'),
+        `${cStored.map((item) => item.id).join(',')} :: ${confirmMessage}`,
+      );
+    } finally {
+      window.confirm = (message) => { confirmMessage = message; return true; };
+      rejectNextFeaturePatch = false;
+      cancelLimitEditor.destroy();
+      cancelLimitHost.remove();
+      clearKeys(cancelLimitKey);
+    }
+
+    // Boundary warning names and overlaps refresh after a rename, a move, an undo and a replay.
+    resetDraftTarget();
+    const overlapTarget = savedFeature(9013);
+    overlapTarget.name = 'Overlap block';
+    overlapTarget.points = overlapPoints.map((point) => [point[0], point[1]]);
+    overlapTarget.area_sqm = polygonAreaSqm(overlapTarget.points);
+    overlapTarget.version += 1;
+    const warnKey = 'check-area-extras-final-warning';
+    clearKeys(warnKey);
+    const warnHost = makeDraftHost();
+    const warnEditor = createFarmEditor(warnHost, {
+      storageKey: warnKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await openShapeRow(warnHost, 'Tool block');
+      await until(() => (warnHost.querySelector('[data-shape-warning]')?.textContent || '').includes('Overlap block'), 'warn initial');
+      await openShapeRow(warnHost, 'Overlap block');
+      const renameForm = warnHost.querySelector('form[data-form="feature"]');
+      renameForm.querySelector('input[name="name"]').value = 'Overlap renamed';
+      renameForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => savedFeature(9013).name === 'Overlap renamed'
+        && warnEditor.getState().features.find((feature) => feature.id === 9013)?.name === 'Overlap renamed', 'warn rename saved');
+      await openShapeRow(warnHost, 'Tool block');
+      await until(() => (warnHost.querySelector('[data-shape-warning]')?.textContent || '').includes('Overlap renamed'), 'warn renamed');
+      const warnTextAfterRename = warnHost.querySelector('[data-shape-warning]')?.textContent.replace(/\s+/g, ' ').trim() || 'no warning';
+      check(
+        'a renamed neighbour shows its new name in the boundary warning',
+        warnTextAfterRename.includes('Overlap renamed') && !warnTextAfterRename.includes('Overlap block'),
+        `${warnTextAfterRename} :: local ${warnEditor.getState().features.find((feature) => feature.id === 9013)?.name} :: selected ${warnEditor.getState().selectedFeatureId}`,
+      );
+      await openShapeRow(warnHost, 'Overlap renamed');
+      await openShapeEditor(warnHost);
+      const warnBase = savedFeature(9013).points.map((point) => [point[0], point[1]]);
+      const warnAway = movePointsByOffset(warnBase, [0, 1, 2, 3], 30, 0);
+      warnHost.querySelector('[data-points-text]').value = warnAway.map((point) => `${point[0]}, ${point[1]}`).join('\n');
+      click(warnHost.querySelector('[data-apply-points-text]'));
+      await until(() => samePoints(savedFeature(9013).points, warnAway)
+        && samePoints(warnEditor.getState().features.find((feature) => feature.id === 9013)?.points || [], warnAway), 'warn moved away');
+      await openShapeRow(warnHost, 'Tool block');
+      await until(() => !(warnHost.querySelector('[data-shape-warning]')?.textContent || '').includes('Overlap renamed'), 'warn overlap gone');
+      click(await until(() => warnHost.querySelector('[data-undo-shape]:not([disabled])'), 'warn undo'));
+      await until(() => samePoints(savedFeature(9013).points, warnBase)
+        && samePoints(warnEditor.getState().features.find((feature) => feature.id === 9013)?.points || [], warnBase), 'warn undo restored');
+      await openShapeRow(warnHost, 'Tool block');
+      await until(() => (warnHost.querySelector('[data-shape-warning]')?.textContent || '').includes('Overlap renamed'), 'warn overlap back');
+      check(
+        'moving a neighbour away and undoing it refreshes the boundary warning at once',
+        (warnHost.querySelector('[data-shape-warning]')?.textContent || '').includes('Overlap renamed'),
+        warnHost.querySelector('[data-shape-warning]')?.textContent.replace(/\s+/g, ' ').trim().slice(0, 120) || 'no warning',
+      );
+      const warnReplayMoved = movePointsByOffset(warnBase, [0, 1, 2, 3], 30, 0);
+      const warnReplayRaw = JSON.stringify({ farmId: 1, items: [{
+        resource: 'features', method: 'PATCH', id: 9013,
+        body: { points: warnReplayMoved, base_version: savedFeature(9013).version },
+        params: {}, opId: 'warn-replay', state: 'pending', error: '', current: null,
+      }] });
+      localStorage.setItem(`${warnKey}-offline-queue`, warnReplayRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${warnKey}-offline-queue`, newValue: warnReplayRaw }));
+      await until(
+        () => samePoints(warnEditor.getState().features.find((feature) => feature.id === 9013).points, warnReplayMoved)
+          && !(warnHost.querySelector('[data-shape-warning]')?.textContent || '').includes('Overlap renamed'),
+        'warn replay moved',
+      );
+      check(
+        'a replayed neighbour move from another tab refreshes the boundary warning',
+        samePoints(warnEditor.getState().features.find((feature) => feature.id === 9013).points, warnReplayMoved)
+          && !(warnHost.querySelector('[data-shape-warning]')?.textContent || '').includes('Overlap renamed'),
+        warnHost.querySelector('[data-shape-warning]')?.textContent.replace(/\s+/g, ' ').trim().slice(0, 120) || 'no warning',
+      );
+    } finally {
+      warnEditor.destroy();
+      warnHost.remove();
+      clearKeys(warnKey);
+      overlapTarget.name = 'Overlap block';
+      overlapTarget.points = overlapPoints.map((point) => [point[0], point[1]]);
+      overlapTarget.area_sqm = polygonAreaSqm(overlapTarget.points);
+      overlapTarget.version += 1;
+    }
+
+    // Bulk shape actions keep focus in the panel and speak one result line.
+    resetDraftTarget();
+    const bulkFocusKey = 'check-area-extras-final-bulkfocus';
+    clearKeys(bulkFocusKey);
+    const bulkFocusHost = makeDraftHost();
+    const bulkFocusEditor = createFarmEditor(bulkFocusHost, {
+      storageKey: bulkFocusKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    const seedFocusDrafts = (label) => {
+      const baseA = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+      const baseB = savedFeature(9020).points.map((point) => [point[0], point[1]]);
+      const items = [9010, 9020].map((id, index) => ({
+        farmId: 1, id, name: savedFeature(id).name, label,
+        baseVersion: savedFeature(id).version,
+        points: movePointsByOffset(index === 0 ? baseA : baseB, [0, 1, 2, 3], 1, 1),
+        gates: [], previousPoints: index === 0 ? baseA : baseB, previousGates: [], gatesChanged: false,
+      }));
+      const raw = JSON.stringify({ version: 2, farms: { 1: items }, farmId: 1, items });
+      localStorage.setItem(`${bulkFocusKey}-shape-drafts`, raw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${bulkFocusKey}-shape-drafts`, newValue: raw }));
+    };
+    try {
+      await until(
+        () => [...bulkFocusHost.querySelectorAll('[data-feature-row]')].some((row) => row.textContent.includes('Tool block')),
+        'bulk focus rows',
+      );
+      seedFocusDrafts('Focus retry');
+      await until(() => Boolean(bulkFocusHost.querySelector('[data-retry-all-drafts]')), 'bulk focus retry all');
+      click(bulkFocusHost.querySelector('[data-retry-all-drafts]'));
+      await until(
+        () => [...document.querySelectorAll('.aurora-toasts-live')]
+          .some((node) => (node.textContent || '').includes('2 unsaved shape edits saved. 0 unsaved shape edits.')),
+        'bulk focus retry speech',
+      );
+      const retrySpoken = spokenCount('2 unsaved shape edits saved. 0 unsaved shape edits.');
+      check(
+        'Retry all restores focus and speaks its result once',
+        bulkFocusHost.querySelector('[data-el="inspector"]')?.contains(document.activeElement)
+          && retrySpoken === 1,
+        `spoken ${retrySpoken} :: focus ${document.activeElement?.tagName}`,
+      );
+      seedFocusDrafts('Focus discard');
+      await until(() => Boolean(bulkFocusHost.querySelector('[data-discard-all-drafts]')), 'bulk focus discard all');
+      click(bulkFocusHost.querySelector('[data-discard-all-drafts]'));
+      await until(
+        () => [...document.querySelectorAll('.aurora-toasts-live')]
+          .some((node) => (node.textContent || '').includes('All unsaved shape edits discarded. 0 unsaved shape edits.')),
+        'bulk focus discard speech',
+      );
+      const discardSpoken = spokenCount('All unsaved shape edits discarded. 0 unsaved shape edits.');
+      check(
+        'Discard all restores focus and speaks its result once',
+        bulkFocusHost.querySelector('[data-el="inspector"]')?.contains(document.activeElement)
+          && discardSpoken === 1,
+        `spoken ${discardSpoken} :: focus ${document.activeElement?.tagName}`,
+      );
+    } finally {
+      bulkFocusEditor.destroy();
+      bulkFocusHost.remove();
+      clearKeys(bulkFocusKey);
+    }
+
+    // Merging and dividing an area repair or remove saved drafts that point at it.
+    const makePruneDraft = (mainId, label, linkIds = []) => {
+      const main = savedFeature(mainId);
+      const base = main.points.map((point) => [point[0], point[1]]);
+      const draft = {
+        farmId: 1, id: mainId, name: main.name, label,
+        baseVersion: main.version,
+        points: movePointsByOffset(base, [0, 1, 2, 3], 1, 1),
+        gates: [], previousPoints: base, previousGates: [], gatesChanged: false,
+      };
+      const links = linkIds.map((id) => {
+        const item = savedFeature(id);
+        const itemBase = item.points.map((point) => [point[0], point[1]]);
+        return {
+          id, name: item.name, baseVersion: item.version,
+          points: movePointsByOffset(itemBase, [0, 1, 2, 3], 1, 1),
+          gates: [], previousPoints: itemBase, previousGates: [], gatesChanged: false,
+        };
+      });
+      if (links.length) draft.linked = links;
+      return draft;
+    };
+
+    const mergePruneKey = 'check-area-extras-final-mergeq';
+    clearKeys(mergePruneKey);
+    const mergeKnownIds = new Set(features.map((feature) => feature.id));
+    const mergeLeftPts = [[-37.56, 144.70], [-37.56, 144.701], [-37.562, 144.701], [-37.562, 144.70]];
+    const mergeRightPts = [[-37.56, 144.701], [-37.56, 144.702], [-37.562, 144.702], [-37.562, 144.701]];
+    features.push(
+      makeFeature(9030, 'Draft merge left', mergeLeftPts),
+      makeFeature(9031, 'Draft merge right', mergeRightPts),
+      makeFeature(9032, 'Draft merge keeper', square(-37.565, 144.705, 0.5)),
+      makeFeature(9033, 'Draft merge second', square(-37.565, 144.71, 0.5)),
+    );
+    const mergePruneHost = makeDraftHost();
+    const mergePruneEditor = createFarmEditor(mergePruneHost, {
+      storageKey: mergePruneKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await openShapeRow(mergePruneHost, 'Draft merge left');
+      localStorage.setItem(`${mergePruneKey}-shape-drafts`, JSON.stringify({ farmId: 1, items: [
+        makePruneDraft(9030, 'Merge source draft'),
+        makePruneDraft(9032, 'Merge linked draft', [9030, 9033]),
+        makePruneDraft(9033, 'Merge missing link draft', [9031]),
+      ] }));
+      const mergePruneChoice = await until(
+        () => mergePruneHost.querySelector('[data-merge-target][value="9031"]'),
+        'merge prune choice',
+      );
+      click(mergePruneChoice);
+      await until(() => mergePruneEditor.getState().preview.length === 1, 'merge prune preview');
+      click(await until(() => mergePruneHost.querySelector('[data-merge-area="9030"]'), 'merge prune button'));
+      await until(
+        () => {
+          const stateFeatures = mergePruneEditor.getState().features;
+          return !savedFeature(9030) && !savedFeature(9031)
+            && !stateFeatures.some((feature) => feature.id === 9030 || feature.id === 9031)
+            && stateFeatures.some((feature) => feature.name === 'Draft merge left' && ![9030, 9031, 9032, 9033].includes(feature.id));
+        },
+        'merge prune done',
+        10000,
+      );
+      const mergePruneDrafts = JSON.parse(localStorage.getItem(`${mergePruneKey}-shape-drafts`) || 'null')?.items || [];
+      const mergeKeepDraft = mergePruneDrafts.find((draft) => draft.id === 9032);
+      const mergeSecondDraft = mergePruneDrafts.find((draft) => draft.id === 9033);
+      check(
+        'merging areas drops source drafts and removes links to the merged areas',
+        mergePruneDrafts.length === 2
+          && !mergePruneDrafts.some((draft) => draft.id === 9030)
+          && (mergeKeepDraft?.linked || []).length === 1
+          && mergeKeepDraft?.linked?.[0]?.id === 9033
+          && Boolean(mergeSecondDraft)
+          && !(mergeSecondDraft?.linked || []).length
+          && Boolean(mergePruneHost.querySelector('[data-shape-drafts]'))
+          && !(mergePruneHost.querySelector('[data-shape-drafts]')?.textContent || '').includes('Neighbour missing'),
+        `${mergePruneDrafts.map((draft) => draft.id).join(',')} / linked ${mergeKeepDraft?.linked?.map((link) => link.id).join(',')} / ${mergeSecondDraft?.linked?.length ?? 0}`,
+      );
+    } finally {
+      mergePruneEditor.destroy();
+      mergePruneHost.remove();
+      clearKeys(mergePruneKey);
+      features = features.filter((feature) => mergeKnownIds.has(feature.id));
+      trashFeatures = trashFeatures.filter((feature) => ![9030, 9031].includes(feature.id));
+    }
+
+    const dividePruneKey = 'check-area-extras-final-divideq';
+    clearKeys(dividePruneKey);
+    const divideKnownIds = new Set(features.map((feature) => feature.id));
+    features.push(
+      makeFeature(9040, 'Draft divide block', square(-37.57, 144.70, 0.5)),
+      makeFeature(9041, 'Draft divide keeper', square(-37.575, 144.71, 0.5)),
+    );
+    const dividePruneHost = makeDraftHost();
+    const dividePruneEditor = createFarmEditor(dividePruneHost, {
+      storageKey: dividePruneKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await openShapeRow(dividePruneHost, 'Draft divide block');
+      localStorage.setItem(`${dividePruneKey}-shape-drafts`, JSON.stringify({ farmId: 1, items: [
+        makePruneDraft(9040, 'Divide source draft'),
+        makePruneDraft(9041, 'Divide linked draft', [9040, 9011]),
+      ] }));
+      click(await until(() => dividePruneHost.querySelector('[data-divide-area="9040"]'), 'divide prune button'));
+      const dividePruneDialog = await until(() => {
+        const dialog = abOpen();
+        return dialog?.querySelector('form[data-form="divide"]') ? dialog : null;
+      }, 'divide prune dialog');
+      change(dividePruneDialog.querySelector('[name="parts"]'), '2');
+      await until(
+        () => dividePruneDialog.querySelector('[data-el="divide-summary"]')?.textContent.includes('2 parts'),
+        'divide prune summary',
+      );
+      submitDivide(dividePruneDialog);
+      await until(() => !abOpen(), 'divide prune closed', 10000);
+      await until(
+        () => {
+          const stateFeatures = dividePruneEditor.getState().features;
+          return !savedFeature(9040)
+            && !stateFeatures.some((feature) => feature.id === 9040)
+            && stateFeatures.filter((feature) => feature.name.startsWith('Draft divide block ')).length === 2;
+        },
+        'divide prune done',
+        10000,
+      );
+      const dividePruneDrafts = JSON.parse(localStorage.getItem(`${dividePruneKey}-shape-drafts`) || 'null')?.items || [];
+      const divideKeepDraft = dividePruneDrafts.find((draft) => draft.id === 9041);
+      check(
+        'dividing an area drops its draft and removes links to the divided area',
+        dividePruneDrafts.length === 1
+          && dividePruneDrafts[0].id === 9041
+          && (divideKeepDraft?.linked || []).length === 1
+          && divideKeepDraft?.linked?.[0]?.id === 9011
+          && Boolean(dividePruneHost.querySelector('[data-shape-drafts]'))
+          && !(dividePruneHost.querySelector('[data-shape-drafts]')?.textContent || '').includes('Neighbour missing'),
+        `${dividePruneDrafts.map((draft) => draft.id).join(',')} / linked ${divideKeepDraft?.linked?.map((link) => link.id).join(',')}`,
+      );
+    } finally {
+      dividePruneEditor.destroy();
+      dividePruneHost.remove();
+      clearKeys(dividePruneKey);
+      features = features.filter((feature) => divideKnownIds.has(feature.id));
+      trashFeatures = trashFeatures.filter((feature) => ![9040].includes(feature.id));
+    }
+
+    // Deleting a neighbour repairs or removes saved drafts that point at it.
+    const pruneKey = 'check-area-extras-final-prune';
+    clearKeys(pruneKey);
+    const pruneBaseA = savedFeature(9011).points.map((point) => [point[0], point[1]]);
+    const pruneBaseB = savedFeature(9012).points.map((point) => [point[0], point[1]]);
+    localStorage.setItem(`${pruneKey}-shape-drafts`, JSON.stringify({ farmId: 1, items: [{
+      farmId: 1, id: 9011, name: 'Shared left', label: 'Neighbour draft',
+      baseVersion: savedFeature(9011).version,
+      points: movePointsByOffset(pruneBaseA, [0, 1, 2, 3], 1, 1),
+      gates: [], previousPoints: pruneBaseA, previousGates: [], gatesChanged: false,
+      linked: [{
+        id: 9012, name: 'Shared right', baseVersion: savedFeature(9012).version,
+        points: movePointsByOffset(pruneBaseB, [0, 0], 1, 1),
+        gates: [], previousPoints: pruneBaseB, previousGates: [], gatesChanged: false,
+      }],
+    }] }));
+    const pruneHost = makeDraftHost();
+    rejectNextFeaturePatch = true;
+    const pruneEditor = createFarmEditor(pruneHost, {
+      storageKey: pruneKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => pruneHost.querySelector('[data-shape-drafts]'), 'prune draft');
+      rejectNextFeaturePatch = false;
+      await openShapeRow(pruneHost, 'Shared right');
+      click(await until(() => pruneHost.querySelector('[data-delete-feature="9012"]'), 'prune delete right'));
+      await until(() => !savedFeature(9012) && !pruneEditor.getState().features.some((feature) => feature.id === 9012), 'prune right gone');
+      const pruneAfterOne = JSON.parse(localStorage.getItem(`${pruneKey}-shape-drafts`) || 'null')?.items || [];
+      check(
+        'deleting a linked neighbour removes only the missing link from a saved draft',
+        pruneAfterOne.length === 1 && pruneAfterOne[0].id === 9011
+          && !(pruneAfterOne[0].linked || []).length
+          && !(pruneHost.querySelector('[data-shape-drafts]')?.textContent || '').includes('Neighbour missing')
+          && Boolean(pruneHost.querySelector('[data-retry-draft="9011"]')),
+        `${pruneAfterOne.length} drafts, linked ${pruneAfterOne[0]?.linked?.length ?? 0}`,
+      );
+      await openShapeRow(pruneHost, 'Shared left');
+      click(await until(() => pruneHost.querySelector('[data-delete-feature="9011"]'), 'prune delete left'));
+      await until(() => !savedFeature(9011) && !pruneEditor.getState().features.some((feature) => feature.id === 9011), 'prune left gone');
+      const pruneLeft = JSON.parse(localStorage.getItem(`${pruneKey}-shape-drafts`) || 'null')?.items || [];
+      check(
+        'deleting the main area removes its saved draft',
+        pruneLeft.length === 0 && !pruneHost.querySelector('[data-shape-drafts]'),
+        `${pruneLeft.length} drafts left`,
+      );
+    } finally {
+      rejectNextFeaturePatch = false;
+      pruneEditor.destroy();
+      pruneHost.remove();
+      clearKeys(pruneKey);
+    }
+
+    /* -------------------- legacy drafts and linked conflicts -------------------- */
+
+    // A draft with no saved server version opens a conflict and never overwrites the server shape.
+    resetDraftTarget();
+    const legacyKey = 'check-shape-followups-legacy';
+    clearKeys(legacyKey);
+    const legacyBase = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+    const legacyVersion = savedFeature(9010).version;
+    const legacyMoved = movePointsByOffset(legacyBase, [0, 1, 2, 3], 1, 1);
+    localStorage.setItem(`${legacyKey}-shape-drafts`, JSON.stringify({ farmId: 1, items: [{
+      farmId: 1, id: 9010, name: 'Tool block', label: 'Old draft', points: legacyMoved,
+      gates: [], previousPoints: legacyBase, previousGates: [], gatesChanged: false,
+    }] }));
+    const legacyHost = makeDraftHost();
+    const legacyEditor = createFarmEditor(legacyHost, {
+      storageKey: legacyKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      const legacyPanel = await until(() => legacyHost.querySelector('[data-shape-conflict]'), 'legacy draft conflict');
+      const legacyStored = JSON.parse(localStorage.getItem(`${legacyKey}-shape-drafts`) || 'null')?.items || [];
+      const legacyPreview = legacyEditor.getState().conflictPreview;
+      check(
+        'a draft with no saved version opens a conflict instead of overwriting the server shape',
+        savedFeature(9010).version === legacyVersion
+          && samePoints(savedFeature(9010).points, legacyBase)
+          && legacyStored.length === 1 && !('baseVersion' in legacyStored[0])
+          && legacyPanel.textContent.includes('Your shape')
+          && legacyPanel.textContent.includes('Server shape')
+          && legacyPreview.length === 2
+          && legacyPreview.some((item) => item.kind === 'mine')
+          && legacyPreview.some((item) => item.kind === 'server' && samePoints(item.points, legacyBase))
+          && toastHas('old draft has no saved server version'),
+        `version ${savedFeature(9010).version}/${legacyVersion}, stored ${legacyStored.length}, preview ${legacyPreview.map((item) => item.kind).join(',')}`,
+      );
+      click(legacyPanel.querySelector('[data-conflict-reload]'));
+      await until(
+        () => !legacyHost.querySelector('[data-shape-conflict]') && !legacyHost.querySelector('[data-shape-drafts]'),
+        'legacy conflict cleared',
+      );
+    } finally {
+      legacyEditor.destroy();
+      legacyHost.remove();
+      clearKeys(legacyKey);
+    }
+
+    // Several drafts with no saved server version stay together in one conflict choice.
+    const legacyMultiKey = 'check-shape-followups-legacy-multi';
+    clearKeys(legacyMultiKey);
+    const legacyMultiBaseA = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+    const legacyMultiBaseB = savedFeature(9020).points.map((point) => [point[0], point[1]]);
+    const legacyMultiVersionA = savedFeature(9010).version;
+    const legacyMultiVersionB = savedFeature(9020).version;
+    const legacyMultiMovedA = movePointsByOffset(legacyMultiBaseA, [0, 1, 2, 3], 3, 3);
+    const legacyMultiMovedB = movePointsByOffset(legacyMultiBaseB, [0, 1, 2, 3], 4, 4);
+    localStorage.setItem(`${legacyMultiKey}-shape-drafts`, JSON.stringify({ farmId: 1, items: [
+      { farmId: 1, id: 9010, name: 'Tool block', label: 'Old draft A', points: legacyMultiMovedA,
+        gates: [], previousPoints: legacyMultiBaseA, previousGates: [], gatesChanged: false },
+      { farmId: 1, id: 9020, name: 'History block', label: 'Old draft B', points: legacyMultiMovedB,
+        gates: [], previousPoints: legacyMultiBaseB, previousGates: [], gatesChanged: false },
+    ] }));
+    const legacyMultiHost = makeDraftHost();
+    const legacyMultiEditor = createFarmEditor(legacyMultiHost, {
+      storageKey: legacyMultiKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      const legacyMultiPanel = await until(() => legacyMultiHost.querySelector('[data-shape-conflict]'), 'legacy multi conflict');
+      const legacyMultiRows = [...legacyMultiPanel.querySelectorAll('[data-conflict-entry]')];
+      const legacyMultiStored = JSON.parse(localStorage.getItem(`${legacyMultiKey}-shape-drafts`) || 'null')?.items || [];
+      const legacyMultiPreview = legacyMultiEditor.getState().conflictPreview;
+      check(
+        'every legacy draft appears in one conflict choice and stays unsaved',
+        legacyMultiRows.length === 2
+          && legacyMultiRows.some((row) => row.textContent.includes('Tool block'))
+          && legacyMultiRows.some((row) => row.textContent.includes('History block'))
+          && legacyMultiPanel.textContent.includes('Old shape drafts need review')
+          && legacyMultiPanel.querySelector('[data-conflict-keep]')?.textContent.includes('Keep my shapes')
+          && legacyMultiPanel.querySelector('[data-conflict-reload]')?.textContent.includes('Use server shapes')
+          && legacyMultiStored.length === 2
+          && savedFeature(9010).version === legacyMultiVersionA
+          && savedFeature(9020).version === legacyMultiVersionB
+          && samePoints(savedFeature(9010).points, legacyMultiBaseA)
+          && samePoints(savedFeature(9020).points, legacyMultiBaseB)
+          && legacyMultiPreview.length === 4
+          && legacyMultiPreview.filter((item) => item.kind === 'mine').length === 2
+          && legacyMultiPreview.filter((item) => item.kind === 'server').length === 2,
+        `rows ${legacyMultiRows.length}, stored ${legacyMultiStored.length}, preview ${legacyMultiPreview.map((item) => item.kind).join(',')}`,
+      );
+      click(legacyMultiPanel.querySelector('[data-conflict-keep]'));
+      await until(
+        () => !legacyMultiHost.querySelector('[data-shape-conflict]')
+          && !legacyMultiHost.querySelector('[data-shape-drafts]')
+          && samePoints(savedFeature(9010).points, legacyMultiMovedA)
+          && samePoints(savedFeature(9020).points, legacyMultiMovedB),
+        'legacy multi keep all',
+      );
+      const legacyMultiLeft = JSON.parse(localStorage.getItem(`${legacyMultiKey}-shape-drafts`) || 'null')?.items || [];
+      const legacyMultiState = legacyMultiEditor.getState();
+      check(
+        'Keep my shapes saves every legacy draft together',
+        legacyMultiLeft.length === 0
+          && legacyMultiState.conflictPreview.length === 0
+          && samePoints(savedFeature(9010).points, legacyMultiMovedA)
+          && samePoints(savedFeature(9020).points, legacyMultiMovedB)
+          && savedFeature(9010).version === legacyMultiVersionA + 1
+          && savedFeature(9020).version === legacyMultiVersionB + 1
+          && legacyMultiState.features.some((feature) => feature.id === 9010 && samePoints(feature.points, legacyMultiMovedA))
+          && legacyMultiState.features.some((feature) => feature.id === 9020 && samePoints(feature.points, legacyMultiMovedB)),
+        `stored ${legacyMultiLeft.length}, versions ${savedFeature(9010).version}/${legacyMultiVersionA + 1} and ${savedFeature(9020).version}/${legacyMultiVersionB + 1}`,
+      );
+    } finally {
+      legacyMultiEditor.destroy();
+      legacyMultiHost.remove();
+      clearKeys(legacyMultiKey);
+    }
+
+    // Several legacy drafts also clear together with Use server shapes, and one discard keeps the rest.
+    const legacyServerKey = 'check-shape-followups-legacy-server';
+    clearKeys(legacyServerKey);
+    const legacyServerBaseA = savedFeature(9010).points.map((point) => [point[0], point[1]]);
+    const legacyServerBaseB = savedFeature(9020).points.map((point) => [point[0], point[1]]);
+    const legacyServerVersionA = savedFeature(9010).version;
+    const legacyServerVersionB = savedFeature(9020).version;
+    const legacyServerMovedA = movePointsByOffset(legacyServerBaseA, [0, 1, 2, 3], 5, 5);
+    const legacyServerMovedB = movePointsByOffset(legacyServerBaseB, [0, 1, 2, 3], 6, 6);
+    const seedLegacyPair = (key, movedA, movedB) => {
+      localStorage.setItem(`${key}-shape-drafts`, JSON.stringify({ farmId: 1, items: [
+        { farmId: 1, id: 9010, name: 'Tool block', label: 'Old draft A', points: movedA,
+          gates: [], previousPoints: legacyServerBaseA, previousGates: [], gatesChanged: false },
+        { farmId: 1, id: 9020, name: 'History block', label: 'Old draft B', points: movedB,
+          gates: [], previousPoints: legacyServerBaseB, previousGates: [], gatesChanged: false },
+      ] }));
+    };
+    seedLegacyPair(legacyServerKey, legacyServerMovedA, legacyServerMovedB);
+    const legacyServerHost = makeDraftHost();
+    let legacyServerEditor = createFarmEditor(legacyServerHost, {
+      storageKey: legacyServerKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      const legacyServerPanel = await until(() => {
+        const panel = legacyServerHost.querySelector('[data-shape-conflict]');
+        return panel?.querySelectorAll('[data-conflict-entry]').length === 2 ? panel : null;
+      }, 'legacy server conflict');
+      click(legacyServerHost.querySelector('[data-discard-draft="9020"]'));
+      await until(() => {
+        const panel = legacyServerHost.querySelector('[data-shape-conflict]');
+        const stored = JSON.parse(localStorage.getItem(`${legacyServerKey}-shape-drafts`) || 'null')?.items || [];
+        return panel?.querySelectorAll('[data-conflict-entry]').length === 1
+          && panel.querySelector('[data-conflict-entry]')?.dataset.conflictEntry === '9010'
+          && stored.length === 1 && stored[0].id === 9010;
+      }, 'legacy discard one');
+      check(
+        'discarding one legacy draft keeps the other draft in the conflict choice',
+        legacyServerHost.querySelectorAll('[data-conflict-entry]').length === 1
+          && legacyServerHost.querySelector('[data-conflict-entry]')?.dataset.conflictEntry === '9010',
+        legacyServerHost.querySelector('[data-shape-conflict]')?.textContent.replace(/\s+/g, ' ').trim().slice(0, 120) || 'no conflict',
+      );
+      click(legacyServerHost.querySelector('[data-conflict-reload]'));
+      await until(() => !legacyServerHost.querySelector('[data-shape-conflict]')
+        && !legacyServerHost.querySelector('[data-shape-drafts]'), 'legacy server used');
+      const legacyServerStored = JSON.parse(localStorage.getItem(`${legacyServerKey}-shape-drafts`) || 'null')?.items || [];
+      const legacyServerState = legacyServerEditor.getState();
+      check(
+        'Use server shape clears the remaining legacy draft and keeps the server shape',
+        legacyServerStored.length === 0
+          && samePoints(savedFeature(9010).points, legacyServerBaseA)
+          && samePoints(savedFeature(9020).points, legacyServerBaseB)
+          && savedFeature(9010).version === legacyServerVersionA
+          && savedFeature(9020).version === legacyServerVersionB
+          && legacyServerState.features.some((feature) => feature.id === 9010 && samePoints(feature.points, legacyServerBaseA)),
+        `stored ${legacyServerStored.length}, versions ${savedFeature(9010).version}/${legacyServerVersionA}`,
+      );
+      legacyServerEditor.destroy();
+      legacyServerEditor = null;
+      legacyServerHost.remove();
+      clearKeys(legacyServerKey);
+      seedLegacyPair(legacyServerKey, legacyServerMovedA, legacyServerMovedB);
+      const legacyUseHost = makeDraftHost();
+      const legacyUseEditor = createFarmEditor(legacyUseHost, {
+        storageKey: legacyServerKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+      });
+      try {
+        const legacyUsePanel = await until(() => {
+          const panel = legacyUseHost.querySelector('[data-shape-conflict]');
+          return panel?.querySelectorAll('[data-conflict-entry]').length === 2 ? panel : null;
+        }, 'legacy use all conflict');
+        click(legacyUsePanel.querySelector('[data-conflict-reload]'));
+        await until(() => !legacyUseHost.querySelector('[data-shape-conflict]')
+          && !legacyUseHost.querySelector('[data-shape-drafts]'), 'legacy use all cleared');
+        const legacyUseStored = JSON.parse(localStorage.getItem(`${legacyServerKey}-shape-drafts`) || 'null')?.items || [];
+        check(
+          'Use server shapes clears every legacy draft together',
+          legacyUseStored.length === 0
+            && samePoints(savedFeature(9010).points, legacyServerBaseA)
+            && samePoints(savedFeature(9020).points, legacyServerBaseB),
+          `stored ${legacyUseStored.length}`,
+        );
+      } finally {
+        legacyUseEditor.destroy();
+        legacyUseHost.remove();
+      }
+    } finally {
+      if (legacyServerEditor) legacyServerEditor.destroy();
+      legacyServerHost.remove();
+      clearKeys(legacyServerKey);
+    }
+
+    // A linked queued group previews every server shape and resolves as one unit.
+    features.push(
+      makeFeature(9050, 'Queue left', square(-37.58, 144.70, 0.5)),
+      makeFeature(9051, 'Queue right', square(-37.58, 144.704, 0.5)),
+      makeFeature(9052, 'Remove left', square(-37.585, 144.70, 0.5)),
+      makeFeature(9053, 'Remove right', square(-37.585, 144.704, 0.5)),
+      makeFeature(9054, 'Banner left', square(-37.59, 144.70, 0.5)),
+      makeFeature(9055, 'Banner right', square(-37.59, 144.704, 0.5)),
+    );
+    const groupQueueKey = 'check-shape-followups-groupqueue';
+    clearKeys(groupQueueKey);
+    const groupQueueHost = makeDraftHost();
+    const groupQueueEditor = createFarmEditor(groupQueueHost, {
+      storageKey: groupQueueKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(
+        () => [...groupQueueHost.querySelectorAll('[data-feature-row]')].some((row) => row.textContent.includes('Queue left')),
+        'group queue rows',
+      );
+      const gqaBase = savedFeature(9050).points.map((point) => [point[0], point[1]]);
+      const gqbBase = savedFeature(9051).points.map((point) => [point[0], point[1]]);
+      const gqaVersion = savedFeature(9050).version;
+      const gqbVersion = savedFeature(9051).version;
+      const gqaMoved = movePointsByOffset(gqaBase, [0, 1, 2, 3], 1, 1);
+      const gqbMoved = movePointsByOffset(gqbBase, [0, 1, 2, 3], 1, 1);
+      const gqbServer = movePointsByOffset(gqbBase, [0, 1, 2, 3], 2, 2);
+      Object.assign(savedFeature(9051), {
+        points: gqbServer, area_sqm: polygonAreaSqm(gqbServer), version: gqbVersion + 1,
+      });
+      const gqRaw = JSON.stringify({ farmId: 1, items: [
+        { resource: 'features', method: 'PATCH', id: 9050, group: 'grp-q', body: { points: gqaMoved, base_version: gqaVersion },
+          params: {}, opId: 'gq-a', state: 'pending', error: '', current: null },
+        { resource: 'features', method: 'PATCH', id: 9051, group: 'grp-q', body: { points: gqbMoved, base_version: gqbVersion },
+          params: {}, opId: 'gq-b', state: 'pending', error: '', current: null },
+      ] });
+      localStorage.setItem(`${groupQueueKey}-offline-queue`, gqRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${groupQueueKey}-offline-queue`, newValue: gqRaw }));
+      await until(() => groupQueueEditor.getState().offlineQueue.length === 2, 'group queue seeded');
+      click(await until(() => groupQueueHost.querySelector('[data-action="sync-offline"]'), 'group sync'));
+      await until(() => groupQueueEditor.getState().offlineQueue.every((item) => item.state === 'conflict'), 'group queue conflict');
+      const gqQueue = groupQueueEditor.getState().offlineQueue;
+      check(
+        'a stale linked batch conflict stores the server shape for every queued item',
+        gqQueue.length === 2
+          && gqQueue.every((item) => item.current && typeof item.current === 'object')
+          && samePoints(gqQueue.find((item) => item.id === 9050).current.points, gqaBase)
+          && samePoints(gqQueue.find((item) => item.id === 9051).current.points, gqbServer),
+        gqQueue.map((item) => `${item.id}:${item.current ? 'current' : 'missing'}`).join(', '),
+      );
+      const reviewButton = await until(
+        () => groupQueueHost.querySelector('[data-el="offline-banner"] [data-action="review-conflicts"]'),
+        'group review button',
+      );
+      reviewButton.focus();
+      click(reviewButton);
+      let groupQueueDialog = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]');
+        return dialog?.querySelectorAll('.fe-conflict-item').length === 2 ? dialog : null;
+      }, 'group queue dialog');
+      const gqItems = [...groupQueueDialog.querySelectorAll('.fe-conflict-item')];
+      const gqLeft = gqItems[0];
+      const gqRight = gqItems[1];
+      const gqSummary = gqLeft?.querySelector('[data-conflict-summary]');
+      const gqDetails = gqLeft?.querySelector('[data-conflict-points]');
+      const gqTable = gqLeft?.querySelector('.fe-conflict-table');
+      const gqOrder = gqSummary && gqDetails && gqTable
+        && Boolean(gqSummary.compareDocumentPosition(gqTable) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && Boolean(gqTable.compareDocumentPosition(gqDetails) & Node.DOCUMENT_POSITION_FOLLOWING);
+      check(
+        'shape conflicts show a short summary before a closed point list and outline',
+        Boolean(gqSummary && gqDetails && gqTable)
+          && (gqSummary.textContent || '').includes('4 points')
+          && (gqSummary.textContent || '').includes('Perimeter')
+          && /Server shape:\s*4 points/.test(gqSummary.textContent || '')
+          && gqDetails.tagName === 'DETAILS' && !gqDetails.open
+          && (gqDetails.querySelector('summary')?.textContent || '').includes('full point list')
+          && gqDetails.querySelectorAll('li').length === 8
+          && gqOrder,
+        `${gqSummary?.textContent.replace(/\s+/g, ' ').trim() || 'no summary'} | details ${gqDetails?.querySelectorAll('li').length ?? 0} | order ${gqOrder}`,
+      );
+      check(
+        'every linked conflict item shows its server copy and outline',
+        Boolean(gqLeft?.querySelector('.fe-conflict-preview .is-server'))
+          && Boolean(gqRight?.querySelector('.fe-conflict-preview .is-server'))
+          && /Server shape:\s*4 points/.test(gqRight?.querySelector('[data-conflict-summary]')?.textContent || '')
+          && gqItems.every((node) => Boolean(node.querySelector('.fe-conflict-table thead th'))),
+        gqItems.map((node) => node.querySelector('[data-conflict-summary]')?.textContent.replace(/\s+/g, ' ').trim().slice(0, 60)).join(' | '),
+      );
+      click(groupQueueDialog.querySelector('[data-action="close-dialog"]'));
+      await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]')
+        && document.activeElement === reviewButton, 'conflict Close returns focus');
+      check(
+        'the Close button returns focus to the Review button',
+        document.activeElement === reviewButton,
+        document.activeElement?.textContent?.trim().slice(0, 30) || 'no focus',
+      );
+      click(reviewButton);
+      groupQueueDialog = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]');
+        return dialog?.querySelectorAll('.fe-conflict-item').length === 2 ? dialog : null;
+      }, 'group queue dialog again');
+      groupQueueDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]')
+        && document.activeElement === reviewButton, 'conflict Escape returns focus');
+      check(
+        'Escape closes the conflict dialog and returns focus to the Review button',
+        document.activeElement === reviewButton,
+        document.activeElement?.textContent?.trim().slice(0, 30) || 'no focus',
+      );
+      click(reviewButton);
+      groupQueueDialog = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]');
+        return dialog?.querySelectorAll('.fe-conflict-item').length === 2 ? dialog : null;
+      }, 'group queue dialog for use server');
+      click(groupQueueDialog.querySelector('[data-conflict-index] [data-action="queue-server"]'));
+      await until(() => groupQueueEditor.getState().offlineQueue.length === 0, 'group use server done');
+      const gqLocalA = groupQueueEditor.getState().features.find((feature) => feature.id === 9050);
+      const gqLocalB = groupQueueEditor.getState().features.find((feature) => feature.id === 9051);
+      check(
+        'Use server resolves the whole linked conflict group and keeps both server shapes',
+        samePoints(gqLocalA.points, gqaBase) && samePoints(gqLocalB.points, gqbServer)
+          && samePoints(savedFeature(9050).points, gqaBase) && samePoints(savedFeature(9051).points, gqbServer)
+          && JSON.parse(localStorage.getItem(`${groupQueueKey}-offline-queue`) || 'null')?.items?.length === 0,
+        `local ${gqLocalA.points[0].join(',')} / ${gqLocalB.points[0].join(',')}`,
+      );
+    } finally {
+      groupQueueEditor.destroy();
+      groupQueueHost.remove();
+      clearKeys(groupQueueKey);
+    }
+
+    // Removing one linked conflict item drops the whole group without a server write.
+    const removeGroupKey = 'check-shape-followups-removegroup';
+    clearKeys(removeGroupKey);
+    const removeGroupHost = makeDraftHost();
+    const removeGroupEditor = createFarmEditor(removeGroupHost, {
+      storageKey: removeGroupKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(
+        () => [...removeGroupHost.querySelectorAll('[data-feature-row]')].some((row) => row.textContent.includes('Remove left')),
+        'remove group rows',
+      );
+      const rgaBase = savedFeature(9052).points.map((point) => [point[0], point[1]]);
+      const rgbBase = savedFeature(9053).points.map((point) => [point[0], point[1]]);
+      const rgaVersion = savedFeature(9052).version;
+      const rgbVersion = savedFeature(9053).version;
+      const rgaMoved = movePointsByOffset(rgaBase, [0, 1, 2, 3], 1, 1);
+      const rgbMoved = movePointsByOffset(rgbBase, [0, 1, 2, 3], 1, 1);
+      savedFeature(9053).version = rgbVersion + 1;
+      const rgRaw = JSON.stringify({ farmId: 1, items: [
+        { resource: 'features', method: 'PATCH', id: 9052, group: 'grp-rm', body: { points: rgaMoved, base_version: rgaVersion },
+          params: {}, opId: 'rg-a', state: 'pending', error: '', current: null },
+        { resource: 'features', method: 'PATCH', id: 9053, group: 'grp-rm', body: { points: rgbMoved, base_version: rgbVersion },
+          params: {}, opId: 'rg-b', state: 'pending', error: '', current: null },
+      ] });
+      localStorage.setItem(`${removeGroupKey}-offline-queue`, rgRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${removeGroupKey}-offline-queue`, newValue: rgRaw }));
+      await until(() => removeGroupEditor.getState().offlineQueue.length === 2, 'remove group queue seeded');
+      click(await until(() => removeGroupHost.querySelector('[data-action="sync-offline"]'), 'remove group sync'));
+      await until(() => removeGroupEditor.getState().offlineQueue.every((item) => item.state === 'conflict'), 'remove group conflict');
+      click(await until(() => removeGroupHost.querySelector('[data-action="review-conflicts"]'), 'remove group review'));
+      const removeDialog = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]');
+        return dialog?.querySelectorAll('.fe-conflict-item').length === 2 ? dialog : null;
+      }, 'remove group dialog');
+      click(removeDialog.querySelector('[data-conflict-index] [data-action="queue-remove"]'));
+      await until(() => removeGroupEditor.getState().offlineQueue.length === 0
+        && !document.querySelector('dialog.aurorabox[data-fe-modal="conflict-dialog"]'), 'remove group cleared');
+      const rgStored = JSON.parse(localStorage.getItem(`${removeGroupKey}-offline-queue`) || 'null')?.items || [];
+      check(
+        'Remove drops the whole linked conflict group and changes no server shape',
+        rgStored.length === 0 && removeGroupEditor.getState().offlineQueue.length === 0
+          && samePoints(savedFeature(9052).points, rgaBase) && savedFeature(9052).version === rgaVersion
+          && samePoints(savedFeature(9053).points, rgbBase) && savedFeature(9053).version === rgbVersion + 1,
+        `stored ${rgStored.length}, versions ${savedFeature(9052).version}/${savedFeature(9053).version}`,
+      );
+    } finally {
+      removeGroupEditor.destroy();
+      removeGroupHost.remove();
+      clearKeys(removeGroupKey);
+    }
+
+    // Offline banner Keep mine and Discard resolve a linked shape conflict group together.
+    const bannerKey = 'check-shape-followups-banner';
+    clearKeys(bannerKey);
+    const bannerHost = makeDraftHost();
+    const bannerEditor = createFarmEditor(bannerHost, {
+      storageKey: bannerKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(
+        () => [...bannerHost.querySelectorAll('[data-feature-row]')].some((row) => row.textContent.includes('Banner left')),
+        'banner rows',
+      );
+      const bannerBaseA = savedFeature(9054).points.map((point) => [point[0], point[1]]);
+      const bannerBaseB = savedFeature(9055).points.map((point) => [point[0], point[1]]);
+      const bannerVersionA = savedFeature(9054).version;
+      const bannerVersionB = savedFeature(9055).version;
+      const bannerMovedA = movePointsByOffset(bannerBaseA, [0, 1, 2, 3], 1, 1);
+      const bannerMovedB = movePointsByOffset(bannerBaseB, [0, 1, 2, 3], 1, 1);
+      savedFeature(9055).version = bannerVersionB + 1;
+      const bannerKeepRaw = JSON.stringify({ farmId: 1, items: [
+        { resource: 'features', method: 'PATCH', id: 9054, group: 'grp-banner', body: { points: bannerMovedA, base_version: bannerVersionA },
+          params: {}, opId: 'banner-a', state: 'pending', error: '', current: null },
+        { resource: 'features', method: 'PATCH', id: 9055, group: 'grp-banner', body: { points: bannerMovedB, base_version: bannerVersionB },
+          params: {}, opId: 'banner-b', state: 'pending', error: '', current: null },
+      ] });
+      localStorage.setItem(`${bannerKey}-offline-queue`, bannerKeepRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${bannerKey}-offline-queue`, newValue: bannerKeepRaw }));
+      await until(() => bannerEditor.getState().offlineQueue.length === 2, 'banner keep queue seeded');
+      click(await until(() => bannerHost.querySelector('[data-action="sync-offline"]'), 'banner keep sync'));
+      await until(() => bannerEditor.getState().offlineQueue.every((item) => item.state === 'conflict'), 'banner keep conflict');
+      const bannerKeep = await until(
+        () => bannerHost.querySelector('[data-el="offline-banner"] [data-action="resolve-offline-keep"]'),
+        'banner keep button',
+      );
+      const bannerDiscardAtKeep = bannerHost.querySelector('[data-el="offline-banner"] [data-action="resolve-offline-discard"]');
+      const bannerKeepBatch = shapeBatchCalls;
+      click(bannerKeep);
+      await until(
+        () => bannerEditor.getState().offlineQueue.length === 0
+          && samePoints(savedFeature(9054).points, bannerMovedA)
+          && samePoints(savedFeature(9055).points, bannerMovedB),
+        'banner keep saved both',
+      );
+      check(
+        'offline banner Keep mine saves every shape in a linked conflict group',
+        Boolean(bannerDiscardAtKeep) && bannerDiscardAtKeep.textContent.trim() === 'Discard'
+          && shapeBatchCalls === bannerKeepBatch + 1
+          && savedFeature(9054).version === bannerVersionA + 1
+          && savedFeature(9055).version === bannerVersionB + 2
+          && samePoints(bannerEditor.getState().features.find((item) => item.id === 9054).points, bannerMovedA)
+          && samePoints(bannerEditor.getState().features.find((item) => item.id === 9055).points, bannerMovedB)
+          && JSON.parse(localStorage.getItem(`${bannerKey}-offline-queue`) || 'null')?.items?.length === 0,
+        `batch ${shapeBatchCalls - bannerKeepBatch}, versions ${savedFeature(9054).version}/${savedFeature(9055).version}`,
+      );
+      const bannerAfterKeepA = savedFeature(9054).points.map((point) => [point[0], point[1]]);
+      const bannerAfterKeepB = savedFeature(9055).points.map((point) => [point[0], point[1]]);
+      const bannerKeepVersionA = savedFeature(9054).version;
+      const bannerKeepVersionB = savedFeature(9055).version;
+      const bannerServerA = movePointsByOffset(bannerAfterKeepA, [0, 1, 2, 3], 2, 2);
+      const bannerServerVersionA = savedFeature(9054).version + 1;
+      const bannerServerVersionB = savedFeature(9055).version + 1;
+      Object.assign(savedFeature(9054), {
+        points: bannerServerA, area_sqm: polygonAreaSqm(bannerServerA), version: bannerServerVersionA,
+      });
+      savedFeature(9055).version = bannerServerVersionB;
+      const bannerDiscardMovedA = movePointsByOffset(bannerAfterKeepA, [0, 1, 2, 3], 1, 1);
+      const bannerDiscardMovedB = movePointsByOffset(bannerAfterKeepB, [0, 1, 2, 3], 1, 1);
+      const bannerDiscardRaw = JSON.stringify({ farmId: 1, items: [
+        { resource: 'features', method: 'PATCH', id: 9054, group: 'grp-banner-discard', body: { points: bannerDiscardMovedA, base_version: bannerKeepVersionA },
+          params: {}, opId: 'banner-d-a', state: 'pending', error: '', current: null },
+        { resource: 'features', method: 'PATCH', id: 9055, group: 'grp-banner-discard', body: { points: bannerDiscardMovedB, base_version: bannerKeepVersionB },
+          params: {}, opId: 'banner-d-b', state: 'pending', error: '', current: null },
+      ] });
+      localStorage.setItem(`${bannerKey}-offline-queue`, bannerDiscardRaw);
+      window.dispatchEvent(new StorageEvent('storage', { key: `${bannerKey}-offline-queue`, newValue: bannerDiscardRaw }));
+      await until(() => bannerEditor.getState().offlineQueue.length === 2, 'banner discard queue seeded');
+      click(await until(() => bannerHost.querySelector('[data-action="sync-offline"]'), 'banner discard sync'));
+      await until(() => bannerEditor.getState().offlineQueue.every((item) => item.state === 'conflict'), 'banner discard conflict');
+      const bannerDiscard = await until(
+        () => bannerHost.querySelector('[data-el="offline-banner"] [data-action="resolve-offline-discard"]'),
+        'banner discard button',
+      );
+      const bannerDiscardBatch = shapeBatchCalls;
+      click(bannerDiscard);
+      await until(
+        () => bannerEditor.getState().offlineQueue.length === 0
+          && samePoints(bannerEditor.getState().features.find((item) => item.id === 9054).points, bannerServerA)
+          && samePoints(bannerEditor.getState().features.find((item) => item.id === 9055).points, bannerAfterKeepB),
+        'banner discard cleared both',
+      );
+      check(
+        'offline banner Discard drops every shape in a linked conflict group',
+        shapeBatchCalls === bannerDiscardBatch
+          && samePoints(savedFeature(9054).points, bannerServerA)
+          && savedFeature(9054).version === bannerServerVersionA
+          && samePoints(savedFeature(9055).points, bannerAfterKeepB)
+          && savedFeature(9055).version === bannerServerVersionB
+          && JSON.parse(localStorage.getItem(`${bannerKey}-offline-queue`) || 'null')?.items?.length === 0
+          && bannerHost.querySelector('[data-el="offline-banner"]')?.hidden === true,
+        `batch ${shapeBatchCalls - bannerDiscardBatch}, versions ${savedFeature(9054).version}/${savedFeature(9055).version}`,
+      );
+    } finally {
+      bannerEditor.destroy();
+      bannerHost.remove();
+      clearKeys(bannerKey);
+    }
+
+    /* -------------------- failed merge and divide keep drafts -------------------- */
+
+    features.push(
+      makeFeature(9060, 'Fail merge left', [[-37.56, 144.70], [-37.56, 144.701], [-37.562, 144.701], [-37.562, 144.70]]),
+      makeFeature(9061, 'Fail merge right', [[-37.56, 144.701], [-37.56, 144.702], [-37.562, 144.702], [-37.562, 144.701]]),
+      makeFeature(9062, 'Fail divide block', square(-37.565, 144.705, 1)),
+    );
+    const mergeFailKey = 'check-shape-followups-mergefail';
+    clearKeys(mergeFailKey);
+    const mergeFailHost = makeDraftHost();
+    const mergeFailBase = savedFeature(9060).points.map((point) => [point[0], point[1]]);
+    const mergeFailDraft = {
+      farmId: 1, id: 9060, name: 'Fail merge left', label: 'Merge draft',
+      baseVersion: savedFeature(9060).version,
+      points: movePointsByOffset(mergeFailBase, [0], 1, 0),
+      gates: [], previousPoints: mergeFailBase, previousGates: [], gatesChanged: false,
+    };
+    const mergeFailStored = JSON.stringify({ farmId: 1, items: [mergeFailDraft] });
+    localStorage.setItem(`${mergeFailKey}-shape-drafts`, mergeFailStored);
+    rejectNextFeaturePatch = true;
+    const mergeFailEditor = createFarmEditor(mergeFailHost, {
+      storageKey: mergeFailKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => mergeFailHost.querySelector('[data-shape-drafts]'), 'merge fail draft loaded');
+      rejectNextFeaturePatch = false;
+      const mergeFailVersionA = savedFeature(9060).version;
+      const mergeFailVersionB = savedFeature(9061).version;
+      await openShapeRow(mergeFailHost, 'Fail merge left');
+      click(await until(() => mergeFailHost.querySelector('[data-merge-target][value="9061"]'), 'merge fail target'));
+      await until(() => mergeFailEditor.getState().preview.length === 1, 'merge fail preview');
+      rejectNextMerge = true;
+      click(await until(() => mergeFailHost.querySelector('[data-merge-area="9060"]'), 'merge fail button'));
+      await until(() => toastHas('Could not merge areas.'), 'merge fail toast');
+      const mergeFailAfterError = JSON.parse(localStorage.getItem(`${mergeFailKey}-shape-drafts`) || 'null')?.items || [];
+      check(
+        'a failed merge leaves saved drafts and both server areas unchanged',
+        mergeFailAfterError.length === 1 && mergeFailAfterError[0].id === 9060
+          && samePoints(mergeFailAfterError[0].points, mergeFailDraft.points)
+          && Boolean(savedFeature(9060)) && Boolean(savedFeature(9061))
+          && savedFeature(9060).version === mergeFailVersionA && savedFeature(9061).version === mergeFailVersionB
+          && Boolean(mergeFailHost.querySelector('[data-shape-drafts]')),
+        `${mergeFailAfterError.length} drafts, versions ${savedFeature(9060)?.version}/${savedFeature(9061)?.version}`,
+      );
+      const originalSetItemForMerge = Storage.prototype.setItem;
+      let mergeQueueBlocked = 0;
+      Storage.prototype.setItem = function blockedMergeQueue(key, value) {
+        if (String(key).includes('-offline-queue')) {
+          mergeQueueBlocked += 1;
+          throw new Error('Quota');
+        }
+        return originalSetItemForMerge.call(this, key, value);
+      };
+      networkDown = true;
+      try {
+        click(mergeFailHost.querySelector('[data-merge-area="9060"]'));
+        await until(() => toastHas('no room to save the change offline.'), 'merge offline fail toast');
+      } finally {
+        networkDown = false;
+        Storage.prototype.setItem = originalSetItemForMerge;
+      }
+      const mergeFailAfterOffline = JSON.parse(localStorage.getItem(`${mergeFailKey}-shape-drafts`) || 'null')?.items || [];
+      check(
+        'an offline merge queue failure keeps drafts and areas unchanged',
+        mergeQueueBlocked >= 1 && mergeFailAfterOffline.length === 1
+          && samePoints(mergeFailAfterOffline[0].points, mergeFailDraft.points)
+          && mergeFailEditor.getState().offlineQueue.length === 0
+          && Boolean(savedFeature(9060)) && Boolean(savedFeature(9061))
+          && savedFeature(9060).version === mergeFailVersionA && savedFeature(9061).version === mergeFailVersionB,
+        `${mergeQueueBlocked} blocked, drafts ${mergeFailAfterOffline.length}, queue ${mergeFailEditor.getState().offlineQueue.length}`,
+      );
+    } finally {
+      networkDown = false;
+      rejectNextMerge = false;
+      rejectNextFeaturePatch = false;
+      mergeFailEditor.destroy();
+      mergeFailHost.remove();
+      clearKeys(mergeFailKey);
+      features = features.filter((feature) => ![9060, 9061].includes(feature.id));
+      trashFeatures = trashFeatures.filter((feature) => ![9060, 9061].includes(feature.id));
+    }
+
+    const divideFailKey = 'check-shape-followups-dividefail';
+    clearKeys(divideFailKey);
+    const divideFailHost = makeDraftHost();
+    const divideFailBase = savedFeature(9062).points.map((point) => [point[0], point[1]]);
+    const divideFailDraft = {
+      farmId: 1, id: 9062, name: 'Fail divide block', label: 'Divide draft',
+      baseVersion: savedFeature(9062).version,
+      points: movePointsByOffset(divideFailBase, [0, 1, 2, 3], 1, 1),
+      gates: [], previousPoints: divideFailBase, previousGates: [], gatesChanged: false,
+    };
+    localStorage.setItem(`${divideFailKey}-shape-drafts`, JSON.stringify({ farmId: 1, items: [divideFailDraft] }));
+    rejectNextFeaturePatch = true;
+    const divideFailEditor = createFarmEditor(divideFailHost, {
+      storageKey: divideFailKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await until(() => divideFailHost.querySelector('[data-shape-drafts]'), 'divide fail draft loaded');
+      rejectNextFeaturePatch = false;
+      const divideFailVersion = savedFeature(9062).version;
+      await openShapeRow(divideFailHost, 'Fail divide block');
+      click(await until(() => divideFailHost.querySelector('[data-divide-area="9062"]'), 'divide fail button'));
+      let divideFailDialog = await until(() => {
+        const dialog = abOpen();
+        return dialog?.querySelector('form[data-form="divide"]') ? dialog : null;
+      }, 'divide fail dialog');
+      rejectNextDivide = true;
+      submitDivide(divideFailDialog);
+      await until(() => (divideFailDialog.querySelector('[data-el="divide-error"]')?.textContent || '').includes('Could not divide area.'), 'divide fail error');
+      const divideFailAfterError = JSON.parse(localStorage.getItem(`${divideFailKey}-shape-drafts`) || 'null')?.items || [];
+      check(
+        'a failed divide leaves saved drafts and the server area unchanged',
+        divideFailAfterError.length === 1 && divideFailAfterError[0].id === 9062
+          && samePoints(divideFailAfterError[0].points, divideFailDraft.points)
+          && Boolean(savedFeature(9062)) && savedFeature(9062).version === divideFailVersion
+          && !savedFeature(9071) && Boolean(divideFailHost.querySelector('[data-shape-drafts]')),
+        `${divideFailAfterError.length} drafts, version ${savedFeature(9062)?.version}/${divideFailVersion}`,
+      );
+      const originalSetItemForDivide = Storage.prototype.setItem;
+      let divideQueueBlocked = 0;
+      Storage.prototype.setItem = function blockedDivideQueue(key, value) {
+        if (String(key).includes('-offline-queue')) {
+          divideQueueBlocked += 1;
+          throw new Error('Quota');
+        }
+        return originalSetItemForDivide.call(this, key, value);
+      };
+      networkDown = true;
+      try {
+        submitDivide(divideFailDialog);
+        await until(() => (divideFailDialog.querySelector('[data-el="divide-error"]')?.textContent || '').includes('no room to save the change offline.'), 'divide offline fail error');
+      } finally {
+        networkDown = false;
+        Storage.prototype.setItem = originalSetItemForDivide;
+      }
+      const divideFailAfterOffline = JSON.parse(localStorage.getItem(`${divideFailKey}-shape-drafts`) || 'null')?.items || [];
+      check(
+        'an offline divide queue failure keeps drafts and the area unchanged',
+        divideQueueBlocked >= 1 && divideFailAfterOffline.length === 1
+          && samePoints(divideFailAfterOffline[0].points, divideFailDraft.points)
+          && divideFailEditor.getState().offlineQueue.length === 0
+          && Boolean(savedFeature(9062)) && savedFeature(9062).version === divideFailVersion,
+        `${divideQueueBlocked} blocked, drafts ${divideFailAfterOffline.length}, queue ${divideFailEditor.getState().offlineQueue.length}`,
+      );
+      click(divideFailDialog.querySelector('[data-action="close-dialog"]'));
+      await until(() => !abOpen(), 'divide fail dialog closed');
+    } finally {
+      networkDown = false;
+      rejectNextDivide = false;
+      rejectNextFeaturePatch = false;
+      divideFailEditor.destroy();
+      divideFailHost.remove();
+      clearKeys(divideFailKey);
+      features = features.filter((feature) => ![9062, 9071, 9072].includes(feature.id));
+      trashFeatures = trashFeatures.filter((feature) => ![9062].includes(feature.id));
+    }
+
+    /* -------------------- per-point latitude and longitude editor -------------------- */
+
+    features.push(makeFeature(9070, 'Point editor block', square(-37.59, 144.71, 0.5)));
+    const pointEditKey = 'check-shape-followups-points';
+    clearKeys(pointEditKey);
+    const pointEditHost = makeDraftHost();
+    const pointEditEditor = createFarmEditor(pointEditHost, {
+      storageKey: pointEditKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
+    try {
+      await openShapeRow(pointEditHost, 'Point editor block');
+      await openShapeEditor(pointEditHost);
+      const pointEditRows = [...pointEditHost.querySelectorAll('[data-point-each] [data-point-row]')];
+      check(
+        'each point has labelled latitude and longitude fields and a move button',
+        pointEditRows.length === 4
+          && pointEditRows.every((row, index) => row.querySelector('[data-point-row-lat]')?.getAttribute('aria-label') === `Point ${index + 1} latitude`
+            && row.querySelector('[data-point-row-lng]')?.getAttribute('aria-label') === `Point ${index + 1} longitude`
+            && row.querySelector('[data-apply-point-row]')?.getAttribute('aria-label') === `Move point ${index + 1}`
+            && row.querySelector('[data-apply-point-row]')?.textContent.trim() === `Move point ${index + 1}`),
+        `${pointEditRows.length} rows`,
+      );
+      const pointEditBase = savedFeature(9070).points.map((point) => [point[0], point[1]]);
+      const rowOne = pointEditHost.querySelector('[data-point-row="1"]');
+      const movedLat = pointEditBase[1][0] - 0.00005;
+      const movedLng = pointEditBase[1][1] + 0.00005;
+      change(rowOne.querySelector('[data-point-row-lat]'), String(movedLat));
+      change(rowOne.querySelector('[data-point-row-lng]'), String(movedLng));
+      pointEditHost.querySelector('[data-apply-point-row="1"]').click();
+      await until(() => Math.abs(savedFeature(9070).points[1][0] - movedLat) < 1e-9
+        && Math.abs(savedFeature(9070).points[1][1] - movedLng) < 1e-9, 'point row saved');
+      await until(() => toastHas('Shape saved.'), 'point row saved toast');
+      const pointEditAfterRow = savedFeature(9070).points.map((point) => [point[0], point[1]]);
+      check(
+        'Move point saves only that point from its latitude and longitude fields',
+        pointEditAfterRow.length === 4
+          && pointEditAfterRow.every((point, index) => index === 1
+            ? Math.abs(point[0] - movedLat) < 1e-9 && Math.abs(point[1] - movedLng) < 1e-9
+            : samePoints([point], [pointEditBase[index]]))
+          && toastHas('Shape saved.'),
+        pointEditAfterRow.map((point) => point[0].toFixed(6)).join(', '),
+      );
+      const rowTwo = pointEditHost.querySelector('[data-point-row="2"]');
+      const enterLat = pointEditBase[2][0] + 0.00005;
+      const enterLng = pointEditBase[2][1] + 0.00005;
+      change(rowTwo.querySelector('[data-point-row-lat]'), String(enterLat));
+      change(rowTwo.querySelector('[data-point-row-lng]'), String(enterLng));
+      rowTwo.querySelector('[data-point-row-lat]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await until(() => Math.abs(savedFeature(9070).points[2][0] - enterLat) < 1e-9
+        && Math.abs(savedFeature(9070).points[2][1] - enterLng) < 1e-9, 'point row enter saved');
+      check(
+        'Enter in a point latitude field moves that point',
+        Math.abs(savedFeature(9070).points[2][0] - enterLat) < 1e-9
+          && Math.abs(savedFeature(9070).points[2][1] - enterLng) < 1e-9
+          && Math.abs(savedFeature(9070).points[1][0] - movedLat) < 1e-9,
+        savedFeature(9070).points[2].join(', '),
+      );
+      const badRow = pointEditHost.querySelector('[data-point-row="0"]');
+      change(badRow.querySelector('[data-point-row-lat]'), '200');
+      click(pointEditHost.querySelector('[data-apply-point-row="0"]'));
+      await until(() => toastHas('Enter a latitude from -85 to 85'), 'point row invalid toast');
+      const pointAfterInvalid = savedFeature(9070).points.map((point) => [point[0], point[1]]);
+      check(
+        'an invalid per-point latitude is refused without saving',
+        toastHas('Enter a latitude from -85 to 85')
+          && Math.abs(pointAfterInvalid[2][0] - enterLat) < 1e-9
+          && Math.abs(pointAfterInvalid[2][1] - enterLng) < 1e-9
+          && Math.abs(pointAfterInvalid[0][0] - pointEditBase[0][0]) < 1e-9
+          && Math.abs(pointAfterInvalid[0][1] - pointEditBase[0][1]) < 1e-9,
+        `${toastHas('Enter a latitude from -85 to 85')} | p2 ${pointAfterInvalid[2].join(',')} | p0 ${pointAfterInvalid[0].join(',')}`,
+      );
+      change(badRow.querySelector('[data-point-row-lat]'), String(pointEditBase[0][0]));
+      change(badRow.querySelector('[data-point-row-lng]'), '200');
+      click(pointEditHost.querySelector('[data-apply-point-row="0"]'));
+      await wait(80);
+      const pointAfterBadLng = savedFeature(9070).points.map((point) => [point[0], point[1]]);
+      check(
+        'an invalid per-point longitude is refused without saving',
+        Math.abs(pointAfterBadLng[0][0] - pointEditBase[0][0]) < 1e-9
+          && Math.abs(pointAfterBadLng[0][1] - pointEditBase[0][1]) < 1e-9,
+        pointAfterBadLng[0].join(','),
+      );
+    } finally {
+      pointEditEditor.destroy();
+      pointEditHost.remove();
+      clearKeys(pointEditKey);
+      features = features.filter((feature) => feature.id !== 9070);
+    }
+
+    features = features.filter((feature) => !tempIds.includes(feature.id));
+    rejectNextFeaturePatch = false;
+    rejectNextFeatureDelete = false;
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `SHAPE FOLLOWUPS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

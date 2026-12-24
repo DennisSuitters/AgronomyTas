@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Device profiles check</title>
+<!--
+  Check small phones, foldables, tablets, landscape screens and a live split-window
+  resize. Each same-origin iframe loads this page with ?frame=1 and mounts one
+  editor with fake API data. The parent page checks overflow, the map toolbar,
+  the left list, the Layers panel, the medicine report and the farm dialog.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/device-profiles.html
+  It reads and writes no farm data.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+html, body { height: 100%; margin: 0; }
+#farm { display: none; }
+body.frame #farm { display: block; height: 100%; }
+iframe { position: fixed; left: -10000px; top: 0; border: 0; }
+dialog.aurorabox, dialog.aurorabox .ab-panel, dialog.aurorabox .fe-dialog-card, ab-dialog {
+  transition: none !important; animation: none !important;
+}
+</style>
+</head>
+<body>
+<div id="farm"></div>
+<div id="frames"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const params = new URLSearchParams(location.search);
+const frameMode = params.has('frame');
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 9000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+
+if (frameMode) {
+  const tag = params.get('tag') || 'frame';
+  document.body.classList.add('frame');
+  document.body.dataset.theme = 'light';
+  window.__deviceReady = false;
+  window.__deviceErrors = [];
+  window.addEventListener('error', (event) => window.__deviceErrors.push(event.message));
+  window.addEventListener('unhandledrejection', (event) => window.__deviceErrors.push('rejection: ' + (event.reason?.message || event.reason)));
+  window.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 0);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+
+  const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+  const box = (lat, lng, widthM, heightM) => {
+    const dLat = heightM / 110574;
+    const dLng = widthM / perLng(lat);
+    return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+  };
+  const points = box(-37.65, 144.75, 40, 30);
+  const features = [{
+    id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+    crop_type: '', fence_type: 'Electric', color: '#8a9a5b', notes: '', points,
+    gates: [{ at: 0.14, width: 2.4, swing: 'in', hinge: 'left' }],
+    area_sqm: 1200, length_m: 0, svg: '', version: 1,
+  }];
+  const animals = [{
+    id: 50, farm_id: 1, eid: '982000012345699', name: 'Daisy', species: 'Cattle',
+    sex: 'female', dob: '', weight_kg: 450, health: 'healthy', health_notes: '',
+    area_id: 1, lat: -37.65 + 6 / 110574, lng: 144.75 + 6 / perLng(-37.65), version: 1,
+  }];
+  const farms = [{
+    id: 1, name: 'Device farm', area_unit: 'sqm', distance_unit: 'm',
+    label_mode: 'hover', label_names_only: false, layer_labels: {}, timezone: 'UTC',
+    version: 1, created_at: '', feature_count: 1, animal_count: 1,
+  }];
+  const apiTokens = [{
+    id: 40, label: 'Weather app', scope: 'read', expires_at: '2027-01-19', expired: false,
+    created_at: '2026-12-01 10:00:00', last_used_at: '2026-12-18 09:00:00',
+    last_used_ip: '203.0.113.5', revoked_at: null,
+  }];
+  const webhooks = [{
+    id: 50, label: 'Farm hook', url: 'https://example.com/hook', secret: 'hook_secret_check',
+    active: true, last_status: 200, last_error: '', created_at: '2026-12-01 10:00:00',
+    secret_rotated_at: null,
+  }];
+  const json = (data, status = 200) => new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  window.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+    const resource = url.searchParams.get('resource');
+    const method = (init.method || 'GET').toUpperCase();
+    if (resource === 'farms') return json(method === 'PATCH' ? farms[0] : farms);
+    if (resource === 'features') return json(method === 'PATCH' ? features[0] : features);
+    if (resource === 'livestock') return json(method === 'PATCH' ? animals[0] : animals);
+    if (resource === 'api-tokens') return json(apiTokens);
+    if (resource === 'webhooks') return json(webhooks);
+    if (resource === 'notifications') {
+      return json({
+        configured: true, email: 'alerts@example.com', webhook: true, count: 2,
+        last_sent_at: '2026-12-18 07:00:00', last_error: '',
+        channels: {
+          webhook: { status: 'failed', error: 'HTTP 500', at: '2026-12-18 07:00:00' },
+          email: { status: 'sent', error: '', at: '2026-12-18 07:00:00' },
+        },
+        recent_deliveries: [
+          { id: 2, channel: 'webhook', status: 'failed', error: 'HTTP 500', item_count: 2, created_at: '2026-12-18 07:00:00' },
+          { id: 1, channel: 'email', status: 'sent', error: '', item_count: 2, created_at: '2026-12-18 07:00:00' },
+        ],
+      });
+    }
+    if (resource === 'backup') {
+      if (method === 'GET') {
+        return json({
+          snapshots: [],
+          automatic: { available: false },
+          migration: { schema_version: 21, target_version: 21 },
+        });
+      }
+      if (method === 'POST' && url.searchParams.get('preview') === '1') {
+        return json({
+          features: 1, animals: 1, records: 0, photos: 0, reminders: 0,
+          animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0,
+          saved_views: 0, has_farm_settings: true, name: 'Device farm', version: 21,
+          current: { features: 1, animals: 1, records: 0, photos: 0, reminders: 0, animal_records: 0, animal_movements: 0, rainfall: 0, treatment_rules: 0, saved_views: 0 },
+          changes: {
+            features: { backup: 2, current: 1, delta: 1 },
+            animals: { backup: 3, current: 1, delta: 2 },
+          },
+          removed: { features: 0, animals: 0 },
+        });
+      }
+      return json({ features, animals });
+    }
+    if (resource === 'medicine-report') {
+      const species = url.searchParams.get('species') || 'Cattle';
+      const medicine = url.searchParams.get('medicine') || 'Penicillin';
+      return json({
+        from: '', to: '', species: url.searchParams.get('species') || '', medicine: url.searchParams.get('medicine') || '',
+        total_treatments: 2,
+        groups: [{
+          medicine, species, treatment_count: 2, animals_treated: 1,
+          first_date: '2026-12-01', last_date: '2026-12-18',
+          latest_meat_withdrawal: '2026-12-28', latest_milk_withdrawal: '2026-12-23',
+          treatments: [
+            { animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699', record_date: '2026-12-18', dose: '10 ml', withdrawal_until: '2026-12-28', meat_withdrawal_until: '2026-12-28', milk_withdrawal_until: '2026-12-23', note: 'Check treatment' },
+            { animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699', record_date: '2026-12-10', dose: '8 ml', withdrawal_until: '2026-12-20', meat_withdrawal_until: '2026-12-20', milk_withdrawal_until: '2026-12-15', note: '' },
+          ],
+        }],
+      });
+    }
+    if (resource === 'trash') return json({ features: [], animals: [] });
+    if (['records', 'photos', 'history', 'animal-records', 'reminders', 'treatment-rules', 'rainfall'].includes(resource)) return json([]);
+    return json({});
+  };
+
+  try {
+    window.__deviceEditor = createFarmEditor(document.getElementById('farm'), {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Device farm',
+      storageKey: `check-device-${tag}`,
+    });
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 1
+      && document.querySelectorAll('.fe-animal-row').length === 1, `frame ${tag} rows`);
+    window.__deviceReady = true;
+  } catch (error) {
+    window.__deviceErrors.push('load: ' + (error?.message || error));
+    window.__deviceError = String(error?.message || error);
+    window.__deviceReady = true;
+  }
+} else {
+  document.getElementById('farm').remove();
+  const log = [];
+  const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+  const rect = (node) => node.getBoundingClientRect();
+  const boxText = (box) => `${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)}`;
+  const vpBox = (win) => ({ left: 0, top: 0, right: win.innerWidth, bottom: win.innerHeight, width: win.innerWidth, height: win.innerHeight });
+  const visible = (node) => {
+    if (!node) return false;
+    const box = rect(node);
+    const cs = node.ownerDocument.defaultView.getComputedStyle(node);
+    return cs.display !== 'none' && cs.visibility !== 'hidden'
+      && box.width > 0 && box.height > 0 && !node.closest('[hidden]');
+  };
+  const inside = (inner, outer, pad = 1) => inner.left >= outer.left - pad && inner.right <= outer.right + pad
+    && inner.top >= outer.top - pad && inner.bottom <= outer.bottom + pad;
+  const fitsViewport = (box, win, pad = 1) => box.left >= -pad && box.top >= -pad
+    && box.right <= win.innerWidth + pad && box.bottom <= win.innerHeight + pad;
+  const noSidewaysScroll = (doc, win) => doc.documentElement.scrollWidth <= win.innerWidth + 1
+    && doc.body.scrollWidth <= win.innerWidth + 1;
+  const appFits = (doc, win) => {
+    const app = doc.querySelector('.fe-app');
+    if (!app) return { ok: false, detail: 'no app' };
+    const box = rect(app);
+    const widthOk = box.left >= -1 && box.right <= win.innerWidth + 1 && box.width <= win.innerWidth + 1 && box.top >= -1;
+    const heightOk = win.innerWidth <= 700 || box.bottom <= win.innerHeight + 1;
+    return {
+      ok: widthOk && heightOk && noSidewaysScroll(doc, win),
+      detail: `app ${boxText(box)} viewport ${win.innerWidth}x${win.innerHeight} scroll ${doc.documentElement.scrollWidth}`,
+    };
+  };
+
+  const makeFrame = (width, height, tag) => new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    frame.style.width = `${width}px`;
+    frame.style.height = `${height}px`;
+    frame.dataset.tag = tag;
+    frame.addEventListener('load', async () => {
+      try {
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        await until(() => win.__deviceReady === true, `frame ${tag} ready`);
+        if (win.__deviceError) throw new Error(`frame ${tag}: ${win.__deviceError}`);
+        await until(() => doc.querySelectorAll('.fe-feature-row').length === 1
+          && doc.querySelectorAll('.fe-animal-row').length === 1, `frame ${tag} rows`);
+        resolve({ frame, doc, win, tag });
+      } catch (error) {
+        reject(error);
+      }
+    }, { once: true });
+    frame.src = `device-profiles.html?frame=1&tag=${encodeURIComponent(tag)}`;
+    document.getElementById('frames').appendChild(frame);
+  });
+
+  const openLayers = async (doc, win, tag) => {
+    const current = doc.querySelector('[data-el="layers-panel"]');
+    if (current && !current.hidden) {
+      await until(() => current.querySelector('[data-action="medicine-report"]'), `${tag} layers loaded`);
+      return current;
+    }
+    const button = doc.querySelector('.fe-map-style-bar [data-action="toggle-layers"]');
+    if (!button) throw new Error(`timeout: ${tag} layers button`);
+    button.click();
+    return await until(() => {
+      const node = doc.querySelector('[data-el="layers-panel"]');
+      return node && !node.hidden && node.querySelector('[data-action="medicine-report"]') ? node : null;
+    }, `${tag} layers panel`);
+  };
+
+  const openReport = async (doc, win, tag) => {
+    const panel = await openLayers(doc, win, tag);
+    const button = panel.querySelector('[data-action="medicine-report"]');
+    if (!button) throw new Error(`timeout: ${tag} medicine button`);
+    button.click();
+    const report = await until(() => {
+      const node = doc.querySelector('[data-el="report"]');
+      return node && !node.hidden && node.querySelector('#fe-report-title')
+        && node.querySelector('.fe-medicine-group') && node.textContent.includes('Check treatment') ? node : null;
+    }, `${tag} medicine report`);
+    await wait(80);
+    return report;
+  };
+
+  const reportFits = async (doc, win, label) => {
+    const report = doc.querySelector('[data-el="report"]');
+    if (!report || report.hidden) return { ok: false, detail: 'report not open' };
+    report.scrollTop = 0;
+    await wait(30);
+    const box = rect(report);
+    const card = report.querySelector('.fe-report-card');
+    const title = report.querySelector('#fe-report-title');
+    const actions = [...report.querySelectorAll('.fe-report-actions > *')]
+      .filter((node) => node.matches('button, input, select'));
+    const close = report.querySelector('[data-report-close]');
+    const titleBox = title ? rect(title) : { top: 0 };
+    const titleOk = visible(title) && titleBox.top >= box.top - 1 && titleBox.top < box.top + 220;
+    const targets = [...actions, close].filter(Boolean);
+    const reachable = [];
+    for (const action of targets) {
+      action.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await wait(25);
+      const actionBox = rect(action);
+      reachable.push(visible(action) && actionBox.height >= 24
+        && inside(actionBox, rect(report), 2) && inside(actionBox, vpBox(win), 2));
+    }
+    report.scrollTop = 0;
+    await wait(20);
+    const ok = visible(report) && fitsViewport(box, win)
+      && report.scrollWidth <= report.clientWidth + 1
+      && card && card.scrollWidth <= card.clientWidth + 1
+      && titleOk && actions.length >= 4 && reachable.every(Boolean)
+      && noSidewaysScroll(doc, win);
+    return {
+      ok,
+      detail: `${label} report ${boxText(box)} viewport ${win.innerWidth}x${win.innerHeight}, card ${card ? `${card.scrollWidth}/${card.clientWidth}` : 'none'}, title ${titleOk}, actions ${actions.length}, reachable ${reachable.filter(Boolean).length}/${targets.length}, scroll ${doc.documentElement.scrollWidth}/${win.innerWidth}`,
+    };
+  };
+
+  const closeReport = async (doc, win, tag) => {
+    const close = doc.querySelector('[data-el="report"] [data-report-close]');
+    if (close) close.click();
+    await until(() => {
+      const node = doc.querySelector('[data-el="report"]');
+      return !node || node.hidden;
+    }, `${tag} report closed`);
+  };
+
+  const closeLayers = async (doc, win, tag) => {
+    const panel = doc.querySelector('[data-el="layers-panel"]');
+    if (!panel || panel.hidden) return;
+    const close = panel.querySelector('.fe-layer-close');
+    if (close) close.click();
+    else doc.querySelector('.fe-map-style-bar [data-action="toggle-layers"]')?.click();
+    await until(() => {
+      const node = doc.querySelector('[data-el="layers-panel"]');
+      return !node || node.hidden || !node.querySelector('.fe-layer-close');
+    }, `${tag} layers closed`);
+  };
+
+  const openLeftList = async (doc, win, tag) => {
+    const app = doc.querySelector('.fe-app');
+    if (!app.classList.contains('show-left')) {
+      const toggle = doc.querySelector('.fe-left-toggle');
+      if (!toggle || !visible(toggle)) throw new Error(`${tag} left toggle missing`);
+      toggle.click();
+      await until(() => app.classList.contains('show-left'), `${tag} left list open`);
+    }
+    await wait(80);
+    return doc.querySelector('.fe-sidebar.fe-left');
+  };
+
+  const closeLeftList = async (doc, win, tag) => {
+    const app = doc.querySelector('.fe-app');
+    if (!app.classList.contains('show-left')) return;
+    const close = doc.querySelector('.fe-sidebar.fe-left .fe-left-close');
+    if (close) close.click();
+    else doc.querySelector('.fe-left-toggle')?.click();
+    await until(() => !app.classList.contains('show-left'), `${tag} left list closed`);
+  };
+
+  const dialogFits = async (doc, win, label) => {
+    const dialog = doc.querySelector('dialog.aurorabox[open]') || doc.querySelector('dialog[open]');
+    if (!dialog) return { ok: false, detail: 'dialog not open' };
+    await wait(120);
+    const panel = dialog.querySelector('.ab-panel') || dialog.querySelector('.fe-dialog-card');
+    const card = dialog.querySelector('.fe-dialog-card');
+    if (!panel || !card) return { ok: false, detail: 'dialog has no card' };
+    const panelBox = rect(panel);
+    const buttons = [...dialog.querySelectorAll('.fe-dialog-card button')].filter(visible);
+    let reachable = true;
+    for (const button of buttons) {
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await wait(25);
+      const buttonBox = rect(button);
+      if (!(visible(button) && buttonBox.height >= 24
+        && inside(buttonBox, rect(panel), 2) && inside(buttonBox, vpBox(win), 2))) reachable = false;
+    }
+    const ok = fitsViewport(panelBox, win)
+      && panel.scrollWidth <= panel.clientWidth + 1
+      && card.scrollWidth <= card.clientWidth + 1
+      && buttons.length >= 2 && reachable
+      && noSidewaysScroll(doc, win);
+    return {
+      ok,
+      detail: `${label} panel ${boxText(panelBox)} viewport ${win.innerWidth}x${win.innerHeight}, overflow ${panel.scrollWidth}/${panel.clientWidth} and ${card.scrollWidth}/${card.clientWidth}, buttons ${buttons.length} reachable ${reachable}, scroll ${doc.documentElement.scrollWidth}/${win.innerWidth}`,
+    };
+  };
+
+  const checkFrame = async ({ doc, win, tag }, width, height) => {
+    const label = `${tag} ${width}x${height}`;
+    const app = appFits(doc, win);
+    check(`${label}: the app fits without sideways scroll`, app.ok, app.detail);
+
+    const map = doc.querySelector('.fe-map-pane');
+    const toolbar = doc.querySelector('.fe-map-toolbar');
+    const layersButton = doc.querySelector('.fe-map-style-bar [data-action="toggle-layers"]');
+    const mapBox = map ? rect(map) : null;
+    const toolbarBox = toolbar ? rect(toolbar) : null;
+    const layersBox = layersButton ? rect(layersButton) : null;
+    const toolbarOk = visible(toolbar) && mapBox && toolbarBox && layersBox
+      && toolbarBox.left >= -1 && toolbarBox.right <= win.innerWidth + 1
+      && toolbarBox.top >= -1 && toolbarBox.bottom <= Math.max(mapBox.bottom, win.innerHeight) + 1
+      && toolbar.scrollWidth <= toolbar.clientWidth + 1
+      && visible(layersButton) && layersBox.left >= -1 && layersBox.right <= win.innerWidth + 1
+      && layersBox.top >= -1 && layersBox.bottom <= win.innerHeight + 1
+      && layersBox.left >= mapBox.left - 1 && layersBox.right <= mapBox.right + 1;
+    check(`${label}: the map toolbar and Layers control fit inside the frame`, toolbarOk,
+      `toolbar ${toolbarBox ? boxText(toolbarBox) : 'none'} layers ${layersBox ? boxText(layersBox) : 'none'} map ${mapBox ? boxText(mapBox) : 'none'} scroll ${toolbar ? `${toolbar.scrollWidth}/${toolbar.clientWidth}` : 'none'}`);
+
+    const toggle = doc.querySelector('.fe-left-toggle');
+    let leftOk = false;
+    let leftDetail = 'no left list';
+    try {
+      if (!visible(toggle)) throw new Error('left list toggle is not visible');
+      const left = await openLeftList(doc, win, tag);
+      const leftBox = rect(left);
+      const closeButton = left.querySelector('.fe-left-close');
+      const featureRow = left.querySelector('.fe-feature-row');
+      const animalRow = left.querySelector('.fe-animal-row');
+      const rowInside = async (row) => {
+        if (!row) return false;
+        row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        await wait(25);
+        return visible(row) && inside(rect(row), rect(left), 2);
+      };
+      const featureOk = await rowInside(featureRow);
+      const animalOk = await rowInside(animalRow);
+      const style = win.getComputedStyle(left);
+      const scrollable = left.scrollHeight <= left.clientHeight + 1 || ['auto', 'scroll'].includes(style.overflowY);
+      leftOk = visible(left) && leftBox.left >= -1 && leftBox.right <= win.innerWidth + 1
+        && leftBox.top >= -1 && leftBox.bottom <= win.innerHeight + 1
+        && left.scrollWidth <= left.clientWidth + 1
+        && visible(closeButton) && inside(rect(closeButton), leftBox, 2)
+        && featureOk && animalOk && scrollable;
+      leftDetail = `left ${boxText(leftBox)} viewport ${win.innerWidth}x${win.innerHeight}, overflow ${left.scrollWidth}/${left.clientWidth}, rows ${featureOk}/${animalOk}, scrollable ${scrollable}, close ${visible(closeButton)}`;
+      await closeLeftList(doc, win, tag);
+    } catch (error) {
+      leftDetail = error.message;
+      try { await closeLeftList(doc, win, tag); } catch { /* keep the original detail */ }
+    }
+    check(`${label}: the left list fits and stays usable`, leftOk, leftDetail);
+
+    let panelOk = false;
+    let panelDetail = 'no layers panel';
+    try {
+      const panel = await openLayers(doc, win, tag);
+      await wait(80);
+      const panelBox = rect(panel);
+      const closeButton = panel.querySelector('.fe-layer-close');
+      panelOk = visible(panel) && fitsViewport(panelBox, win)
+        && panel.scrollWidth <= panel.clientWidth + 1
+        && visible(closeButton) && inside(rect(closeButton), panelBox, 2)
+        && (panel.scrollHeight <= panel.clientHeight + 1 || ['auto', 'scroll'].includes(win.getComputedStyle(panel).overflowY));
+      panelDetail = `panel ${boxText(panelBox)} viewport ${win.innerWidth}x${win.innerHeight}, overflow ${panel.scrollWidth}/${panel.clientWidth}, close ${visible(closeButton)}`;
+    } catch (error) {
+      panelDetail = error.message;
+    }
+    check(`${label}: the Layers panel fits with its close button inside`, panelOk, panelDetail);
+
+    let reportOk = false;
+    let reportDetail = 'report did not open';
+    try {
+      await openReport(doc, win, tag);
+      const result = await reportFits(doc, win, label);
+      reportOk = result.ok;
+      reportDetail = result.detail;
+    } catch (error) {
+      reportDetail = error.message;
+    }
+    check(`${label}: the medicine report fits with reachable actions`, reportOk, reportDetail);
+    try { await closeReport(doc, win, tag); } catch { /* reported above */ }
+    try { await closeLayers(doc, win, tag); } catch { /* reported above */ }
+  };
+
+  (async () => {
+    const frames = [];
+    try {
+      const profiles = [
+        { width: 320, height: 568, tag: 'small-phone' },
+        { width: 600, height: 900, tag: 'foldable' },
+        { width: 768, height: 1024, tag: 'tablet-portrait' },
+        { width: 844, height: 390, tag: 'landscape' },
+      ];
+      for (const profile of profiles) {
+        const info = await makeFrame(profile.width, profile.height, profile.tag);
+        frames.push(info);
+        await checkFrame(info, profile.width, profile.height);
+      }
+
+      const live = await makeFrame(700, 500, 'live-resize');
+      frames.push(live);
+      let liveInitial = appFits(live.doc, live.win);
+      check('live 700x500: the app fits before resize', liveInitial.ok, liveInitial.detail);
+
+      let reportBefore = { ok: false, detail: 'report did not open' };
+      try {
+        await openReport(live.doc, live.win, live.tag);
+        reportBefore = await reportFits(live.doc, live.win, 'live 700x500');
+      } catch (error) {
+        reportBefore.detail = error.message;
+      }
+      check('live 700x500: the medicine report opens and fits', reportBefore.ok, reportBefore.detail);
+
+      live.frame.style.width = '340px';
+      live.frame.style.height = '480px';
+      await until(() => live.win.innerWidth <= 341, 'live frame width 340');
+      await wait(350);
+      const resizedApp = appFits(live.doc, live.win);
+      const resizedReport = await reportFits(live.doc, live.win, 'live 340x480');
+      check('live 340x480: the app and open medicine report reflow without sideways scroll',
+        resizedApp.ok && resizedReport.ok,
+        `${resizedApp.detail} || ${resizedReport.detail}`);
+      await closeReport(live.doc, live.win, live.tag);
+      await closeLayers(live.doc, live.win, live.tag);
+
+      let dialogBefore = { ok: false, detail: 'dialog did not open' };
+      try {
+        const left = await openLeftList(live.doc, live.win, live.tag);
+        const rename = left.querySelector('[data-action="rename-farm"]');
+        if (!rename) throw new Error('rename farm button missing');
+        rename.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        rename.click();
+        await until(() => {
+          const dialog = live.doc.querySelector('dialog.aurorabox[open]') || live.doc.querySelector('dialog[open]');
+          return dialog && dialog.querySelector('.fe-dialog-card') ? dialog : null;
+        }, 'live farm dialog open');
+        dialogBefore = await dialogFits(live.doc, live.win, 'live 340x480 farm dialog');
+      } catch (error) {
+        dialogBefore.detail = error.message;
+      }
+      check('live 340x480: the farm dialog fits with reachable buttons', dialogBefore.ok, dialogBefore.detail);
+
+      live.frame.style.width = '500px';
+      live.frame.style.height = '400px';
+      await until(() => live.win.innerWidth >= 499, 'live frame width 500');
+      await wait(300);
+      const resizedDialog = await dialogFits(live.doc, live.win, 'live 500x400 farm dialog');
+      const finalApp = appFits(live.doc, live.win);
+      check('live 500x400: the open farm dialog and app reflow without sideways scroll',
+        resizedDialog.ok && finalApp.ok,
+        `${resizedDialog.detail} || ${finalApp.detail}`);
+      const closeDialog = live.doc.querySelector('dialog[open] [data-action="close-dialog"]');
+      if (closeDialog) closeDialog.click();
+      await until(() => !live.doc.querySelector('dialog[open]'), 'live dialog closed');
+      await closeLeftList(live.doc, live.win, live.tag);
+
+      const allErrors = frames.flatMap(({ win, tag }) => (win.__deviceErrors || []).map((error) => `${tag}: ${error}`));
+      check('no page errors in any device frame', allErrors.length === 0, allErrors.slice(0, 3).join(' | '));
+    } catch (error) {
+      log.push('FAIL harness ' + error.message);
+    }
+
+    const failed = log.filter((line) => line.startsWith('FAIL')).length;
+    document.title = `DEVICE PROFILES ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+    document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+    const out = document.createElement('pre');
+    out.id = 'check-output';
+    out.textContent = log.join('\n');
+    document.body.appendChild(out);
+  })();
+}
+</script>
+</body>
+</html>
