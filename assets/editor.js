@@ -687,9 +687,17 @@ export function createFarmEditor(mount, options = {}) {
   const collapsedKey = (side) => (side === 'left' ? 'leftCollapsed' : 'rightCollapsed');
   const PANEL_MIN_WIDTH = 200;
   const PANEL_MAX_WIDTH = 560;
+  const PANEL_STEP = 16;
+  const panelName = (side) => (side === 'left' ? 'areas and livestock list' : 'details panel');
+  function panelMaxWidth() {
+    return Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, window.innerWidth - 240));
+  }
   function clampPanelWidth(width) {
-    const max = Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, window.innerWidth - 240));
-    return Math.round(Math.max(PANEL_MIN_WIDTH, Math.min(max, Number(width) || 0)));
+    return Math.round(Math.max(PANEL_MIN_WIDTH, Math.min(panelMaxWidth(), Number(width) || 0)));
+  }
+  function panelWidth(side) {
+    const panel = root.querySelector(side === 'left' ? '#fe-left-panel' : '#fe-right-panel');
+    return Math.round(panel?.getBoundingClientRect().width || 0);
   }
   function readPanelWidth(side) {
     return Number(readStore(panelStoreKey(side, 'width'))) || 0;
@@ -886,7 +894,7 @@ export function createFarmEditor(mount, options = {}) {
               <strong>AgronomyTas</strong>
               ${appVersion ? `<small class="fe-left-version" data-el="app-version">v${escapeHtml(appVersion)}</small>` : ''}
             </span>
-            <button type="button" class="fe-icon-btn fe-left-close" data-action="toggle-left" aria-label="Close the areas and livestock list" aria-controls="fe-left-panel" data-tooltip="Close the areas and livestock list">${icon('close')}</button>
+            <button type="button" class="fe-icon-btn fe-left-close" data-action="toggle-left" aria-label="Close the areas and livestock list" aria-controls="fe-left-panel" data-tooltip="bottom">${icon('close')}</button>
           </div>
           <section class="fe-summary" data-el="summary" aria-live="polite"></section>
 
@@ -902,10 +910,10 @@ export function createFarmEditor(mount, options = {}) {
             <div class="fe-section-head">
               <h2>Farm</h2>
               <div class="fe-section-actions">
-                <button type="button" class="fe-mini" data-action="rename-farm" data-tooltip="Rename this farm and change its time zone">Rename</button>
-                <button type="button" class="fe-mini" data-action="archive-farm" data-tooltip="Archive this farm">Archive</button>
-                <button type="button" class="fe-mini" data-action="archived-farms" data-tooltip="Show archived farms">Archived</button>
-                <button type="button" class="fe-mini" data-action="new-farm" data-tooltip="Create a new farm">${icon('plus')}New</button>
+                <button type="button" class="fe-mini" data-action="rename-farm" aria-label="Rename this farm and change its time zone" data-tooltip="bottom">Rename</button>
+                <button type="button" class="fe-mini" data-action="archive-farm" aria-label="Archive this farm" data-tooltip="bottom">Archive</button>
+                <button type="button" class="fe-mini" data-action="archived-farms" aria-label="Show archived farms" data-tooltip="bottom">Archived</button>
+                <button type="button" class="fe-mini" data-action="new-farm" aria-label="Create a new farm" data-tooltip="bottom">${icon('plus')}New</button>
               </div>
             </div>
             <label class="fe-field fe-farm-pick">Current farm
@@ -926,10 +934,10 @@ export function createFarmEditor(mount, options = {}) {
             <div class="fe-section-head">
               <h2 class="fe-section-title"><button type="button" class="fe-section-toggle" data-panel-toggle="reminders" aria-expanded="true" aria-controls="fe-reminders-body"><span class="fe-panel-chevron" aria-hidden="true"></span><span>Reminders</span></button></h2>
               <div class="fe-section-actions">
-                <button type="button" class="fe-mini" data-action="toggle-reminder-notify" aria-pressed="false" data-tooltip="Show browser notices for due reminders">Notify</button>
-                <button type="button" class="fe-mini" data-action="calendar-feed" data-tooltip="Turn on a private calendar feed">Feed</button>
-                <button type="button" class="fe-mini" data-action="export-calendar" data-tooltip="Download reminders as a calendar file">Calendar</button>
-                <button type="button" class="fe-mini" data-action="add-reminder" data-tooltip="Add a farm reminder">${icon('plus')}Add</button>
+                <button type="button" class="fe-mini" data-action="toggle-reminder-notify" aria-pressed="false" aria-label="Show browser notices for due reminders" data-tooltip="bottom">Notify</button>
+                <button type="button" class="fe-mini" data-action="calendar-feed" aria-label="Turn on a private calendar feed" data-tooltip="bottom">Feed</button>
+                <button type="button" class="fe-mini" data-action="export-calendar" aria-label="Download reminders as a calendar file" data-tooltip="bottom">Calendar</button>
+                <button type="button" class="fe-mini" data-action="add-reminder" aria-label="Add a farm reminder" data-tooltip="bottom">${icon('plus')}Add</button>
               </div>
             </div>
             <div class="fe-panel-body" id="fe-reminders-body" data-panel-body="reminders">
@@ -942,8 +950,8 @@ export function createFarmEditor(mount, options = {}) {
             <div class="fe-section-head">
               <h2 class="fe-section-title"><button type="button" class="fe-section-toggle" data-panel-toggle="features" aria-expanded="true" aria-controls="fe-features-body"><span class="fe-panel-chevron" aria-hidden="true"></span><span>Areas &amp; features</span></button></h2>
               <div class="fe-section-actions">
-                <button type="button" class="fe-mini" data-action="draw-area" data-tooltip="Draw a new area on the map">${icon('plus')}Draw</button>
-                <button type="button" class="fe-mini" data-action="draw-area-coordinates" data-tooltip="Add an area from a list of coordinates">${icon('plus')}By list</button>
+                <button type="button" class="fe-mini" data-action="draw-area" aria-label="Draw a new area on the map" data-tooltip="bottom">${icon('plus')}Draw</button>
+                <button type="button" class="fe-mini" data-action="draw-area-coordinates" aria-label="Add an area from a list of coordinates" data-tooltip="bottom">${icon('plus')}By list</button>
               </div>
             </div>
             <div class="fe-panel-body" id="fe-features-body" data-panel-body="features">
@@ -959,7 +967,7 @@ export function createFarmEditor(mount, options = {}) {
             <div class="fe-section-head">
               <h2 class="fe-section-title"><button type="button" class="fe-section-toggle" data-panel-toggle="livestock" aria-expanded="true" aria-controls="fe-livestock-body"><span class="fe-panel-chevron" aria-hidden="true"></span><span>Livestock</span></button></h2>
               <div class="fe-section-actions">
-                <button type="button" class="fe-mini" data-action="add-animal" aria-label="Add an animal record" data-tooltip="Add an animal record">${icon('plus')}Add</button>
+                <button type="button" class="fe-mini" data-action="add-animal" aria-label="Add an animal record" data-tooltip="bottom">${icon('plus')}Add</button>
               </div>
             </div>
             <input type="file" accept="image/*" data-el="photo-input" multiple hidden>
@@ -981,28 +989,29 @@ export function createFarmEditor(mount, options = {}) {
         </aside>
 
         <section class="fe-map-pane" id="fe-map-pane" aria-label="Farm map">
-          <button type="button" class="fe-panel-handle fe-panel-handle-left" data-action="toggle-left-panel" aria-controls="fe-left-panel" aria-expanded="true" aria-keyshortcuts="[" aria-label="Hide the areas and livestock list" data-tooltip="Hide the areas and livestock list (["><span class="fe-handle-chevron" aria-hidden="true"></span></button>
-          <button type="button" class="fe-panel-handle fe-panel-handle-right" data-action="toggle-right-panel" aria-controls="fe-right-panel" aria-expanded="true" aria-keyshortcuts="]" aria-label="Hide the details panel" data-tooltip="Hide the details panel (]"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
+          <button type="button" class="fe-panel-handle fe-panel-handle-left" data-action="toggle-left-panel" aria-controls="fe-left-panel" aria-expanded="true" aria-keyshortcuts="[" aria-label="Hide the areas and livestock list" data-tooltip="right"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
+          <button type="button" class="fe-panel-handle fe-panel-handle-right" data-action="toggle-right-panel" aria-controls="fe-right-panel" aria-expanded="true" aria-keyshortcuts="]" aria-label="Hide the details panel" data-tooltip="left"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
           <div class="fe-canvas-wrap"><canvas data-el="canvas" tabindex="0" role="application" aria-label="Farm map. Arrow keys move the map, plus and minus zoom, and 0 fits the farm. N and Shift+N step through the nearest items. Press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin. Hold Shift and drag a box to select several items, then drag a selected area to move the group. Press L to change the map labels. In the area tool, press P to add a point at the map centre and Enter to finish. In gate placing, Enter places the gate at the map centre."></canvas></div>
           <div class="fe-readonly-banner" data-el="readonly-banner" hidden><strong>Read-only view</strong><span>You can look at the map and print it. Changes are off.</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="print">Print map</button></div>
           <div class="fe-readonly-banner fe-worker-banner" data-el="worker-banner" hidden><strong>Worker access</strong><span>You can add records, weights, photos and reminders. Changes to areas, settings and exports are off.</span></div>
 
           <div class="fe-map-toolbar">
-            <button type="button" class="fe-icon-btn fe-left-toggle" data-action="toggle-left" aria-label="Areas and livestock list" aria-expanded="false" aria-controls="fe-left-panel" data-tooltip="Show or hide the areas and livestock list">${icon('livestock')}</button>
-            <button type="button" class="fe-icon-btn fe-map-only" data-action="toggle-map-only" aria-label="Show the map only" aria-pressed="false" data-tooltip="Show the map only">${icon('panels')}</button>
+            <button type="button" class="fe-icon-btn fe-left-toggle" data-action="toggle-left" aria-label="Show or hide the areas and livestock list" aria-expanded="false" aria-controls="fe-left-panel" data-tooltip="bottom">${icon('livestock')}</button>
+            <button type="button" class="fe-icon-btn fe-map-only" data-action="toggle-map-only" aria-label="Show the map only" aria-pressed="false" data-tooltip="bottom">${icon('panels')}</button>
+            <button type="button" class="fe-icon-btn fe-reset-layout" data-action="reset-panel-layout" aria-label="Reset the panel widths and show both panels" data-tooltip="bottom">${icon('reset')}</button>
             <div class="fe-segmented" role="group" aria-label="Map tool">
-              <button type="button" class="fe-tool" data-tool="edit" aria-label="Select" aria-pressed="true" data-tooltip="Select and move items">${icon('select')}</button>
-              <button type="button" class="fe-tool" data-tool="area" aria-label="Draw area" aria-pressed="false" data-tooltip="Draw an area point by point">${icon('area')}</button>
-              <button type="button" class="fe-tool" data-tool="rect" aria-label="Rectangle" aria-pressed="false" data-tooltip="Drag a rectangle for a new area">${icon('geometry')}</button>
-              <button type="button" class="fe-tool" data-tool="measure" aria-label="Measure" aria-pressed="false" data-tooltip="Measure the distance between two places">${icon('target')}</button>
+              <button type="button" class="fe-tool" data-tool="edit" aria-label="Select and move items" aria-pressed="true" data-tooltip="bottom">${icon('select')}</button>
+              <button type="button" class="fe-tool" data-tool="area" aria-label="Draw an area point by point" aria-pressed="false" data-tooltip="bottom">${icon('area')}</button>
+              <button type="button" class="fe-tool" data-tool="rect" aria-label="Drag a rectangle for a new area" aria-pressed="false" data-tooltip="bottom">${icon('geometry')}</button>
+              <button type="button" class="fe-tool" data-tool="measure" aria-label="Measure the distance between two places" aria-pressed="false" data-tooltip="bottom">${icon('target')}</button>
             </div>
-            <button type="button" class="fe-btn fe-small fe-ghost fe-select-box" data-action="select-box" aria-pressed="false" aria-label="Select box" data-tooltip="Drag a box to select several items">${icon('marquee')}</button>
-            <button type="button" class="fe-btn fe-small fe-primary fe-quick-open" data-action="quick-capture" data-tooltip="Quick field entry for weights, treatments, location and photos">Quick entry</button>
+            <button type="button" class="fe-btn fe-small fe-ghost fe-select-box" data-action="select-box" aria-pressed="false" aria-label="Drag a box to select several items" data-tooltip="bottom">${icon('marquee')}</button>
+            <button type="button" class="fe-btn fe-small fe-primary fe-quick-open" data-action="quick-capture" aria-label="Quick field entry for weights, treatments, location and photos" data-tooltip="bottom">Quick entry</button>
             <div class="fe-toolbar-group">
-              <button type="button" class="fe-icon-btn" data-zoom="out" aria-label="Zoom out" data-tooltip="Zoom out">${icon('zoom-out')}</button>
-              <button type="button" class="fe-icon-btn" data-zoom="in" aria-label="Zoom in" data-tooltip="Zoom in">${icon('zoom-in')}</button>
-              <button type="button" class="fe-icon-btn" data-action="fit" aria-label="Fit the whole farm on the map" data-tooltip="Fit the whole farm on the map">${icon('fit')}</button>
-              <button type="button" class="fe-icon-btn" data-action="zoom-selection" aria-label="Zoom to the selected item" data-tooltip="Zoom to the selected item">${icon('target')}</button>
+              <button type="button" class="fe-icon-btn" data-zoom="out" aria-label="Zoom out" data-tooltip="bottom">${icon('zoom-out')}</button>
+              <button type="button" class="fe-icon-btn" data-zoom="in" aria-label="Zoom in" data-tooltip="bottom">${icon('zoom-in')}</button>
+              <button type="button" class="fe-icon-btn" data-action="fit" aria-label="Fit the whole farm on the map" data-tooltip="bottom">${icon('fit')}</button>
+              <button type="button" class="fe-icon-btn" data-action="zoom-selection" aria-label="Zoom to the selected item" data-tooltip="bottom">${icon('target')}</button>
             </div>
           </div>
 
@@ -1537,6 +1546,56 @@ export function createFarmEditor(mount, options = {}) {
   const listen = (target, type, handler, options) =>
     target.addEventListener(type, handler, { ...(options || {}), signal: controller.signal });
 
+  // Keep an open tooltip inside the viewport. The CSS anchors the tooltip to its
+  // control. A small shift keeps it off the screen edge when the control is near
+  // a side of the window.
+  const TIP_EDGE = 8;
+  const clampTooltip = (node) => {
+    node.style.removeProperty('--fe-tip-shift-x');
+    node.style.removeProperty('--fe-tip-shift-y');
+    const style = getComputedStyle(node, '::after');
+    if (style.position !== 'fixed' || style.content === 'none') return;
+    const px = (value) => parseFloat(value) || 0;
+    const width = px(style.width);
+    const height = px(style.height);
+    if (!width || !height) return;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    const transform = style.transform && style.transform !== 'none'
+      ? new DOMMatrixReadOnly(style.transform)
+      : { m41: 0, m42: 0 };
+    const top = (style.top !== 'auto'
+      ? px(style.top) + px(style.marginTop)
+      : vh - px(style.bottom) - px(style.marginBottom) - height) + (transform.m42 || 0);
+    const left = (style.left !== 'auto'
+      ? px(style.left) + px(style.marginLeft)
+      : vw - px(style.right) - px(style.marginRight) - width) + (transform.m41 || 0);
+    let dx = 0;
+    let dy = 0;
+    if (left < TIP_EDGE) dx = TIP_EDGE - left;
+    else if (left + width > vw - TIP_EDGE) dx = vw - TIP_EDGE - (left + width);
+    if (top < TIP_EDGE) dy = TIP_EDGE - top;
+    else if (top + height > vh - TIP_EDGE) dy = vh - TIP_EDGE - (top + height);
+    if (dx) node.style.setProperty('--fe-tip-shift-x', `${Math.round(dx)}px`);
+    if (dy) node.style.setProperty('--fe-tip-shift-y', `${Math.round(dy)}px`);
+  };
+  let tooltipFrame = 0;
+  const clampVisibleTooltips = () => {
+    tooltipFrame = 0;
+    document.querySelectorAll('[data-tooltip]:hover, [data-tooltip]:focus-visible').forEach(clampTooltip);
+  };
+  const scheduleTooltipClamp = () => {
+    if (tooltipFrame) return;
+    tooltipFrame = requestAnimationFrame(clampVisibleTooltips);
+  };
+  listen(document, 'mouseover', scheduleTooltipClamp);
+  listen(document, 'focusin', scheduleTooltipClamp);
+  listen(document, 'scroll', scheduleTooltipClamp, true);
+  listen(window, 'resize', scheduleTooltipClamp);
+  controller.signal.addEventListener('abort', () => {
+    if (tooltipFrame) cancelAnimationFrame(tooltipFrame);
+  });
+
   let currentPanelLayout = panelLayout();
   let panelDrag = null;
   let suppressPanelClick = false;
@@ -1544,11 +1603,10 @@ export function createFarmEditor(mount, options = {}) {
     const handle = event.target.closest?.('.fe-panel-handle');
     if (!handle || event.button !== 0 || handle.getAttribute('aria-expanded') === 'false') return;
     const side = handle.classList.contains('fe-panel-handle-left') ? 'left' : 'right';
-    const sidebar = root.querySelector(side === 'left' ? '#fe-left-panel' : '#fe-right-panel');
-    const startWidth = sidebar?.getBoundingClientRect().width || 0;
+    const startWidth = panelWidth(side);
     panelDrag = {
       side, pointerId: event.pointerId, startX: event.clientX,
-      startWidth, width: startWidth, moved: false,
+      startWidth, startMapWidth: mapPaneWidth(), width: startWidth, moved: false,
     };
   });
   listen(window, 'pointermove', (event) => {
@@ -1558,12 +1616,14 @@ export function createFarmEditor(mount, options = {}) {
     if (!panelDrag.moved) return;
     event.preventDefault();
     const target = panelDrag.side === 'left' ? panelDrag.startWidth + dx : panelDrag.startWidth - dx;
-    panelDrag.width = applyPanelWidth(panelDrag.side, target, false);
+    panelDrag.width = applyPanelWidth(panelDrag.side, target, false, false);
+    updatePanelHandle(panelDrag.side, panelDrag.width);
   });
   const endPanelDrag = (event) => {
     if (!panelDrag || event.pointerId !== panelDrag.pointerId) return;
     if (panelDrag.moved) {
-      applyPanelWidth(panelDrag.side, panelDrag.width);
+      applyPanelWidth(panelDrag.side, panelDrag.width, true, false);
+      panMapByWidthChange(panelDrag.side, mapPaneWidth() - panelDrag.startMapWidth);
       suppressPanelClick = true;
       window.setTimeout(() => { suppressPanelClick = false; }, 0);
     }
@@ -1572,6 +1632,27 @@ export function createFarmEditor(mount, options = {}) {
   listen(window, 'pointerup', endPanelDrag);
   listen(window, 'pointercancel', endPanelDrag);
   listen(window, 'resize', syncPanelLayout);
+  listen(root, 'keydown', (event) => {
+    const handle = event.target.closest?.('.fe-panel-handle');
+    if (!handle || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home') return;
+    const side = handle.classList.contains('fe-panel-handle-left') ? 'left' : 'right';
+    if (state[collapsedKey(side)]) return;
+    event.preventDefault();
+    const direction = event.key === 'ArrowRight' ? 1 : -1;
+    const step = event.shiftKey ? PANEL_STEP * 4 : PANEL_STEP;
+    const width = event.key === 'Home'
+      ? 0
+      : panelWidth(side) + direction * step * (side === 'left' ? 1 : -1);
+    applyPanelWidth(side, width);
+  });
+  listen(root, 'dblclick', (event) => {
+    const handle = event.target.closest?.('.fe-panel-handle');
+    if (!handle) return;
+    const side = handle.classList.contains('fe-panel-handle-left') ? 'left' : 'right';
+    applyPanelWidth(side, 0);
+    applyPanelCollapsed(side, false);
+  });
 
   let fitDone = false;
   let hoverItem = null;
@@ -8087,12 +8168,12 @@ export function createFarmEditor(mount, options = {}) {
           <span>${escapeHtml(info.label)}</span>
           <small>${counts[key] || 0}</small>
         </label>
-        <button type="button" class="fe-layer-labels-btn" data-layer-labels="${key}" aria-pressed="${labelsOn}" aria-label="Show labels for ${escapeHtml(info.label)}" data-tooltip="Show labels for ${escapeHtml(info.label)}">Aa</button>
+        <button type="button" class="fe-layer-labels-btn" data-layer-labels="${key}" aria-pressed="${labelsOn}" aria-label="Show labels for ${escapeHtml(info.label)}" data-tooltip="left">Aa</button>
       </div>`;
     }).join('');
 
     el['layers-panel'].innerHTML = `
-      <div class="fe-layer-head"><strong>Map layers</strong><button type="button" class="fe-layer-close" data-action="toggle-layers" aria-label="Close the layers panel" data-tooltip="Close the layers panel">${icon('close')}</button></div>
+      <div class="fe-layer-head"><strong>Map layers</strong><button type="button" class="fe-layer-close" data-action="toggle-layers" aria-label="Close the layers panel" data-tooltip="left">${icon('close')}</button></div>
       <div class="fe-layer-list">${rows}</div>
       <div class="fe-overlap-box" data-overlap-box>${overlapWarningsHtml()}</div>
       <div class="fe-layer-toggles">
@@ -8781,7 +8862,7 @@ export function createFarmEditor(mount, options = {}) {
     const enabled = reminderNotifyEnabled();
     button.setAttribute('aria-pressed', String(enabled));
     button.classList.toggle('is-active', enabled);
-    button.dataset.tooltip = enabled ? 'Browser notices are on' : 'Show browser notices for due reminders';
+    button.setAttribute('aria-label', enabled ? 'Browser notices are on' : 'Show browser notices for due reminders');
   }
 
   function checkReminderNotifications() {
@@ -8915,9 +8996,9 @@ export function createFarmEditor(mount, options = {}) {
           <small>${escapeHtml(reminderKindLabel(reminder.kind))}${reminder.due_on ? ` · ${escapeHtml(reminder.due_on)}` : ''}${repeat ? ` · ${escapeHtml(repeat)}` : ''}${reminder.note ? ` · ${escapeHtml(reminder.note)}` : ''}${assigneeText}${doneText}${linkButton}</small>
           ${proof}${!reminder.done || !reminder.proof_thumb ? `<label class="fe-inline-upload">Proof photo <input type="file" accept="image/*" data-reminder-proof="${reminder.id}" aria-label="Add proof photo for ${escapeHtml(reminder.title)}"></label>` : ''}
         </span>
-        ${!reminder.done && reminder.due_on ? `<button type="button" class="fe-row-action fe-reminder-snooze" data-snooze-reminder="${reminder.id}" data-snooze-days="1" aria-label="Snooze ${escapeHtml(reminder.title)} for 1 day" data-tooltip="Snooze 1 day">+1d</button>
-        <button type="button" class="fe-row-action fe-reminder-snooze" data-snooze-reminder="${reminder.id}" data-snooze-days="7" aria-label="Snooze ${escapeHtml(reminder.title)} for 1 week" data-tooltip="Snooze 1 week">+7d</button>` : ''}
-        <button type="button" class="fe-row-action" data-delete-reminder="${reminder.id}" aria-label="Delete reminder ${escapeHtml(reminder.title)}" data-tooltip="Delete this reminder">${icon('close')}</button>
+        ${!reminder.done && reminder.due_on ? `<button type="button" class="fe-row-action fe-reminder-snooze" data-snooze-reminder="${reminder.id}" data-snooze-days="1" aria-label="Snooze ${escapeHtml(reminder.title)} for 1 day" data-tooltip="top">+1d</button>
+        <button type="button" class="fe-row-action fe-reminder-snooze" data-snooze-reminder="${reminder.id}" data-snooze-days="7" aria-label="Snooze ${escapeHtml(reminder.title)} for 1 week" data-tooltip="top">+7d</button>` : ''}
+        <button type="button" class="fe-row-action" data-delete-reminder="${reminder.id}" aria-label="Delete reminder ${escapeHtml(reminder.title)}" data-tooltip="top">${icon('close')}</button>
       </div>`;
     }).join('');
     const derivedRows = [...crops, ...treatmentReminders]
@@ -9120,7 +9201,7 @@ export function createFarmEditor(mount, options = {}) {
             </span>
             ${!line && isAnimalArea(feature) ? `<span class="fe-count" title="${count} animals">${count}</span>` : ''}
           </button>
-          <button type="button" class="fe-row-action" data-focus-feature="${feature.id}" aria-label="Zoom to ${escapeHtml(feature.name)}" data-tooltip="Zoom to this item">${icon('target')}</button>
+          <button type="button" class="fe-row-action" data-focus-feature="${feature.id}" aria-label="Zoom to ${escapeHtml(feature.name)}" data-tooltip="top">${icon('target')}</button>
         </div>`;
       })
       .join('') + more;
@@ -9215,8 +9296,8 @@ export function createFarmEditor(mount, options = {}) {
       el['group-bar'].innerHTML = `
         <span class="fe-group-count"><strong>${total}</strong> ${total === 1 ? 'item' : 'items'} selected</span>
         ${meta ? `<span class="fe-group-meta">${escapeHtml(meta)}</span>` : ''}
-        <button type="button" class="fe-btn fe-small fe-danger" data-selection-delete data-tooltip="Move the selected items to the bin">Delete</button>
-        <button type="button" class="fe-btn fe-small fe-ghost" data-group-clear data-tooltip="Take every item out of the selection">Clear</button>`;
+        <button type="button" class="fe-btn fe-small fe-danger" data-selection-delete aria-label="Move the selected items to the bin" data-tooltip="top">Delete</button>
+        <button type="button" class="fe-btn fe-small fe-ghost" data-group-clear aria-label="Take every item out of the selection" data-tooltip="top">Clear</button>`;
       return;
     }
 
@@ -9236,8 +9317,8 @@ export function createFarmEditor(mount, options = {}) {
     el['group-bar'].innerHTML = `
       <span class="fe-group-count"><strong>${count}</strong> ${count === 1 ? 'animal' : 'animals'} selected</span>
       <select data-group-area aria-label="Move selected animals to area">${options}</select>
-      <button type="button" class="fe-btn fe-small fe-primary" data-group-move data-tooltip="Move the selected animals to the chosen area">Move</button>
-      <button type="button" class="fe-btn fe-small fe-ghost" data-group-clear data-tooltip="Take every item out of the selection">Clear</button>`;
+      <button type="button" class="fe-btn fe-small fe-primary" data-group-move aria-label="Move the selected animals to the chosen area" data-tooltip="top">Move</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-group-clear aria-label="Take every item out of the selection" data-tooltip="top">Clear</button>`;
   }
 
   function renderToolbar() {
@@ -9252,7 +9333,6 @@ export function createFarmEditor(mount, options = {}) {
       const label = only ? 'Show the side panels' : 'Show the map only';
       mapOnlyButton.setAttribute('aria-pressed', String(only));
       mapOnlyButton.setAttribute('aria-label', label);
-      mapOnlyButton.dataset.tooltip = label;
     }
     root.querySelectorAll('[data-tool]').forEach((button) => {
       const active = button.dataset.tool === state.tool;
@@ -9844,7 +9924,7 @@ export function createFarmEditor(mount, options = {}) {
       ${items.length
         ? `<ul class="fe-shape-history-list">${items.map(({ record, index }) => {
           const name = featureById(record.id)?.name || record.name || 'Area';
-          return `<li><button type="button" class="fe-history-row" data-history-jump="${index}" data-tooltip="Undo back to this change"${state.readOnly ? ' disabled' : ''}><span>${escapeHtml(name)}</span><small>${escapeHtml(record.label || 'Changed shape')}</small></button></li>`;
+          return `<li><button type="button" class="fe-history-row" data-history-jump="${index}" aria-label="Undo back to this change" data-tooltip="top"${state.readOnly ? ' disabled' : ''}><span>${escapeHtml(name)}</span><small>${escapeHtml(record.label || 'Changed shape')}</small></button></li>`;
         }).join('')}</ul>
           <p class="fe-block-hint">Choose a change to undo it and the changes after it.</p>`
         : '<p class="fe-block-hint">No shape changes yet.</p>'}
@@ -9986,9 +10066,9 @@ export function createFarmEditor(mount, options = {}) {
           <label class="fe-gate-at">Position
             <input type="number" data-gate-at="${index}" min="0" max="0.999" step="0.01" inputmode="decimal" value="${Number(gate.at || 0).toFixed(4)}" aria-label="Gate position on the boundary, 0 to 1">
           </label>
-          <button type="button" class="fe-mini" data-gate-swing="${index}" data-tooltip="Turn the leaf to the other side of the boundary">${icon('geometry')}Swings ${gate.swing === 'out' ? 'out' : 'in'}</button>
-          <button type="button" class="fe-mini" data-gate-hinge="${index}" data-tooltip="Move the hinge to the other side of the opening">${icon('target')}Hinge ${gate.hinge === 'right' ? 'right' : 'left'}</button>
-          <button type="button" class="fe-row-action" data-gate-remove="${index}" aria-label="Remove this gate" data-tooltip="Remove this gate">${icon('close')}</button>
+          <button type="button" class="fe-mini" data-gate-swing="${index}" aria-label="Turn the leaf to the other side of the boundary" data-tooltip="top">${icon('geometry')}Swings ${gate.swing === 'out' ? 'out' : 'in'}</button>
+          <button type="button" class="fe-mini" data-gate-hinge="${index}" aria-label="Move the hinge to the other side of the opening" data-tooltip="top">${icon('target')}Hinge ${gate.hinge === 'right' ? 'right' : 'left'}</button>
+          <button type="button" class="fe-row-action" data-gate-remove="${index}" aria-label="Remove this gate" data-tooltip="top">${icon('close')}</button>
           ${tooWide ? `<span class="fe-gate-warn" data-gate-warn="${index}">Wider than this edge (${escapeHtml(formatLength(edge))})</span>` : ''}
         </li>`;
       })
@@ -10064,8 +10144,8 @@ export function createFarmEditor(mount, options = {}) {
       <span class="fe-record-kind kind-${escapeHtml(record.kind)}">${escapeHtml(recordKindLabel(record.kind))}</span>
       <span class="fe-record-main">${escapeHtml(record.note || 'No note')}</span>
       <span class="fe-record-date">${escapeHtml(record.record_date || record.created_at.slice(0, 10))}</span>
-      <button type="button" class="fe-row-action" data-edit-record="${record.id}" aria-label="Edit this maintenance record" data-tooltip="Edit this record">Edit</button>
-      <button type="button" class="fe-row-action" data-delete-record="${record.id}" aria-label="Delete this maintenance record" data-tooltip="Delete this record">${icon('close')}</button>
+      <button type="button" class="fe-row-action" data-edit-record="${record.id}" aria-label="Edit this maintenance record" data-tooltip="top">Edit</button>
+      <button type="button" class="fe-row-action" data-delete-record="${record.id}" aria-label="Delete this maintenance record" data-tooltip="top">${icon('close')}</button>
     </li>`;
     }).join('');
     return `<section class="fe-block" data-maintenance-block>
@@ -10188,8 +10268,8 @@ export function createFarmEditor(mount, options = {}) {
             ${record.kind === 'issue' ? `<label class="fe-inline-upload">Add photo <input type="file" accept="image/*" data-issue-photo="${record.id}" aria-label="Add photo to this issue"></label><button type="button" class="fe-row-action" data-issue-task="${record.id}">Make task</button>` : ''}
           </span>
           <span class="fe-record-date">${escapeHtml(record.record_date || record.created_at.slice(0, 10))}</span>
-          <button type="button" class="fe-row-action" data-edit-record="${record.id}" aria-label="Edit this record" data-tooltip="Edit this record">Edit</button>
-          <button type="button" class="fe-row-action" data-delete-record="${record.id}" aria-label="Delete this record" data-tooltip="Delete this record">${icon('close')}</button>
+          <button type="button" class="fe-row-action" data-edit-record="${record.id}" aria-label="Edit this record" data-tooltip="top">Edit</button>
+          <button type="button" class="fe-row-action" data-delete-record="${record.id}" aria-label="Delete this record" data-tooltip="top">${icon('close')}</button>
         </li>`;
         },
       )
@@ -10269,8 +10349,8 @@ export function createFarmEditor(mount, options = {}) {
         <span class="fe-record-kind kind-${escapeHtml(record.kind)}">${escapeHtml(animalRecordKindLabel(record.kind))}</span>
         <span class="fe-record-main">${main}</span>
         <span class="fe-record-date">${escapeHtml(record.record_date || '')}</span>
-        <button type="button" class="fe-row-action" data-edit-animal-record="${record.id}" data-animal-record-animal="${animal.id}" aria-label="Edit this animal record" data-tooltip="Edit this record">Edit</button>
-        <button type="button" class="fe-row-action" data-delete-animal-record="${record.id}" data-animal-record-animal="${animal.id}" aria-label="Delete this animal record" data-tooltip="Delete this record">${icon('close')}</button>
+        <button type="button" class="fe-row-action" data-edit-animal-record="${record.id}" data-animal-record-animal="${animal.id}" aria-label="Edit this animal record" data-tooltip="top">Edit</button>
+        <button type="button" class="fe-row-action" data-delete-animal-record="${record.id}" data-animal-record-animal="${animal.id}" aria-label="Delete this animal record" data-tooltip="top">${icon('close')}</button>
       </li>`;
     }).join('');
     return `<section class="fe-block" data-animal-records>
@@ -10371,8 +10451,8 @@ export function createFarmEditor(mount, options = {}) {
     return `<section class="fe-block" data-photo-drop="${entityType}" data-photo-id="${entityId}">
       <div class="fe-block-head">
         <h3>Photos</h3>
-        <button type="button" class="fe-mini" data-add-photo="${entityType}" data-photo-id="${entityId}" data-tooltip="Add a photo to this item">${icon('plus')}Add</button>
-        <button type="button" class="fe-mini" data-add-photo-camera="${entityType}" data-photo-id="${entityId}" data-tooltip="Take a photo with the camera">Camera</button>
+        <button type="button" class="fe-mini" data-add-photo="${entityType}" data-photo-id="${entityId}" aria-label="Add a photo to this item" data-tooltip="top">${icon('plus')}Add</button>
+        <button type="button" class="fe-mini" data-add-photo-camera="${entityType}" data-photo-id="${entityId}" aria-label="Take a photo with the camera" data-tooltip="top">Camera</button>
       </div>
       ${storageLine}${errorLine}
       ${photos.length
@@ -10381,10 +10461,10 @@ export function createFarmEditor(mount, options = {}) {
               (photo) => {
                 const hasPlace = photo.lat !== null && photo.lat !== undefined && photo.lng !== null && photo.lng !== undefined;
                 return `<figure class="fe-photo">
-                <button type="button" class="fe-photo-open" data-open-photo="${photo.id}" data-photo-type="${entityType}" data-photo-id="${entityId}" aria-label="View this ${noun} photo full size" data-tooltip="View this photo full size">
+                <button type="button" class="fe-photo-open" data-open-photo="${photo.id}" data-photo-type="${entityType}" data-photo-id="${entityId}" aria-label="View this ${noun} photo full size" data-tooltip="top">
                   <img src="${escapeHtml(photo.thumb_url || photo.data_url)}" alt="${escapeHtml(photo.caption || `Photo of this ${noun}`)}" loading="lazy">
                 </button>
-                <button type="button" class="fe-photo-remove" data-delete-photo="${photo.id}" data-photo-type="${entityType}" data-photo-id="${entityId}" aria-label="Delete this photo" data-tooltip="Delete this photo">${icon('close')}</button>
+                <button type="button" class="fe-photo-remove" data-delete-photo="${photo.id}" data-photo-type="${entityType}" data-photo-id="${entityId}" aria-label="Delete this photo" data-tooltip="top">${icon('close')}</button>
                 <input class="fe-photo-caption" data-caption-photo="${photo.id}" data-caption-type="${entityType}" data-caption-entity="${entityId}" data-caption-saved="${escapeHtml(photo.caption || '')}" value="${escapeHtml(photo.caption || '')}" maxlength="120" placeholder="Add a caption" aria-label="Caption for this ${noun} photo">
                 <details class="fe-photo-meta" data-photo-meta>
                   <summary>Time and place</summary>
@@ -10442,7 +10522,7 @@ export function createFarmEditor(mount, options = {}) {
     return `<section class="fe-block" data-linked-reminders>
       <div class="fe-block-head">
         <h3>Reminders</h3>
-        <button type="button" class="fe-mini" data-add-linked-reminder="${entityType}" data-linked-id="${entityId}" data-tooltip="Add a reminder for this item">${icon('plus')}Add</button>
+        <button type="button" class="fe-mini" data-add-linked-reminder="${entityType}" data-linked-id="${entityId}" aria-label="Add a reminder for this item" data-tooltip="top">${icon('plus')}Add</button>
       </div>
       ${rows || '<p class="fe-block-hint">No reminders for this item.</p>'}
     </section>`;
@@ -11721,12 +11801,12 @@ export function createFarmEditor(mount, options = {}) {
           <button class="fe-btn fe-primary" type="submit">${isNew ? 'Create area' : 'Save changes'}</button>
           ${isNew
             ? '<button class="fe-btn fe-ghost" type="button" data-cancel-new>Cancel</button>'
-            : `<button class="fe-btn fe-ghost" type="button" data-copy-feature="${feature.id}" data-tooltip="Make a copy beside this ${isLine ? 'fence' : 'area'}">Copy</button>
-               <button class="fe-btn fe-ghost" type="button" data-copy-item-link="feature:${feature.id}" data-tooltip="Copy a link to this area">Copy link</button>
-               <button class="fe-btn fe-ghost" type="button" data-open-area-report="${feature.id}" data-tooltip="Open a printable area sheet">Area sheet</button>
-               <button class="fe-btn fe-ghost" type="button" data-open-task-sheet="${feature.id}" data-tooltip="Open a printable list of open tasks for this area">Task sheet</button>
+            : `<button class="fe-btn fe-ghost" type="button" data-copy-feature="${feature.id}" aria-label="Make a copy beside this ${isLine ? 'fence' : 'area'}" data-tooltip="top">Copy</button>
+               <button class="fe-btn fe-ghost" type="button" data-copy-item-link="feature:${feature.id}" aria-label="Copy a link to this area" data-tooltip="top">Copy link</button>
+               <button class="fe-btn fe-ghost" type="button" data-open-area-report="${feature.id}" aria-label="Open a printable area sheet" data-tooltip="top">Area sheet</button>
+               <button class="fe-btn fe-ghost" type="button" data-open-task-sheet="${feature.id}" aria-label="Open a printable list of open tasks for this area" data-tooltip="top">Task sheet</button>
                <button class="fe-btn fe-ghost" type="button" data-select-kind="${feature.id}">Select same type</button>
-               <button class="fe-btn fe-danger" type="button" data-delete-feature="${feature.id}" data-tooltip="Move this item to the bin">Delete</button>`}
+               <button class="fe-btn fe-danger" type="button" data-delete-feature="${feature.id}" aria-label="Move this item to the bin" data-tooltip="top">Delete</button>`}
         </div>
         <p class="fe-hint">${escapeHtml(updated)}${isLine
           ? 'Drag the points on the map to reshape this fence.'
@@ -11869,9 +11949,9 @@ export function createFarmEditor(mount, options = {}) {
           <button class="fe-btn fe-primary" type="submit">${isNew ? 'Add animal' : 'Save record'}</button>
           ${isNew
             ? '<button class="fe-btn fe-ghost" type="button" data-cancel-new>Cancel</button>'
-            : `<button class="fe-btn fe-ghost" type="button" data-copy-item-link="animal:${animal.id}" data-tooltip="Copy a link to this animal">Copy link</button>
-               <button class="fe-btn fe-ghost" type="button" data-open-animal-report="${animal.id}" data-tooltip="Open a printable animal sheet">Animal sheet</button>
-               <button class="fe-btn fe-danger" type="button" data-delete-animal="${animal.id}" data-tooltip="Move this animal record to the bin">Delete</button>`}
+            : `<button class="fe-btn fe-ghost" type="button" data-copy-item-link="animal:${animal.id}" aria-label="Copy a link to this animal" data-tooltip="top">Copy link</button>
+               <button class="fe-btn fe-ghost" type="button" data-open-animal-report="${animal.id}" aria-label="Open a printable animal sheet" data-tooltip="top">Animal sheet</button>
+               <button class="fe-btn fe-danger" type="button" data-delete-animal="${animal.id}" aria-label="Move this animal record to the bin" data-tooltip="top">Delete</button>`}
         </div>
         <p class="fe-hint">${escapeHtml(updated)}Drag this animal's marker to move it. Select several animals to move them together.</p>
       </form>
@@ -11890,7 +11970,7 @@ export function createFarmEditor(mount, options = {}) {
           <span class="fe-health-dot" style="--dot:${healthColor(animal.health)}"></span>
           <strong>${escapeHtml(animal.name || animal.eid)}</strong>
           <span>${escapeHtml(areaName(animal.area_id))}</span>
-          <button type="button" class="fe-selection-remove" data-remove-animal="${animal.id}" aria-label="Take ${escapeHtml(animal.name || animal.eid)} out of the selection" data-tooltip="Take this item out of the selection">${icon('close')}</button>
+          <button type="button" class="fe-selection-remove" data-remove-animal="${animal.id}" aria-label="Take ${escapeHtml(animal.name || animal.eid)} out of the selection" data-tooltip="top">${icon('close')}</button>
         </div>`,
       )
       .join('');
@@ -12372,7 +12452,7 @@ export function createFarmEditor(mount, options = {}) {
               <span class="fe-cat" style="color:${escapeHtml(feature.color)}">${icon(categoryIcon(feature.category))}</span>
               <strong>${escapeHtml(feature.name)}</strong>
               <span>${escapeHtml(feature.geometry_type === 'line' ? 'Fence' : categoryLabel(feature.category))}</span>
-              <button type="button" class="fe-selection-remove" data-remove-feature="${feature.id}" aria-label="Take ${escapeHtml(feature.name)} out of the selection" data-tooltip="Take this item out of the selection">${icon('close')}</button>
+              <button type="button" class="fe-selection-remove" data-remove-feature="${feature.id}" aria-label="Take ${escapeHtml(feature.name)} out of the selection" data-tooltip="top">${icon('close')}</button>
             </div>`,
           )
           .join('')}
@@ -12612,11 +12692,31 @@ export function createFarmEditor(mount, options = {}) {
     return root.querySelector('.fe-map-pane')?.getBoundingClientRect().width || 0;
   }
 
+  /** Shift the view by a change in map width, so the map content stays in place. */
+  function panMapByWidthChange(side, delta) {
+    if (!mapReady || !delta) return;
+    engine.panByPixels(side === 'left' ? -delta / 2 : delta / 2, 0);
+  }
+
   /** Shift the view so the map content stays on screen when the map grows. */
   function panMapAfterPanelChange(side, beforeWidth) {
-    if (!mapReady) return;
-    const delta = mapPaneWidth() - beforeWidth;
-    if (delta) engine.panByPixels(side === 'left' ? -delta / 2 : delta / 2, 0);
+    panMapByWidthChange(side, mapPaneWidth() - beforeWidth);
+  }
+
+  /** Keep the handle label, tooltip and width details up to date. */
+  function updatePanelHandle(side, width) {
+    const handle = root.querySelector(`.fe-panel-handle-${side}`);
+    if (!handle) return;
+    const collapsed = Boolean(state[collapsedKey(side)]);
+    const label = `${collapsed ? 'Show' : 'Hide'} the ${panelName(side)}`;
+    handle.setAttribute('aria-expanded', String(!collapsed));
+    handle.setAttribute('aria-label', label);
+    if (collapsed) {
+      handle.removeAttribute('aria-description');
+      return;
+    }
+    const now = Math.round(width || panelWidth(side));
+    handle.setAttribute('aria-description', `${now} px wide`);
   }
 
   /** Hide or show a side panel, so the map can fill the width. */
@@ -12624,23 +12724,19 @@ export function createFarmEditor(mount, options = {}) {
     const collapsed = Boolean(value);
     const isLeft = side === 'left';
     const beforeWidth = mapReady ? mapPaneWidth() : 0;
-    const name = isLeft ? 'areas and livestock list' : 'details panel';
+    const panel = root.querySelector(isLeft ? '#fe-left-panel' : '#fe-right-panel');
+    const hadFocus = Boolean(panel?.contains(document.activeElement));
     state[collapsedKey(side)] = collapsed;
     root.classList.toggle(isLeft ? 'is-left-collapsed' : 'is-right-collapsed', collapsed);
-    const handle = root.querySelector(`.fe-panel-handle-${side}`);
-    if (handle) {
-      const label = `${collapsed ? 'Show' : 'Hide'} the ${name}`;
-      handle.setAttribute('aria-expanded', String(!collapsed));
-      handle.setAttribute('aria-label', label);
-      handle.dataset.tooltip = `${label} (${isLeft ? '[' : ']'})`;
-    }
+    updatePanelHandle(side);
     panMapAfterPanelChange(side, beforeWidth);
+    if (collapsed && hadFocus) root.querySelector(`.fe-panel-handle-${side}`)?.focus();
     if (save) writeStore(panelStoreKey(side, 'collapsed'), collapsed ? '1' : '0');
     renderToolbar();
   }
 
-  /** Set a side panel width, from a drag or from storage. Return the width that was used. */
-  function applyPanelWidth(side, width, save = true) {
+  /** Set a side panel width, from a drag, a key or storage. Return the width that was used. */
+  function applyPanelWidth(side, width, save = true, pan = true) {
     const workspace = root.querySelector('.fe-workspace');
     if (!workspace) return 0;
     const beforeWidth = mapReady ? mapPaneWidth() : 0;
@@ -12648,18 +12744,35 @@ export function createFarmEditor(mount, options = {}) {
     const prop = side === 'left' ? '--fe-left-w' : '--fe-right-w';
     if (next) workspace.style.setProperty(prop, `${next}px`);
     else workspace.style.removeProperty(prop);
-    panMapAfterPanelChange(side, beforeWidth);
+    if (pan) panMapAfterPanelChange(side, beforeWidth);
+    updatePanelHandle(side, next);
     if (save) writeStore(panelStoreKey(side, 'width'), next ? String(next) : '');
     return next;
   }
 
-  /** Re-read the panel choices and widths when the screen changes class. */
-  function syncPanelLayout() {
-    if (panelLayout() === currentPanelLayout) return;
-    currentPanelLayout = panelLayout();
+  /** Show both panels at the default width and save that choice. */
+  function resetPanelLayout() {
     for (const side of ['left', 'right']) {
-      applyPanelWidth(side, readPanelWidth(side), false);
-      applyPanelCollapsed(side, readStore(panelStoreKey(side, 'collapsed')) === '1', false);
+      applyPanelCollapsed(side, false);
+      applyPanelWidth(side, 0);
+    }
+  }
+
+  /** Re-read panel choices on a layout change, and keep widths inside the window. */
+  function syncPanelLayout() {
+    const layout = panelLayout();
+    if (layout !== currentPanelLayout) {
+      currentPanelLayout = layout;
+      for (const side of ['left', 'right']) {
+        applyPanelWidth(side, readPanelWidth(side), false);
+        applyPanelCollapsed(side, readStore(panelStoreKey(side, 'collapsed')) === '1', false);
+      }
+      return;
+    }
+    if (panelDrag) return;
+    for (const side of ['left', 'right']) {
+      const width = readPanelWidth(side);
+      if (width) applyPanelWidth(side, width, false);
     }
   }
 
@@ -16401,7 +16514,7 @@ export function createFarmEditor(mount, options = {}) {
     }
     const quick = el['views-panel'];
     if (quick) {
-      quick.innerHTML = `<div class="fe-layer-head"><strong>Saved views</strong><button type="button" class="fe-layer-close" data-action="toggle-views" aria-label="Close saved views" data-tooltip="Close saved views">${icon('close')}</button></div>
+      quick.innerHTML = `<div class="fe-layer-head"><strong>Saved views</strong><button type="button" class="fe-layer-close" data-action="toggle-views" aria-label="Close saved views" data-tooltip="left">${icon('close')}</button></div>
         <div class="fe-views-form">
           <input data-view-name maxlength="60" placeholder="View name" aria-label="Saved view name" autocomplete="off">
           <button type="button" class="fe-btn fe-small fe-ghost" data-action="save-quick-view">Save current view</button>
@@ -18238,6 +18351,7 @@ export function createFarmEditor(mount, options = {}) {
           suppressPanelClick = false;
           return;
         }
+        if (event.detail > 1) return;
         const side = action === 'toggle-left-panel' ? 'left' : 'right';
         applyPanelCollapsed(side, !state[collapsedKey(side)]);
         return;
@@ -18246,6 +18360,10 @@ export function createFarmEditor(mount, options = {}) {
         const only = state.leftCollapsed && state.rightCollapsed;
         applyPanelCollapsed('left', !only);
         applyPanelCollapsed('right', !only);
+        return;
+      }
+      if (action === 'reset-panel-layout') {
+        resetPanelLayout();
         return;
       }
       if (action === 'zoom-selection') zoomToSelection();

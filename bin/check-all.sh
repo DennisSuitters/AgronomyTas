@@ -91,7 +91,7 @@ BROWSER_PAGES=(
 ALL_NAMES=()
 for name in "${PHP_CHECKS[@]}"; do ALL_NAMES+=("php:$name"); done
 ALL_NAMES+=("php:real-api")
-ALL_NAMES+=("script:service-worker" "script:print-pdf" "script:browser-smoke" "script:touch-profile" "script:qr-check" "script:map-import-check" "script:large-text" "script:contrast" "script:axe" "script:axe-standalone" "script:a11y-viewport" "script:cross-browser" "script:screen-reader" "dist:check-dist")
+ALL_NAMES+=("script:service-worker" "script:print-pdf" "script:browser-smoke" "script:touch-profile" "script:qr-check" "script:map-import-check" "script:large-text" "script:contrast" "script:tooltips-check" "script:axe" "script:axe-standalone" "script:a11y-viewport" "script:cross-browser" "script:screen-reader" "dist:check-dist")
 for page in "${BROWSER_PAGES[@]}"; do ALL_NAMES+=("browser:$page"); done
 
 if [ "${1:-}" = "--list" ]; then
@@ -304,6 +304,7 @@ run_command_check "script:qr-check" node tests/qr-check.mjs
 run_command_check "script:map-import-check" node tests/map-import-check.mjs
 run_command_check "script:large-text" bash tests/large-text/run.sh
 run_command_check "script:contrast" bash tests/contrast/run.sh
+run_command_check "script:tooltips-check" bash tests/tooltips/run.sh
 run_command_check "script:axe" bash tests/axe/run.sh
 run_command_check "script:axe-standalone" bash tests/axe-standalone/run.sh
 run_command_check "script:a11y-viewport" bash tests/a11y/run.sh

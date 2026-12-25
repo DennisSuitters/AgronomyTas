@@ -125,6 +125,137 @@ body[data-theme="hc"] {
   display: none !important;
 }
 
+/*
+ * Tooltips: data-tooltip marks the element and sets the side (top, bottom,
+ * left or right). The tooltip text comes from aria-label, with an 8 px gap
+ * from the element. Tooltips are black with white text, and sit above all
+ * other content.
+ */
+[data-tooltip] {
+  position: relative;
+}
+
+[data-tooltip]:hover,
+[data-tooltip]:focus-visible {
+  z-index: 100;
+}
+
+[data-tooltip]::after {
+  position: absolute;
+  z-index: 80;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 24px));
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: #000;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(calc(var(--tip-x, -50%) + var(--fe-tip-shift-x, 0px)), calc(var(--tip-y, 0%) + var(--fe-tip-shift-y, 0px)));
+  transition: opacity 0.12s ease, visibility 0.12s ease;
+}
+
+[data-tooltip]:hover::after,
+[data-tooltip]:focus-visible::after {
+  content: attr(aria-label);
+  opacity: 1;
+  visibility: visible;
+}
+
+[data-tooltip]::after,
+[data-tooltip="top"]::after {
+  bottom: calc(100% + 8px);
+  left: 50%;
+}
+
+[data-tooltip="bottom"]::after {
+  top: calc(100% + 8px);
+  right: auto;
+  bottom: auto;
+  left: 50%;
+}
+
+[data-tooltip="left"]::after {
+  top: 50%;
+  right: calc(100% + 8px);
+  bottom: auto;
+  left: auto;
+  --tip-x: 0%;
+  --tip-y: -50%;
+}
+
+[data-tooltip="right"]::after {
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  left: calc(100% + 8px);
+  --tip-x: 0%;
+  --tip-y: -50%;
+}
+
+/*
+ * With anchor positioning the tooltip is fixed to the viewport and follows its
+ * element. It then sits above other panels and is not cut off by a scrolling
+ * panel or the map edge. The pseudo-element uses its own element as the
+ * implicit anchor (position-anchor: auto), so a focused tooltip and a hovered
+ * tooltip each point at their own control. Browsers without anchor positioning
+ * keep the rule set above.
+ */
+@supports (position-anchor: --x) {
+  [data-tooltip]::after {
+    position: fixed;
+    position-anchor: auto;
+    z-index: 10000;
+  }
+
+  [data-tooltip]::after,
+  [data-tooltip="top"]::after {
+    top: auto;
+    bottom: anchor(top);
+    left: anchor(center);
+    right: auto;
+    margin-bottom: 8px;
+  }
+
+  [data-tooltip="bottom"]::after {
+    top: anchor(bottom);
+    bottom: auto;
+    left: anchor(center);
+    right: auto;
+    margin-top: 8px;
+  }
+
+  [data-tooltip="left"]::after {
+    top: anchor(center);
+    bottom: auto;
+    right: anchor(left);
+    left: auto;
+    margin-right: 8px;
+  }
+
+  [data-tooltip="right"]::after {
+    top: anchor(center);
+    bottom: auto;
+    left: anchor(right);
+    right: auto;
+    margin-left: 8px;
+  }
+}
+
+.fe-panel-handle[aria-description]:hover::after,
+.fe-panel-handle[aria-description]:focus-visible::after {
+  content: attr(aria-label) " — " attr(aria-description);
+}
+
 .fe-icon {
   display: inline-block;
   width: 16px;
@@ -595,7 +726,7 @@ body[data-theme="hc"] {
   opacity: 0;
 }
 
-.fe-row-action::after {
+.fe-row-action::before {
   content: '';
   position: absolute;
   inset: -6px;
@@ -3173,7 +3304,7 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
 /* Handles on the map edge collapse, reopen and resize the side panels. */
 .fe-panel-handle {
   position: absolute;
-  top: 50%;
+  top: calc(50% - 28px);
   z-index: 3;
   display: none;
   align-items: center;
@@ -3187,13 +3318,24 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
   box-shadow: var(--fe-shadow);
   cursor: col-resize;
   touch-action: none;
-  transform: translateY(-50%);
+}
+
+.fe-panel-handle::before {
+  position: absolute;
+  inset: -10px;
+  content: "";
 }
 
 .fe-panel-handle:hover,
 .fe-panel-handle:focus-visible {
+  z-index: 1000;
   background: var(--fe-panel-soft);
   color: var(--fe-ink);
+}
+
+/* Panels that make their own stacking context rise while one of their tooltips is open. */
+:is(.fe-map-toolbar, .fe-map-style-bar, .fe-group-bar, .fe-left-bar):has([data-tooltip]:is(:hover, :focus-visible)) {
+  z-index: 1000;
 }
 
 .fe-panel-handle-left {
@@ -3225,7 +3367,8 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
   transform: none;
 }
 
-.fe-map-only {
+.fe-map-only,
+.fe-reset-layout {
   display: none;
 }
 
@@ -3250,6 +3393,13 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
 
   .fe-app.is-left-collapsed.is-right-collapsed .fe-workspace {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The Reset layout button waits until the map toolbar has room for it. */
+@media (min-width: 1101px) {
+  .fe-reset-layout {
+    display: inline-flex;
   }
 }
 

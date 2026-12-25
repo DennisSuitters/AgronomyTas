@@ -199,8 +199,9 @@ HTML,
 
 <h2>Panels and the map</h2>
 <p>Each side panel has a handle on the map edge. Click the handle to hide or show the panel. Drag the handle to change the panel width. The arrow on the handle shows the direction it moves.</p>
+<p>With a handle in focus, press the left or right arrow key to change the panel width by 16 px, or hold Shift for 64 px. Press Home, or double-click the handle, to go back to the default width. On a window at least 1101 px wide, the <strong>Reset layout</strong> button in the map toolbar shows both panels at their default widths.</p>
 <p>Press <strong>[</strong> to hide or show the left panel, or <strong>]</strong> to hide or show the right panel. The <strong>Map only</strong> button in the map toolbar hides both panels, and a second click shows them again.</p>
-<p>The editor remembers each panel's open or closed state and width in this browser. A wide screen and a smaller screen keep separate choices. On a narrow screen the left list slides over the map, and the right handle is available from 701 px up.</p>
+<p>The editor remembers each panel's open or closed state and width in this browser. A wide screen and a smaller screen keep separate choices. When the window gets smaller, the editor shrinks a panel that would leave less than 240 px for the map. If a panel that holds the focus closes, focus moves to its handle. On a narrow screen the left list slides over the map, and the right handle is available from 701 px up.</p>
 
 <p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. The editor preferences, backup and offline tools open on the <strong>Preferences</strong> page at <code>/preferences</code>. Manager tools, including feature flags and the weather API key, are at the top of that server Preferences page. The report buttons on the map toolbar still open reports.</p>
 
@@ -461,6 +462,8 @@ HTML,
         <tr><td><strong>Enter</strong></td><td>Finish an area draft, or place the item or gate at the map centre.</td></tr>
         <tr><td><strong>Arrow left</strong> and <strong>Arrow right</strong></td><td>Move the focused gate row along the boundary.</td></tr>
         <tr><td><strong>Shift</strong> with an arrow key</td><td>Move the gate a larger step.</td></tr>
+        <tr><td><strong>Arrow left</strong> and <strong>Arrow right</strong> on a panel handle</td><td>Make the panel narrower or wider by 16 px. Hold Shift for 64 px.</td></tr>
+        <tr><td><strong>Home</strong> on a panel handle</td><td>Reset the panel to its default width.</td></tr>
     </tbody>
 </table>
 </div>

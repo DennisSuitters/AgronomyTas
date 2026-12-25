@@ -229,9 +229,12 @@ const latToY = (lat, zoom) => {
       await wait(50);
       const leftWidthBefore = box(left).width;
       const anchorBeforeDrag = screenPoint();
+      const viewBeforeDrag = { ...editor.getState().view };
       const grabX = box(leftHandle).left + 10;
       leftHandle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 7, clientX: grabX }));
       window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: grabX + 60 }));
+      const viewMidDrag = { ...editor.getState().view };
+      const dragTip = leftHandle.getAttribute('aria-description') || '';
       window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, clientX: grabX + 60 }));
       await wait(60);
       const anchorAfterDrag = screenPoint();
@@ -241,6 +244,116 @@ const latToY = (lat, zoom) => {
           && Math.abs(anchorAfterDrag.x - anchorBeforeDrag.x) <= 2
           && Math.abs(anchorAfterDrag.y - anchorBeforeDrag.y) <= 2,
         `left ${Math.round(box(left).width)} from ${Math.round(leftWidthBefore)}, point ${Math.round(anchorBeforeDrag.x)},${Math.round(anchorBeforeDrag.y)} -> ${Math.round(anchorAfterDrag.x)},${Math.round(anchorAfterDrag.y)}, map ${rectText(map)}`);
+      check('a drag does not pan the map until it ends, and the handle shows the width during the drag',
+        viewMidDrag.lng === viewBeforeDrag.lng && viewMidDrag.lat === viewBeforeDrag.lat
+          && leftHandle.getAttribute('aria-description') === `${Math.round(box(left).width)} px wide`
+          && /^Hide /.test(leftHandle.getAttribute('aria-label') || ''),
+        `view mid drag ${JSON.stringify(viewMidDrag)} from ${JSON.stringify(viewBeforeDrag)}, aria "${dragTip}", after "${leftHandle.getAttribute('aria-label')}"`);
+
+      leftHandle.focus();
+      const key = (name, options = {}) => leftHandle.dispatchEvent(new KeyboardEvent('keydown', {
+        key: name, bubbles: true, cancelable: true, ...options,
+      }));
+      const keyStart = box(left).width;
+      key('ArrowRight');
+      await wait(50);
+      const widthAfterOne = box(left).width;
+      key('ArrowRight', { shiftKey: true });
+      await wait(50);
+      const widthAfterShift = box(left).width;
+      check('the arrow keys resize the focused handle, save the width, and update its width details',
+        Math.abs(widthAfterOne - (keyStart + 16)) <= 2 && Math.abs(widthAfterShift - (widthAfterOne + 64)) <= 2
+          && leftHandle.getAttribute('aria-description') === `${Math.round(widthAfterShift)} px wide`,
+        `width ${Math.round(keyStart)} -> ${Math.round(widthAfterOne)} -> ${Math.round(widthAfterShift)}, aria ${leftHandle.getAttribute('aria-description')}`);
+      key('Home');
+      await wait(50);
+      check('Home resets the focused handle to the default width and clears the saved width',
+        Math.abs(box(left).width - startLeft.width) <= 2
+          && localStorage.getItem('check-panel-handles-wide-left-width') === '',
+        `width ${Math.round(box(left).width)} default ${Math.round(startLeft.width)}, saved "${localStorage.getItem('check-panel-handles-wide-left-width')}"`);
+
+      const rightWidthBefore = box(right).width;
+      const rightGrab = box(rightHandle).left + 10;
+      rightHandle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 8, clientX: rightGrab }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 8, clientX: rightGrab - 50 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 8, clientX: rightGrab - 50 }));
+      await wait(60);
+      const rightWidened = Math.abs(box(right).width - (rightWidthBefore + 50)) <= 2;
+      rightHandle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      rightHandle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+      rightHandle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+      await wait(60);
+      check('a double-click on a handle resets that panel to its default width and keeps it open',
+        rightWidened && visible(right) && !app.classList.contains('is-right-collapsed')
+          && Math.abs(box(right).width - rightWidthBefore) <= 2
+          && localStorage.getItem('check-panel-handles-wide-right-width') === '',
+        `widened ${rightWidened} ${Math.round(rightWidthBefore)} -> ${Math.round(box(right).width)}, collapsed ${app.classList.contains('is-right-collapsed')}, saved "${localStorage.getItem('check-panel-handles-wide-right-width')}"`);
+
+      const hitHandle = (handle) => {
+        const r = box(handle);
+        const x = handle.classList.contains('fe-panel-handle-left') ? r.right + 5 : r.left - 5;
+        return document.elementFromPoint(x, r.top + r.height / 2) === handle;
+      };
+      check('the handle touch area is larger than the visible handle',
+        hitHandle(leftHandle) && hitHandle(rightHandle)
+          && getComputedStyle(leftHandle, '::before').position === 'absolute',
+        `left ${hitHandle(leftHandle)}, right ${hitHandle(rightHandle)}, before ${getComputedStyle(leftHandle, '::before').inset}`);
+
+      const row = host.querySelector('[data-feature-row="1"]');
+      row.focus();
+      click(mapOnly);
+      await until(() => app.classList.contains('is-left-collapsed') && app.classList.contains('is-right-collapsed'), 'map only collapsed both panels for focus');
+      check('Map only moves focus out of a hidden panel to the panel handle',
+        document.activeElement === leftHandle,
+        `focus ${document.activeElement?.className || document.activeElement?.tagName}`);
+      click(mapOnly);
+      await until(() => !app.classList.contains('is-left-collapsed') && !app.classList.contains('is-right-collapsed'), 'map only reopened both panels for layout reset');
+
+      click(rightHandle);
+      await until(() => app.classList.contains('is-right-collapsed'), 'right panel collapsed for layout reset');
+      const resetGrab = box(leftHandle).left + 10;
+      leftHandle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 9, clientX: resetGrab }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, clientX: resetGrab + 40 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9, clientX: resetGrab + 40 }));
+      await wait(20);
+      const resetButton = host.querySelector('[data-action="reset-panel-layout"]');
+      click(resetButton);
+      await wait(60);
+      check('the Reset layout button shows both panels at their default widths and clears the saved widths',
+        visible(resetButton) && visible(left) && visible(right)
+          && !app.classList.contains('is-left-collapsed') && !app.classList.contains('is-right-collapsed')
+          && Math.abs(box(left).width - startLeft.width) <= 2 && Math.abs(box(right).width - startRight.width) <= 2
+          && localStorage.getItem('check-panel-handles-wide-left-width') === ''
+          && localStorage.getItem('check-panel-handles-wide-right-width') === ''
+          && localStorage.getItem('check-panel-handles-wide-right-collapsed') === '0',
+        `left ${Math.round(box(left).width)} default ${Math.round(startLeft.width)}, right ${Math.round(box(right).width)} default ${Math.round(startRight.width)}, collapsed ${app.classList.contains('is-left-collapsed')}/${app.classList.contains('is-right-collapsed')}`);
+
+      const innerWidthDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+      try {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
+        window.dispatchEvent(new Event('resize'));
+        await wait(80);
+        const compactStart = box(right).width;
+        const compactGrab = box(rightHandle).left + 10;
+        rightHandle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 10, clientX: compactGrab }));
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 10, clientX: compactGrab - (560 - compactStart) }));
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 10, clientX: compactGrab - (560 - compactStart) }));
+        await wait(60);
+        const widthAt900 = Math.round(box(right).width);
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 720 });
+        window.dispatchEvent(new Event('resize'));
+        await wait(60);
+        const widthAt720 = Math.round(box(right).width);
+        check('a window resize inside the compact layout clamps a wide panel to leave 240 px for the map',
+          window.innerWidth === 720 && widthAt900 === 560 && widthAt720 === 480
+            && rightHandle.getAttribute('aria-description') === '480 px wide',
+          `at 900 ${widthAt900}, at 720 ${widthAt720}, aria ${rightHandle.getAttribute('aria-description')}`);
+      } finally {
+        if (innerWidthDesc) Object.defineProperty(window, 'innerWidth', innerWidthDesc);
+        else delete window.innerWidth;
+        window.dispatchEvent(new Event('resize'));
+        await wait(80);
+      }
 
       click(leftHandle);
       click(rightHandle);

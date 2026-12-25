@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tooltips check</title>
+<!--
+  Test page for tests/tooltips/check.py. It fakes the API and mounts the editor
+  so the browser check can use real mouse hover and keyboard focus on tooltip
+  controls.
+  Run: bash tests/tooltips/run.sh
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:100%}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Tooltip farm" data-storage-key="check-tooltips"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { until, json, installFetch } from './mock-api.js';
+
+function square(lat, lng, metres) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+const farms = [{
+  id: 1, name: 'Tooltip farm', area_unit: 'acres', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [], version: 1,
+  feature_count: 1, animal_count: 0, created_at: '',
+}];
+const features = [{
+  id: 1, farm_id: 1, name: 'Tooltip paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: '', color: '#8a9a5b', notes: '', points: square(-37.65, 144.75, 200),
+  gates: [], area_sqm: 4046.86, length_m: 0, svg: '', version: 1,
+}];
+const authHeaders = {
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+};
+const ok = (data, status = 200) => json(data, status, authHeaders);
+
+installFetch(async ({ resource, method }) => {
+  if (resource === 'auth') {
+    if (method === 'DELETE') return new Response(null, { status: 204 });
+    return ok({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*' } });
+  }
+  if (resource === 'farms') return ok(farms);
+  if (resource === 'features') return ok(features);
+  if (['livestock', 'reminders', 'records', 'animal-records', 'photos', 'treatment-rules'].includes(resource)) return ok([]);
+  if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
+  if (resource === 'history') return ok({ items: [], total: 0 });
+  if (resource === 'storage') return ok({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 }, tiles: {} });
+  if (resource === 'trash') return ok({ features: [], animals: [] });
+  if (resource === 'notifications') return ok({ configured: false, count: 0, channels: {} });
+  return ok({});
+});
+
+window.__tooltipsPage = { ready: false, errors: [] };
+window.addEventListener('error', (event) => window.__tooltipsPage.errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => window.__tooltipsPage.errors.push(event.reason?.message || String(event.reason)));
+
+try {
+  const host = document.getElementById('farm');
+  createFarmEditor(host, { storageKey: 'check-tooltips' });
+  await until(() => host.querySelector('.fe-feature-row'), 'editor data');
+  await until(() => host.querySelector('.fe-map-toolbar [data-tooltip]'), 'map toolbar');
+  window.__tooltipsPage.ready = true;
+} catch (error) {
+  window.__tooltipsPage.errors.push(error?.message || String(error));
+}
+</script>
+</body>
+</html>
