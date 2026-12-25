@@ -52,9 +52,11 @@ TIP_STATE = r"""
     missing: false,
     label: el.getAttribute('aria-label'),
     description: el.getAttribute('aria-description'),
+    keyshortcuts: el.getAttribute('aria-keyshortcuts'),
     side: el.dataset.tooltip,
     rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
     hovered: el.matches(':hover'),
+    tipOpen: el.classList.contains('is-tip-open'),
     focused: document.activeElement === el,
     focusVisible: el.matches(':focus-visible'),
     visibility: s.visibility,
@@ -186,7 +188,11 @@ def inside_viewport(state):
 
 
 def visible_style_ok(state, expected_label):
-    expected_content = (f"{expected_label} \u2014 {state['description']}" if state.get("description") else expected_label)
+    expected_content = expected_label
+    if state.get("description"):
+        expected_content = f"{expected_label} \u2014 {state['description']}"
+        if state.get("keyshortcuts"):
+            expected_content += f" ({state['keyshortcuts']})"
     return (
         state.get("visibility") == "visible"
         and state.get("opacity") == "1"
@@ -352,6 +358,147 @@ async def run(root):
                   and focus_still.get("focused") and focus_still.get("visibility") == "visible"
                   and inside_viewport(focus_still),
                   f"hover off {hover_off.get('visibility')} | focus {detail(focus_still)}")
+
+            # Tooltips in each theme: default (light), dark and high contrast.
+            theme_selector = ".fe-sidebar.fe-left [data-action='rename-farm']"
+            for theme, theme_name in [("light", "default"), ("dark", "dark"), ("hc", "high contrast")]:
+                await cdp.evaluate(f"document.body.dataset.theme = {json.dumps(theme)}")
+                await move_mouse(cdp, 720, 300)
+                center = await center_of(cdp, theme_selector)
+                await move_mouse(cdp, center["x"], center["y"])
+                theme_tip = await wait_tip(cdp, theme_selector)
+                theme_image = await screenshot(cdp)
+                theme_pixels, theme_pixels_detail = pixel_check(theme_image, theme_tip)
+                check(f"the {theme_name} theme shows the tooltip in black with white text and no clipping",
+                      theme_tip.get("hovered") and visible_style_ok(theme_tip, theme_tip.get("label") or "")
+                      and side_ok(theme_tip) and inside_viewport(theme_tip) and theme_pixels,
+                      f"theme {theme} | {detail(theme_tip)} | {theme_pixels_detail}")
+                await move_mouse(cdp, 720, 300)
+            await cdp.evaluate("document.body.dataset.theme = 'light'")
+
+            # Forced colours mode gives the tooltip a visible border.
+            try:
+                await cdp.call("Emulation.setEmulatedMedia", {
+                    "features": [{"name": "forced-colors", "value": "active"}],
+                })
+                center = await center_of(cdp, theme_selector)
+                await move_mouse(cdp, center["x"], center["y"])
+                forced_tip = await wait_tip(cdp, theme_selector)
+                forced_border = await cdp.evaluate("""(() => {
+                  const s = getComputedStyle(document.querySelector('.fe-sidebar.fe-left [data-action="rename-farm"]'), '::after');
+                  return { width: s.borderTopWidth, style: s.borderTopStyle, visible: s.visibility };
+                })()""")
+                check("forced colours mode keeps a visible tooltip border",
+                      forced_tip.get("hovered") and forced_border.get("visible") == "visible"
+                      and forced_border.get("width") == "1px" and forced_border.get("style") == "solid",
+                      f"border {forced_border}")
+            finally:
+                await cdp.call("Emulation.setEmulatedMedia", {"features": []})
+                await move_mouse(cdp, 720, 300)
+
+            # Real touch input through Chrome DevTools Protocol (not synthetic pointer events).
+            await cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
+            try:
+                await cdp.call("Emulation.setEmulatedMedia", {"features": []})
+                await move_mouse(cdp, 720, 300)
+
+                # Touch drag on the left panel handle captures the pointer and resizes the panel.
+                drag_selector = ".fe-panel-handle-left"
+                await cdp.evaluate("""(() => {
+                  const handle = document.querySelector('.fe-panel-handle-left');
+                  window.__touchDrag = { down: null };
+                  handle.addEventListener('pointerdown', (event) => {
+                    if (event.pointerType === 'touch') window.__touchDrag.down = { id: event.pointerId, x: event.clientX, y: event.clientY };
+                  });
+                })()""")
+                width_before = await cdp.evaluate("Math.round(document.querySelector('#fe-left-panel').getBoundingClientRect().width)")
+                center = await center_of(cdp, drag_selector)
+                await cdp.call("Input.dispatchTouchEvent", {
+                    "type": "touchStart",
+                    "touchPoints": [{"x": center["x"], "y": center["y"], "id": 1, "radiusX": 2, "radiusY": 2, "force": 1}],
+                })
+                await asyncio.sleep(0.12)
+                down = await cdp.evaluate("window.__touchDrag.down")
+                captured_start = await cdp.evaluate("""(() => {
+                  const handle = document.querySelector('.fe-panel-handle-left');
+                  const id = window.__touchDrag.down && window.__touchDrag.down.id;
+                  return { id, captured: id !== undefined && handle.hasPointerCapture(id) };
+                })()""")
+                await cdp.call("Input.dispatchTouchEvent", {
+                    "type": "touchMove",
+                    "touchPoints": [{"x": center["x"] + 60, "y": center["y"], "id": 1, "radiusX": 2, "radiusY": 2, "force": 1}],
+                })
+                await asyncio.sleep(0.15)
+                mid = await cdp.evaluate("""(() => {
+                  const handle = document.querySelector('.fe-panel-handle-left');
+                  const id = window.__touchDrag.down && window.__touchDrag.down.id;
+                  return {
+                    width: Math.round(document.querySelector('#fe-left-panel').getBoundingClientRect().width),
+                    captured: id !== undefined && handle.hasPointerCapture(id),
+                    description: handle.getAttribute('aria-description'),
+                  };
+                })()""")
+                await cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                await asyncio.sleep(0.25)
+                after_drag = await cdp.evaluate("""(() => {
+                  const handle = document.querySelector('.fe-panel-handle-left');
+                  const id = window.__touchDrag.down && window.__touchDrag.down.id;
+                  return {
+                    width: Math.round(document.querySelector('#fe-left-panel').getBoundingClientRect().width),
+                    captured: id !== undefined && handle.hasPointerCapture(id),
+                    saved: localStorage.getItem('check-tooltips-wide-left-width'),
+                    description: handle.getAttribute('aria-description'),
+                  };
+                })()""")
+                check("a real touch drag on a panel handle captures the pointer and resizes the panel",
+                      bool(down) and down.get("x") == round(center["x"]) and captured_start.get("captured")
+                      and width_before + 55 <= mid["width"] <= width_before + 65 and mid["captured"]
+                      and mid["description"] == f"{mid['width']} px wide"
+                      and after_drag["width"] == mid["width"] and not after_drag["captured"]
+                      and after_drag["saved"] == str(after_drag["width"]) and after_drag["description"] == mid["description"],
+                      f"before {width_before}, down {down}, captured {captured_start}, mid {mid}, after {after_drag}")
+                await cdp.evaluate("document.querySelector('.fe-panel-handle-left').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))")
+                await asyncio.sleep(0.1)
+
+                # Long press with real touch opens the tooltip and blocks the tap action.
+                touch_selector = ".fe-map-toolbar [data-action='toggle-map-only']"
+                await cdp.evaluate("""(() => {
+                  const el = document.querySelector('.fe-map-toolbar [data-action="toggle-map-only"]');
+                  window.__touchTipButton = el;
+                  window.__touchRawClicks = 0;
+                  document.addEventListener('click', (event) => {
+                    if (event.target.closest && event.target.closest('[data-tooltip]') === el) window.__touchRawClicks += 1;
+                  }, true);
+                })()""")
+                center = await center_of(cdp, touch_selector)
+                await cdp.call("Input.dispatchTouchEvent", {
+                    "type": "touchStart",
+                    "touchPoints": [{"x": center["x"], "y": center["y"], "id": 2, "radiusX": 2, "radiusY": 2, "force": 1}],
+                })
+                await asyncio.sleep(0.85)
+                touch_state = await tip_state(cdp, touch_selector)
+                touch_image = await screenshot(cdp)
+                touch_pixels, touch_pixels_detail = pixel_check(touch_image, touch_state)
+                await cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                await asyncio.sleep(0.3)
+                touch_end = await cdp.evaluate("""(() => {
+                  const el = window.__touchTipButton;
+                  const app = document.querySelector('.fe-app');
+                  return {
+                    open: el.classList.contains('is-tip-open'),
+                    rawClicks: window.__touchRawClicks,
+                    collapsed: app.classList.contains('is-left-collapsed') || app.classList.contains('is-right-collapsed'),
+                  };
+                })()""")
+                check("a real touch long press shows the tooltip and blocks the tap action",
+                      touch_state.get("tipOpen") and visible_style_ok(touch_state, touch_state.get("label") or "")
+                      and side_ok(touch_state) and inside_viewport(touch_state) and touch_pixels
+                      and touch_end.get("open") and touch_end.get("rawClicks") == 1
+                      and not touch_end.get("collapsed"),
+                      f"end {touch_end} | {detail(touch_state)} | {touch_pixels_detail}")
+                await cdp.evaluate("document.querySelector('[data-tooltip].is-tip-open')?.classList.remove('is-tip-open')")
+            finally:
+                await cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": False})
 
             errors = await cdp.evaluate("window.__tooltipsPage.errors || []")
             check("no page errors", not errors, " | ".join(errors[:2]))

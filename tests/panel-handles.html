@@ -258,19 +258,25 @@ const latToY = (lat, zoom) => {
       key('ArrowRight');
       await wait(50);
       const widthAfterOne = box(left).width;
+      const statusAfterOne = host.querySelector('[data-el="sr-status"]').textContent;
       key('ArrowRight', { shiftKey: true });
       await wait(50);
       const widthAfterShift = box(left).width;
-      check('the arrow keys resize the focused handle, save the width, and update its width details',
+      const statusAfterShift = host.querySelector('[data-el="sr-status"]').textContent;
+      check('the arrow keys resize the focused handle, save the width, update its width details and announce it',
         Math.abs(widthAfterOne - (keyStart + 16)) <= 2 && Math.abs(widthAfterShift - (widthAfterOne + 64)) <= 2
-          && leftHandle.getAttribute('aria-description') === `${Math.round(widthAfterShift)} px wide`,
-        `width ${Math.round(keyStart)} -> ${Math.round(widthAfterOne)} -> ${Math.round(widthAfterShift)}, aria ${leftHandle.getAttribute('aria-description')}`);
+          && leftHandle.getAttribute('aria-description') === `${Math.round(widthAfterShift)} px wide`
+          && statusAfterOne === `Left panel ${Math.round(widthAfterOne)} px wide`
+          && statusAfterShift === `Left panel ${Math.round(widthAfterShift)} px wide`,
+        `width ${Math.round(keyStart)} -> ${Math.round(widthAfterOne)} -> ${Math.round(widthAfterShift)}, aria ${leftHandle.getAttribute('aria-description')}, status "${statusAfterOne}" / "${statusAfterShift}"`);
       key('Home');
       await wait(50);
+      const statusAfterHome = host.querySelector('[data-el="sr-status"]').textContent;
       check('Home resets the focused handle to the default width and clears the saved width',
         Math.abs(box(left).width - startLeft.width) <= 2
-          && localStorage.getItem('check-panel-handles-wide-left-width') === '',
-        `width ${Math.round(box(left).width)} default ${Math.round(startLeft.width)}, saved "${localStorage.getItem('check-panel-handles-wide-left-width')}"`);
+          && localStorage.getItem('check-panel-handles-wide-left-width') === ''
+          && statusAfterHome === `Left panel ${Math.round(box(left).width)} px wide`,
+        `width ${Math.round(box(left).width)} default ${Math.round(startLeft.width)}, saved "${localStorage.getItem('check-panel-handles-wide-left-width')}", status "${statusAfterHome}"`);
 
       const rightWidthBefore = box(right).width;
       const rightGrab = box(rightHandle).left + 10;

@@ -199,7 +199,7 @@ HTML,
 
 <h2>Panels and the map</h2>
 <p>Each side panel has a handle on the map edge. Click the handle to hide or show the panel. Drag the handle to change the panel width. The arrow on the handle shows the direction it moves.</p>
-<p>With a handle in focus, press the left or right arrow key to change the panel width by 16 px, or hold Shift for 64 px. Press Home, or double-click the handle, to go back to the default width. On a window at least 1101 px wide, the <strong>Reset layout</strong> button in the map toolbar shows both panels at their default widths.</p>
+<p>With a handle in focus, press the left or right arrow key to change the panel width by 16 px, or hold Shift for 64 px. Press Home, or double-click the handle, to go back to the default width. On a window at least 1101 px wide, the <strong>Reset layout</strong> button in the map toolbar shows both panels at their default widths. Hover or focus a handle to see its name and shortcut, and its width while the panel is open. On a touch screen, press and hold the handle to see its tip.</p>
 <p>Press <strong>[</strong> to hide or show the left panel, or <strong>]</strong> to hide or show the right panel. The <strong>Map only</strong> button in the map toolbar hides both panels, and a second click shows them again.</p>
 <p>The editor remembers each panel's open or closed state and width in this browser. A wide screen and a smaller screen keep separate choices. When the window gets smaller, the editor shrinks a panel that would leave less than 240 px for the map. If a panel that holds the focus closes, focus moves to its handle. On a narrow screen the left list slides over the map, and the right handle is available from 701 px up.</p>
 
@@ -481,6 +481,7 @@ HTML,
     <li>Use the <strong>Read labels</strong> button to hear the label mode and the selected or hovered item, including gate widths.</li>
     <li>A screen reader hears the name and detail of the hovered or selected item, and the new label choice after the <strong>L</strong> key.</li>
     <li>On a touch screen, tap an item to select it and show its name. Press and hold to show the name under your finger.</li>
+    <li>Icon buttons and panel handles show a tip on hover or keyboard focus. On a touch screen, press and hold the control to show its tip.</li>
     <li>On narrow screens, wide tables show card rows but keep their real table headers for assistive technology.</li>
 </ul>
 

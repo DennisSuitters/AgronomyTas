@@ -1582,18 +1582,78 @@ export function createFarmEditor(mount, options = {}) {
   let tooltipFrame = 0;
   const clampVisibleTooltips = () => {
     tooltipFrame = 0;
-    document.querySelectorAll('[data-tooltip]:hover, [data-tooltip]:focus-visible').forEach(clampTooltip);
+    document.querySelectorAll('[data-tooltip]:hover, [data-tooltip]:focus-visible, [data-tooltip].is-tip-open').forEach(clampTooltip);
   };
   const scheduleTooltipClamp = () => {
     if (tooltipFrame) return;
     tooltipFrame = requestAnimationFrame(clampVisibleTooltips);
   };
+  // A long press on a touch screen shows the tooltip, then a tap hides it.
+  const TIP_TOUCH_DELAY = 500;
+  const TIP_TOUCH_HIDE = 3000;
+  let touchTipTimer = 0;
+  let touchTipHide = 0;
+  let touchTipStart = null;
+  let suppressTouchTipClick = null;
+  const clearTouchTipPress = () => {
+    if (touchTipTimer) window.clearTimeout(touchTipTimer);
+    touchTipTimer = 0;
+    touchTipStart = null;
+  };
+  const closeTouchTip = () => {
+    clearTouchTipPress();
+    if (touchTipHide) window.clearTimeout(touchTipHide);
+    touchTipHide = 0;
+    suppressTouchTipClick = null;
+    document.querySelectorAll('[data-tooltip].is-tip-open').forEach((node) => node.classList.remove('is-tip-open'));
+  };
+  listen(root, 'pointerdown', (event) => {
+    if (event.pointerType !== 'touch') {
+      if (document.querySelector('[data-tooltip].is-tip-open')) closeTouchTip();
+      return;
+    }
+    closeTouchTip();
+    const node = event.target.closest?.('[data-tooltip]');
+    if (!node) return;
+    touchTipStart = { node, x: event.clientX, y: event.clientY };
+    touchTipTimer = window.setTimeout(() => {
+      touchTipTimer = 0;
+      if (!touchTipStart) return;
+      const tip = touchTipStart.node;
+      touchTipStart = null;
+      suppressTouchTipClick = tip;
+      tip.classList.add('is-tip-open');
+      scheduleTooltipClamp();
+      touchTipHide = window.setTimeout(closeTouchTip, TIP_TOUCH_HIDE);
+    }, TIP_TOUCH_DELAY);
+  }, { capture: true });
+  listen(window, 'pointermove', (event) => {
+    if (!touchTipStart || event.pointerType !== 'touch') return;
+    if (Math.abs(event.clientX - touchTipStart.x) > 10 || Math.abs(event.clientY - touchTipStart.y) > 10) {
+      clearTouchTipPress();
+    }
+  }, { capture: true });
+  listen(window, 'pointerup', clearTouchTipPress, { capture: true });
+  listen(window, 'pointercancel', clearTouchTipPress, { capture: true });
+  listen(root, 'click', (event) => {
+    if (!suppressTouchTipClick) return;
+    const node = suppressTouchTipClick;
+    suppressTouchTipClick = null;
+    if (event.target.closest?.('[data-tooltip]') === node) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, { capture: true });
   listen(document, 'mouseover', scheduleTooltipClamp);
   listen(document, 'focusin', scheduleTooltipClamp);
-  listen(document, 'scroll', scheduleTooltipClamp, true);
+  listen(document, 'scroll', scheduleTooltipClamp, { capture: true });
   listen(window, 'resize', scheduleTooltipClamp);
+  const tooltipObserver = new MutationObserver(scheduleTooltipClamp);
+  tooltipObserver.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-label', 'aria-description'] });
   controller.signal.addEventListener('abort', () => {
     if (tooltipFrame) cancelAnimationFrame(tooltipFrame);
+    tooltipObserver.disconnect();
+    closeTouchTip();
   });
 
   let currentPanelLayout = panelLayout();
@@ -1608,6 +1668,7 @@ export function createFarmEditor(mount, options = {}) {
       side, pointerId: event.pointerId, startX: event.clientX,
       startWidth, startMapWidth: mapPaneWidth(), width: startWidth, moved: false,
     };
+    try { handle.setPointerCapture?.(event.pointerId); } catch {}
   });
   listen(window, 'pointermove', (event) => {
     if (!panelDrag || event.pointerId !== panelDrag.pointerId) return;
@@ -1621,9 +1682,14 @@ export function createFarmEditor(mount, options = {}) {
   });
   const endPanelDrag = (event) => {
     if (!panelDrag || event.pointerId !== panelDrag.pointerId) return;
+    const handle = root.querySelector(`.fe-panel-handle-${panelDrag.side}`);
+    try {
+      if (handle?.hasPointerCapture?.(panelDrag.pointerId)) handle.releasePointerCapture(panelDrag.pointerId);
+    } catch {}
     if (panelDrag.moved) {
       applyPanelWidth(panelDrag.side, panelDrag.width, true, false);
       panMapByWidthChange(panelDrag.side, mapPaneWidth() - panelDrag.startMapWidth);
+      announcePanelWidth(panelDrag.side, panelDrag.width);
       suppressPanelClick = true;
       window.setTimeout(() => { suppressPanelClick = false; }, 0);
     }
@@ -1645,6 +1711,7 @@ export function createFarmEditor(mount, options = {}) {
       ? 0
       : panelWidth(side) + direction * step * (side === 'left' ? 1 : -1);
     applyPanelWidth(side, width);
+    announcePanelWidth(side, panelWidth(side));
   });
   listen(root, 'dblclick', (event) => {
     const handle = event.target.closest?.('.fe-panel-handle');
@@ -1652,6 +1719,7 @@ export function createFarmEditor(mount, options = {}) {
     const side = handle.classList.contains('fe-panel-handle-left') ? 'left' : 'right';
     applyPanelWidth(side, 0);
     applyPanelCollapsed(side, false);
+    announcePanelWidth(side, panelWidth(side));
   });
 
   let fitDone = false;
@@ -12719,6 +12787,11 @@ export function createFarmEditor(mount, options = {}) {
     handle.setAttribute('aria-description', `${now} px wide`);
   }
 
+  /** Tell a screen reader the new panel width while the handle keeps the focus. */
+  function announcePanelWidth(side, width) {
+    announce(`${side === 'left' ? 'Left' : 'Right'} panel ${Math.round(width || panelWidth(side))} px wide`);
+  }
+
   /** Hide or show a side panel, so the map can fill the width. */
   function applyPanelCollapsed(side, value, save = true) {
     const collapsed = Boolean(value);
@@ -12756,6 +12829,7 @@ export function createFarmEditor(mount, options = {}) {
       applyPanelCollapsed(side, false);
       applyPanelWidth(side, 0);
     }
+    announce('Panels reset to default widths');
   }
 
   /** Re-read panel choices on a layout change, and keep widths inside the window. */

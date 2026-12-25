@@ -241,6 +241,27 @@ const backLinkOk = (panel) => {
       const version = weatherHost.querySelector('[data-el="app-version"]');
       check('the editor shows the app version from the mount data', Boolean(version) && version.textContent.trim() === 'v9.9.9',
         version?.textContent || 'no version');
+      const userRow = weatherHost.querySelector('.fe-sidebar.fe-right > .fe-user-row');
+      const userName = userRow?.querySelector('.fe-user-name');
+      const userButtons = userRow
+        ? [...userRow.querySelectorAll('.fe-user-links .fe-mini:not([hidden]), [data-action="sign-out"]')]
+        : [];
+      const rowBox = userRow?.getBoundingClientRect();
+      const nameBox = userName?.getBoundingClientRect();
+      const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      const buttonBoxes = userButtons.map((button) => button.getBoundingClientRect());
+      const wrapped = Boolean(rowBox && nameBox) && buttonBoxes.some((box) => box.top >= nameBox.bottom - 1);
+      const inside = Boolean(rowBox) && buttonBoxes.every((box) => box.left >= rowBox.left - 1 && box.right <= rowBox.right + 1
+        && box.top >= rowBox.top - 1 && box.bottom <= rowBox.bottom + 1);
+      check('the account bar wraps its buttons below the user name at the default panel width without overlap or overflow',
+        Boolean(rowBox && nameBox) && userButtons.length >= 6 && rowBox.width <= 360
+          && rowBox.height > 40 && wrapped && inside
+          && buttonBoxes.every((box) => !overlaps(box, nameBox))
+          && userRow.scrollWidth <= userRow.clientWidth + 1,
+        `row ${Math.round(rowBox?.width || 0)}x${Math.round(rowBox?.height || 0)}, buttons ${userButtons.length}, `
+          + `name ${Math.round(nameBox?.width || 0)}x${Math.round(nameBox?.height || 0)}, `
+          + `scroll ${userRow?.scrollWidth}/${userRow?.clientWidth}, wrapped ${wrapped}, inside ${inside}, `
+          + buttonBoxes.map((box) => `${Math.round(box.left)}..${Math.round(box.right)} y${Math.round(box.top)}`).join(' '));
     } finally {
       weatherEditor.destroy();
       weatherHost.remove();

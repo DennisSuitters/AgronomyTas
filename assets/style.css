@@ -136,7 +136,8 @@ body[data-theme="hc"] {
 }
 
 [data-tooltip]:hover,
-[data-tooltip]:focus-visible {
+[data-tooltip]:focus-visible,
+[data-tooltip].is-tip-open {
   z-index: 100;
 }
 
@@ -165,10 +166,16 @@ body[data-theme="hc"] {
 }
 
 [data-tooltip]:hover::after,
-[data-tooltip]:focus-visible::after {
+[data-tooltip]:focus-visible::after,
+[data-tooltip].is-tip-open::after {
   content: attr(aria-label);
   opacity: 1;
   visibility: visible;
+}
+
+/* Wait a moment before a hover tooltip opens, so moving across a toolbar is calm. */
+[data-tooltip]:hover::after {
+  transition-delay: 0.25s;
 }
 
 [data-tooltip]::after,
@@ -251,9 +258,25 @@ body[data-theme="hc"] {
   }
 }
 
+.fe-panel-handle:hover::after,
+.fe-panel-handle:focus-visible::after,
+.fe-panel-handle.is-tip-open::after {
+  content: attr(aria-label) " (" attr(aria-keyshortcuts) ")";
+}
+
 .fe-panel-handle[aria-description]:hover::after,
-.fe-panel-handle[aria-description]:focus-visible::after {
-  content: attr(aria-label) " — " attr(aria-description);
+.fe-panel-handle[aria-description]:focus-visible::after,
+.fe-panel-handle[aria-description].is-tip-open::after {
+  content: attr(aria-label) " — " attr(aria-description) " (" attr(aria-keyshortcuts) ")";
+}
+
+@media (forced-colors: active) {
+  [data-tooltip]::after {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
 }
 
 .fe-icon {
@@ -3334,7 +3357,7 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
 }
 
 /* Panels that make their own stacking context rise while one of their tooltips is open. */
-:is(.fe-map-toolbar, .fe-map-style-bar, .fe-group-bar, .fe-left-bar):has([data-tooltip]:is(:hover, :focus-visible)) {
+:is(.fe-map-toolbar, .fe-map-style-bar, .fe-group-bar, .fe-left-bar):has([data-tooltip]:is(:hover, :focus-visible, .is-tip-open)) {
   z-index: 1000;
 }
 
@@ -4342,6 +4365,7 @@ body[data-theme="hc"] .fe-due-alert { background: #000; color: #fff; border: 1px
 .fe-app a,
 .fe-app summary,
 .fe-app label { touch-action: manipulation; }
+.fe-app .fe-panel-handle { touch-action: none; }
 
 .fe-readonly-banner.fe-worker-banner {
   top: 52px;
@@ -4818,18 +4842,18 @@ body[data-theme="hc"] .fe-due-alert { background: #000; color: #fff; border: 1px
 
 /* ------------------- account bar and panel drop-downs 2026 --------------- */
 
-/* Account area at the top of the right pane, all items on one line. */
+/* Account area at the top of the right pane. The links wrap onto a new line
+   when the panel is narrow, so the buttons stay inside the panel. */
 .fe-sidebar.fe-right > .fe-user-row {
   min-height: 0;
   flex: 0 0 auto;
-  flex-wrap: nowrap;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   margin: 0;
   padding: 6px 10px;
   border: 0;
   border-bottom: 1px solid var(--fe-line);
   border-radius: 0;
-  overflow: hidden;
 }
 
 .fe-sidebar.fe-right > .fe-user-row .fe-user-name {
@@ -4856,10 +4880,12 @@ body[data-theme="hc"] .fe-due-alert { background: #000; color: #fff; border: 1px
 
 .fe-sidebar.fe-right > .fe-user-row .fe-user-links {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .fe-sidebar.fe-right > .fe-user-row .fe-mini {
@@ -4867,6 +4893,7 @@ body[data-theme="hc"] .fe-due-alert { background: #000; color: #fff; border: 1px
   padding: 0 5px;
   font-size: 0.625rem;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 /* Standalone page views used by the Preferences, Reports and Rainfall pages. */
