@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panel handles check</title>
+<!--
+  Check the desktop panel collapse handles in the map view, with a fake API:
+  the left and right panels start open, the title X is hidden, each handle
+  hides and reopens its panel, and the map fills the full width.
+  The page reads and writes no farm data.
+  Run: bin/check-all.sh browser:panel-handles.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:100%}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Panel farm" data-storage-key="check-panel-handles"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { until, click, json, installFetch, clearKeys, wait } from './mock-api.js';
+
+function square(lat, lng, metres) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+const farms = [{
+  id: 1, name: 'Panel farm', area_unit: 'acres', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [], version: 1,
+  feature_count: 1, animal_count: 0, created_at: '',
+}];
+const features = [{
+  id: 1, farm_id: 1, name: 'Panel paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: '', color: '#8a9a5b', notes: '', points: square(-37.65, 144.75, 200),
+  gates: [], area_sqm: 4046.86, length_m: 0, svg: '', version: 1,
+}];
+const authHeaders = {
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+};
+const ok = (data, status = 200) => json(data, status, authHeaders);
+
+installFetch(async ({ resource, method }) => {
+  if (resource === 'auth') {
+    if (method === 'DELETE') return new Response(null, { status: 204 });
+    return ok({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*' } });
+  }
+  if (resource === 'farms') return ok(farms);
+  if (resource === 'features') return ok(features);
+  if (['livestock', 'reminders', 'records', 'animal-records', 'photos', 'treatment-rules'].includes(resource)) return ok([]);
+  if (resource === 'weather-config') return ok({ configured: false, source: '', provider: 'OpenWeatherMap', mode: 'forecast', location: null });
+  if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
+  if (resource === 'history') return ok({ items: [], total: 0 });
+  if (resource === 'storage') return ok({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 }, tiles: {} });
+  if (resource === 'trash') return ok({ features: [], animals: [] });
+  if (resource === 'notifications') return ok({ configured: false, count: 0, channels: {} });
+  return ok({});
+});
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, pass, detail = '') => log.push((pass ? 'PASS ' : 'FAIL ') + name + (pass || !detail ? '' : ' :: ' + detail));
+
+const box = (node) => node.getBoundingClientRect();
+const visible = (node) => {
+  if (!node) return false;
+  const style = getComputedStyle(node);
+  return style.display !== 'none' && style.visibility !== 'hidden' && box(node).width > 0 && box(node).height > 0;
+};
+const near = (a, b) => Math.abs(a - b) <= 1;
+const rectText = (node) => {
+  const r = box(node);
+  return `${Math.round(r.left)}..${Math.round(r.right)} (w ${Math.round(r.width)})`;
+};
+
+(async () => {
+  try {
+    clearKeys('check-panel-handles');
+    const host = document.getElementById('farm');
+    const editor = createFarmEditor(host, { storageKey: 'check-panel-handles' });
+    try {
+      await until(() => host.querySelector('.fe-feature-row'), 'editor data');
+      const app = await until(() => host.querySelector('.fe-app'), 'editor app');
+      const left = host.querySelector('#fe-left-panel');
+      const right = host.querySelector('#fe-right-panel');
+      const map = host.querySelector('.fe-map-pane');
+      const workspace = host.querySelector('.fe-workspace');
+      const close = host.querySelector('.fe-left-close');
+      const leftHandle = host.querySelector('.fe-panel-handle-left');
+      const rightHandle = host.querySelector('.fe-panel-handle-right');
+      await wait(80);
+
+      const startMapWidth = box(map).width;
+      const startLeft = box(left);
+      const startRight = box(right);
+      const startWorkspace = box(workspace);
+
+      check('the left and right panels start open with the map between them',
+        visible(left) && visible(right) && near(box(map).left, startLeft.right) && near(box(map).right, startRight.left),
+        `left ${rectText(left)}, map ${rectText(map)}, right ${rectText(right)}`);
+      check('the title X is hidden on desktop', !visible(close), `display ${close ? getComputedStyle(close).display : 'missing'}`);
+      check('the handles sit on the left and right map edges and start expanded',
+        visible(leftHandle) && visible(rightHandle)
+          && near(box(leftHandle).left, box(map).left) && near(box(rightHandle).right, box(map).right)
+          && leftHandle.getAttribute('aria-controls') === 'fe-left-panel'
+          && rightHandle.getAttribute('aria-controls') === 'fe-right-panel'
+          && leftHandle.getAttribute('aria-expanded') === 'true'
+          && rightHandle.getAttribute('aria-expanded') === 'true'
+          && /^Hide /.test(leftHandle.getAttribute('aria-label') || '')
+          && /^Hide /.test(rightHandle.getAttribute('aria-label') || ''),
+        `left handle ${rectText(leftHandle)}, right handle ${rectText(rightHandle)}, map ${rectText(map)}`);
+
+      click(leftHandle);
+      await until(() => app.classList.contains('is-left-collapsed') && leftHandle.getAttribute('aria-expanded') === 'false', 'left panel collapsed');
+      await wait(50);
+      check('the left handle hides the left panel and the map fills the left edge',
+        !visible(left) && near(box(map).left, startWorkspace.left) && box(map).width > startMapWidth
+          && near(box(leftHandle).left, box(map).left)
+          && /^Show /.test(leftHandle.getAttribute('aria-label') || ''),
+        `left ${rectText(left)}, map ${rectText(map)}, workspace ${rectText(workspace)}, width ${Math.round(startMapWidth)}`);
+
+      const afterLeftWidth = box(map).width;
+      click(rightHandle);
+      await until(() => app.classList.contains('is-right-collapsed') && rightHandle.getAttribute('aria-expanded') === 'false', 'right panel collapsed');
+      await wait(50);
+      check('the right handle hides the right panel and the map fills the full width',
+        !visible(right) && near(box(map).left, startWorkspace.left) && near(box(map).right, startWorkspace.right)
+          && box(map).width > afterLeftWidth && near(box(map).width, startWorkspace.width)
+          && near(box(rightHandle).right, box(map).right)
+          && /^Show /.test(rightHandle.getAttribute('aria-label') || ''),
+        `map ${rectText(map)}, workspace ${rectText(workspace)}, width ${Math.round(afterLeftWidth)}`);
+
+      click(leftHandle);
+      await until(() => !app.classList.contains('is-left-collapsed') && leftHandle.getAttribute('aria-expanded') === 'true', 'left panel reopened');
+      await wait(50);
+      check('the left handle reopens the left panel while the right panel stays hidden',
+        visible(left) && !visible(right) && near(box(map).left, startLeft.right) && near(box(map).right, startWorkspace.right)
+          && /^Hide /.test(leftHandle.getAttribute('aria-label') || ''),
+        `left ${rectText(left)}, map ${rectText(map)}, right ${rectText(right)}`);
+
+      click(rightHandle);
+      await until(() => !app.classList.contains('is-right-collapsed') && rightHandle.getAttribute('aria-expanded') === 'true', 'right panel reopened');
+      await wait(50);
+      check('the right handle reopens the right panel and the map sits between the panels again',
+        visible(left) && visible(right) && near(box(map).left, startLeft.right) && near(box(map).right, startRight.left)
+          && near(box(map).width, startMapWidth) && near(box(left).left, startLeft.left) && near(box(right).left, startRight.left)
+          && near(box(leftHandle).left, box(map).left) && near(box(rightHandle).right, box(map).right)
+          && leftHandle.getAttribute('aria-expanded') === 'true' && rightHandle.getAttribute('aria-expanded') === 'true'
+          && /^Hide /.test(rightHandle.getAttribute('aria-label') || ''),
+        `left ${rectText(left)}, map ${rectText(map)}, right ${rectText(right)}, start map ${Math.round(startMapWidth)}`);
+    } finally {
+      editor.destroy();
+    }
+    check('no page errors happened during the checks', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    check('the check ran to the end', false, error?.message || String(error));
+  }
+  const failed = log.filter((line) => line.startsWith('FAIL ')).length;
+  const output = document.createElement('pre');
+  output.id = 'check-output';
+  output.textContent = log.join('\n') + `\nPANEL HANDLES CHECK ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.appendChild(output);
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  document.title = failed ? 'Panel handles check FAIL' : 'Panel handles check PASS';
+})();
+</script>
+</body>
+</html>

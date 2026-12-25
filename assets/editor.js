@@ -761,6 +761,8 @@ export function createFarmEditor(mount, options = {}) {
     redoHistory: [],
     selectBox: false,
     leftOpen: false,
+    leftCollapsed: false,
+    rightCollapsed: false,
     reminders: [],
     reminderFormOpen: false,
     reminderFormLink: '',
@@ -965,6 +967,8 @@ export function createFarmEditor(mount, options = {}) {
         </aside>
 
         <section class="fe-map-pane" id="fe-map-pane" aria-label="Farm map">
+          <button type="button" class="fe-panel-handle fe-panel-handle-left" data-action="toggle-left-panel" aria-controls="fe-left-panel" aria-expanded="true" aria-label="Hide the areas and livestock list" data-tooltip="Hide the areas and livestock list"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
+          <button type="button" class="fe-panel-handle fe-panel-handle-right" data-action="toggle-right-panel" aria-controls="fe-right-panel" aria-expanded="true" aria-label="Hide the details panel" data-tooltip="Hide the details panel"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
           <div class="fe-canvas-wrap"><canvas data-el="canvas" tabindex="0" role="application" aria-label="Farm map. Arrow keys move the map, plus and minus zoom, and 0 fits the farm. N and Shift+N step through the nearest items. Press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin. Hold Shift and drag a box to select several items, then drag a selected area to move the group. Press L to change the map labels. In the area tool, press P to add a point at the map centre and Enter to finish. In gate placing, Enter places the gate at the map centre."></canvas></div>
           <div class="fe-readonly-banner" data-el="readonly-banner" hidden><strong>Read-only view</strong><span>You can look at the map and print it. Changes are off.</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="print">Print map</button></div>
           <div class="fe-readonly-banner fe-worker-banner" data-el="worker-banner" hidden><strong>Worker access</strong><span>You can add records, weights, photos and reminders. Changes to areas, settings and exports are off.</span></div>
@@ -1008,7 +1012,7 @@ export function createFarmEditor(mount, options = {}) {
           <div class="fe-map-menu" data-el="map-menu" role="menu" aria-label="Map actions" hidden></div>
         </section>
 
-        <aside class="fe-sidebar fe-right" aria-label="Editor">
+        <aside class="fe-sidebar fe-right" id="fe-right-panel" aria-label="Editor">
           <div class="fe-user-row" data-el="user-row" hidden>
             <span class="fe-user-name"><strong data-el="user-name"></strong><small data-el="user-role"></small></span>
             <span class="fe-user-links">
@@ -12539,6 +12543,20 @@ export function createFarmEditor(mount, options = {}) {
     renderToolbar();
   }
 
+  /** Hide or show a desktop side panel, so the map can fill the width. */
+  function applyPanelCollapsed(side, value) {
+    const collapsed = Boolean(value);
+    const name = side === 'left' ? 'areas and livestock list' : 'details panel';
+    state[side === 'left' ? 'leftCollapsed' : 'rightCollapsed'] = collapsed;
+    root.classList.toggle(side === 'left' ? 'is-left-collapsed' : 'is-right-collapsed', collapsed);
+    const handle = root.querySelector(`.fe-panel-handle-${side}`);
+    if (!handle) return;
+    const label = `${collapsed ? 'Show' : 'Hide'} the ${name}`;
+    handle.setAttribute('aria-expanded', String(!collapsed));
+    handle.setAttribute('aria-label', label);
+    handle.dataset.tooltip = label;
+  }
+
   function moveSelectedGroup(areaId) {
     if (!state.permissions.bulk || !state.permissions.edit) {
       showToast('You do not have permission to use bulk actions.', 'error');
@@ -18109,6 +18127,8 @@ export function createFarmEditor(mount, options = {}) {
       if (action === 'fit') engine.fitAll();
       if (action === 'select-box') toggleSelectBox();
       if (action === 'toggle-left') applyLeftOpen(!state.leftOpen);
+      if (action === 'toggle-left-panel') applyPanelCollapsed('left', !state.leftCollapsed);
+      if (action === 'toggle-right-panel') applyPanelCollapsed('right', !state.rightCollapsed);
       if (action === 'zoom-selection') zoomToSelection();
       if (action === 'toggle-layers') toggleLayers();
       if (action === 'close-dialog') closeClickedDialog(event);

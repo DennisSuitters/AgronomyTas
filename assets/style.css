@@ -3005,7 +3005,8 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
 
 /* ------------------------- selection additions 2026 ------------------------ */
 
-.fe-left-toggle {
+.fe-left-toggle,
+.fe-left-close {
   display: none;
 }
 
@@ -3142,7 +3143,8 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
     font-weight: 650;
   }
 
-  .fe-left-toggle {
+  .fe-left-toggle,
+  .fe-left-close {
     display: inline-flex;
   }
 
@@ -3162,6 +3164,99 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
     max-height: 100dvh;
     border-right: 1px solid var(--fe-line);
     box-shadow: 0 18px 40px rgba(9, 14, 22, 0.24);
+  }
+}
+
+/* Handles on the map edge collapse and reopen the side panels on desktop. */
+.fe-panel-handle {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--fe-line);
+  background: var(--fe-panel);
+  color: var(--fe-muted);
+  box-shadow: var(--fe-shadow);
+  transform: translateY(-50%);
+}
+
+.fe-panel-handle:hover {
+  background: var(--fe-panel-soft);
+  color: var(--fe-ink);
+}
+
+.fe-panel-handle-left {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+}
+
+.fe-panel-handle-right {
+  right: 0;
+  border-right: 0;
+  border-radius: 8px 0 0 8px;
+}
+
+.fe-handle-chevron {
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+}
+
+.fe-panel-handle-left .fe-handle-chevron {
+  border-right: 6px solid currentColor;
+}
+
+.fe-panel-handle-left[aria-expanded="false"] .fe-handle-chevron {
+  border-right: 0;
+  border-left: 6px solid currentColor;
+}
+
+.fe-panel-handle-right .fe-handle-chevron {
+  border-left: 6px solid currentColor;
+}
+
+.fe-panel-handle-right[aria-expanded="false"] .fe-handle-chevron {
+  border-left: 0;
+  border-right: 6px solid currentColor;
+}
+
+@media (min-width: 1021px) {
+  .fe-panel-handle {
+    display: flex;
+  }
+
+  .fe-app.is-left-collapsed .fe-workspace {
+    grid-template-columns: minmax(0, 1fr) 350px;
+  }
+
+  .fe-app.is-right-collapsed .fe-workspace {
+    grid-template-columns: 306px minmax(0, 1fr);
+  }
+
+  .fe-app.is-left-collapsed .fe-sidebar.fe-left,
+  .fe-app.is-right-collapsed .fe-sidebar.fe-right {
+    display: none;
+  }
+
+  .fe-app.is-left-collapsed.is-right-collapsed .fe-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1021px) and (max-width: 1180px) {
+  .fe-app.is-left-collapsed .fe-workspace {
+    grid-template-columns: minmax(0, 1fr) 318px;
+  }
+
+  .fe-app.is-right-collapsed .fe-workspace {
+    grid-template-columns: 274px minmax(0, 1fr);
   }
 }
 

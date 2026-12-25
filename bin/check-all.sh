@@ -74,6 +74,7 @@ BROWSER_PAGES=(
   new-tools.html
   offline-persistence.html
   pages.html
+  panel-handles.html
   performance.html
   photo-gallery.html
   races.html
