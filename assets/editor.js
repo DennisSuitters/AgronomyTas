@@ -684,6 +684,7 @@ export function createFarmEditor(mount, options = {}) {
   /** Save panel layout per screen class, so a desktop choice does not change a phone view. */
   const panelLayout = () => (window.innerWidth <= 1020 ? 'compact' : 'wide');
   const panelStoreKey = (side, name) => `${storageKey}-${panelLayout()}-${side}-${name}`;
+  const collapsedKey = (side) => (side === 'left' ? 'leftCollapsed' : 'rightCollapsed');
   const PANEL_MIN_WIDTH = 200;
   const PANEL_MAX_WIDTH = 560;
   function clampPanelWidth(width) {
@@ -1544,9 +1545,10 @@ export function createFarmEditor(mount, options = {}) {
     if (!handle || event.button !== 0 || handle.getAttribute('aria-expanded') === 'false') return;
     const side = handle.classList.contains('fe-panel-handle-left') ? 'left' : 'right';
     const sidebar = root.querySelector(side === 'left' ? '#fe-left-panel' : '#fe-right-panel');
+    const startWidth = sidebar?.getBoundingClientRect().width || 0;
     panelDrag = {
       side, pointerId: event.pointerId, startX: event.clientX,
-      startWidth: sidebar?.getBoundingClientRect().width || 0, moved: false,
+      startWidth, width: startWidth, moved: false,
     };
   });
   listen(window, 'pointermove', (event) => {
@@ -1555,13 +1557,13 @@ export function createFarmEditor(mount, options = {}) {
     if (Math.abs(dx) > 3) panelDrag.moved = true;
     if (!panelDrag.moved) return;
     event.preventDefault();
-    applyPanelWidth(panelDrag.side, panelDrag.side === 'left' ? panelDrag.startWidth + dx : panelDrag.startWidth - dx, false);
+    const target = panelDrag.side === 'left' ? panelDrag.startWidth + dx : panelDrag.startWidth - dx;
+    panelDrag.width = applyPanelWidth(panelDrag.side, target, false);
   });
   const endPanelDrag = (event) => {
     if (!panelDrag || event.pointerId !== panelDrag.pointerId) return;
     if (panelDrag.moved) {
-      const sidebar = root.querySelector(panelDrag.side === 'left' ? '#fe-left-panel' : '#fe-right-panel');
-      applyPanelWidth(panelDrag.side, sidebar?.getBoundingClientRect().width || 0);
+      applyPanelWidth(panelDrag.side, panelDrag.width);
       suppressPanelClick = true;
       window.setTimeout(() => { suppressPanelClick = false; }, 0);
     }
@@ -12612,6 +12614,7 @@ export function createFarmEditor(mount, options = {}) {
 
   /** Shift the view so the map content stays on screen when the map grows. */
   function panMapAfterPanelChange(side, beforeWidth) {
+    if (!mapReady) return;
     const delta = mapPaneWidth() - beforeWidth;
     if (delta) engine.panByPixels(side === 'left' ? -delta / 2 : delta / 2, 0);
   }
@@ -12619,33 +12622,35 @@ export function createFarmEditor(mount, options = {}) {
   /** Hide or show a side panel, so the map can fill the width. */
   function applyPanelCollapsed(side, value, save = true) {
     const collapsed = Boolean(value);
+    const isLeft = side === 'left';
     const beforeWidth = mapReady ? mapPaneWidth() : 0;
-    const name = side === 'left' ? 'areas and livestock list' : 'details panel';
-    state[side === 'left' ? 'leftCollapsed' : 'rightCollapsed'] = collapsed;
-    root.classList.toggle(side === 'left' ? 'is-left-collapsed' : 'is-right-collapsed', collapsed);
+    const name = isLeft ? 'areas and livestock list' : 'details panel';
+    state[collapsedKey(side)] = collapsed;
+    root.classList.toggle(isLeft ? 'is-left-collapsed' : 'is-right-collapsed', collapsed);
     const handle = root.querySelector(`.fe-panel-handle-${side}`);
     if (handle) {
       const label = `${collapsed ? 'Show' : 'Hide'} the ${name}`;
       handle.setAttribute('aria-expanded', String(!collapsed));
       handle.setAttribute('aria-label', label);
-      handle.dataset.tooltip = `${label} (${side === 'left' ? '[' : ']'})`;
+      handle.dataset.tooltip = `${label} (${isLeft ? '[' : ']'})`;
     }
-    if (mapReady) panMapAfterPanelChange(side, beforeWidth);
+    panMapAfterPanelChange(side, beforeWidth);
     if (save) writeStore(panelStoreKey(side, 'collapsed'), collapsed ? '1' : '0');
     renderToolbar();
   }
 
-  /** Set a side panel width, from a drag or from storage. */
+  /** Set a side panel width, from a drag or from storage. Return the width that was used. */
   function applyPanelWidth(side, width, save = true) {
     const workspace = root.querySelector('.fe-workspace');
-    if (!workspace) return;
+    if (!workspace) return 0;
     const beforeWidth = mapReady ? mapPaneWidth() : 0;
     const next = width ? clampPanelWidth(width) : 0;
     const prop = side === 'left' ? '--fe-left-w' : '--fe-right-w';
     if (next) workspace.style.setProperty(prop, `${next}px`);
     else workspace.style.removeProperty(prop);
-    if (mapReady) panMapAfterPanelChange(side, beforeWidth);
+    panMapAfterPanelChange(side, beforeWidth);
     if (save) writeStore(panelStoreKey(side, 'width'), next ? String(next) : '');
+    return next;
   }
 
   /** Re-read the panel choices and widths when the screen changes class. */
@@ -18234,7 +18239,7 @@ export function createFarmEditor(mount, options = {}) {
           return;
         }
         const side = action === 'toggle-left-panel' ? 'left' : 'right';
-        applyPanelCollapsed(side, !state[side === 'left' ? 'leftCollapsed' : 'rightCollapsed']);
+        applyPanelCollapsed(side, !state[collapsedKey(side)]);
         return;
       }
       if (action === 'toggle-map-only') {
@@ -22333,9 +22338,9 @@ export function createFarmEditor(mount, options = {}) {
         root.querySelector('.fe-left-toggle')?.focus();
         return;
       }
-      if (side === 'right' && panelLayout() === 'compact' && window.innerWidth <= 700) return;
+      if (side === 'right' && window.innerWidth <= 700) return;
       event.preventDefault();
-      applyPanelCollapsed(side, !state[side === 'left' ? 'leftCollapsed' : 'rightCollapsed']);
+      applyPanelCollapsed(side, !state[collapsedKey(side)]);
       root.querySelector(`.fe-panel-handle-${side}`)?.focus();
       return;
     }
