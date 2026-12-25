@@ -761,8 +761,8 @@ export function createFarmEditor(mount, options = {}) {
     redoHistory: [],
     selectBox: false,
     leftOpen: false,
-    leftCollapsed: false,
-    rightCollapsed: false,
+    leftCollapsed: readStore(`${storageKey}-left-collapsed`) === '1',
+    rightCollapsed: readStore(`${storageKey}-right-collapsed`) === '1',
     reminders: [],
     reminderFormOpen: false,
     reminderFormLink: '',
@@ -1513,6 +1513,8 @@ export function createFarmEditor(mount, options = {}) {
     el[node.dataset.el] = node;
   });
   const root = mount.querySelector('.fe-app');
+  applyPanelCollapsed('left', state.leftCollapsed, false);
+  applyPanelCollapsed('right', state.rightCollapsed, false);
   const controller = new AbortController();
   const listen = (target, type, handler, options) =>
     target.addEventListener(type, handler, { ...(options || {}), signal: controller.signal });
@@ -12544,7 +12546,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   /** Hide or show a desktop side panel, so the map can fill the width. */
-  function applyPanelCollapsed(side, value) {
+  function applyPanelCollapsed(side, value, save = true) {
     const collapsed = Boolean(value);
     const name = side === 'left' ? 'areas and livestock list' : 'details panel';
     state[side === 'left' ? 'leftCollapsed' : 'rightCollapsed'] = collapsed;
@@ -12555,6 +12557,7 @@ export function createFarmEditor(mount, options = {}) {
     handle.setAttribute('aria-expanded', String(!collapsed));
     handle.setAttribute('aria-label', label);
     handle.dataset.tooltip = label;
+    if (save) writeStore(`${storageKey}-${side}-collapsed`, collapsed ? '1' : '0');
   }
 
   function moveSelectedGroup(areaId) {

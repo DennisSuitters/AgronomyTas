@@ -3206,25 +3206,17 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
   width: 0;
   height: 0;
   border-top: 5px solid transparent;
+  border-right: 6px solid currentColor;
   border-bottom: 5px solid transparent;
 }
 
-.fe-panel-handle-left .fe-handle-chevron {
-  border-right: 6px solid currentColor;
-}
-
-.fe-panel-handle-left[aria-expanded="false"] .fe-handle-chevron {
-  border-right: 0;
-  border-left: 6px solid currentColor;
-}
-
-.fe-panel-handle-right .fe-handle-chevron {
-  border-left: 6px solid currentColor;
+.fe-panel-handle-right .fe-handle-chevron,
+.fe-panel-handle[aria-expanded="false"] .fe-handle-chevron {
+  transform: rotate(180deg);
 }
 
 .fe-panel-handle-right[aria-expanded="false"] .fe-handle-chevron {
-  border-left: 0;
-  border-right: 6px solid currentColor;
+  transform: none;
 }
 
 @media (min-width: 1021px) {

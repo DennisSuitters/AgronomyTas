@@ -51,7 +51,6 @@ installFetch(async ({ resource, method }) => {
   if (resource === 'farms') return ok(farms);
   if (resource === 'features') return ok(features);
   if (['livestock', 'reminders', 'records', 'animal-records', 'photos', 'treatment-rules'].includes(resource)) return ok([]);
-  if (resource === 'weather-config') return ok({ configured: false, source: '', provider: 'OpenWeatherMap', mode: 'forecast', location: null });
   if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
   if (resource === 'history') return ok({ items: [], total: 0 });
   if (resource === 'storage') return ok({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 }, tiles: {} });
@@ -153,8 +152,33 @@ const rectText = (node) => {
           && leftHandle.getAttribute('aria-expanded') === 'true' && rightHandle.getAttribute('aria-expanded') === 'true'
           && /^Hide /.test(rightHandle.getAttribute('aria-label') || ''),
         `left ${rectText(left)}, map ${rectText(map)}, right ${rectText(right)}, start map ${Math.round(startMapWidth)}`);
+
+      click(leftHandle);
+      click(rightHandle);
+      await until(() => app.classList.contains('is-left-collapsed') && app.classList.contains('is-right-collapsed'), 'both panels collapsed for reload');
     } finally {
       editor.destroy();
+    }
+
+    const reloaded = createFarmEditor(host, { storageKey: 'check-panel-handles' });
+    try {
+      await until(() => host.querySelector('.fe-feature-row'), 'editor data after reload');
+      const app = host.querySelector('.fe-app');
+      const workspace = host.querySelector('.fe-workspace');
+      const map = host.querySelector('.fe-map-pane');
+      const leftHandle = host.querySelector('.fe-panel-handle-left');
+      const rightHandle = host.querySelector('.fe-panel-handle-right');
+      await wait(80);
+      check('a reload keeps both panels collapsed and the map at the full width',
+        app.classList.contains('is-left-collapsed') && app.classList.contains('is-right-collapsed')
+          && !visible(host.querySelector('#fe-left-panel')) && !visible(host.querySelector('#fe-right-panel'))
+          && near(box(map).left, box(workspace).left) && near(box(map).right, box(workspace).right)
+          && leftHandle.getAttribute('aria-expanded') === 'false' && rightHandle.getAttribute('aria-expanded') === 'false'
+          && /^Show /.test(leftHandle.getAttribute('aria-label') || '') && /^Show /.test(rightHandle.getAttribute('aria-label') || ''),
+        `map ${rectText(map)}, workspace ${rectText(workspace)}, left ${leftHandle.getAttribute('aria-expanded')}, right ${rightHandle.getAttribute('aria-expanded')}`);
+    } finally {
+      reloaded.destroy();
+      clearKeys('check-panel-handles');
     }
     check('no page errors happened during the checks', errors.length === 0, errors.join(' | '));
   } catch (error) {
