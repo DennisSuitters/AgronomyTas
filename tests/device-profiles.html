@@ -164,6 +164,24 @@ if (frameMode) {
       apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Device farm',
       storageKey: `check-device-${tag}`,
     });
+    window.__deviceReportMount = null;
+    window.__deviceOpenReport = async () => {
+      if (!window.__deviceReportMount) {
+        const mount = document.createElement('div');
+        mount.id = 'device-report-page';
+        mount.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:800px';
+        mount.dataset.api = '../api.php';
+        mount.dataset.icons = '../icons';
+        mount.dataset.farmName = 'Device farm';
+        mount.dataset.storageKey = `check-device-${tag}-reports`;
+        mount.dataset.page = 'reports';
+        document.body.appendChild(mount);
+        window.__deviceReportEditor = createFarmEditor(mount, { storageKey: `check-device-${tag}-reports` });
+        window.__deviceReportMount = mount;
+      }
+      await until(() => window.__deviceReportMount.querySelector('[data-el="layers-panel"] [data-action="medicine-report"]'), `frame ${tag} reports page`);
+      return window.__deviceReportMount;
+    };
     await until(() => document.querySelectorAll('.fe-feature-row').length === 1
       && document.querySelectorAll('.fe-animal-row').length === 1, `frame ${tag} rows`);
     window.__deviceReady = true;
@@ -229,7 +247,7 @@ if (frameMode) {
   const openLayers = async (doc, win, tag) => {
     const current = doc.querySelector('[data-el="layers-panel"]');
     if (current && !current.hidden) {
-      await until(() => current.querySelector('[data-action="medicine-report"]'), `${tag} layers loaded`);
+      await until(() => current.querySelector('[data-label-mode]'), `${tag} layers loaded`);
       return current;
     }
     const button = doc.querySelector('.fe-map-style-bar [data-action="toggle-layers"]');
@@ -237,17 +255,17 @@ if (frameMode) {
     button.click();
     return await until(() => {
       const node = doc.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-action="medicine-report"]') ? node : null;
+      return node && !node.hidden && node.querySelector('[data-label-mode]') ? node : null;
     }, `${tag} layers panel`);
   };
 
   const openReport = async (doc, win, tag) => {
-    const panel = await openLayers(doc, win, tag);
-    const button = panel.querySelector('[data-action="medicine-report"]');
+    const mount = await win.__deviceOpenReport();
+    const button = mount.querySelector('[data-el="layers-panel"] [data-action="medicine-report"]');
     if (!button) throw new Error(`timeout: ${tag} medicine button`);
     button.click();
     const report = await until(() => {
-      const node = doc.querySelector('[data-el="report"]');
+      const node = mount.querySelector('[data-el="report"]');
       return node && !node.hidden && node.querySelector('#fe-report-title')
         && node.querySelector('.fe-medicine-group') && node.textContent.includes('Check treatment') ? node : null;
     }, `${tag} medicine report`);
@@ -256,8 +274,8 @@ if (frameMode) {
   };
 
   const reportFits = async (doc, win, label) => {
-    const report = doc.querySelector('[data-el="report"]');
-    if (!report || report.hidden) return { ok: false, detail: 'report not open' };
+    const report = [...doc.querySelectorAll('[data-el="report"]')].find((node) => !node.hidden);
+    if (!report) return { ok: false, detail: 'report not open' };
     report.scrollTop = 0;
     await wait(30);
     const box = rect(report);
@@ -291,12 +309,10 @@ if (frameMode) {
   };
 
   const closeReport = async (doc, win, tag) => {
-    const close = doc.querySelector('[data-el="report"] [data-report-close]');
+    const report = [...doc.querySelectorAll('[data-el="report"]')].find((node) => !node.hidden);
+    const close = report?.querySelector('[data-report-close]');
     if (close) close.click();
-    await until(() => {
-      const node = doc.querySelector('[data-el="report"]');
-      return !node || node.hidden;
-    }, `${tag} report closed`);
+    await until(() => ![...doc.querySelectorAll('[data-el="report"]')].some((node) => !node.hidden), `${tag} report closed`);
   };
 
   const closeLayers = async (doc, win, tag) => {

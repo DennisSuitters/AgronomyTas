@@ -33,20 +33,20 @@ done
 
 for file in api.php config.php index.php login.php logout.php install.php \
     account.php forgot-password.php reset-password.php login-background.php \
-    admin-users.php admin-user.php admin-features.php docs.php router.php .htaccess \
+    admin-users.php admin-user.php admin-features.php reports.php rainfall.php docs.php router.php .htaccess \
     sw.js manifest.webmanifest assets/logo.svg assets/icon-192.png assets/icon-512.png \
     assets/icon-maskable-512.png assets/apple-touch-icon.png uploads/login/.htaccess \
     lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \
     lib/FarmMail.php lib/FarmRuntime.php lib/FarmPage.php lib/geometry.php \
     lib/password_compat.php lib/schema.php vendor/aurorabox.min.js vendor/aurorabox.min.css \
-    schema.sql bin/load-schema.php bin/migrate.php bin/send-reminders.php; do
+    schema.sql VERSION LICENSE bin/load-schema.php bin/migrate.php bin/send-reminders.php; do
   if ! cmp -s "$file" "dist/$file"; then
     echo "dist/$file does not match the sources. Run bin/build-dist.sh."
     status=1
   fi
 done
 
-if [ ! -f dist/config.example.php ] || [ ! -f dist/index.html ] || [ ! -f dist/version.txt ] \
+if [ ! -f dist/config.example.php ] || [ ! -f dist/index.html ] || [ ! -f dist/version.txt ] || [ ! -f dist/VERSION ] || [ ! -f dist/LICENSE ] \
     || [ ! -f dist/bin/load-schema.php ] || [ ! -f dist/bin/migrate.php ] \
     || [ ! -f dist/bin/send-reminders.php ] || [ ! -f dist/schema.sql ]; then
   echo "dist/ is missing a required file. Run bin/build-dist.sh."

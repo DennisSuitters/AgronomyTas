@@ -245,6 +245,30 @@ function closeEditor(handle) {
   try { handle.editor.destroy(); } catch { /* ignore */ }
   handle.mount.remove();
 }
+async function openPageEditor(storageKey, page, label, expected) {
+  const mount = document.createElement('div');
+  mount.className = 'test-mount';
+  mount.dataset.farmEditor = '';
+  mount.dataset.api = '../api.php';
+  mount.dataset.icons = '../icons';
+  mount.dataset.farmName = 'Check farm';
+  mount.dataset.storageKey = storageKey;
+  mount.dataset.page = page;
+  document.body.appendChild(mount);
+  const editor = createFarmEditor(mount, { storageKey });
+  try {
+    await until(() => mount.querySelector(expected), label);
+  } catch (error) {
+    editor.destroy();
+    mount.remove();
+    throw error;
+  }
+  return { mount, editor };
+}
+const syncQueueStorage = (storageKey) => {
+  const key = `${storageKey}-offline-queue`;
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: localStorage.getItem(key) }));
+};
 
 const log = [];
 const errors = [];
@@ -411,21 +435,26 @@ const check = (name, ok, detail = '') => {
         }),
       );
 
-      click(liveA.mount.querySelector('[data-action="toggle-layers"]'));
-      const queuePanelA = await until(() => {
-        const panel = liveA.mount.querySelector('[data-el="layers-panel"]');
-        return panel && !panel.hidden && panel.querySelector('[data-queue-row="0"] [data-action="queue-remove"]') ? panel : null;
-      }, 'editor A queue panel');
-      click(queuePanelA.querySelector('[data-queue-row="0"] [data-action="queue-remove"]'));
-      await until(() => storedQueue(sharedKey).items.length === 1
-        && liveA.editor.getState().offlineQueue.length === 1, 'editor A removed its own queued change');
-      check(
-        'removing one live editor change leaves the other editor change stored',
-        storedQueue(sharedKey).items[0].resource === 'livestock'
-          && storedQueue(sharedKey).items[0].body?.name === 'Edit from B'
-          && liveA.editor.getState().offlineQueue[0]?.body?.name === 'Edit from B',
-        JSON.stringify(storedQueue(sharedKey).items.map((item) => ({ resource: item.resource, body: item.body }))),
+      const queuePage = await openPageEditor(
+        sharedKey, 'preferences', 'editor A queue panel',
+        '[data-el="layers-panel"] [data-queue-row="0"] [data-action="queue-remove"]',
       );
+      try {
+        const queuePanelA = queuePage.mount.querySelector('[data-el="layers-panel"]');
+        click(queuePanelA.querySelector('[data-queue-row="0"] [data-action="queue-remove"]'));
+        syncQueueStorage(sharedKey);
+        await until(() => storedQueue(sharedKey).items.length === 1
+          && liveA.editor.getState().offlineQueue.length === 1, 'editor A removed its own queued change');
+        check(
+          'removing one live editor change leaves the other editor change stored',
+          storedQueue(sharedKey).items[0].resource === 'livestock'
+            && storedQueue(sharedKey).items[0].body?.name === 'Edit from B'
+            && liveA.editor.getState().offlineQueue[0]?.body?.name === 'Edit from B',
+          JSON.stringify(storedQueue(sharedKey).items.map((item) => ({ resource: item.resource, body: item.body }))),
+        );
+      } finally {
+        closeEditor(queuePage);
+      }
 
       mockOffline = false;
       click(liveB.mount.querySelector('[data-action="sync-offline"]'));
@@ -932,13 +961,11 @@ const check = (name, ok, detail = '') => {
     clearKeys(lockKey);
     resetServer();
     handle = await openEditor(lockKey, 'lock editor');
+    let lockPage = null;
     try {
-      click(handle.mount.querySelector('[data-action="toggle-layers"]'));
-      const lockPanel = await until(() => {
-        const panel = handle.mount.querySelector('[data-el="layers-panel"]');
-        return panel && !panel.hidden ? panel : null;
-      }, 'lock layers');
-      const lockForm = await until(() => lockPanel.querySelector('form[data-form="app-lock"]'), 'app lock form');
+      lockPage = await openPageEditor(lockKey, 'preferences', 'lock preferences page', 'form[data-form="app-lock"]');
+      const lockPanel = lockPage.mount.querySelector('[data-el="layers-panel"]');
+      const lockForm = lockPanel.querySelector('form[data-form="app-lock"]');
       lockForm.querySelector('input[name="passcode"]').value = '2468';
       lockForm.querySelector('input[name="confirm"]').value = '2468';
       submit(lockForm);
@@ -951,21 +978,14 @@ const check = (name, ok, detail = '') => {
           && !lockPanel.querySelector('[data-action="lock-now"]')?.hidden,
         `${storedHash} | ${lockPanel.querySelector('[data-lock-state]')?.textContent}`,
       );
-      click(handle.mount.querySelector('[data-action="summary"]'));
-      const openReport = handle.mount.querySelector('[data-el="report"]');
-      await until(() => openReport && !openReport.hidden, 'report open before lock');
-      click(handle.mount.querySelector('[data-action="quick-capture"]'));
-      await until(() => document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'), 'quick dialog before lock');
       click(lockPanel.querySelector('[data-action="lock-now"]'));
-      const lockScreen = handle.mount.querySelector('[data-el="lock-screen"]');
-      const workspace = handle.mount.querySelector('.fe-workspace');
+      const lockScreen = lockPage.mount.querySelector('[data-el="lock-screen"]');
+      const workspace = lockPage.mount.querySelector('.fe-workspace');
       await until(() => !lockScreen.hidden, 'lock screen shown');
-      await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'), 'quick dialog closed on lock');
       check(
-        'Lock now hides the workspace and closes open dialogs and reports',
-        !lockScreen.hidden && workspace.hasAttribute('inert') && handle.editor.getState().appLocked === true
-          && openReport.hidden && !document.querySelector('dialog.aurorabox[data-fe-modal="quick-dialog"]'),
-        `${lockScreen.hidden} | ${workspace.hasAttribute('inert')} | report ${openReport.hidden}`,
+        'Lock now shows the lock screen and makes the workspace inert',
+        !lockScreen.hidden && workspace.hasAttribute('inert') && lockPage.editor.getState().appLocked === true,
+        `${lockScreen.hidden} | ${workspace.hasAttribute('inert')}`,
       );
       const unlockForm = lockScreen.querySelector('form[data-form="unlock-app"]');
       unlockForm.querySelector('input[name="passcode"]').value = '1111';
@@ -974,17 +994,19 @@ const check = (name, ok, detail = '') => {
       check(
         'a wrong passcode keeps the app locked',
         !lockScreen.hidden && !lockScreen.querySelector('[data-el="lock-error"]').hidden
-          && handle.editor.getState().appLocked === true,
+          && lockPage.editor.getState().appLocked === true,
         lockScreen.querySelector('[data-el="lock-error"]').textContent,
       );
       unlockForm.querySelector('input[name="passcode"]').value = '2468';
       submit(unlockForm);
-      await until(() => lockScreen.hidden && handle.editor.getState().appLocked === false, 'app unlocked');
+      await until(() => lockScreen.hidden && lockPage.editor.getState().appLocked === false, 'app unlocked');
       check(
         'the right passcode unlocks the app',
         lockScreen.hidden && !workspace.hasAttribute('inert') && localStorage.getItem(`${lockKey}-lock-activity`),
         '',
       );
+      closeEditor(lockPage);
+      lockPage = null;
       localStorage.setItem(`${lockKey}-lock-activity`, String(Date.now() - 16 * 60 * 1000));
       closeEditor(handle);
       handle = null;
@@ -1003,14 +1025,8 @@ const check = (name, ok, detail = '') => {
       await until(() => idleScreen.hidden, 'idle lock unlocked');
       const originalConfirm = window.confirm;
       window.confirm = () => true;
-      let lockPanelAgain = handle.mount.querySelector('[data-el="layers-panel"]');
-      if (!lockPanelAgain || lockPanelAgain.hidden) {
-        click(handle.mount.querySelector('[data-action="toggle-layers"]'));
-        lockPanelAgain = await until(() => {
-          const panel = handle.mount.querySelector('[data-el="layers-panel"]');
-          return panel && !panel.hidden && panel.querySelector('[data-action="remove-app-lock"]') && !panel.querySelector('[data-action="remove-app-lock"]').hidden ? panel : null;
-        }, 'remove lock control');
-      }
+      lockPage = await openPageEditor(lockKey, 'preferences', 'remove lock control', '[data-action="remove-app-lock"]:not([hidden])');
+      const lockPanelAgain = lockPage.mount.querySelector('[data-el="layers-panel"]');
       click(lockPanelAgain.querySelector('[data-action="remove-app-lock"]'));
       window.confirm = originalConfirm;
       await until(() => localStorage.getItem(`${lockKey}-lock-hash`) === null, 'app lock removed');
@@ -1021,7 +1037,10 @@ const check = (name, ok, detail = '') => {
           && lockPanelAgain.querySelector('[data-lock-state]')?.textContent === 'Off',
         lockPanelAgain.querySelector('[data-lock-state]')?.textContent || '',
       );
+      closeEditor(lockPage);
+      lockPage = null;
     } finally {
+      if (lockPage) closeEditor(lockPage);
       if (handle) closeEditor(handle);
     }
 

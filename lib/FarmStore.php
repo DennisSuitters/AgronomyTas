@@ -9290,7 +9290,7 @@ SQL);
     {
         $key = $this->weatherKey();
         if ($key === '') {
-            throw new FarmStoreError(400, 'Add an OpenWeatherMap API key in Layers > Weather API key first.');
+            throw new FarmStoreError(400, 'Add an OpenWeatherMap API key in Preferences > Weather API key first.');
         }
         if ($lat === null || $lng === null) {
             [$lat, $lng] = $this->weatherCoordinates();
@@ -9350,9 +9350,9 @@ SQL);
         }
         if ($status === 401 || $status === 403) {
             if ($oneCall) {
-                throw new FarmStoreError(502, 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Layers > Weather API key, or switch the forecast source to 5-day forecast.');
+                throw new FarmStoreError(502, 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Preferences > Weather API key, or switch the forecast source to 5-day forecast.');
             }
-            throw new FarmStoreError(502, 'OpenWeatherMap rejected the API key. Check the key in Layers > Weather API key.');
+            throw new FarmStoreError(502, 'OpenWeatherMap rejected the API key. Check the key in Preferences > Weather API key.');
         }
         if ($status === 429) {
             throw new FarmStoreError(502, 'OpenWeatherMap rate limit reached. Try again in a few minutes.');

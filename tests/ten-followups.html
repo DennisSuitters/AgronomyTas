@@ -673,20 +673,32 @@ const check = (name, ok, detail = '') => {
       const panel = document.querySelector('[data-el="layers-panel"]');
       return panel && !panel.hidden ? panel : null;
     }, 'layers panel open');
-    await until(() => layers.querySelector('[data-share-id="7"]') && layers.querySelector('[data-bin-row="photo:302"]'), 'layers lists loaded');
+    const openPage = async (page, storageKey) => {
+      const mount = document.createElement('div');
+      mount.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:700px';
+      document.body.appendChild(mount);
+      const pageEditor = createFarmEditor(mount, { storageKey, page });
+      await until(() => mount.querySelector('[data-el="layers-panel"] .fe-layer-box'), page + ' page loaded');
+      return { mount, editor: pageEditor, panel: mount.querySelector('[data-el="layers-panel"]') };
+    };
+    const prefs = await openPage('preferences', 'check-ten-followups-prefs');
+    const reports = await openPage('reports', 'check-ten-followups-reports');
+    const prefsPanel = prefs.panel;
+    const reportsPanel = reports.panel;
+    await until(() => layers.querySelector('[data-share-id="7"]') && prefsPanel.querySelector('[data-bin-row="photo:302"]'), 'layers lists loaded');
 
     const seededBin = ['feature:901', 'animal:902', 'record:102', 'animal_record:204', 'reminder:3', 'photo:302'];
     check(
       'the Bin lists deleted areas, animals, records, animal records, reminders and photos',
-      seededBin.every((key) => layers.querySelector(`[data-bin-row="${key}"]`))
-        && /6 items/.test(layers.querySelector('[data-bin-count]')?.textContent || ''),
-      layers.querySelector('[data-bin-list]')?.textContent?.slice(0, 220) || '',
+      seededBin.every((key) => prefsPanel.querySelector(`[data-bin-row="${key}"]`))
+        && /6 items/.test(prefsPanel.querySelector('[data-bin-count]')?.textContent || ''),
+      prefsPanel.querySelector('[data-bin-list]')?.textContent?.slice(0, 220) || '',
     );
 
     /* ------------------------- automatic backup download -------------------- */
     const backupCountBefore = calls.filter((call) => call.resource === 'backup' && call.params.latest === '1').length;
     const downloadsBeforeAuto = downloads.length;
-    click(layers.querySelector('[data-action="backup-latest"]'));
+    click(prefsPanel.querySelector('[data-action="backup-latest"]'));
     await until(() => calls.filter((call) => call.resource === 'backup' && call.params.latest === '1').length > backupCountBefore
       && downloads.length > downloadsBeforeAuto
       && /Automatic backup downloaded/.test(toastText()), 'automatic backup downloaded');
@@ -750,9 +762,9 @@ const check = (name, ok, detail = '') => {
     );
 
     /* ---------------------------- herd report UI ---------------------------- */
-    click(layers.querySelector('[data-action="herd-report"]'));
+    click(reportsPanel.querySelector('[data-action="herd-report"]'));
     const report = await until(() => {
-      const box = document.querySelector('[data-el="report"]');
+      const box = reports.mount.querySelector('[data-el="report"]');
       return box && !box.hidden && box.querySelector('[data-report-kind="herd"]') ? box : null;
     }, 'herd report open');
     const bessReportRow = await until(() => {
@@ -782,7 +794,7 @@ const check = (name, ok, detail = '') => {
       `${herdDownload.filename} :: ${herdText.slice(0, 180)}`,
     );
     click(report.querySelector('[data-report-close]'));
-    await until(() => document.querySelector('[data-el="report"]')?.hidden, 'herd report closed');
+    await until(() => reports.mount.querySelector('[data-el="report"]')?.hidden, 'herd report closed');
 
     /* ---------------------------- Bin restore all --------------------------- */
     for (const [type, id, liveArray] of [
@@ -793,14 +805,12 @@ const check = (name, ok, detail = '') => {
       ['reminder', 3, null],
       ['photo', 302, null],
     ]) {
-      const button = await until(() => layers.querySelector(`[data-bin-row="${type}:${id}"] [data-restore]`), `restore button ${type}:${id}`);
+      const button = await until(() => prefsPanel.querySelector(`[data-bin-row="${type}:${id}"] [data-restore]`), `restore button ${type}:${id}`);
       click(button);
-      await until(() => !layers.querySelector(`[data-bin-row="${type}:${id}"]`), `Bin row removed ${type}:${id}`);
-      if (liveArray) {
-        await until(() => editor.getState()[liveArray].some((item) => Number(item.id) === id), `live list has ${type}:${id}`);
-      }
+      await until(() => !prefsPanel.querySelector(`[data-bin-row="${type}:${id}"]`), `Bin row removed ${type}:${id}`);
     }
-    await until(() => /The bin is empty/.test(layers.querySelector('[data-bin-list]')?.textContent || ''), 'Bin empty after restores');
+    await until(() => /The bin is empty/.test(prefsPanel.querySelector('[data-bin-list]')?.textContent || ''), 'Bin empty after restores');
+    await editor.refresh();
     check(
       'Restore in the Bin returns every deleted type to its live list',
       editor.getState().features.some((item) => Number(item.id) === 901)
@@ -809,11 +819,15 @@ const check = (name, ok, detail = '') => {
         && animalRecords.some((item) => Number(item.id) === 204)
         && reminders.some((item) => Number(item.id) === 3)
         && photos.some((item) => Number(item.id) === 302)
-        && /The bin is empty/.test(layers.querySelector('[data-bin-list]')?.textContent || ''),
-      layers.querySelector('[data-bin-list]')?.textContent || '',
+        && /The bin is empty/.test(prefsPanel.querySelector('[data-bin-list]')?.textContent || ''),
+      prefsPanel.querySelector('[data-bin-list]')?.textContent || '',
     );
     click(layers.querySelector('.fe-layer-close'));
     await until(() => layers.hidden, 'layers panel closed');
+    try { prefs.editor.destroy(); } catch { /* drop test page */ }
+    prefs.mount.remove();
+    try { reports.editor.destroy(); } catch { /* drop test page */ }
+    reports.mount.remove();
 
     /* ------------------------- treatment fields UI -------------------------- */
     click(document.querySelector('[data-animal-row="1"]'));

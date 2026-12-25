@@ -13,7 +13,9 @@ Files
   account.php           Your settings page (profile, password, 2FA, login background)
   admin-users.php       Manager: list users
   admin-user.php        Manager: create or edit one user
-  admin-features.php    Manager: turn features on or off
+  admin-features.php    Preferences page: feature flags, weather key and farm tools
+  reports.php           Reports page
+  rainfall.php          Rainfall log page
   logout.php            Sign out
   farm-editor.js        Editor scripts, combined and minified
   farm-editor.css       Editor styles and vendor styles, minified
@@ -30,6 +32,8 @@ Files
   config.php            Default settings
   config.example.php    Copy of the settings, ready to edit
   version.txt           Build stamp
+  VERSION               App version (1.0.0)
+  LICENSE               MIT license
 
 To run it
   1. Serve this folder with PHP 8 and the router:
@@ -46,7 +50,7 @@ To run it
      the database login. install.php then asks only for the first account.
   4. Sign in at /login. Use the read-only demo account with the demo button to
      view all features without changing the example farm. Managers can open
-     Users and Features from the navigation bar or the editor side panel.
+     Users and Preferences from the navigation bar or the editor side panel.
   5. Managers can open Settings to add, replace or remove a login page
      background image, and choose its focal point. The app resizes the image,
      converts it to JPEG and removes photo metadata. Files are stored in
@@ -70,6 +74,10 @@ Server requirements
 The app makes its own tables on install or the first API request. It adds one
 example farm with areas, fences, gates, animals, records, reminders and
 rainfall when the database is new. The example farm shows every feature area.
+
+The app version
+  VERSION holds the app version, for example 1.0.0. The editor shows it next
+  to the title at the top of the left panel.
 
 The build stamp
   version.txt holds the build time in UTC and a short fingerprint of the

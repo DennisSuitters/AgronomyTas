@@ -164,10 +164,11 @@ window.fetch = async (input, init = {}) => {
 };
 
 async function closeReport() {
-  const report = document.querySelector('[data-el="report"]');
-  if (!report || report.hidden) return;
-  report.querySelector('[data-report-close]')?.click();
-  await until(() => report.hidden, 'report close');
+  for (const report of [...document.querySelectorAll('[data-el="report"]')]) {
+    if (report.hidden) continue;
+    report.querySelector('[data-report-close]')?.click();
+    await until(() => report.hidden, 'report close');
+  }
 }
 
 async function closeDialog() {
@@ -179,21 +180,41 @@ async function closeDialog() {
   await until(() => !document.querySelector('dialog[open]'), 'dialog close');
 }
 
+const pageMounts = {};
+async function openPage(page) {
+  if (pageMounts[page]) return pageMounts[page];
+  const mount = document.createElement('div');
+  mount.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px';
+  mount.dataset.farmEditor = '';
+  mount.dataset.api = '../api.php';
+  mount.dataset.icons = '../icons';
+  mount.dataset.farmName = 'Axe farm';
+  mount.dataset.storageKey = `check-axe-${page}`;
+  mount.dataset.page = page;
+  document.body.appendChild(mount);
+  createFarmEditor(mount, {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Axe farm',
+    storageKey: `check-axe-${page}`, page,
+  });
+  await until(() => mount.querySelector('[data-el="layers-panel"] .fe-layer-box'), `${page} page`);
+  pageMounts[page] = mount;
+  return mount;
+}
+
 async function openLayers() {
-  const panel = document.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) document.querySelector('[data-action="toggle-layers"]')?.click();
+  const panel = document.querySelector('#farm [data-el="layers-panel"]');
+  if (!panel || panel.hidden) document.querySelector('#farm [data-action="toggle-layers"]')?.click();
   await until(() => {
-    const node = document.querySelector('[data-el="layers-panel"]');
-    return node && !node.hidden && node.querySelector('[data-action="medicine-report"]') ? node : null;
+    const node = document.querySelector('#farm [data-el="layers-panel"]');
+    return node && !node.hidden && node.querySelector('[data-label-mode]') ? node : null;
   }, 'layers panel');
-  await until(() => {
-    const node = document.querySelector('[data-el="layers-panel"]');
-    return node?.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
-      && node.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
-      && node.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed')
-      && node.querySelector('[data-backup-warning]')?.textContent.includes('restore drill failed')
-      ? node : null;
-  }, 'layers details');
+  const prefs = await openPage('preferences');
+  await until(() => prefs.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
+    && prefs.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
+    && prefs.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed')
+    && prefs.querySelector('[data-backup-warning]')?.textContent.includes('restore drill failed')
+    && prefs.querySelector('[data-storage-usage]')?.textContent.includes('Saved browser data')
+    ? prefs : null, 'preferences details');
 }
 
 let editor = null;
@@ -249,20 +270,25 @@ try {
       return true;
     }
     if (state === 'medicine-report') {
-      await openLayers();
-      document.querySelector('[data-el="layers-panel"] [data-action="medicine-report"]')?.click();
+      const reports = await openPage('reports');
+      reports.querySelector('[data-el="layers-panel"] [data-action="medicine-report"]')?.click();
       await until(() => {
-        const node = document.querySelector('[data-el="report"]');
+        const node = reports.querySelector('[data-el="report"]');
         return node && !node.hidden && node.querySelector('[data-report-kind="medicine"]')
           && node.querySelector('.fe-medicine-group') && node.querySelector('[data-medicine-medicine]') ? node : null;
       }, 'medicine report');
       return true;
     }
     if (state === 'audit-report') {
-      await openLayers();
-      document.querySelector('[data-el="layers-panel"] [data-action="audit-report"]')?.click();
+      const panel = document.querySelector('#farm [data-el="layers-panel"]');
+      if (!panel || panel.hidden) document.querySelector('#farm [data-action="toggle-layers"]')?.click();
       await until(() => {
-        const node = document.querySelector('[data-el="report"]');
+        const node = document.querySelector('#farm [data-el="layers-panel"]');
+        return node && !node.hidden && node.querySelector('[data-action="audit-report"]') ? node : null;
+      }, 'layers panel for audit');
+      document.querySelector('#farm [data-el="layers-panel"] [data-action="audit-report"]')?.click();
+      await until(() => {
+        const node = document.querySelector('#farm [data-el="report"]');
         return node && !node.hidden && node.querySelector('[data-report-kind="audit"]')
           && node.querySelector('[data-audit-table] tbody tr') ? node : null;
       }, 'audit report');

@@ -376,10 +376,21 @@ try {
   setValue(document.querySelector('.fe-inspector form[data-form="feature"] input[name="name"]'), 'Offline Area');
   document.querySelector('.fe-inspector form[data-form="feature"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await until(() => editor.getState().offlineQueue.length === 1, 'offline queue item');
-  const retryText = await until(() => document.querySelector('[data-queue-retry]')?.textContent, 'retry status');
+  const prefsMount = document.createElement('div');
+  prefsMount.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:700px';
+  document.body.appendChild(prefsMount);
+  createFarmEditor(prefsMount, {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    storageKey: 'check-next-followups', role: 'manager', page: 'preferences',
+  });
+  const prefsPanel = await until(() => {
+    const node = prefsMount.querySelector('[data-el="layers-panel"] .fe-layer-box');
+    return node ? prefsMount.querySelector('[data-el="layers-panel"]') : null;
+  }, 'preferences page loaded');
+  const retryText = await until(() => prefsPanel.querySelector('[data-queue-retry]')?.textContent, 'retry status');
   check(
     'a waiting offline change shows retry status',
-    /Next automatic try|Automatic retry|Syncing|Offline/.test(retryText) && Boolean(document.querySelector('[data-queue-row]')),
+    /Next automatic try|Automatic retry|Syncing|Offline/.test(retryText) && Boolean(prefsPanel.querySelector('[data-queue-row]')),
     retryText,
   );
   mockApiOffline = false;

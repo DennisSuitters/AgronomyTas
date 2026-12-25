@@ -99,7 +99,7 @@ $pages = [
 
 <h2>Server routing</h2>
 <p>Serve the folder with <code>router.php</code>, Apache with the included <code>.htaccess</code>, or Nginx. The router and the rewrite rules keep editor files behind sign-in. The sign-in page, install page and documentation stay public.</p>
-<p>Clean URLs use mod_rewrite rules in <code>.htaccess</code> or the same routes in <code>router.php</code>: <code>/login</code>, <code>/install</code>, <code>/account</code>, <code>/users</code>, <code>/users/5</code>, <code>/features</code>, <code>/docs</code> and <code>/docs/map</code>. Old <code>.php</code> addresses such as <code>/login.php</code>, <code>/account.php</code> and <code>/docs.php?page=map</code> redirect to the clean URL.</p>
+<p>Clean URLs use mod_rewrite rules in <code>.htaccess</code> or the same routes in <code>router.php</code>: <code>/login</code>, <code>/install</code>, <code>/account</code>, <code>/users</code>, <code>/users/5</code>, <code>/preferences</code>, <code>/reports</code>, <code>/rainfall</code>, <code>/docs</code> and <code>/docs/map</code>. Old <code>.php</code> addresses such as <code>/login.php</code>, <code>/account.php</code> and <code>/docs.php?page=map</code> redirect to the clean URL.</p>
 <p>Unknown addresses and missing pages show a short page-not-found screen with links to the map, sign in and docs.</p>
 <h2>Nginx example</h2>
 <p>Use this <code>server</code> block as a starting point. Set the folder, server name and PHP-FPM socket for your server. The first location blocks hide private files. Static files go through <code>router.php</code> so the sign-in gate still runs. Clean URLs and missing paths also go to <code>router.php</code> with the <code>file</code> query used by the Apache rules.</p>
@@ -168,7 +168,7 @@ HTML,
 <p>The link list shows expiry, creator, layer scope, hidden notes, passcode state and use count. It hides visitor IP addresses for the demo account.</p>
 
 <h2>Backup snapshot</h2>
-<p><strong>Layers → Backup → Snapshots</strong> lists one snapshot: “Example snapshot after setup”, made by “Demo data”. It holds the example farm with both photos. The demo account can view the list; restore and delete need a manager.</p>
+<p><strong>Preferences → Backup → Snapshots</strong> lists one snapshot: “Example snapshot after setup”, made by “Demo data”. It holds the example farm with both photos. The demo account can view the list; restore and delete need a manager.</p>
 
 <h2>API token and webhook</h2>
 <p>These are manager-only items. The demo account cannot open them.</p>
@@ -178,13 +178,13 @@ HTML,
 </ul>
 
 <h2>Alert history</h2>
-<p>Two alert delivery rows are seeded: one email and one webhook, both with status “sent” and two items. The example farm shows a last-sent time in <strong>Layers → Outside-editor alerts</strong>. The demo account can read this status.</p>
+<p>Two alert delivery rows are seeded: one email and one webhook, both with status “sent” and two items. The example farm shows a last-sent time in <strong>Preferences → Outside-editor alerts</strong>. The demo account can read this status.</p>
 
 <h2>Demo account limits</h2>
 <ul>
     <li>The demo account can open only the example farm. Other farms are refused.</li>
     <li>Changes to farm data, account settings and login background are refused.</li>
-    <li>It cannot open the users page, features page, sign-in log, active sessions, API tokens or webhooks.</li>
+    <li>It cannot open the users page, preferences page, sign-in log, active sessions, API tokens or webhooks.</li>
     <li>It does not publish presence or show visitor IP addresses.</li>
     <li>Use <strong>Sign out</strong> in the map panel or the page menu to end the demo session. Sign out returns to the sign-in page.</li>
 </ul>
@@ -406,7 +406,7 @@ HTML,
 </ul>
 
 <h2>Feature flags</h2>
-<p>A manager can turn these features on or off on the Features page:</p>
+<p>A manager can turn these features on or off on the Preferences page:</p>
 <ul>
     <li>Weather</li>
     <li>Share links</li>
@@ -561,6 +561,8 @@ FarmPage::begin('Documentation', null, ['base' => $base]);
                     </span>
                 </div>
             <?php endif; ?>
+            <p class="hint docs-license">AgronomyTas is free and open source under the
+                <a href="<?= FarmPage::escape($base) ?>LICENSE">MIT License</a>.</p>
         </div>
     </div>
 </section>

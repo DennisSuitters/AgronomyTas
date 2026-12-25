@@ -140,14 +140,27 @@ const check = (name, ok, detail = '') => {
         && !(liveAfterDelete.data || []).some((item) => Number(item.id) === areaId),
       `trash ${JSON.stringify((trashAfterDelete.data?.features || []).map((item) => item.id))}`,
     );
-    click(document.querySelector('[data-action="toggle-layers"]'));
-    const binPanel = await until(() => {
-      const panel = document.querySelector('[data-el="layers-panel"]');
-      return panel && !panel.hidden && panel.querySelector(`[data-bin-list] [data-restore="${areaId}"]`) ? panel : null;
-    }, 'real Bin restore button');
-    click(binPanel.querySelector(`[data-bin-list] [data-restore="${areaId}"]`));
-    await until(() => editor.getState().features.some((item) => item.id === areaId)
-      && Boolean(document.querySelector(`[data-feature-row="${areaId}"]`)), 'area restored from bin');
+    const prefsMount = document.createElement('div');
+    prefsMount.dataset.farmEditor = '';
+    document.body.appendChild(prefsMount);
+    const prefsEditor = createFarmEditor(prefsMount, {
+      apiUrl: '../../api.php', iconsUrl: '../../icons', farmName: 'Real API check',
+      storageKey: 'real-api-browser-check-prefs', page: 'preferences',
+    });
+    try {
+      const binPanel = await until(() => {
+        const panel = prefsMount.querySelector('[data-el="layers-panel"]');
+        return panel && !panel.hidden && panel.querySelector(`[data-bin-list] [data-restore="${areaId}"]`) ? panel : null;
+      }, 'real Bin restore button');
+      click(binPanel.querySelector(`[data-bin-list] [data-restore="${areaId}"]`));
+      await until(() => prefsEditor.getState().features.some((item) => item.id === areaId), 'area restored from bin');
+      await editor.refresh();
+      await until(() => editor.getState().features.some((item) => item.id === areaId)
+        && Boolean(document.querySelector(`[data-feature-row="${areaId}"]`)), 'area restored in map editor');
+    } finally {
+      prefsEditor.destroy();
+      prefsMount.remove();
+    }
     const liveAfterRestore = await api('features', { farm: farmId });
     const trashAfterRestore = await api('trash', { farm: farmId });
     check(
@@ -156,8 +169,6 @@ const check = (name, ok, detail = '') => {
         && !(trashAfterRestore.data?.features || []).some((item) => Number(item.id) === areaId),
       `live ${liveAfterRestore.status}, trash ${trashAfterRestore.status}`,
     );
-    click(binPanel.querySelector('.fe-layer-close'));
-    await until(() => binPanel.hidden, 'layers panel closed');
 
     /* -------------------------------- animal -------------------------------- */
     const animalEid = `REAL-${suffix}`;

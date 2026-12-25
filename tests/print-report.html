@@ -87,6 +87,7 @@ window.fetch = async (input) => {
   return json({});
 };
 const host = document.getElementById('farm');
+if (qrMode) host.dataset.page = 'reports';
 const editor = createFarmEditor(host, {
   storageKey: 'check-print-report', apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Print Farm',
   mapStyle: 'streets',
@@ -152,9 +153,8 @@ window.addEventListener('farm-editor:ready', () => {
   window.__reportOpened = true;
   window.setTimeout(() => {
     if (qrMode) {
-      host.querySelector('[data-action="toggle-layers"]')?.click();
       const openQr = () => {
-        const button = host.querySelector('[data-action="qr-labels"]');
+        const button = host.querySelector('[data-el="layers-panel"] [data-action="qr-labels"]');
         if (button) button.click();
         else window.setTimeout(openQr, 50);
       };

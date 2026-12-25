@@ -178,16 +178,29 @@ window.addEventListener('unhandledrejection', (event) => errors.push('rejection:
     document.querySelector('[data-action="toggle-layers"]').click();
     const panel = await until(() => {
       const box = document.querySelector('[data-el="layers-panel"]');
-      return box && !box.hidden ? box : null;
+      return box && !box.hidden && box.querySelector('[data-export-type]') ? box : null;
     }, 'layers panel');
-    await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
-      && panel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
-      && panel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'layers extras');
-    const tokenInput = panel.querySelector('form[data-form="api-token"] input[name="label"]');
     const exportSelect = panel.querySelector('[data-export-type]');
-    const tokenButton = panel.querySelector('.fe-token-row button');
-    const webhookButtons = [...panel.querySelectorAll('.fe-webhook-actions button')];
-    const alertRetry = panel.querySelector('[data-action="alerts-retry"]');
+
+    const prefsMount = document.createElement('div');
+    prefsMount.dataset.api = '../api.php';
+    prefsMount.dataset.icons = '../icons';
+    prefsMount.dataset.farmName = 'Touch farm';
+    prefsMount.dataset.storageKey = 'check-touch-preferences';
+    prefsMount.dataset.page = 'preferences';
+    document.body.appendChild(prefsMount);
+    createFarmEditor(prefsMount, {});
+    const prefsPanel = await until(() => {
+      const node = prefsMount.querySelector('[data-el="layers-panel"] .fe-layer-box');
+      return node ? prefsMount.querySelector('[data-el="layers-panel"]') : null;
+    }, 'preferences page');
+    await until(() => prefsPanel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
+      && prefsPanel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
+      && prefsPanel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'preferences extras');
+    const tokenInput = prefsPanel.querySelector('form[data-form="api-token"] input[name="label"]');
+    const tokenButton = prefsPanel.querySelector('.fe-token-row button');
+    const webhookButtons = [...prefsPanel.querySelectorAll('.fe-webhook-actions button')];
+    const alertRetry = prefsPanel.querySelector('[data-action="alerts-retry"]');
     check('Layers forms use 16 px text and its action buttons are at least 36 px high on touch',
       px(tokenInput, 'fontSize') >= 16 && px(exportSelect, 'fontSize') >= 16
         && visible(tokenButton) && rect(tokenButton).height >= 36
@@ -195,7 +208,13 @@ window.addEventListener('unhandledrejection', (event) => errors.push('rejection:
         && visible(alertRetry) && rect(alertRetry).height >= 36,
       `tokens ${px(tokenInput, 'fontSize')} px, export ${px(exportSelect, 'fontSize')} px, token height ${rect(tokenButton).height}, webhook heights ${webhookButtons.map((button) => Math.round(rect(button).height)).join('/')}, alert retry ${alertRetry ? Math.round(rect(alertRetry).height) : 'missing'}`);
 
-    panel.querySelector('[data-action="medicine-report"]').click();
+    const reportTrigger = document.createElement('button');
+    reportTrigger.type = 'button';
+    reportTrigger.dataset.action = 'medicine-report';
+    reportTrigger.hidden = true;
+    document.querySelector('.fe-app')?.appendChild(reportTrigger);
+    reportTrigger.click();
+    reportTrigger.remove();
     const report = await until(() => {
       const box = document.querySelector('[data-el="report"]');
       return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]')

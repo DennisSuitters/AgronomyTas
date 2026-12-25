@@ -252,17 +252,45 @@ const nextDraw = () => new Promise((resolve) => requestAnimationFrame(() => reso
     click(document.querySelector('.fe-map-style-bar [data-action="toggle-layers"]'));
     const panel = await until(() => {
       const node = document.querySelector('[data-el="layers-panel"]');
-      const safety = node?.querySelector('[data-backup-safety]')?.textContent || '';
-      const alerts = node?.querySelector('[data-alert-status]')?.textContent || '';
-      return node && !node.hidden && safety.includes('Automatic backup')
-        && alerts.includes('Alerts are off') ? node : null;
-    }, 'layers panel extras', 2000);
+      return node && !node.hidden && node.querySelector('[data-layer]') ? node : null;
+    }, 'layers panel', 2000);
     const layersMs = performance.now() - layersStart;
     check(
-      'opening Layers and loading its extra data stays within budget',
+      'opening Layers stays within budget',
       Boolean(panel) && panel.scrollWidth <= panel.clientWidth + 1 && layersMs <= 800,
       `layers ${Math.round(layersMs)}ms (budget 800ms), width ${panel?.scrollWidth}/${panel?.clientWidth}`,
     );
+
+    /* --------------------------- Preferences page ------------------------- */
+    const prefsMount = document.createElement('div');
+    prefsMount.className = 'test-mount';
+    prefsMount.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:800px';
+    prefsMount.dataset.farmEditor = '';
+    prefsMount.dataset.api = '../api.php';
+    prefsMount.dataset.icons = '../icons';
+    prefsMount.dataset.farmName = 'Performance farm';
+    prefsMount.dataset.storageKey = 'check-performance-prefs';
+    prefsMount.dataset.page = 'preferences';
+    document.body.appendChild(prefsMount);
+    const extrasStart = performance.now();
+    const prefsEditor = createFarmEditor(prefsMount, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Performance farm',
+      storageKey: 'check-performance-prefs',
+    });
+    const prefsPanel = await until(() => {
+      const node = prefsMount.querySelector('[data-el="layers-panel"]');
+      const safety = node?.querySelector('[data-backup-safety]')?.textContent || '';
+      const alerts = node?.querySelector('[data-alert-status]')?.textContent || '';
+      return node && safety.includes('Automatic backup') && alerts.includes('Alerts are off') ? node : null;
+    }, 'preferences extras', 8000);
+    const extrasMs = performance.now() - extrasStart;
+    check(
+      'the Preferences page loads its extra data within budget',
+      Boolean(prefsPanel) && prefsPanel.scrollWidth <= prefsPanel.clientWidth + 1 && extrasMs <= 5000,
+      `preferences ${Math.round(extrasMs)}ms (budget 5000ms), width ${prefsPanel?.scrollWidth}/${prefsPanel?.clientWidth}`,
+    );
+    prefsEditor.destroy();
+    prefsMount.remove();
 
     check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (error) {

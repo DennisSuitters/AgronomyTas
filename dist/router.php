@@ -50,11 +50,12 @@ if ($root === false) {
 $allowedPages = [
     '/index.php', '/login.php', '/logout.php', '/install.php', '/account.php',
     '/forgot-password.php', '/reset-password.php', '/admin-users.php',
-    '/admin-user.php', '/admin-features.php', '/api.php', '/login-background.php',
+    '/admin-user.php', '/admin-features.php', '/reports.php', '/rainfall.php', '/api.php', '/login-background.php',
     '/docs.php',
 ];
 
 $publicStatic = [
+    'LICENSE',
     'assets/logo.svg',
     'assets/apple-touch-icon.png',
     'assets/icon-192.png',
@@ -73,6 +74,9 @@ $cleanRoutes = [
     '/users' => 'admin-users.php',
     '/users/add' => 'admin-user.php',
     '/features' => 'admin-features.php',
+    '/preferences' => 'admin-features.php',
+    '/reports' => 'reports.php',
+    '/rainfall' => 'rainfall.php',
     '/docs' => 'docs.php',
     '/api' => 'api.php',
 ];
@@ -111,6 +115,8 @@ $legacyRedirects = [
     '/admin-users.php' => '/users',
     '/admin-user.php' => '/users/add',
     '/admin-features.php' => '/features',
+    '/reports.php' => '/reports',
+    '/rainfall.php' => '/rainfall',
     '/docs.php' => '/docs',
 ];
 $requestMethod = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
@@ -244,7 +250,8 @@ $types = [
     'pdf' => 'application/pdf',
 ];
 $extension = strtolower(pathinfo($target, PATHINFO_EXTENSION));
-header('Content-Type: ' . ($types[$extension] ?? 'application/octet-stream'));
+$contentType = $relative === 'LICENSE' ? 'text/plain; charset=utf-8' : ($types[$extension] ?? 'application/octet-stream');
+header('Content-Type: ' . $contentType);
 header('Content-Length: ' . filesize($target));
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: ' . ($gated ? 'private, max-age=300' : 'public, max-age=300'));

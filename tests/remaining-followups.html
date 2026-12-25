@@ -359,6 +359,26 @@ if (frameMode === 'passcode') {
       if (!panel.hidden) click(layersChip);
       await until(() => panel.hidden, 'layers panel closed');
     };
+    let prefsPanel = null;
+    const openPreferences = async () => {
+      if (prefsPanel) return prefsPanel;
+      const mount = document.createElement('div');
+      mount.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px';
+      mount.dataset.farmEditor = '';
+      mount.dataset.api = '../api.php';
+      mount.dataset.icons = '../icons';
+      mount.dataset.farmName = 'Check farm';
+      mount.dataset.storageKey = 'check-remaining-preferences';
+      mount.dataset.page = 'preferences';
+      document.body.appendChild(mount);
+      createFarmEditor(mount, {
+        apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+        storageKey: 'check-remaining-preferences', page: 'preferences',
+      });
+      prefsPanel = mount.querySelector('[data-el="layers-panel"]');
+      await until(() => prefsPanel.querySelector('[data-action="backup-snapshots"]'), 'preferences panel');
+      return prefsPanel;
+    };
     const openDialog = (name) => until(() => {
       const dialog = document.querySelector(`dialog.aurorabox[data-fe-modal="${name}"]`);
       return dialog && dialog.open ? dialog : null;
@@ -471,8 +491,8 @@ if (frameMode === 'passcode') {
     await closeLayers();
 
     /* --------------------------- backup snapshots ---------------------------- */
-    panel = await openLayers();
-    click(panel.querySelector('[data-action="backup-snapshots"]'));
+    const prefsPanelForActions = await openPreferences();
+    click(prefsPanelForActions.querySelector('[data-action="backup-snapshots"]'));
     const snapDialog = await openDialog('snapshot-dialog');
     await until(() => snapDialog.querySelector('[data-restore-snapshot="11"]'), 'snapshot row');
     click(snapDialog.querySelector('[data-restore-snapshot="11"]'));
@@ -483,7 +503,7 @@ if (frameMode === 'passcode') {
       backupRestoreBodies[0].snapshot_id === 11,
       JSON.stringify(backupRestoreBodies[0]),
     );
-    click(panel.querySelector('[data-action="backup-snapshots"]'));
+    click(prefsPanelForActions.querySelector('[data-action="backup-snapshots"]'));
     const snapDialog2 = await openDialog('snapshot-dialog');
     await until(() => snapDialog2.querySelector('[data-delete-snapshot="12"]'), 'snapshot delete button');
     click(snapDialog2.querySelector('[data-delete-snapshot="12"]'));
@@ -497,7 +517,7 @@ if (frameMode === 'passcode') {
     await closeDialog('snapshot-dialog');
 
     /* -------------------------------- sessions ------------------------------- */
-    click(panel.querySelector('[data-action="sessions"]'));
+    click(prefsPanelForActions.querySelector('[data-action="sessions"]'));
     const sessionDialog = await openDialog('sessions-dialog');
     await until(() => sessionDialog.querySelector('[data-session-row="1"]') && sessionDialog.querySelector('[data-session-row="2"]'), 'session rows');
     const currentRow = sessionDialog.querySelector('[data-session-row="1"]');
@@ -548,7 +568,7 @@ if (frameMode === 'passcode') {
     await closeDialog('calendar-dialog');
 
     /* ------------------------------- sign-in log ----------------------------- */
-    click(panel.querySelector('[data-action="auth-log"]'));
+    click(prefsPanelForActions.querySelector('[data-action="auth-log"]'));
     const authDialog = await openDialog('auth-log-dialog');
     await until(() => authDialog.querySelector('[data-auth-log-row]'), 'auth log rows');
     const actionFilter = authDialog.querySelector('[data-auth-filter="action"]');

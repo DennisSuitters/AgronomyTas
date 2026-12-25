@@ -22,6 +22,9 @@ Options -Indexes
   RewriteRule ^users/add/?$ admin-user.php [END,QSA]
   RewriteRule ^users/([0-9]+)/?$ admin-user.php?id=$1 [END,QSA]
   RewriteRule ^features/?$ admin-features.php [END,QSA]
+  RewriteRule ^preferences/?$ admin-features.php [END,QSA]
+  RewriteRule ^reports/?$ reports.php [END,QSA]
+  RewriteRule ^rainfall/?$ rainfall.php [END,QSA]
   RewriteRule ^docs/?$ docs.php [END,QSA]
   RewriteRule ^docs/([A-Za-z0-9-]+)/?$ docs.php?page=$1 [END,QSA]
   RewriteRule ^api/?$ api.php [END,QSA]
@@ -29,7 +32,7 @@ Options -Indexes
   # Old .php addresses redirect to the clean URL. router.php builds the
   # target with the right folder prefix, so this works in a subfolder.
   RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
-  RewriteRule ^(?:login|logout|install|account|forgot-password|reset-password|login-background|admin-users|admin-user|admin-features|docs)\.php$ router.php?file=/$0 [L,QSA]
+  RewriteRule ^(?:login|logout|install|account|forgot-password|reset-password|login-background|admin-users|admin-user|admin-features|docs|reports|rainfall)\.php$ router.php?file=/$0 [L,QSA]
 
   # Existing static files go through the sign-in gate in router.php.
   RewriteCond %{REQUEST_FILENAME} -f

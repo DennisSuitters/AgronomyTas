@@ -327,6 +327,15 @@ final class FarmRuntime
         return (string) ($_SERVER['REMOTE_ADDR'] ?? '');
     }
 
+    /** App version from VERSION, without a leading v. Falls back to dist/VERSION. */
+    public static function appVersion(): string
+    {
+        $root = dirname(__DIR__);
+        $file = is_file($root . '/VERSION') ? $root . '/VERSION'
+            : (is_file($root . '/dist/VERSION') ? $root . '/dist/VERSION' : '');
+        return $file !== '' ? ltrim(trim((string) @file_get_contents($file)), 'vV') : '';
+    }
+
     public static function flash(string $type, string $message): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {

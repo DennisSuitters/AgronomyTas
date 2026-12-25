@@ -180,18 +180,9 @@ async def test_keyboard_overlap(cdp, port):
     report = await cdp.evaluate(f"""
     (async () => {{
       {HELPERS}
-      document.querySelector('[data-action="toggle-layers"]').click();
-      let button = null;
-      for (let i = 0; i < 100 && !(button = document.querySelector('[data-action="medicine-report"]')); i += 1) {{
-        await __a11yWait(30);
-      }}
-      button.click();
-      let node = null;
-      for (let i = 0; i < 150; i += 1) {{
-        node = document.querySelector('[data-el="report"]');
-        if (node && !node.hidden && node.querySelector('[data-medicine-medicine]') && node.querySelector('.fe-medicine-group')) break;
-        await __a11yWait(30);
-      }}
+      await window.__a11y.openMedicine();
+      const reportNodes = () => [...document.querySelectorAll('[data-el="report"]')];
+      let node = reportNodes().find((item) => !item.hidden && item.querySelector('[data-medicine-medicine]') && item.querySelector('.fe-medicine-group')) || null;
       await __a11yWait(80);
       const box = __a11yBox(node);
       const card = node.querySelector('.fe-report-card');
@@ -227,7 +218,7 @@ async def test_keyboard_overlap(cdp, port):
     dialog = await cdp.evaluate(f"""
     (async () => {{
       {HELPERS}
-      document.querySelector('[data-report-close]').click();
+      [...document.querySelectorAll('[data-el="report"]')].find((item) => !item.hidden)?.querySelector('[data-report-close]')?.click();
       await __a11yWait(80);
       document.querySelector('[data-action="rename-farm"]').click();
       let node = null;
@@ -365,16 +356,11 @@ async def test_orientation(cdp, port):
     report_open = await cdp.evaluate(f"""
     (async () => {{
       {HELPERS}
-      document.querySelector('[data-action="toggle-layers"]').click();
-      let button = null;
-      for (let i = 0; i < 100 && !(button = document.querySelector('[data-action="medicine-report"]')); i += 1) await __a11yWait(30);
-      button.click();
-      for (let i = 0; i < 150; i += 1) {{
-        const node = document.querySelector('[data-el="report"]');
-        if (node && !node.hidden && node.querySelector('[data-medicine-medicine]') && node.querySelector('.fe-medicine-group')) return true;
-        await __a11yWait(30);
-      }}
-      return false;
+      try {{
+        await window.__a11y.openMedicine();
+        return [...document.querySelectorAll('[data-el="report"]')].some((item) =>
+          !item.hidden && item.querySelector('[data-medicine-medicine]') && item.querySelector('.fe-medicine-group'));
+      }} catch {{ return false; }}
     }})()
     """)
     await set_viewport(cdp, 844, 390)
@@ -382,7 +368,8 @@ async def test_orientation(cdp, port):
     report_after = await cdp.evaluate(f"""
     (async () => {{
       {HELPERS}
-      const node = document.querySelector('[data-el="report"]');
+      const node = [...document.querySelectorAll('[data-el="report"]')].find((item) => !item.hidden);
+      if (!node) return {{ hidden: true, width: 0, height: 0, vw: innerWidth, vh: innerHeight, overflow: 99, cardOverflow: 99, titleVisible: false, actions: 0, reachable: false }};
       const box = __a11yBox(node);
       const card = node.querySelector('.fe-report-card');
       const title = node.querySelector('#fe-report-title');

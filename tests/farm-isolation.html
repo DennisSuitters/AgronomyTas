@@ -193,16 +193,28 @@ const oldNames = ['Old farm area', 'Old farm second', 'Old animal', 'Old farm re
     const halfForm = await until(() => document.querySelector('form[data-form="feature"]'), 'half filled form');
     halfForm.querySelector('[name="notes"]').value = 'Half typed old note';
     click(document.querySelector('[data-action="toggle-layers"]'));
+    const oldMapLayers = await until(() => {
+      const panel = document.querySelector('#farm [data-el="layers-panel"]');
+      return panel && !panel.hidden && panel.querySelector('[data-label-mode]') ? panel : null;
+    }, 'old layers open');
+    const prefsMount = document.createElement('div');
+    prefsMount.dataset.api = '../api.php';
+    prefsMount.dataset.icons = '../icons';
+    prefsMount.dataset.farmName = 'Isolation farm';
+    prefsMount.dataset.storageKey = 'check-farm-isolation-prefs';
+    prefsMount.dataset.page = 'preferences';
+    document.body.appendChild(prefsMount);
+    const prefsEditor = createFarmEditor(prefsMount, {});
     const oldBinPanel = await until(() => {
-      const panel = document.querySelector('[data-el="layers-panel"]');
-      return panel && !panel.hidden && panel.querySelector('[data-bin-row="feature:101"]') ? panel : null;
+      const panel = prefsMount.querySelector('[data-el="layers-panel"]');
+      return panel && panel.querySelector('[data-bin-row="feature:101"]') ? panel : null;
     }, 'old bin open');
     const preSwitch = editor.getState();
     check(
       'the old farm keeps its labels, selection, half form and Bin before the switch',
       preSwitch.labelMode === 'always' && preSwitch.layerLabels.pasture === true
-        && oldBinPanel.querySelector('[data-label-mode]')?.value === 'always'
-        && oldBinPanel.querySelector('[data-layer-labels="pasture"]')?.getAttribute('aria-pressed') === 'true'
+        && oldMapLayers.querySelector('[data-label-mode]')?.value === 'always'
+        && oldMapLayers.querySelector('[data-layer-labels="pasture"]')?.getAttribute('aria-pressed') === 'true'
         && preSwitch.selectedFeatureId === 11 && preSwitch.selectedFeatureIds.includes(11)
         && document.querySelector('form[data-form="feature"] textarea[name="notes"]')?.value === 'Half typed old note'
         && Boolean(oldBinPanel.querySelector('[data-bin-row="feature:101"]')),
@@ -214,10 +226,14 @@ const oldNames = ['Old farm area', 'Old farm second', 'Old animal', 'Old farm re
     change(document.querySelector('[data-el="farm-select"]'), '2');
     await until(() => editor.getState().farmId === 2
       && editor.getState().features.some((item) => item.id === 21), 'new farm loaded');
+    const afterSwitchCalls = calls.slice(secondSwitchStart);
+    change(prefsMount.querySelector('[data-el="farm-select"]'), '2');
+    await until(() => prefsEditor.getState().farmId === 2, 'prefs new farm loaded');
     const newBinPanel = await until(() => {
-      const panel = document.querySelector('[data-el="layers-panel"]');
-      return panel && !panel.hidden && panel.querySelector('[data-bin-row="feature:201"]') ? panel : null;
+      const panel = prefsMount.querySelector('[data-el="layers-panel"]');
+      return panel && panel.querySelector('[data-bin-row="feature:201"]') ? panel : null;
     }, 'new bin loaded');
+    await until(() => oldMapLayers.querySelector('[data-label-mode]')?.value === 'off', 'new labels shown');
     const after = editor.getState();
     const app = document.getElementById('farm');
     const domHasOld = oldNames.filter((name) => app.textContent.includes(name)
@@ -237,9 +253,8 @@ const oldNames = ['Old farm area', 'Old farm second', 'Old animal', 'Old farm re
       `farm ${after.farmId}, selected ${after.selectedFeatureId}/${after.selectedFeatureIds.join(',')}, old ${domHasOld.join(' | ')}`,
     );
     check(
-      'the open Layers panel shows only the new farm Bin after the switch',
-      !newBinPanel.hidden
-        && Boolean(newBinPanel.querySelector('[data-bin-row="feature:201"]'))
+      'the open Preferences page shows only the new farm Bin after the switch',
+      Boolean(newBinPanel.querySelector('[data-bin-row="feature:201"]'))
         && !newBinPanel.querySelector('[data-bin-row="feature:101"]')
         && !newBinPanel.textContent.includes('Old bin area'),
       newBinPanel.querySelector('[data-bin-list]')?.textContent || '',
@@ -247,11 +262,10 @@ const oldNames = ['Old farm area', 'Old farm second', 'Old animal', 'Old farm re
     check(
       'the labels change to the new farm settings',
       after.labelMode === 'off' && after.layerLabels.pasture === false
-        && newBinPanel.querySelector('[data-label-mode]')?.value === 'off'
-        && newBinPanel.querySelector('[data-layer-labels="pasture"]')?.getAttribute('aria-pressed') === 'false',
+        && oldMapLayers.querySelector('[data-label-mode]')?.value === 'off'
+        && oldMapLayers.querySelector('[data-layer-labels="pasture"]')?.getAttribute('aria-pressed') === 'false',
       `${after.labelMode}, pasture ${after.layerLabels.pasture}`,
     );
-    const afterSwitchCalls = calls.slice(secondSwitchStart);
     const newFarmWrites = afterSwitchCalls.filter((call) => call.method !== 'GET'
       && (call.farm === 2 || (call.resource === 'farms' && call.id === 2)));
     check(
@@ -266,20 +280,25 @@ const oldNames = ['Old farm area', 'Old farm second', 'Old animal', 'Old farm re
     change(document.querySelector('[data-el="farm-select"]'), '1');
     await until(() => editor.getState().farmId === 1
       && editor.getState().features.some((item) => item.id === 11), 'old farm loaded again');
-    await until(() => document.querySelector('[data-bin-row="feature:101"]')
-      && !document.querySelector('[data-bin-row="feature:201"]'), 'old bin restored');
+    change(prefsMount.querySelector('[data-el="farm-select"]'), '1');
+    await until(() => prefsEditor.getState().farmId === 1, 'prefs old farm loaded');
+    await until(() => prefsMount.querySelector('[data-bin-row="feature:101"]')
+      && !prefsMount.querySelector('[data-bin-row="feature:201"]'), 'old bin restored');
+    await until(() => oldMapLayers.querySelector('[data-label-mode]')?.value === 'always', 'old labels restored');
     const back = editor.getState();
     check(
       'switching back brings the old farm labels and Bin back with empty selection',
       back.labelMode === 'always' && back.layerLabels.pasture === true
         && back.selectedFeatureId === null && back.selectedFeatureIds.length === 0
-        && Boolean(document.querySelector('[data-bin-row="feature:101"]'))
-        && !document.querySelector('[data-bin-row="feature:201"]')
-        && document.querySelector('[data-label-mode]')?.value === 'always',
+        && Boolean(prefsMount.querySelector('[data-bin-row="feature:101"]'))
+        && !prefsMount.querySelector('[data-bin-row="feature:201"]')
+        && oldMapLayers.querySelector('[data-label-mode]')?.value === 'always',
       `label ${back.labelMode}, selected ${back.selectedFeatureId}/${back.selectedFeatureIds.join(',')}`,
     );
 
     check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    prefsEditor.destroy();
+    prefsMount.remove();
     editor.destroy();
     editor = null;
   } catch (error) {

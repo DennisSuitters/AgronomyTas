@@ -304,19 +304,29 @@ async function run() {
   check('farm dialog saves the time zone with the farm name', tzPatch.body.name === 'Final farm' && tzPatch.body.timezone === 'UTC', JSON.stringify(tzPatch.body));
 
   /* Backup drill, alert warning and full archive hint */
-  click(document.querySelector('[data-action="toggle-layers"]'));
-  let panel = await until(() => {
-    const node = document.querySelector('[data-el="layers-panel"]');
-    return node && !node.hidden && node.querySelector('[data-action="backup-drill"]') ? node : null;
-  }, 'layers panel');
-  await until(() => document.querySelector('[data-backup-warning]')?.textContent.includes('last restore drill failed'), 'backup warning');
-  check('backup warning shows a failed restore drill', document.querySelector('[data-backup-warning]').textContent.includes('last restore drill failed'), '');
-  check('full archive hint names photos and history', panel.textContent.includes('records, photos and history') && panel.textContent.includes('check preview first'), '');
-  click(panel.querySelector('[data-action="backup-drill"]'));
+  const createPage = async (id, page, storageKey) => {
+    const mount = document.createElement('div');
+    mount.id = id;
+    mount.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:700px';
+    document.body.appendChild(mount);
+    const pageEditor = createFarmEditor(mount, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Final farm', storageKey, page,
+    });
+    await until(() => mount.querySelector('[data-el="layers-panel"] .fe-layer-box'), page + ' page loaded');
+    return { mount, editor: pageEditor, panel: mount.querySelector('[data-el="layers-panel"]') };
+  };
+  const prefs = await createPage('final-prefs', 'preferences', 'check-final-followups-prefs');
+  const prefsMount = prefs.mount;
+  const prefsPanel = prefs.panel;
+  let panel = prefsPanel;
+  await until(() => prefsMount.querySelector('[data-backup-warning]')?.textContent.includes('last restore drill failed'), 'backup warning');
+  check('backup warning shows a failed restore drill', prefsMount.querySelector('[data-backup-warning]').textContent.includes('last restore drill failed'), '');
+  check('full archive hint names photos and history', prefsPanel.textContent.includes('records, photos and history') && prefsPanel.textContent.includes('check preview first'), '');
+  click(prefsPanel.querySelector('[data-action="backup-drill"]'));
   const drillCall = await until(() => calls.find((call) => call.editor === 'main'
     && call.resource === 'backup' && call.method === 'POST' && call.body?.drill), 'drill call');
-  await until(() => !document.querySelector('[data-backup-warning]'), 'warning cleared');
-  check('restore drill posts the drill flag and clears the warning', drillCall.body.drill === true && !document.querySelector('[data-backup-warning]'), '');
+  await until(() => !prefsMount.querySelector('[data-backup-warning]'), 'warning cleared');
+  check('restore drill posts the drill flag and clears the warning', drillCall.body.drill === true && !prefsMount.querySelector('[data-backup-warning]'), '');
   await until(() => /Restore drill passed:/.test(toastText()), 'drill toast');
   check(
     'restore drill message shows the backup counts',
@@ -326,13 +336,13 @@ async function run() {
 
   /* Remote backup check and restore */
   backupAutomatic = { ...backupAutomatic, remote_configured: true, remote_uploaded_at: '2026-12-20 06:00:00' };
-  click(panel.querySelector('[data-action="backup-safety-refresh"]'));
-  const remoteCheckButton = await until(() => panel.querySelector('[data-action="backup-remote-check"]'), 'remote check button');
+  click(prefsPanel.querySelector('[data-action="backup-safety-refresh"]'));
+  const remoteCheckButton = await until(() => prefsPanel.querySelector('[data-action="backup-remote-check"]'), 'remote check button');
   click(remoteCheckButton);
   const remoteCheckCall = await until(() => calls.find((call) => call.editor === 'main'
     && call.resource === 'backup' && call.method === 'POST' && call.body?.remote_check), 'remote check call');
-  await until(() => panel.querySelector('[data-backup-safety]')?.textContent.includes('Remote check:'), 'remote check shown');
-  const remoteSafetyText = panel.querySelector('[data-backup-safety]')?.textContent || '';
+  await until(() => prefsPanel.querySelector('[data-backup-safety]')?.textContent.includes('Remote check:'), 'remote check shown');
+  const remoteSafetyText = prefsPanel.querySelector('[data-backup-safety]')?.textContent || '';
   check(
     'remote backup check verifies the copy and shows its time and checksum',
     remoteCheckCall.body.remote_check === true
@@ -342,7 +352,7 @@ async function run() {
   );
   const originalConfirm = window.confirm;
   window.confirm = () => true;
-  click(panel.querySelector('[data-action="backup-remote-restore"]'));
+  click(prefsPanel.querySelector('[data-action="backup-remote-restore"]'));
   await until(() => /Remote backup check passed:/.test(toastText()), 'remote check toast');
   check(
     'remote backup check message shows the backup counts and checksum',
@@ -371,13 +381,13 @@ async function run() {
     last_run_at: '2026-12-20 09:00:00', last_run_ok: false, last_run_error: 'SMTP login failed',
     warning: 'The alert job has not run for 36 hours.',
   };
-  click(panel.querySelector('[data-action="alerts-refresh"]'));
-  await until(() => panel.querySelector('[data-alert-warning]')?.textContent.includes('36 hours'), 'alert run warning');
-  const alertText = panel.querySelector('[data-alert-status]')?.textContent || '';
+  click(prefsPanel.querySelector('[data-action="alerts-refresh"]'));
+  await until(() => prefsPanel.querySelector('[data-alert-warning]')?.textContent.includes('36 hours'), 'alert run warning');
+  const alertText = prefsPanel.querySelector('[data-alert-status]')?.textContent || '';
   check(
     'alert box shows the job run warning, run time and error',
     /Last alert job run:/.test(alertText) && /SMTP login failed/.test(alertText)
-      && panel.querySelector('[data-alert-warning]')?.getAttribute('role') === 'status',
+      && prefsPanel.querySelector('[data-alert-warning]')?.getAttribute('role') === 'status',
     alertText.slice(0, 240),
   );
 
@@ -586,22 +596,13 @@ async function run() {
   );
 
   /* Last sync and conflict guide */
-  panel = document.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(document.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = document.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-last-sync]');
-    }, 'layers for sync');
-    panel = document.querySelector('[data-el="layers-panel"]');
-  }
-  await until(() => document.querySelector('[data-last-sync]')?.textContent.startsWith('Last synced'), 'last sync text');
-  check('Layers shows the last sync time', document.querySelector('[data-last-sync]').textContent.startsWith('Last synced'), document.querySelector('[data-last-sync]').textContent);
+  await until(() => prefsPanel.querySelector('[data-last-sync]')?.textContent.startsWith('Last synced'), 'last sync text');
+  check('Preferences shows the last sync time', prefsPanel.querySelector('[data-last-sync]').textContent.startsWith('Last synced'), prefsPanel.querySelector('[data-last-sync]').textContent);
   check(
     'conflict guide explains Compare, Keep mine and Use server',
-    document.querySelector('[data-offline-guide]').textContent.includes('Changed on server')
-      && document.querySelector('[data-offline-guide]').textContent.includes('Use server')
-      && document.querySelector('[data-conflict-guide]').textContent.includes('Keep mine'),
+    prefsPanel.querySelector('[data-offline-guide]').textContent.includes('Changed on server')
+      && prefsPanel.querySelector('[data-offline-guide]').textContent.includes('Use server')
+      && prefsMount.querySelector('[data-conflict-guide]').textContent.includes('Keep mine'),
     '',
   );
 
@@ -686,16 +687,29 @@ async function run() {
     const node = workerRoot.querySelector('[data-el="layers-panel"]');
     return node && !node.hidden ? node : null;
   }, 'worker layers');
+  const workerPrefsMount = document.createElement('div');
+  workerPrefsMount.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:700px';
+  document.body.appendChild(workerPrefsMount);
+  createFarmEditor(workerPrefsMount, {
+    apiUrl: '../api.php?editor=worker', iconsUrl: '../icons', farmName: 'Worker farm',
+    storageKey: 'check-final-followups-worker-prefs', role: 'worker', page: 'preferences',
+  });
+  const workerPrefsPanel = await until(() => {
+    const node = workerPrefsMount.querySelector('[data-el="layers-panel"] .fe-layer-box');
+    return node ? workerPrefsMount.querySelector('[data-el="layers-panel"]') : null;
+  }, 'worker preferences');
   const hiddenWorkerControls = ['[data-action="export-csv"]', '[data-action="export-geojson"]',
     '[data-action="history-export"]', '[data-action="backup-download"]', '[data-action="backup-latest"]'];
   const hiddenWorkerOk = hiddenWorkerControls.every((selector) => {
-    const node = workerRoot.querySelector(selector);
+    const node = workerRoot.querySelector(selector) || workerPrefsMount.querySelector(selector);
     return node && getComputedStyle(node).display === 'none';
   });
   check(
     'worker export and backup controls are hidden',
-    hiddenWorkerOk && !workerLayers.querySelector('[data-safety-box]'),
-    hiddenWorkerControls.filter((selector) => getComputedStyle(workerRoot.querySelector(selector) || document.body).display !== 'none').join(' '),
+    hiddenWorkerOk && !workerLayers.querySelector('[data-safety-box]')
+      && !workerPrefsPanel.querySelector('[data-safety-box]')
+      && !workerPrefsPanel.querySelector('[data-access-box]'),
+    hiddenWorkerControls.filter((selector) => getComputedStyle(workerRoot.querySelector(selector) || workerPrefsMount.querySelector(selector) || document.body).display !== 'none').join(' '),
   );
   click(workerRoot.querySelector('[data-action="audit-report"]'));
   const workerReport = await until(() => {

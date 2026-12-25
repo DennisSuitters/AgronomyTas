@@ -125,6 +125,7 @@ const assetLabelFor = (category) => (
   category === 'water' ? 'Water supply type' : category === 'irrigator' ? 'Irrigator type' : 'Farm asset type'
 );
 const LAYER_KEYS = Object.keys(CATEGORIES);
+const PANEL_KEYS = ['worklist', 'reminders', 'features', 'livestock'];
 // The ways the map can show the name of an area, a fence or another item.
 const LABEL_MODES = [
   ['hover', 'On hover'],
@@ -405,7 +406,9 @@ async function hydrateOfflineKeys(prefix) {
       for (const row of Array.isArray(rows) ? rows : []) {
         const key = row && typeof row.key === 'string' ? row.key : '';
         if (key.startsWith(prefix) && (offlineLargeKey(key) || (locked && sensitiveFarmKey(key)))) {
-          offlineMemory.set(key, await offlineDecryptText(row.value));
+          const value = await offlineDecryptText(row.value);
+          // A live editor may have saved newer data while this read was in flight.
+          if (!offlineMemory.has(key)) offlineMemory.set(key, value);
         }
       }
     }
@@ -569,8 +572,12 @@ export function createFarmEditor(mount, options = {}) {
   const apiUrl = options.apiUrl || data.api || 'api.php';
   const rawIcons = options.iconsUrl || data.icons || 'icons';
   const iconsUrl = new URL(rawIcons.replace(/\/+$/, '') || '.', document.baseURI).href.replace(/\/+$/, '');
+  const logoUrl = new URL(String(options.logoUrl || data.logo || 'assets/logo.svg'), document.baseURI).href;
+  const appVersion = String(options.version || data.version || '').trim();
   const farmName = options.farmName || data.farmName || 'Briar Ridge Farm';
   const storageKey = options.storageKey || data.storageKey || 'farm-editor-theme';
+  const pageViewRaw = String(options.page || data.page || '').trim();
+  const pageView = ['preferences', 'reports', 'rainfall'].includes(pageViewRaw) ? pageViewRaw : '';
   const query = new URLSearchParams(window.location.search);
   const initialShareToken = String(query.get('share') || '').trim();
   const lockedReadOnly = options.readOnly === true
@@ -679,6 +686,8 @@ export function createFarmEditor(mount, options = {}) {
       key,
       initialUrlLayers ? initialUrlLayers.has(key) : initialLabels.layers[key] !== false,
     ])),
+    panels: readPanelState(),
+    panelAlerts: { worklist: false, reminders: false, features: false, livestock: false },
     features: [],
     animals: [],
     tool: 'edit',
@@ -736,7 +745,6 @@ export function createFarmEditor(mount, options = {}) {
     weatherSettings: null,
     weatherError: '',
     weatherFarmId: null,
-    weatherLocationMatches: [],
     backupSafety: null,
     alertStatus: null,
     apiTokens: [],
@@ -857,7 +865,11 @@ export function createFarmEditor(mount, options = {}) {
         <h1 class="fe-sr">AgronomyTas</h1>
         <aside class="fe-sidebar fe-left" id="fe-left-panel" aria-label="Farm lists">
           <div class="fe-left-bar">
-            <strong>Farm lists</strong>
+            <span class="fe-left-brand">
+              <img class="fe-left-logo" src="${escapeHtml(logoUrl)}" alt="AgronomyTas" width="22" height="22">
+              <strong>AgronomyTas</strong>
+              ${appVersion ? `<small class="fe-left-version" data-el="app-version">v${escapeHtml(appVersion)}</small>` : ''}
+            </span>
             <button type="button" class="fe-icon-btn fe-left-close" data-action="toggle-left" aria-label="Close the areas and livestock list" aria-controls="fe-left-panel" data-tooltip="Close the areas and livestock list">${icon('close')}</button>
           </div>
           <section class="fe-summary" data-el="summary" aria-live="polite"></section>
@@ -883,28 +895,20 @@ export function createFarmEditor(mount, options = {}) {
             <label class="fe-field fe-farm-pick">Current farm
               <select data-el="farm-select" aria-label="Choose farm"></select>
             </label>
-            <div class="fe-user-row" data-el="user-row" hidden>
-              <span class="fe-user-name"><strong data-el="user-name"></strong><small data-el="user-role"></small></span>
-              <span class="fe-user-links">
-                <a class="fe-mini" data-el="settings-link" href="account" hidden>Settings</a>
-                <a class="fe-mini" data-el="users-link" href="users" hidden>Users</a>
-                <a class="fe-mini" data-el="features-link" href="features" hidden>Features</a>
-              </span>
-              <button type="button" class="fe-mini" data-action="sign-out">Sign out</button>
+          </section>
+
+          <section class="fe-section fe-collapsible" id="fe-worklist" data-panel="worklist">
+            <div class="fe-section-head">
+              <h2 class="fe-section-title"><button type="button" class="fe-section-toggle" data-panel-toggle="worklist" aria-expanded="true" aria-controls="fe-worklist-body"><span class="fe-panel-chevron" aria-hidden="true"></span><span>Worklist</span><small data-el="worklist-count"></small></button></h2>
+            </div>
+            <div class="fe-panel-body" id="fe-worklist-body" data-panel-body="worklist">
+              <div class="fe-worklist" data-el="worklist"></div>
             </div>
           </section>
 
-          <section class="fe-section" id="fe-worklist">
+          <section class="fe-section fe-reminders fe-collapsible" id="fe-reminders" data-panel="reminders">
             <div class="fe-section-head">
-              <h2>Worklist</h2>
-              <small data-el="worklist-count"></small>
-            </div>
-            <div class="fe-worklist" data-el="worklist"></div>
-          </section>
-
-          <section class="fe-section fe-reminders" id="fe-reminders">
-            <div class="fe-section-head">
-              <h2>Reminders</h2>
+              <h2 class="fe-section-title"><button type="button" class="fe-section-toggle" data-panel-toggle="reminders" aria-expanded="true" aria-controls="fe-reminders-body"><span class="fe-panel-chevron" aria-hidden="true"></span><span>Reminders</span></button></h2>
               <div class="fe-section-actions">
                 <button type="button" class="fe-mini" data-action="toggle-reminder-notify" aria-pressed="false" data-tooltip="Show browser notices for due reminders">Notify</button>
                 <button type="button" class="fe-mini" data-action="calendar-feed" data-tooltip="Turn on a private calendar feed">Feed</button>
@@ -912,26 +916,32 @@ export function createFarmEditor(mount, options = {}) {
                 <button type="button" class="fe-mini" data-action="add-reminder" data-tooltip="Add a farm reminder">${icon('plus')}Add</button>
               </div>
             </div>
-            <div class="fe-due-alert" data-el="due-alert" aria-live="polite" hidden></div>
-            <div class="fe-reminder-list" data-el="reminder-list"></div>
-          </section>
-
-          <section class="fe-section">
-            <div class="fe-section-head">
-              <h2>Areas &amp; features</h2>
-              <button type="button" class="fe-mini" data-action="draw-area" data-tooltip="Draw a new area on the map">${icon('plus')}Draw</button>
-              <button type="button" class="fe-mini" data-action="draw-area-coordinates" data-tooltip="Add an area from a list of coordinates">${icon('plus')}By list</button>
+            <div class="fe-panel-body" id="fe-reminders-body" data-panel-body="reminders">
+              <div class="fe-due-alert" data-el="due-alert" aria-live="polite" hidden></div>
+              <div class="fe-reminder-list" data-el="reminder-list"></div>
             </div>
-            <label class="fe-search fe-feature-search">
-              ${icon('search')}
-              <input type="search" data-el="feature-search" placeholder="Search areas, fences and water" autocomplete="off" aria-label="Search areas, fences and water">
-            </label>
-            <div class="fe-list fe-feature-list" data-el="feature-list" role="group" aria-label="Areas and features. Press Enter to open an item. Press Shift and Space to add the item to the selection or take it out."></div>
           </section>
 
-          <section class="fe-section fe-livestock" id="fe-livestock">
+          <section class="fe-section fe-collapsible" data-panel="features">
             <div class="fe-section-head">
-              <h2>Livestock</h2>
+              <h2 class="fe-section-title"><button type="button" class="fe-section-toggle" data-panel-toggle="features" aria-expanded="true" aria-controls="fe-features-body"><span class="fe-panel-chevron" aria-hidden="true"></span><span>Areas &amp; features</span></button></h2>
+              <div class="fe-section-actions">
+                <button type="button" class="fe-mini" data-action="draw-area" data-tooltip="Draw a new area on the map">${icon('plus')}Draw</button>
+                <button type="button" class="fe-mini" data-action="draw-area-coordinates" data-tooltip="Add an area from a list of coordinates">${icon('plus')}By list</button>
+              </div>
+            </div>
+            <div class="fe-panel-body" id="fe-features-body" data-panel-body="features">
+              <label class="fe-search fe-feature-search">
+                ${icon('search')}
+                <input type="search" data-el="feature-search" placeholder="Search areas, fences and water" autocomplete="off" aria-label="Search areas, fences and water">
+              </label>
+              <div class="fe-list fe-feature-list" data-el="feature-list" role="group" aria-label="Areas and features. Press Enter to open an item. Press Shift and Space to add the item to the selection or take it out."></div>
+            </div>
+          </section>
+
+          <section class="fe-section fe-livestock fe-collapsible" id="fe-livestock" data-panel="livestock">
+            <div class="fe-section-head">
+              <h2 class="fe-section-title"><button type="button" class="fe-section-toggle" data-panel-toggle="livestock" aria-expanded="true" aria-controls="fe-livestock-body"><span class="fe-panel-chevron" aria-hidden="true"></span><span>Livestock</span></button></h2>
               <div class="fe-section-actions">
                 <button type="button" class="fe-mini" data-action="add-animal" aria-label="Add an animal record" data-tooltip="Add an animal record">${icon('plus')}Add</button>
               </div>
@@ -941,14 +951,16 @@ export function createFarmEditor(mount, options = {}) {
             <input type="file" accept=".csv,text/csv" data-el="import-input" hidden>
             <input type="file" accept=".geojson,.json,.kml,.kmz,.gpx,.zip,application/geo+json,application/json,application/vnd.google-earth.kml+xml,application/zip" data-el="geojson-input" hidden>
             <input type="file" accept=".json,application/json" data-el="backup-input" hidden>
-            <div class="fe-filters">
-              <label class="fe-search">
-                ${icon('search')}
-                <input type="search" data-el="animal-search" placeholder="Search eID or name" autocomplete="off" aria-label="Search livestock">
-              </label>
-              <select data-el="animal-area-filter" aria-label="Filter livestock by area"></select>
+            <div class="fe-panel-body" id="fe-livestock-body" data-panel-body="livestock">
+              <div class="fe-filters">
+                <label class="fe-search">
+                  ${icon('search')}
+                  <input type="search" data-el="animal-search" placeholder="Search eID or name" autocomplete="off" aria-label="Search livestock">
+                </label>
+                <select data-el="animal-area-filter" aria-label="Filter livestock by area"></select>
+              </div>
+              <div class="fe-list fe-animal-list" data-el="animal-list" role="group" aria-label="Livestock. Press Enter to open an animal. Press Shift and Space to add the animal to the selection or take it out."></div>
             </div>
-            <div class="fe-list fe-animal-list" data-el="animal-list" role="group" aria-label="Livestock. Press Enter to open an animal. Press Shift and Space to add the animal to the selection or take it out."></div>
           </section>
         </aside>
 
@@ -997,6 +1009,17 @@ export function createFarmEditor(mount, options = {}) {
         </section>
 
         <aside class="fe-sidebar fe-right" aria-label="Editor">
+          <div class="fe-user-row" data-el="user-row" hidden>
+            <span class="fe-user-name"><strong data-el="user-name"></strong><small data-el="user-role"></small></span>
+            <span class="fe-user-links">
+              <a class="fe-mini" data-el="settings-link" href="account" hidden>Settings</a>
+              <a class="fe-mini" data-el="users-link" href="users" hidden>Users</a>
+              <a class="fe-mini" data-el="features-link" href="preferences" hidden>Preferences</a>
+              <a class="fe-mini" data-el="reports-link" href="reports" hidden>Reports</a>
+              <a class="fe-mini" data-el="rainfall-link" href="rainfall" hidden>Rainfall</a>
+            </span>
+            <button type="button" class="fe-mini" data-action="sign-out">Sign out</button>
+          </div>
           <div data-el="inspector">
             <div class="fe-loading"><span class="fe-spinner" aria-hidden="true"></span>Loading farm data…</div>
           </div>
@@ -1465,6 +1488,22 @@ export function createFarmEditor(mount, options = {}) {
       </dialog>
     </div>`;
 
+  if (pageView) {
+    const app = mount.querySelector('.fe-app');
+    const pagePanel = app.querySelector('.fe-layers-panel');
+    app.classList.add('fe-page-mode', `fe-page-${pageView}`);
+    const pageWrap = document.createElement('div');
+    pageWrap.className = 'fe-page-view';
+    if (pagePanel) {
+      pagePanel.hidden = false;
+      pagePanel.setAttribute('aria-label', {
+        preferences: 'Preferences tools', reports: 'Report tools', rainfall: 'Rainfall entries',
+      }[pageView]);
+      pageWrap.appendChild(pagePanel);
+    }
+    app.insertBefore(pageWrap, app.querySelector('.fe-workspace'));
+  }
+
   const el = {};
   mount.querySelectorAll('[data-el]').forEach((node) => {
     el[node.dataset.el] = node;
@@ -1482,7 +1521,9 @@ export function createFarmEditor(mount, options = {}) {
   let rememberedSelection = '';
   const toastTheme = (value) => (value === 'hc' ? 'hc' : value === 'dark' ? 'dark' : '');
   const toastManager = AuroraToasts.create({
-    container: document.querySelector('.fe-app main') || root.querySelector('main'),
+    container: pageView
+      ? (root.querySelector('.fe-page-view') || root)
+      : (document.querySelector('.fe-app main') || root.querySelector('main')),
     position: 'bottom-right',
     max: 1,
     timeOut: { ok: 3600, info: 3600, warning: 3600, error: 0 },
@@ -1765,6 +1806,8 @@ export function createFarmEditor(mount, options = {}) {
     if (el['settings-link']) el['settings-link'].hidden = !standaloneLogin || serverRole === 'demo';
     if (el['users-link']) el['users-link'].hidden = !standaloneLogin || serverRole !== 'manager';
     if (el['features-link']) el['features-link'].hidden = !standaloneLogin || serverRole !== 'manager';
+    if (el['reports-link']) el['reports-link'].hidden = !standaloneLogin;
+    if (el['rainfall-link']) el['rainfall-link'].hidden = !standaloneLogin;
     if (serverRole === 'demo' && el['readonly-banner']) {
       el['readonly-banner'].innerHTML = '<strong>Demo view</strong><span>Read-only example farm. You can look at the map and print it. Use Sign out to leave.</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="print">Print map</button>';
     }
@@ -5923,7 +5966,6 @@ export function createFarmEditor(mount, options = {}) {
         state.weather = null;
         state.weatherSettings = null;
         state.weatherError = '';
-        state.weatherLocationMatches = [];
         renderWeatherWidget();
       }
       state.lastSyncAt = Number(readStore(lastSyncKey(farmId))) || 0;
@@ -5994,6 +6036,7 @@ export function createFarmEditor(mount, options = {}) {
       const deepItem = applyInitialUrlItem();
       const restoredDrafts = applyShapeDrafts();
       renderAll();
+      if (pageView) loadPageViewData();
       void refreshWeatherForFarm();
       focusInitialUrlGate(deepItem);
       if (deepItem) {
@@ -7445,6 +7488,59 @@ export function createFarmEditor(mount, options = {}) {
 
   /* ------------------------------- rendering ------------------------------- */
 
+  function readPanelState() {
+    let stored = {};
+    try {
+      stored = JSON.parse(readStore(`${storageKey}-panels`) || '{}') || {};
+    } catch {
+      stored = {};
+    }
+    return Object.fromEntries(PANEL_KEYS.map((key) => [key, stored[key] !== false]));
+  }
+
+  /** Save the open or closed choice for the four left-pane drop-downs. */
+  function savePanelState() {
+    writeStore(`${storageKey}-panels`, JSON.stringify(Object.fromEntries(PANEL_KEYS.map((key) => [key, state.panels[key] !== false]))));
+  }
+
+  /** Sections that need attention: urgent worklist rows, due reminders, sick animals. */
+  function panelAlertsNow() {
+    const today = todayIso();
+    const remindersDue = [...state.reminders, ...cropDateReminders(), ...treatmentDateReminders()]
+      .some((reminder) => reminder && !reminder.done && reminder.due_on && reminder.due_on <= today);
+    const livestockAlert = state.animals.some((animal) => animal
+      && ((animal.health && animal.health !== 'healthy') || animal.withdrawal?.active));
+    return {
+      worklist: worklistItems().some((item) => item.urgent),
+      reminders: remindersDue,
+      features: false,
+      livestock: livestockAlert,
+    };
+  }
+
+  /** Open a closed section when its alert starts, then apply open and closed state. */
+  function applyPanelState() {
+    const alerts = panelAlertsNow();
+    for (const key of PANEL_KEYS) {
+      if (alerts[key] && !state.panelAlerts[key]) {
+        state.panels[key] = true;
+        savePanelState();
+      }
+    }
+    state.panelAlerts = alerts;
+    for (const key of PANEL_KEYS) {
+      const body = mount.querySelector(`[data-panel-body="${key}"]`);
+      const toggle = mount.querySelector(`[data-panel-toggle="${key}"]`);
+      const open = state.panels[key] !== false;
+      if (body) body.hidden = !open;
+      if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      const section = body?.closest('.fe-collapsible');
+      if (!section) continue;
+      section.classList.toggle('is-collapsed', !open);
+      section.classList.toggle('has-alert', Boolean(alerts[key]));
+    }
+  }
+
   function renderAll() {
     renderSummary();
     renderFarmSelect();
@@ -7467,6 +7563,7 @@ export function createFarmEditor(mount, options = {}) {
     renderReport();
     renderPresence();
     updateOfflineBanner();
+    applyPanelState();
     saveDataCache();
     emitDirtyChange();
   }
@@ -7690,15 +7787,233 @@ export function createFarmEditor(mount, options = {}) {
     return selector && panel.querySelectorAll(selector).length === 1 ? selector : '';
   }
 
+  function pageShellHtml(body) {
+    return `<div class="fe-layer-head"><a class="fe-btn fe-small fe-ghost" href="./">Back to map</a></div>${body}`;
+  }
+
+  function rainfallLogHtml() {
+    const areaOptions = state.features.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
+      .map((feature) => `<option value="${feature.id}">${escapeHtml(feature.name)}</option>`).join('');
+    return `<section class="fe-layer-box" data-rainfall-box>
+      <div class="fe-block-head"><h2>Rainfall log</h2><small data-rain-total></small></div>
+      <div data-rain-list class="fe-rain-list"></div>
+      <form class="fe-mini-form" data-form="rainfall">
+        <div class="fe-form-row">
+          <label class="fe-field">Date <input type="date" name="rain_date" value="${todayIso()}"></label>
+          <label class="fe-field">Rain (mm) <input name="amount_mm" type="number" min="0" max="2000" step="0.1" inputmode="decimal" placeholder="0.0" required></label>
+        </div>
+        <div class="fe-form-row">
+          <label class="fe-field">Area <select name="area_id"><option value="">Whole farm</option>${areaOptions}</select></label>
+          <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
+        </div>
+        <button type="submit" class="fe-btn fe-small fe-primary">Add rain</button>
+      </form>
+    </section>`;
+  }
+
+  function reportsButtonsHtml() {
+    return `<div class="fe-layer-tools">
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="treatment-report" data-report-focus="treatment-report">Treatment register</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="herd-report" data-report-focus="herd-report">Herd report</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="medicine-report">Medicine use</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="harvest-report">Harvest yield</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="rain-report">Rainfall chart</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="grazing-plan">Grazing plan</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="weights-report">Weight &amp; withdrawal</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="sale-report">Sale-ready list</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="qr-labels">QR labels</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="map-pack">Farm map pack</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="issue-report">Scouting issues</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="data-quality">Data checks</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="audit-report">Change and audit report</button>
+    </div>`;
+  }
+
+  function preferencesPageHtml() {
+    const manage = isManager();
+    return pageShellHtml(`
+      ${state.permissions.structure ? `<section class="fe-layer-box" data-safety-box>
+        <div class="fe-block-head"><h2>Backup safety</h2><small data-backup-safety-state></small></div>
+        <div data-backup-safety class="fe-block-hint">Loading backup safety…</div>
+        <div class="fe-layer-tools">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-verify">Verify backup</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-safety-refresh">Refresh</button>
+        </div>
+      </section>` : ''}
+      <section class="fe-layer-box" data-alerts-box>
+        <div class="fe-block-head"><h2>Outside-editor alerts</h2><small data-alert-state></small></div>
+        <div data-alert-status class="fe-block-hint">Loading alert status…</div>
+        <div class="fe-layer-tools">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="alerts-send"${manage ? '' : ' disabled'}>Send alerts now</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="alerts-retry" hidden${manage ? '' : ' disabled'}>Retry failed</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="alerts-refresh">Refresh</button>
+        </div>
+        ${manage ? '' : '<p class="fe-block-hint">Only a manager can send or retry alerts.</p>'}
+      </section>
+      <section class="fe-layer-box" data-rules-box>
+        <div class="fe-block-head"><h2>Treatment withdrawal rules</h2><small data-rules-count></small></div>
+        <div data-treatment-rules-list class="fe-rules-list"></div>
+        <form class="fe-mini-form" data-form="treatment-rule">
+          <div class="fe-form-row">
+            <label class="fe-field">Species <input name="species" maxlength="40" placeholder="Any species"></label>
+            <label class="fe-field">Medicine <input name="medicine" maxlength="120" placeholder="Medicine name"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Meat days <input name="meat_days" type="number" min="0" max="3650" inputmode="numeric"></label>
+            <label class="fe-field">Milk days <input name="milk_days" type="number" min="0" max="3650" inputmode="numeric"></label>
+          </div>
+          <label class="fe-field">Second dose (days after treatment) <input name="dose_days" type="number" min="0" max="3650" inputmode="numeric" placeholder="No second dose"></label>
+          <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
+          <button type="submit" class="fe-btn fe-small fe-primary">Add rule</button>
+        </form>
+      </section>
+      ${manage ? `<section class="fe-layer-box" data-access-box>
+        <div class="fe-block-head"><h2>API access</h2><small>Tokens and webhooks</small></div>
+        <div data-api-token-list class="fe-token-list"></div>
+        <div data-new-token class="fe-new-token" hidden></div>
+        <form class="fe-mini-form" data-form="api-token">
+          <div class="fe-form-row">
+            <label class="fe-field">Token label <input name="label" maxlength="120" placeholder="e.g. Weather dashboard"></label>
+            <label class="fe-field">Scope
+              <select name="scope">
+                <option value="read" selected>Read only</option>
+                <option value="write">Read and write</option>
+              </select>
+            </label>
+          </div>
+          <label class="fe-field">Expiry date (optional) <input type="date" name="expires_at"></label>
+          <button type="submit" class="fe-btn fe-small fe-primary">Create API token</button>
+        </form>
+        <div data-webhook-list class="fe-webhook-list"></div>
+        <form class="fe-mini-form" data-form="webhook">
+          <div class="fe-form-row">
+            <label class="fe-field">Webhook label <input name="label" maxlength="120" placeholder="e.g. Farm dashboard"></label>
+            <label class="fe-field">Webhook URL <input name="url" type="url" maxlength="500" placeholder="https://example.com/hook" required></label>
+          </div>
+          <button type="submit" class="fe-btn fe-small fe-primary">Add webhook</button>
+        </form>
+      </section>` : ''}
+      ${serverRole && serverRole !== 'demo' ? `<section class="fe-layer-box fe-auth-box" data-auth-box>
+        <div class="fe-block-head"><h2>Security</h2><small>${serverRole === 'manager' ? 'Manager' : 'Account'}</small></div>
+        <p class="fe-block-hint">${serverRole === 'manager'
+          ? 'See active sessions and the sign-in log for this farm.'
+          : 'See the devices signed in to your account.'}</p>
+        <div class="fe-layer-tools">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="sessions">Active sessions</button>
+          ${serverRole === 'manager' ? '<button type="button" class="fe-btn fe-small fe-ghost" data-action="auth-log">Open sign-in log</button>' : ''}
+        </div>
+      </section>` : ''}
+      <section class="fe-layer-box" data-map-data-box>
+        <div class="fe-block-head"><h2>Map data</h2><small>GeoJSON</small></div>
+        <p class="fe-block-hint">Save areas, fences and gates as GeoJSON, or add them from a GeoJSON file.</p>
+        <div class="fe-layer-tools">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="export-geojson">${icon('download')}Export GeoJSON</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="export-kml">${icon('download')}Export KML</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="import-geojson">${icon('upload')}Import GeoJSON</button>
+        </div>
+      </section>
+      <section class="fe-layer-box" data-backup-box>
+        <div class="fe-block-head"><h2>Backup</h2><small>JSON</small></div>
+        <p class="fe-block-hint">Download the full farm archive with areas, animals, records, photos and history in one file. Restore shows a check preview first.</p>
+        <div class="fe-layer-tools">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-download">${icon('download')}Download backup</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-latest">${icon('download')}Newest automatic backup</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-restore"${manage ? '' : ' disabled'}>${icon('upload')}Restore backup</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-drill"${manage ? '' : ' disabled'}>Restore drill</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-snapshots">Snapshots</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="herd-report" data-report-focus="herd-report">Herd report</button>
+        </div>
+      </section>
+      <section class="fe-layer-box fe-storage-box" data-storage-box>
+        <div class="fe-block-head"><h2>Offline storage</h2><small>This browser</small></div>
+        <p class="fe-block-hint" data-storage-usage>Checking saved data…</p>
+        <p class="fe-block-hint" data-storage-persist-state hidden></p>
+        <div class="fe-layer-tools">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="storage-refresh">Refresh</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="storage-persist">Ask browser to keep data</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="storage-clear-cache">Clear saved map</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="storage-clear-queue">Remove waiting changes</button>
+        </div>
+        ${offlineAreaFormHtml()}
+        <div class="fe-lock-box" data-lock-box>
+          <div class="fe-block-head"><h2>App lock</h2><small data-lock-state>Off</small></div>
+          <p class="fe-block-hint" data-lock-hint>Set a passcode to hide farm data after 15 minutes without use. Saved offline copies expire after 7 days.</p>
+          <form class="fe-mini-form" data-form="app-lock">
+            <div class="fe-form-row">
+              <label class="fe-field">New passcode <input type="password" name="passcode" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="4 to 12 digits"></label>
+              <label class="fe-field">Confirm passcode <input type="password" name="confirm" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+            </div>
+            <div class="fe-layer-tools">
+              <button type="submit" class="fe-btn fe-small fe-primary">Set app lock</button>
+              <button type="button" class="fe-btn fe-small fe-ghost" data-action="lock-now" hidden>Lock now</button>
+              <button type="button" class="fe-btn fe-small fe-ghost" data-action="remove-app-lock" hidden>Remove app lock</button>
+            </div>
+          </form>
+        </div>
+      </section>
+      <section class="fe-layer-box fe-queue-box" data-queue-box>
+        <div class="fe-block-head"><h2>Waiting changes</h2><small data-queue-count>None</small></div>
+        <p class="fe-block-hint" data-last-sync>Not synced yet.</p>
+        <p class="fe-block-hint" data-sync-status>Background sync: checking.</p>
+        <p class="fe-block-hint" data-photo-queue-size role="status" hidden></p>
+        <div class="fe-layer-tools">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="sync-now">Sync now</button>
+        </div>
+        <p class="fe-block-hint" data-offline-guide>When a change says Changed on server, select Compare. Choose Mine or Server for each field, then Keep mine to save your choice. Select Use server to drop your waiting change.</p>
+        <div class="fe-queue-list" data-queue-list></div>
+      </section>
+      <section class="fe-layer-box fe-bin-box" data-bin-box>
+        <div class="fe-block-head"><h2>Bin</h2><small data-bin-count>Empty</small></div>
+        <p class="fe-block-hint">Deleted areas, fences, animals, records, reminders and photos. Restore puts an item back.</p>
+        <div class="fe-bin-list" data-bin-list></div>
+        <div class="fe-layer-tools">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="bin-refresh">Refresh bin</button>
+        </div>
+      </section>`);
+  }
+
+  function renderPageView() {
+    const panel = el['layers-panel'];
+    if (!panel) return;
+    if (pageView === 'reports') {
+      panel.innerHTML = pageShellHtml(`<section class="fe-layer-box" data-reports-box>
+        <div class="fe-block-head"><h2>Reports</h2><small>Date range</small></div>
+        ${reportsButtonsHtml()}
+      </section>`);
+      return;
+    }
+    if (pageView === 'rainfall') {
+      panel.innerHTML = pageShellHtml(rainfallLogHtml());
+      renderLayersExtras();
+      return;
+    }
+    panel.innerHTML = preferencesPageHtml();
+    renderQueueList();
+    renderOfflineMapsList();
+    renderBin();
+    updateAppLockUi();
+    void updateStorageUsage();
+    renderLayersExtras();
+  }
+
+  function loadPageViewData() {
+    if (pageView === 'preferences' || pageView === 'rainfall') void loadLayersExtras();
+    if (pageView === 'preferences') void loadTrash();
+  }
+
   function renderLayers() {
     const panel = el['layers-panel'];
     if (!panel) return;
+    state.offlineMaps = readOfflineMaps();
+    if (pageView) {
+      renderPageView();
+      return;
+    }
     const activeNode = document.activeElement;
     const activeInPanel = Boolean(activeNode && panel.contains(activeNode));
     const layersFocus = activeInPanel ? layersFocusSelector(activeNode, panel) : '';
     const layersIndex = activeInPanel ? focusableIn(panel).indexOf(activeNode) : -1;
     const manager = isManager();
-    state.offlineMaps = readOfflineMaps();
     const counts = {};
     for (const feature of state.features) counts[feature.category] = (counts[feature.category] || 0) + 1;
     const rows = LAYER_KEYS.map((key) => {
@@ -7753,19 +8068,9 @@ export function createFarmEditor(mount, options = {}) {
         <p class="fe-block-hint">Save the current map position and zoom for this farm.</p>
         ${shareBoxHtml()}
       </div>
-      ${extraLayersHtml()}
-      ${serverRole && serverRole !== 'demo' ? `<div class="fe-auth-box">
-        <div class="fe-block-head"><h3>Security</h3><small>${serverRole === 'manager' ? 'Manager' : 'Account'}</small></div>
-        <p class="fe-block-hint">${serverRole === 'manager'
-          ? 'See active sessions and the sign-in log for this farm.'
-          : 'See the devices signed in to your account.'}</p>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="sessions">Active sessions</button>
-          ${serverRole === 'manager' ? '<button type="button" class="fe-btn fe-small fe-ghost" data-action="auth-log">Open sign-in log</button>' : ''}
-        </div>
-      </div>` : ''}
+      ${state.deferredInstallPrompt ? '<div class="fe-layer-tools"><button type="button" class="fe-btn fe-small fe-primary" data-action="install-app">Install app on this device</button></div>' : ''}
       <div class="fe-data-box">
-        <div class="fe-block-head"><h3>Data</h3><small>CSV and map</small></div>
+        <div class="fe-block-head"><h3>Data</h3><small>CSV</small></div>
         <label class="fe-field">Export CSV
           <select data-export-type aria-label="CSV export type">
             <option value="areas">Areas and fences</option>
@@ -7782,69 +8087,6 @@ export function createFarmEditor(mount, options = {}) {
         </div>
         ${manager ? '' : '<p class="fe-block-hint" data-manager-hint>Only a manager can export, import or restore farm data.</p>'}
         <p class="fe-block-hint">Import a CSV with area, animal, record, animal record or reminder columns. You can check the rows before they save.</p>
-        <div class="fe-block-head fe-block-sub"><h3>Map data</h3><small>GeoJSON</small></div>
-        <p class="fe-block-hint">Save areas, fences and gates as GeoJSON, or add them from a GeoJSON file.</p>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="export-geojson">${icon('download')}Export GeoJSON</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="export-kml">${icon('download')}Export KML</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="import-geojson">${icon('upload')}Import GeoJSON</button>
-        </div>
-        <div class="fe-block-head"><h3>Backup</h3><small>JSON</small></div>
-        <p class="fe-block-hint">Download the full farm archive with areas, animals, records, photos and history in one file. Restore shows a check preview first.</p>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-download">${icon('download')}Download backup</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-latest">${icon('download')}Newest automatic backup</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-restore"${manager ? '' : ' disabled'}>${icon('upload')}Restore backup</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-drill"${manager ? '' : ' disabled'}>Restore drill</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-snapshots">Snapshots</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="herd-report" data-report-focus="herd-report">Herd report</button>
-        </div>
-      </div>
-      <div class="fe-storage-box">
-        <div class="fe-block-head"><h3>Offline storage</h3><small>This browser</small></div>
-        <p class="fe-block-hint" data-storage-usage>Checking saved data…</p>
-        <p class="fe-block-hint" data-storage-persist-state hidden></p>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="storage-refresh">Refresh</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="storage-persist">Ask browser to keep data</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="storage-clear-cache">Clear saved map</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="storage-clear-queue">Remove waiting changes</button>
-        </div>
-        ${offlineAreaFormHtml()}
-        <div class="fe-lock-box" data-lock-box>
-          <div class="fe-block-head"><h3>App lock</h3><small data-lock-state>Off</small></div>
-          <p class="fe-block-hint" data-lock-hint>Set a passcode to hide farm data after 15 minutes without use. Saved offline copies expire after 7 days.</p>
-          <form class="fe-mini-form" data-form="app-lock">
-            <div class="fe-form-row">
-              <label class="fe-field">New passcode <input type="password" name="passcode" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="4 to 12 digits"></label>
-              <label class="fe-field">Confirm passcode <input type="password" name="confirm" inputmode="numeric" maxlength="12" autocomplete="off"></label>
-            </div>
-            <div class="fe-layer-tools">
-              <button type="submit" class="fe-btn fe-small fe-primary">Set app lock</button>
-              <button type="button" class="fe-btn fe-small fe-ghost" data-action="lock-now" hidden>Lock now</button>
-              <button type="button" class="fe-btn fe-small fe-ghost" data-action="remove-app-lock" hidden>Remove app lock</button>
-            </div>
-          </form>
-        </div>
-      </div>
-      <div class="fe-queue-box">
-        <div class="fe-block-head"><h3>Waiting changes</h3><small data-queue-count>None</small></div>
-        <p class="fe-block-hint" data-last-sync>Not synced yet.</p>
-        <p class="fe-block-hint" data-sync-status>Background sync: checking.</p>
-        <p class="fe-block-hint" data-photo-queue-size role="status" hidden></p>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="sync-now">Sync now</button>
-        </div>
-        <p class="fe-block-hint" data-offline-guide>When a change says Changed on server, select Compare. Choose Mine or Server for each field, then Keep mine to save your choice. Select Use server to drop your waiting change.</p>
-        <div class="fe-queue-list" data-queue-list></div>
-      </div>
-      <div class="fe-bin-box">
-        <div class="fe-block-head"><h3>Bin</h3><small data-bin-count>Empty</small></div>
-        <p class="fe-block-hint">Deleted areas, fences, animals, records, reminders and photos. Restore puts an item back.</p>
-        <div class="fe-bin-list" data-bin-list></div>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="bin-refresh">Refresh bin</button>
-        </div>
       </div>`;
     renderQueueList();
     renderOfflineMapsList();
@@ -8222,6 +8464,7 @@ export function createFarmEditor(mount, options = {}) {
     if (el['worklist-count']) el['worklist-count'].textContent = items.length ? String(items.length) : '';
     if (!items.length) {
       el.worklist.innerHTML = '<p class="fe-block-hint">Nothing due. Add a reminder or check a crop date.</p>';
+      applyPanelState();
       return;
     }
     const limit = 12;
@@ -8235,6 +8478,7 @@ export function createFarmEditor(mount, options = {}) {
         <span class="fe-worklist-main"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.meta)}</small></span>
       </button>`;
     }).join('') + (items.length > limit ? `<p class="fe-block-hint">Showing ${limit} of ${items.length}. Open Reminders for the full list.</p>` : '');
+    applyPanelState();
   }
 
   function globalSearchMatches(query) {
@@ -8640,6 +8884,7 @@ export function createFarmEditor(mount, options = {}) {
       }
     }
     el['reminder-list'].innerHTML = form + savedRows + derivedRows + (!saved.length && !crops.length && !treatmentReminders.length ? '<p class="fe-block-hint">No reminders yet. Add a dose, drench, vet check, planting or harvest date.</p>' : '');
+    applyPanelState();
   }
 
   async function addReminder(form) {
@@ -8851,6 +9096,7 @@ export function createFarmEditor(mount, options = {}) {
       el['animal-list'].innerHTML = `<p class="fe-empty-list">${
         state.animals.length ? 'No animals match this filter.' : 'No animals yet. Add one to start a herd list.'
       }</p>`;
+      applyPanelState();
       return;
     }
     const animalLimit = Math.max(50, Number(state.animalLimit) || 200);
@@ -8882,6 +9128,7 @@ export function createFarmEditor(mount, options = {}) {
         </div>`;
       })
       .join('') + moreAnimals + pageAnimals;
+    applyPanelState();
   }
 
   function renderGroupBar() {
@@ -13272,6 +13519,7 @@ export function createFarmEditor(mount, options = {}) {
 
 
   function toggleLayers(force) {
+    if (pageView) return;
     const panel = el['layers-panel'];
     if (!panel) return;
     const show = force === undefined ? panel.hidden : Boolean(force);
@@ -17411,6 +17659,17 @@ export function createFarmEditor(mount, options = {}) {
       return;
     }
 
+    const panelToggle = event.target.closest('[data-panel-toggle]');
+    if (panelToggle) {
+      const key = panelToggle.dataset.panelToggle;
+      if (PANEL_KEYS.includes(key)) {
+        state.panels[key] = state.panels[key] === false;
+        savePanelState();
+        applyPanelState();
+      }
+      return;
+    }
+
     const actionEl = event.target.closest('[data-action]');
     const action = actionEl?.dataset.action;
     if (action) {
@@ -17822,28 +18081,6 @@ export function createFarmEditor(mount, options = {}) {
       }
       if (action === 'weather-refresh') {
         await reloadWeatherNow(actionEl);
-        return;
-      }
-      if (action === 'weather-clear') {
-        await clearWeatherKey();
-        return;
-      }
-      if (action === 'weather-test-key') {
-        await testWeatherKey();
-        return;
-      }
-      if (action === 'weather-location-clear') {
-        await clearWeatherLocation();
-        return;
-      }
-      if (action === 'weather-location-pick') {
-        const match = state.weatherLocationMatches?.[Number(actionEl.dataset.index)];
-        if (!match) return;
-        try {
-          await applyWeatherLocation(match);
-        } catch (error) {
-          showToast(error.message, 'error');
-        }
         return;
       }
       if (action === 'weather-reload') {
@@ -20006,290 +20243,11 @@ export function createFarmEditor(mount, options = {}) {
     showToast('Use the browser menu and choose “Add to Home screen” or “Install app”.', 'info');
   }
 
-  function extraLayersHtml() {
-    if (!state.permissions.edit) return '';
-    const manage = isManager();
-    const areaOptions = state.features.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
-      .map((feature) => `<option value="${feature.id}">${escapeHtml(feature.name)}</option>`).join('');
-    return `<div class="fe-extra-layers">
-      ${state.deferredInstallPrompt ? '<div class="fe-layer-tools"><button type="button" class="fe-btn fe-small fe-primary" data-action="install-app">Install app on this device</button></div>' : ''}
-      ${state.permissions.structure ? `<section class="fe-layer-box" data-safety-box>
-        <div class="fe-block-head"><h3>Backup safety</h3><small data-backup-safety-state></small></div>
-        <div data-backup-safety class="fe-block-hint">Open layers again to load backup safety.</div>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-verify">Verify backup</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="backup-safety-refresh">Refresh</button>
-        </div>
-      </section>` : ''}
-      <section class="fe-layer-box" data-alerts-box>
-        <div class="fe-block-head"><h3>Outside-editor alerts</h3><small data-alert-state></small></div>
-        <div data-alert-status class="fe-block-hint">Open layers again to load alerts.</div>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="alerts-send"${manage ? '' : ' disabled'}>Send alerts now</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="alerts-retry" hidden${manage ? '' : ' disabled'}>Retry failed</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="alerts-refresh">Refresh</button>
-        </div>
-        ${manage ? '' : '<p class="fe-block-hint">Only a manager can send or retry alerts.</p>'}
-      </section>
-      <section class="fe-layer-box" data-weather-box>
-        <div class="fe-block-head"><h3>Weather API key</h3><small data-weather-state></small></div>
-        <div data-weather-status class="fe-block-hint" aria-live="polite">Open layers to load weather settings.</div>
-        <div data-weather-location class="fe-block-hint">Weather location: farm centre.</div>
-        ${manage ? `<form class="fe-mini-form" data-form="weather-provider">
-          <label class="fe-field">Forecast source
-            <select name="provider">
-              <option value="forecast">5-day forecast (5-day key)</option>
-              <option value="onecall">One Call 3.0 (One Call key, 8 days)</option>
-            </select>
-          </label>
-          <div class="fe-layer-tools"><button type="submit" class="fe-btn fe-small fe-primary">Save source</button></div>
-          <p class="fe-block-hint">A 5-day key fails One Call 3.0. Use a One Call key for One Call 3.0.</p>
-        </form>
-        <div class="fe-layer-tools"><button type="button" class="fe-btn fe-small fe-ghost" data-action="weather-clear">Clear saved key</button></div>
-        <form class="fe-mini-form" data-form="weather-key">
-          <label class="fe-field">OpenWeatherMap API key <input name="api_key" maxlength="100" autocomplete="off" placeholder="Paste your API key" required></label>
-          <div class="fe-layer-tools">
-            <button type="submit" class="fe-btn fe-small fe-primary">Save API key</button>
-            <button type="button" class="fe-btn fe-small fe-ghost" data-action="weather-test-key">Test key</button>
-          </div>
-          <p class="fe-block-hint" data-weather-test aria-live="polite"></p>
-        </form>
-        <form class="fe-mini-form" data-form="weather-location">
-          <label class="fe-field">Weather location <input name="location" maxlength="120" autocomplete="off" placeholder="Town, postcode or lat,lng" required></label>
-          <div class="fe-weather-location-choices" data-weather-location-choices hidden></div>
-          <p class="fe-block-hint" data-weather-location-status aria-live="polite"></p>
-          <div class="fe-layer-tools">
-            <button type="submit" class="fe-btn fe-small fe-primary">Save location</button>
-            <button type="button" class="fe-btn fe-small fe-ghost" data-action="weather-location-clear">Use farm centre</button>
-          </div>
-        </form>` : ''}
-        <p class="fe-block-hint">The forecast shows in the widget on the map. The key is saved on the server and is never shown again. A saved key is encrypted when a key secret is set. You can also set the key in config.php or the environment. A One Call provider needs a key with One Call 3.0 access. Set the farm timezone to match the forecast location so daylight saving times stay correct.</p>
-      </section>
-      <section class="fe-layer-box" data-rules-box>
-        <div class="fe-block-head"><h3>Treatment withdrawal rules</h3><small data-rules-count></small></div>
-        <div data-treatment-rules-list class="fe-rules-list"></div>
-        <form class="fe-mini-form" data-form="treatment-rule">
-          <div class="fe-form-row">
-            <label class="fe-field">Species <input name="species" maxlength="40" placeholder="Any species"></label>
-            <label class="fe-field">Medicine <input name="medicine" maxlength="120" placeholder="Medicine name"></label>
-          </div>
-          <div class="fe-form-row">
-            <label class="fe-field">Meat days <input name="meat_days" type="number" min="0" max="3650" inputmode="numeric"></label>
-            <label class="fe-field">Milk days <input name="milk_days" type="number" min="0" max="3650" inputmode="numeric"></label>
-          </div>
-          <label class="fe-field">Second dose (days after treatment) <input name="dose_days" type="number" min="0" max="3650" inputmode="numeric" placeholder="No second dose"></label>
-          <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
-          <button type="submit" class="fe-btn fe-small fe-primary">Add rule</button>
-        </form>
-      </section>
-      <section class="fe-layer-box" data-rainfall-box>
-        <div class="fe-block-head"><h3>Rainfall log</h3><small data-rain-total></small></div>
-        <div data-rain-list class="fe-rain-list"></div>
-        <form class="fe-mini-form" data-form="rainfall">
-          <div class="fe-form-row">
-            <label class="fe-field">Date <input type="date" name="rain_date" value="${todayIso()}"></label>
-            <label class="fe-field">Rain (mm) <input name="amount_mm" type="number" min="0" max="2000" step="0.1" inputmode="decimal" placeholder="0.0" required></label>
-          </div>
-          <div class="fe-form-row">
-            <label class="fe-field">Area <select name="area_id"><option value="">Whole farm</option>${areaOptions}</select></label>
-            <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
-          </div>
-          <button type="submit" class="fe-btn fe-small fe-primary">Add rain</button>
-        </form>
-      </section>
-      <section class="fe-layer-box" data-reports-box>
-        <div class="fe-block-head"><h3>Reports</h3><small>Date range</small></div>
-        <div class="fe-layer-tools">
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="treatment-report" data-report-focus="treatment-report">Treatment register</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="herd-report" data-report-focus="herd-report">Herd report</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="medicine-report">Medicine use</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="harvest-report">Harvest yield</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="rain-report">Rainfall chart</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="grazing-plan">Grazing plan</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="weights-report">Weight &amp; withdrawal</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="sale-report">Sale-ready list</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="qr-labels">QR labels</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="map-pack">Farm map pack</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="issue-report">Scouting issues</button>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="data-quality">Data checks</button>
-        </div>
-      </section>
-      ${manage ? `<section class="fe-layer-box" data-access-box>
-        <div class="fe-block-head"><h3>API access</h3><small>Tokens and webhooks</small></div>
-        <div data-api-token-list class="fe-token-list"></div>
-        <div data-new-token class="fe-new-token" hidden></div>
-        <form class="fe-mini-form" data-form="api-token">
-          <div class="fe-form-row">
-            <label class="fe-field">Token label <input name="label" maxlength="120" placeholder="e.g. Weather dashboard"></label>
-            <label class="fe-field">Scope
-              <select name="scope">
-                <option value="read" selected>Read only</option>
-                <option value="write">Read and write</option>
-              </select>
-            </label>
-          </div>
-          <label class="fe-field">Expiry date (optional) <input type="date" name="expires_at"></label>
-          <button type="submit" class="fe-btn fe-small fe-primary">Create API token</button>
-        </form>
-        <div data-webhook-list class="fe-webhook-list"></div>
-        <form class="fe-mini-form" data-form="webhook">
-          <div class="fe-form-row">
-            <label class="fe-field">Webhook label <input name="label" maxlength="120" placeholder="e.g. Farm dashboard"></label>
-            <label class="fe-field">Webhook URL <input name="url" type="url" maxlength="500" placeholder="https://example.com/hook" required></label>
-          </div>
-          <button type="submit" class="fe-btn fe-small fe-primary">Add webhook</button>
-        </form>
-      </section>` : ''}
-    </div>`;
-  }
-
   function isManager() {
     const host = roleKey(hostRole, 'viewer') || 'manager';
     const server = serverRole ? (roleKey(serverRole, 'viewer') || 'viewer') : '';
     const chosen = server ? ROLE_ORDER[Math.min(ROLE_ORDER.indexOf(host), ROLE_ORDER.indexOf(server))] : host;
     return chosen === 'manager';
-  }
-
-  async function saveWeatherKey(form) {
-    const data = new FormData(form);
-    const key = String(data.get('api_key') || '').trim();
-    if (!key) throw new Error('Paste an OpenWeatherMap API key.');
-    const result = await request('weather-settings', { method: 'POST', body: { api_key: key } });
-    const warning = String(result?.warning || '');
-    const settings = { ...(result || {}) };
-    delete settings.warning;
-    state.weatherSettings = settings;
-    form.reset();
-    const status = form.querySelector('[data-weather-test]');
-    if (status) status.textContent = warning;
-    await loadWeather();
-    showToast(
-      warning ? 'Weather API key saved, but the One Call key check failed.' : 'Weather API key saved.',
-      warning ? 'error' : 'ok',
-    );
-  }
-
-  async function saveWeatherProvider(form) {
-    if (!isManager()) throw new Error('Only a manager can change the forecast source.');
-    const provider = String(new FormData(form).get('provider') || 'forecast');
-    const result = await request('weather-settings', { method: 'POST', body: { provider } });
-    const settings = { ...(result || {}) };
-    delete settings.warning;
-    state.weatherSettings = settings;
-    state.weather = null;
-    state.weatherError = '';
-    removeStore(weatherLastKey(state.farmId));
-    renderWeatherBox();
-    if (settings.configured) await loadWeather();
-    else renderWeatherWidget();
-    showToast(provider === 'onecall' ? 'Forecast source set to One Call 3.0.' : 'Forecast source set to 5-day forecast.');
-  }
-
-  function updateWeatherTestButton() {
-    const form = el['layers-panel']?.querySelector('form[data-form="weather-key"]');
-    const input = form?.querySelector('input[name="api_key"]');
-    const button = form?.querySelector('[data-action="weather-test-key"]');
-    if (button) button.textContent = String(input?.value || '').trim() ? 'Test key' : 'Test saved key';
-  }
-
-  async function testWeatherKey() {
-    if (!isManager()) { showToast('Only a manager can test the weather key.', 'error'); return; }
-    const form = el['layers-panel']?.querySelector('form[data-form="weather-key"]');
-    const input = form?.querySelector('input[name="api_key"]');
-    const status = form?.querySelector('[data-weather-test]');
-    const button = form?.querySelector('[data-action="weather-test-key"]');
-    const key = String(input?.value || '').trim();
-    if (button) button.disabled = true;
-    if (status) status.textContent = 'Testing key…';
-    try {
-      const result = await request('weather-test', { method: 'POST', body: key ? { api_key: key } : {} });
-      if (status) status.textContent = result?.message || 'OpenWeatherMap accepted the key.';
-    } catch (error) {
-      if (status) status.textContent = error.message || 'Could not test the key.';
-    } finally {
-      if (button) button.disabled = false;
-      updateWeatherTestButton();
-    }
-  }
-
-  function renderWeatherLocationChoices() {
-    const wrap = el['layers-panel']?.querySelector('[data-weather-location-choices]');
-    if (!wrap) return;
-    const matches = Array.isArray(state.weatherLocationMatches) ? state.weatherLocationMatches : [];
-    wrap.hidden = !matches.length;
-    wrap.innerHTML = matches.map((match, index) => `<button type="button" class="fe-btn fe-small fe-ghost fe-weather-location-match" data-action="weather-location-pick" data-index="${index}">${escapeHtml(match.label)}</button>`).join('');
-  }
-
-  async function finishWeatherLocationChange(message) {
-    state.weatherLocationMatches = [];
-    const form = el['layers-panel']?.querySelector('form[data-form="weather-location"]');
-    form?.reset();
-    const status = form?.querySelector('[data-weather-location-status]');
-    if (status) status.textContent = '';
-    renderWeatherBox();
-    if (state.weatherSettings?.configured) await loadWeather();
-    showToast(message);
-  }
-
-  async function applyWeatherLocation(match) {
-    if (!match?.label) return;
-    state.weatherSettings = await request('weather-settings', {
-      method: 'POST', body: { location: match.label, lat: match.lat, lng: match.lng },
-    });
-    await finishWeatherLocationChange('Weather location saved.');
-  }
-
-  async function saveWeatherLocation(form) {
-    const data = new FormData(form);
-    const query = String(data.get('location') || '').trim();
-    if (!query) throw new Error('Enter a town, postcode or lat,lng coordinates.');
-    const status = form.querySelector('[data-weather-location-status]');
-    state.weatherLocationMatches = [];
-    renderWeatherLocationChoices();
-    if (status) status.textContent = 'Searching for the location…';
-    try {
-      const result = await request('weather-location-search', { method: 'POST', body: { query } });
-      const matches = Array.isArray(result?.matches) ? result.matches : [];
-      if (!matches.length) throw new Error('Town not found. Check the spelling or enter lat,lng coordinates.');
-      state.weatherLocationMatches = matches;
-      if (matches.length === 1) {
-        await applyWeatherLocation(matches[0]);
-        return;
-      }
-      renderWeatherLocationChoices();
-      if (status) status.textContent = 'Choose a location match.';
-    } catch (error) {
-      if (status) status.textContent = '';
-      throw error;
-    }
-  }
-
-  async function clearWeatherLocation() {
-    if (!isManager()) { showToast('Only a manager can change the weather location.', 'error'); return; }
-    const button = el['layers-panel']?.querySelector('[data-action="weather-location-clear"]');
-    if (button) button.disabled = true;
-    try {
-      state.weatherSettings = await request('weather-settings', { method: 'POST', body: { location: '' } });
-      await finishWeatherLocationChange('Weather now uses the farm centre.');
-    } catch (error) {
-      showToast(error.message, 'error');
-    } finally {
-      if (button) button.disabled = false;
-    }
-  }
-
-  async function clearWeatherKey() {
-    if (!isManager()) { showToast('Only a manager can change the weather key.', 'error'); return; }
-    try {
-      state.weatherSettings = await request('weather-settings', { method: 'DELETE' });
-      state.weather = null;
-      state.weatherError = '';
-      if (!state.weatherSettings?.configured) removeStore(weatherLastKey(state.farmId));
-      renderWeatherBox();
-      showToast(state.weatherSettings?.configured ? 'Saved key cleared. The config key is still in use.' : 'Weather key cleared.');
-    } catch (error) {
-      showToast(error.message, 'error');
-    }
   }
 
   async function refreshWeatherForFarm() {
@@ -20306,7 +20264,7 @@ export function createFarmEditor(mount, options = {}) {
       state.weatherError = '';
     }
     state.weatherFarmId = farmId;
-    renderWeatherBox();
+    renderWeatherWidget();
     if (state.weatherSettings?.configured) await loadWeather();
   }
 
@@ -20368,7 +20326,7 @@ export function createFarmEditor(mount, options = {}) {
       }
       if (announceUpdate) announce(state.weatherError || state.weather?.warning || 'Showing the last forecast saved on this device.');
     }
-    renderWeatherBox();
+    renderWeatherWidget();
   }
 
   async function reloadWeatherNow(button) {
@@ -20917,33 +20875,6 @@ export function createFarmEditor(mount, options = {}) {
     });
   }
 
-  function renderWeatherBox() {
-    renderWeatherWidget();
-    const panel = el['layers-panel'];
-    const box = panel?.querySelector('[data-weather-status]');
-    if (!box) return;
-    const stateNode = panel.querySelector('[data-weather-state]');
-    const locationNode = panel.querySelector('[data-weather-location]');
-    const locationInput = panel.querySelector('form[data-form="weather-location"] input[name="location"]');
-    const providerSelect = panel.querySelector('form[data-form="weather-provider"] select[name="provider"]');
-    const settings = state.weatherSettings;
-    if (providerSelect && settings && document.activeElement !== providerSelect) {
-      providerSelect.value = settings.mode === 'onecall' ? 'onecall' : 'forecast';
-    }
-    if (stateNode) stateNode.textContent = settings ? (settings.configured ? (settings.source === 'config' ? 'Config key' : 'Saved key') : 'No key') : '';
-    const modeLabel = settings?.mode === 'onecall' ? 'One Call' : '5-day forecast';
-    if (locationNode) locationNode.textContent = settings?.location ? `Weather location: ${settings.location.label}.` : 'Weather location: farm centre.';
-    if (locationInput && settings && document.activeElement !== locationInput) {
-      locationInput.value = settings.location?.label || '';
-    }
-    renderWeatherLocationChoices();
-    updateWeatherTestButton();
-    if (!settings) { box.textContent = 'Open layers to load weather settings.'; return; }
-    box.textContent = settings.configured
-      ? `The weather forecast shows in the widget on the map. Source: OpenWeatherMap ${modeLabel}.`
-      : 'No weather API key is set. The weather widget is hidden.';
-  }
-
   async function loadLayersExtras() {
     if (!state.permissions.edit) return;
     const panel = el['layers-panel'];
@@ -20981,7 +20912,7 @@ export function createFarmEditor(mount, options = {}) {
   function renderLayersExtras() {
     const panel = el['layers-panel'];
     if (!panel) return;
-    renderWeatherBox();
+    renderWeatherWidget();
     const activeNode = document.activeElement;
     const focusSelector = activeNode && panel.contains(activeNode)
       ? layersFocusSelector(activeNode, panel) : '';
@@ -21652,10 +21583,6 @@ export function createFarmEditor(mount, options = {}) {
     if (form) applyTreatmentRule(form);
   });
 
-  listen(el['layers-panel'], 'input', (event) => {
-    if (event.target.closest('form[data-form="weather-key"] input[name="api_key"]')) updateWeatherTestButton();
-  });
-
   listen(el['layers-panel'], 'submit', async (event) => {
     const form = event.target.closest('form[data-form]');
     if (!form) return;
@@ -21665,10 +21592,7 @@ export function createFarmEditor(mount, options = {}) {
     clearFormError(form, errorEl);
     if (submit) submit.disabled = true;
     try {
-      if (form.dataset.form === 'weather-key') await saveWeatherKey(form);
-      else if (form.dataset.form === 'weather-provider') await saveWeatherProvider(form);
-      else if (form.dataset.form === 'weather-location') await saveWeatherLocation(form);
-      else if (form.dataset.form === 'treatment-rule') await addTreatmentRule(form);
+      if (form.dataset.form === 'treatment-rule') await addTreatmentRule(form);
       else if (form.dataset.form === 'rainfall') await addRainfall(form);
       else if (form.dataset.form === 'api-token') await createApiToken(form);
       else if (form.dataset.form === 'webhook') await addWebhook(form);

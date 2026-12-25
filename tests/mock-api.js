@@ -73,7 +73,13 @@ export function featureRow(host, name) {
 
 export async function openLayers(host) {
   const panel = host.querySelector('[data-el="layers-panel"]');
-  if (panel && !panel.hidden) return panel;
+  if (panel && !panel.hidden) {
+    if (!host.querySelector('.fe-page-view')) return panel;
+    return until(() => {
+      const node = host.querySelector('[data-el="layers-panel"]');
+      return node && node.querySelector('.fe-layer-box') ? node : null;
+    }, 'page open');
+  }
   click(await until(() => host.querySelector('.fe-basemap-switch [data-action="toggle-layers"]'), 'layers chip'));
   return until(() => {
     const node = host.querySelector('[data-el="layers-panel"]');

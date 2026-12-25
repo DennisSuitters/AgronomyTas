@@ -262,22 +262,37 @@ let editor = null;
     click(report.querySelector('[data-report-close]'));
     await until(() => document.querySelector('[data-el="report"]')?.hidden, 'report closed');
 
-    click(document.querySelector('[data-action="toggle-layers"]'));
-    const layers = await until(() => {
-      const panel = document.querySelector('[data-el="layers-panel"]');
-      return panel && !panel.hidden && panel.querySelector('[data-bin-row="feature:9"]')
-        && panel.querySelector('[data-bin-row="animal:9"]') ? panel : null;
-    }, 'bin list');
-    check(
-      'the Bin shows unsafe names and types as plain text',
-      layers.textContent.includes(`Bin ${PAYLOAD}`)
-        && layers.textContent.includes(`Bin animal ${PAYLOAD}`)
-        && layers.textContent.includes(`Category ${PAYLOAD}`)
-        && !injected(),
-      layers.textContent.replace(/\s+/g, ' ').slice(0, 200),
-    );
-    click(layers.querySelector('.fe-layer-close'));
-    await until(() => document.querySelector('[data-el="layers-panel"]')?.hidden, 'layers closed');
+    const binMount = document.createElement('div');
+    binMount.className = 'test-mount';
+    binMount.style.cssText = 'position:absolute;left:-12000px;top:0;width:1200px;height:800px';
+    binMount.dataset.farmEditor = '';
+    binMount.dataset.api = '../api.php';
+    binMount.dataset.icons = '../icons';
+    binMount.dataset.farmName = 'Check farm';
+    binMount.dataset.storageKey = 'check-safety-prefs';
+    binMount.dataset.page = 'preferences';
+    document.body.appendChild(binMount);
+    const binEditor = createFarmEditor(binMount, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm', storageKey: 'check-safety-prefs',
+    });
+    try {
+      const layers = await until(() => {
+        const panel = binMount.querySelector('[data-el="layers-panel"]');
+        return panel && panel.querySelector('[data-bin-row="feature:9"]')
+          && panel.querySelector('[data-bin-row="animal:9"]') ? panel : null;
+      }, 'bin list');
+      check(
+        'the Bin shows unsafe names and types as plain text',
+        layers.textContent.includes(`Bin ${PAYLOAD}`)
+          && layers.textContent.includes(`Bin animal ${PAYLOAD}`)
+          && layers.textContent.includes(`Category ${PAYLOAD}`)
+          && !injected(),
+        layers.textContent.replace(/\s+/g, ' ').slice(0, 200),
+      );
+    } finally {
+      binEditor.destroy();
+      binMount.remove();
+    }
 
     const review = await until(() => document.querySelector('[data-el="offline-banner"] [data-action="review-conflicts"]'), 'conflict review button');
     click(review);

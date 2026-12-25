@@ -433,6 +433,17 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
       );
 
       /* ------------------------------- GeoJSON ------------------------------- */
+      const mainPrefsKey = mainKey + '-preferences';
+      clearKeys(mainPrefsKey);
+      const mainPrefsHost = makeHost('data-page="preferences"', { storageKey: mainPrefsKey });
+      const mainPrefsEditor = createFarmEditor(mainPrefsHost, {
+        storageKey: mainPrefsKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+      });
+      await until(() => mainPrefsEditor.getState().farmId === 1 && mainPrefsEditor.getState().features.length >= 3, 'preferences loaded');
+      const mainPrefsPanel = await until(() => {
+        const panel = mainPrefsHost.querySelector('[data-el="layers-panel"]');
+        return panel && panel.querySelector('[data-action="export-geojson"]') ? panel : null;
+      }, 'preferences map data');
       const originalCreate = URL.createObjectURL;
       const originalRevoke = URL.revokeObjectURL;
       const originalAnchorClick = HTMLAnchorElement.prototype.click;
@@ -442,7 +453,7 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
       URL.revokeObjectURL = () => {};
       HTMLAnchorElement.prototype.click = () => { anchorClicks += 1; };
       try {
-        click(layers.querySelector('[data-action="export-geojson"]'));
+        click(mainPrefsPanel.querySelector('[data-action="export-geojson"]'));
         await until(() => exportedBlob && anchorClicks === 1 && geojsonExportCalls > 0, 'geojson exported');
         const exported = JSON.parse(await exportedBlob.text());
         check(
@@ -458,10 +469,10 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
         HTMLAnchorElement.prototype.click = originalAnchorClick;
       }
       let importClicked = 0;
-      const importInput = mainHost.querySelector('[data-el="geojson-input"]');
+      const importInput = mainPrefsHost.querySelector('[data-el="geojson-input"]');
       const originalInputClick = importInput.click;
       importInput.click = () => { importClicked += 1; };
-      click(layers.querySelector('[data-action="import-geojson"]'));
+      click(mainPrefsPanel.querySelector('[data-action="import-geojson"]'));
       importInput.click = originalInputClick;
       check(
         'Import GeoJSON opens the map file picker',
@@ -493,8 +504,9 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
       transfer.items.add(geoFile);
       Object.defineProperty(importInput, 'files', { configurable: true, value: transfer.files });
       importInput.dispatchEvent(new Event('change', { bubbles: true }));
+      const geoDialog = () => document.querySelector('dialog.aurorabox[data-fe-modal="geojson-dialog"]');
       const geoPreview = await until(() => {
-        const box = document.querySelector('[data-el="geojson-preview"]');
+        const box = geoDialog()?.querySelector('[data-el="geojson-preview"]');
         return box && box.textContent.includes('Geo crop block') ? box : null;
       }, 'geojson preview');
       check(
@@ -502,12 +514,13 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
         geojsonPreviewCalls.length === 1 && features.length === beforeImport
           && geoPreview.textContent.includes('2 ready, 1 skipped.')
           && geoPreview.textContent.includes('Feature 3')
-          && document.querySelector('[data-action="confirm-geojson"]')?.disabled === false,
+          && geoDialog()?.querySelector('[data-action="confirm-geojson"]')?.disabled === false,
         geoPreview.textContent.replace(/\s+/g, ' ').slice(0, 180),
       );
-      click(document.querySelector('[data-action="confirm-geojson"]'));
+      click(geoDialog().querySelector('[data-action="confirm-geojson"]'));
       await until(() => features.length === beforeImport + 2
-        && editor.getState().features.some((item) => item.name === 'Geo crop block'), 'geojson imported');
+        && mainPrefsEditor.getState().features.some((item) => item.name === 'Geo crop block'), 'geojson imported');
+      await editor.refresh();
       await until(() => [...document.querySelectorAll('.aurora-toast')]
         .some((node) => (node.textContent || '').includes('Imported 2 map features.')), 'geojson toast');
       check(
@@ -521,13 +534,17 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
       const geoUndo = await until(() => document.querySelector('.aurora-toast-action'), 'geojson undo action');
       click(geoUndo);
       await until(() => features.length === beforeImport && geojsonUndoCalls.length === 1
-        && !editor.getState().features.some((item) => item.name === 'Geo crop block'), 'geojson undone');
+        && !mainPrefsEditor.getState().features.some((item) => item.name === 'Geo crop block'), 'geojson undone');
+      await editor.refresh();
       check(
         'Undo from the GeoJSON import toast moves imported features to the bin',
         geojsonUndoCalls[0] === 5001 && features.length === beforeImport
           && !editor.getState().features.some((item) => item.name === 'Geo fence'),
         JSON.stringify(geojsonUndoCalls),
       );
+      mainPrefsEditor.destroy();
+      mainPrefsHost.remove();
+      clearKeys(mainPrefsKey);
 
       /* ----------------------------- farm history ----------------------------- */
       historyCalls = [];
@@ -744,7 +761,7 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     currentUser = null;
     const authKey = 'check-additions-auth';
     clearKeys(authKey);
-    const authHost = makeHost('', { storageKey: authKey });
+    const authHost = makeHost('data-page="preferences"', { storageKey: authKey });
     const authEditor = createFarmEditor(authHost, {
       storageKey: authKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
     });
@@ -876,7 +893,7 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     currentUser = null;
     failedAttempts = 0;
     authLogRows = [{ id: 1, farm_id: 1, actor: 'morgan', action: 'login', detail: 'Signed in', ip: '127.0.0.1', created_at: '2026-12-18 11:00:00' }];
-    const managerHost = makeHost('', { storageKey: managerKey });
+    const managerHost = makeHost('data-page="preferences"', { storageKey: managerKey });
     const managerEditor = createFarmEditor(managerHost, {
       storageKey: managerKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
     });
@@ -973,6 +990,10 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     const customKey = 'check-additions-custom';
     clearKeys(customKey);
     const customHost = makeHost('data-permissions=\'{"edit":false,"delete":true,"bulk":false}\'');
+    const customPrefsHost = makeHost('data-page="preferences" data-permissions=\'{"edit":false,"delete":true,"bulk":false}\'', { storageKey: customKey + '-prefs' });
+    const customPrefsEditor = createFarmEditor(customPrefsHost, {
+      storageKey: customKey + '-prefs', apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
     const customEditor = createFarmEditor(customHost, {
       storageKey: customKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
     });
@@ -1007,8 +1028,9 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
       const modeBefore = stateBefore.labelMode;
       const unitBefore = stateBefore.areaUnit;
       const customLayers = await openLayers(customHost);
+      const customPrefs = await openLayers(customPrefsHost);
       const saveViewButton = customLayers.querySelector('[data-action="save-view"]');
-      const importGeoButton = customLayers.querySelector('[data-action="import-geojson"]');
+      const importGeoButton = customPrefs.querySelector('[data-action="import-geojson"]');
       const labelButton = customLayers.querySelector('[data-layer-labels="pasture"]');
       const unitSelect = customHost.querySelector('[data-el="area-unit"]');
       check(
@@ -1033,6 +1055,9 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
       );
     } finally {
       confirmAnswer = true;
+      customPrefsEditor.destroy();
+      customPrefsHost.remove();
+      clearKeys(customKey + '-prefs');
       customEditor.destroy();
       customHost.remove();
       clearKeys(customKey);
@@ -1042,6 +1067,10 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     const viewerKey = 'check-additions-viewer';
     clearKeys(viewerKey);
     const viewerHost = makeHost('data-role="viewer"');
+    const viewerPrefsHost = makeHost('data-page="preferences" data-role="viewer"', { storageKey: viewerKey + '-prefs' });
+    const viewerPrefsEditor = createFarmEditor(viewerPrefsHost, {
+      storageKey: viewerKey + '-prefs', apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    });
     const viewerEditor = createFarmEditor(viewerHost, {
       storageKey: viewerKey, apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
     });
@@ -1049,6 +1078,7 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
       await until(() => featureRow(viewerHost, 'Paddock A'), 'viewer rows');
       await until(() => viewerEditor.getState().farmId === 1 && viewerEditor.getState().features.length >= 2, 'viewer loaded');
       const viewerLayers = await openLayers(viewerHost);
+      const viewerPrefs = await openLayers(viewerPrefsHost);
       const viewerBanner = viewerHost.querySelector('[data-el="readonly-banner"]');
       check(
         'the viewer role is read-only and turns off write controls',
@@ -1058,21 +1088,28 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
           && !viewerEditor.getState().permissions.bulk
           && viewerBanner && !viewerBanner.hidden
           && viewerLayers.querySelector('[data-action="save-view"]')?.disabled === true
-          && viewerLayers.querySelector('[data-action="import-geojson"]')?.disabled === true
+          && viewerPrefs.querySelector('[data-action="import-geojson"]')?.disabled === true
           && viewerLayers.querySelector('[data-layer-labels="pasture"]')?.disabled === true
           && viewerHost.querySelector('[data-el="area-unit"]')?.disabled === true,
         JSON.stringify(viewerEditor.getState().permissions),
       );
       click(viewerLayers.querySelector('[data-action="farm-history"]'));
-      await until(() => document.querySelector('[data-el="history-list"]')?.textContent.includes('Changed notes on Paddock A'), 'viewer history');
+      const viewerHistory = await until(() => {
+        const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="history-dialog"]');
+        return dialog && dialog.querySelector('[data-el="history-list"]')?.textContent.includes('Changed notes on Paddock A') ? dialog : null;
+      }, 'viewer history');
+      const viewerHistoryList = viewerHistory.querySelector('[data-el="history-list"]');
       check(
         'a viewer cannot restore history entries',
-        !document.querySelector('[data-el="history-list"] [data-restore-history]'),
-        document.querySelector('[data-el="history-list"]')?.innerHTML || '',
+        !viewerHistoryList.querySelector('[data-restore-history]'),
+        viewerHistoryList.innerHTML || '',
       );
-      click(document.querySelector('[data-el="history-filters"]')?.closest('.fe-dialog-card')?.querySelector('[data-action="close-dialog"]'));
-      await until(() => !document.querySelector('dialog.aurorabox[open]') && !document.querySelector('dialog[open]'), 'viewer history closed');
+      click(viewerHistory.querySelector('[data-action="close-dialog"]'));
+      await until(() => !document.querySelector('dialog.aurorabox[open]'), 'viewer history closed');
     } finally {
+      viewerPrefsEditor.destroy();
+      viewerPrefsHost.remove();
+      clearKeys(viewerKey + '-prefs');
       viewerEditor.destroy();
       viewerHost.remove();
       clearKeys(viewerKey);

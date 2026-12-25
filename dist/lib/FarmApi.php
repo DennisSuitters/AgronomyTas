@@ -573,7 +573,10 @@ final class FarmApi
                 return 'manage';
             }
             if ($resource === 'backup') {
-                return ($_GET['list'] ?? '') === '1' ? 'read' : 'edit';
+                if (($_GET['list'] ?? '') === '1') {
+                    return ($this->user['role'] ?? '') === 'demo' ? 'read' : 'manage';
+                }
+                return 'edit';
             }
             if ($resource === 'farms' && ($_GET['export'] ?? '') === '1') {
                 return 'manage';

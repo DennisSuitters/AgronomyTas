@@ -285,27 +285,36 @@ const interactive = 'button, a[href], input, select, textarea, [role="button"]';
       Boolean(savedOk) && toastLiveText().includes('Saved.'),
       `toast "${toastLiveText()}", form ${Boolean(nextFormForDetail)}, input ${Boolean(nextInputForDetail)}, invalid ${nextInputForDetail?.getAttribute('aria-invalid')}, errorHidden ${nextErrorForDetail?.hidden}, error "${nextErrorForDetail?.textContent || ''}"`);
 
-    const layersToggle = document.querySelector('[data-action="toggle-layers"]');
-    const layersPanel = document.querySelector('[data-el="layers-panel"]');
-    if (layersPanel?.hidden) click(layersToggle);
-    const medicineButton = await until(() => layersPanel?.querySelector('[data-action="medicine-report"]'), 'medicine report button');
+    const reportsMount = document.createElement('div');
+    reportsMount.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:700px';
+    reportsMount.dataset.api = '../api.php';
+    reportsMount.dataset.icons = '../icons';
+    reportsMount.dataset.farmName = 'Check farm';
+    reportsMount.dataset.storageKey = 'check-aria-reports';
+    reportsMount.dataset.page = 'reports';
+    document.body.appendChild(reportsMount);
+    const reportsEditor = createFarmEditor(reportsMount, { storageKey: 'check-aria-reports', page: 'reports' });
+    const medicineButton = await until(() => reportsMount.querySelector('[data-el="layers-panel"] [data-action="medicine-report"]'), 'medicine report button');
     click(medicineButton);
     const medicineReport = await until(() => {
-      const node = document.querySelector('[data-el="report"]');
+      const node = reportsMount.querySelector('[data-el="report"]');
       return node && !node.hidden && node.querySelector('.fe-medicine-group')
         && node.querySelector('[data-medicine-medicine]') ? node : null;
     }, 'medicine report open');
+    const reportsLive = reportsMount.querySelector('[data-el="sr-status"]');
     const medicineFilter = medicineReport.querySelector('[data-medicine-medicine]');
     medicineFilter.value = 'Penicillin';
     medicineFilter.dispatchEvent(new Event('change', { bubbles: true }));
     const reportAnnounced = await until(() => {
-      const text = liveRegion.textContent;
+      const text = reportsLive.textContent;
       return text.startsWith('Medicine report updated.') && text.includes('Penicillin') ? text : null;
     }, 'medicine report update announced');
     check('a medicine report refresh announces the update',
       Boolean(reportAnnounced) && reportAnnounced.includes('1 treatment'),
-      `status "${liveRegion.textContent}"`);
+      `status "${reportsLive.textContent}"`);
 
+    reportsEditor.destroy();
+    reportsMount.remove();
     check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (error) {
     log.push('FAIL harness ' + error.message);

@@ -861,8 +861,27 @@ try {
       && Number(photoPost.body.entity_id) === 1 && photoPost.body.data_url.startsWith('data:image'),
   );
 
-  /* ----------------------- Layers: tokens, alerts, paging ------------------ */
-  let panel = await openLayers();
+  /* ----------------------- Pages: tokens, alerts, paging ------------------- */
+  const openPage = async (page, storageKey) => {
+    const mount = document.createElement('div');
+    mount.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:700px';
+    document.body.appendChild(mount);
+    const pageEditor = createFarmEditor(mount, { storageKey, page });
+    await until(() => mount.querySelector('[data-el="layers-panel"] .fe-layer-box'), page + ' page loaded');
+    return { mount, editor: pageEditor, panel: mount.querySelector('[data-el="layers-panel"]') };
+  };
+  const destroyPage = (page) => {
+    try { page.editor.destroy(); } catch { /* drop test page */ }
+    page.mount.remove();
+  };
+  const prefs = await openPage('preferences', 'check-allfollowups-prefs');
+  const rain = await openPage('rainfall', 'check-allfollowups-rain');
+  const reports = await openPage('reports', 'check-allfollowups-reports');
+  const prefsMount = prefs.mount;
+  const prefsPanel = prefs.panel;
+  const rainPanel = rain.panel;
+  const reportsPanel = reports.panel;
+  let panel = prefsPanel;
   await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app'), 'token list loaded');
   await until(() => panel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'alert status loaded');
   await until(() => panel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook'), 'webhook list loaded');
@@ -949,29 +968,29 @@ try {
       && !root.querySelector('[data-action="load-more-animals"]'),
   );
 
-  const moreRain = panel.querySelector('[data-action="load-more-rainfall"]');
+  const moreRain = await until(() => rainPanel.querySelector('[data-action="load-more-rainfall"]'), 'rainfall page loaded');
   check(
     'rainfall log shows Load more rain records with the loaded count',
     Boolean(moreRain) && moreRain.textContent.includes('Load more rain records')
-      && moreRain.textContent.includes('of 2'),
+      && moreRain.textContent.includes('of 3'),
     moreRain?.textContent || 'no rain load more button',
   );
   click(moreRain);
   const rainPageCall = await until(() => calls.find((call) => call.resource === 'rainfall'
     && call.method === 'GET' && call.params.page === '2'), 'rainfall page 2');
-  await until(() => panel.textContent.includes('Older rain'), 'older rain row appended');
+  await until(() => rainPanel.textContent.includes('Older rain'), 'older rain row appended');
   check(
     'Load more rain requests page 2 and appends the row',
-    rainPageCall.params.page === '2' && panel.textContent.includes('Older rain'),
+    rainPageCall.params.page === '2' && rainPanel.textContent.includes('Older rain'),
   );
-  const rainDelete = panel.querySelector('[data-delete-rain="20"]');
+  const rainDelete = rainPanel.querySelector('[data-delete-rain="20"]');
   rainDelete.focus();
   click(rainDelete);
   await until(() => calls.some((call) => call.resource === 'rainfall' && call.method === 'DELETE' && call.id === 20), 'rain delete');
-  await until(() => !panel.querySelector('[data-delete-rain="20"]'), 'rain row removed');
+  await until(() => !rainPanel.querySelector('[data-delete-rain="20"]'), 'rain row removed');
   check(
     'deleting a rain row moves focus to the rainfall form',
-    document.activeElement === panel.querySelector('form[data-form="rainfall"] input'),
+    document.activeElement === rainPanel.querySelector('form[data-form="rainfall"] input'),
     document.activeElement?.name || document.activeElement?.tagName,
   );
 
@@ -1003,11 +1022,11 @@ try {
   );
 
   /* ---------------------------- Medicine report ---------------------------- */
-  const medicineButton = panel.querySelector('[data-action="medicine-report"]');
+  const medicineButton = await until(() => reportsPanel.querySelector('[data-action="medicine-report"]'), 'reports page loaded');
   medicineButton.focus();
   click(medicineButton);
   const reportBox = await until(() => {
-    const box = document.querySelector('[data-el="report"]');
+    const box = reports.mount.querySelector('[data-el="report"]');
     return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]') ? box : null;
   }, 'medicine report open');
   await until(() => reportBox.textContent.includes('Check treatment'), 'medicine report data');
@@ -1028,7 +1047,7 @@ try {
       && reportBox.querySelector('#fe-report-title')?.textContent.includes('Medicine')
       && reportBox.contains(document.activeElement)
       && document.activeElement?.matches('[data-report-print]')
-      && root.querySelector('.fe-workspace').inert === true,
+      && reports.mount.querySelector('.fe-workspace').inert === true,
     document.activeElement?.outerHTML?.slice(0, 100) || '',
   );
   check(
@@ -1098,15 +1117,18 @@ try {
       && reportBox.querySelector('[data-medicine-medicine]') === document.activeElement,
   );
   reportBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  await until(() => document.querySelector('[data-el="report"]').hidden, 'medicine report closed by Escape');
+  await until(() => reports.mount.querySelector('[data-el="report"]').hidden, 'medicine report closed by Escape');
   const focusAfterReport = document.activeElement;
   check(
     'Escape closes the report, restores background controls and returns focus to the opener',
     Boolean(focusAfterReport) && focusAfterReport !== document.body
       && ['medicine-report', 'toggle-layers'].includes(focusAfterReport.dataset?.action || '')
-      && root.querySelector('.fe-workspace').inert === false,
+      && reports.mount.querySelector('.fe-workspace').inert === false,
     focusAfterReport?.dataset?.action || focusAfterReport?.tagName || 'none',
   );
+  destroyPage(prefs);
+  destroyPage(rain);
+  destroyPage(reports);
 
   /* ---------------------------- Restore preview ---------------------------- */
   const backupInput = document.querySelector('[data-el="backup-input"]');
@@ -1121,7 +1143,8 @@ try {
     && !call.params.preview && !call.body.verify && !call.body.move_legacy);
   triggerBackup('check-backup.json');
   const previewBody = await until(() => {
-    const body = document.querySelector('[data-el="restore-preview-body"]');
+    const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
+    const body = dialog?.querySelector('[data-el="restore-preview-body"]');
     return body && body.textContent.includes('On the farm now') ? body : null;
   }, 'restore preview open');
   const previewCall = calls.find((call) => call.resource === 'backup' && call.method === 'POST' && call.params.preview === '1');
@@ -1142,7 +1165,7 @@ try {
   triggerBackup('check-backup.json');
   await until(() => {
     const box = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
-    return box && box.open && document.querySelector('[data-el="restore-preview-body"]')?.textContent.includes('On the farm now');
+    return box && box.open && box.querySelector('[data-el="restore-preview-body"]')?.textContent.includes('On the farm now');
   }, 'restore preview reopened');
   await until(() => document.activeElement === document.getElementById('fe-restore-preview-title'), 'restore preview heading focus');
   const restoreBox = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
@@ -1177,10 +1200,10 @@ try {
       && /Backup restored: 2 areas and 3 animals/.test(toastText()),
     `${restoreCall.body.features.length}/${restoreCall.body.animals.length} :: ${toastText().slice(-160)}`,
   );
-  await openLayers();
-  const layerPanel = document.querySelector('[data-el="layers-panel"]');
+  const prefs2 = await openPage('preferences', 'check-allfollowups-prefs2');
+  const prefsPanel2 = prefs2.panel;
   const snapshotButton = await until(() => {
-    const node = layerPanel.querySelector('[data-action="backup-snapshots"]');
+    const node = prefsPanel2.querySelector('[data-action="backup-snapshots"]');
     return node && node.getClientRects().length ? node : null;
   }, 'snapshot button');
   click(snapshotButton);
@@ -1201,10 +1224,11 @@ try {
   /* ------------------------------ Role gating ------------------------------ */
   await closeLayers();
   editor.setPermissions({ role: 'editor' });
+  prefs2.editor.setPermissions({ role: 'editor' });
   await wait(80);
   panel = await openLayers();
-  await until(() => panel.querySelector('[data-manager-hint]') && panel.querySelector('[data-action="backup-restore"]'), 'editor layers');
-  const restoreButton = panel.querySelector('[data-action="backup-restore"]');
+  await until(() => panel.querySelector('[data-manager-hint]') && prefsPanel2.querySelector('[data-action="backup-restore"]'), 'editor layers');
+  const restoreButton = prefsPanel2.querySelector('[data-action="backup-restore"]');
   check(
     'editor role cannot restore a backup and sees a hint',
     restoreButton.disabled && panel.querySelector('[data-manager-hint]').textContent.includes('Only a manager'),
@@ -1215,20 +1239,21 @@ try {
   );
   check(
     'editor role has no token or webhook forms',
-    !panel.querySelector('[data-form="api-token"]') && !panel.querySelector('[data-form="webhook"]'),
+    !prefsPanel2.querySelector('[data-form="api-token"]') && !prefsPanel2.querySelector('[data-form="webhook"]'),
   );
   check('editor role keeps daily edit rights', editor.getState().permissions.edit === true);
   editor.setPermissions({ role: 'manager' });
-  await closeLayers();
-  panel = await openLayers();
-  await until(() => panel.querySelector('[data-form="api-token"]') && panel.querySelector('[data-action="backup-restore"]'), 'manager layers');
+  prefs2.editor.setPermissions({ role: 'manager' });
+  await wait(80);
+  await until(() => prefsPanel2.querySelector('[data-form="api-token"]') && prefsPanel2.querySelector('[data-action="backup-restore"]'), 'manager preferences');
   check(
     'manager role shows token, webhook and restore controls',
-    Boolean(panel.querySelector('[data-form="api-token"]')) && Boolean(panel.querySelector('[data-form="webhook"]'))
-      && !panel.querySelector('[data-action="backup-restore"]').disabled
+    Boolean(prefsPanel2.querySelector('[data-form="api-token"]')) && Boolean(prefsPanel2.querySelector('[data-form="webhook"]'))
+      && !prefsPanel2.querySelector('[data-action="backup-restore"]').disabled
       && !panel.querySelector('[data-manager-hint]'),
   );
   await closeLayers();
+  destroyPage(prefs2);
 
   /* --------------- Paged photos and area records in lists ----------------- */
   click(root.querySelector('[data-feature-row="1"]'));

@@ -143,10 +143,25 @@ if (frameMode) {
     if (['records', 'photos', 'history', 'trash'].includes(resource)) return json([]);
     return json({});
   };
+  const frameKey = `check-responsive-${params.get('frame') || 'frame'}-${params.get('tag') || 'main'}`;
   createFarmEditor(document.getElementById('farm'), {
-    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
-    storageKey: `check-responsive-${params.get('frame') || 'frame'}-${params.get('tag') || 'main'}`,
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm', storageKey: frameKey,
   });
+  window.__openPage = async (page) => {
+    const mount = document.createElement('div');
+    mount.dataset.api = '../api.php';
+    mount.dataset.icons = '../icons';
+    mount.dataset.farmName = 'Check farm';
+    mount.dataset.storageKey = `${frameKey}-${page}`;
+    mount.dataset.page = page;
+    document.body.appendChild(mount);
+    const editor = createFarmEditor(mount, {});
+    const panel = await until(() => {
+      const node = mount.querySelector('[data-el="layers-panel"]');
+      return node && node.querySelector('.fe-layer-box') ? node : null;
+    }, page + ' page loaded');
+    return { mount, editor, panel };
+  };
 } else {
   document.getElementById('farm').remove();
   const log = [];
@@ -312,10 +327,10 @@ if (frameMode) {
       doc390.querySelector('[data-action="toggle-layers"]').click();
       await until(() => !doc390.querySelector('#fe-layers-panel').hidden, 'layers panel open');
       await wait(60);
-      const panel390 = doc390.querySelector('#fe-layers-panel');
+      const mapPanel390 = doc390.querySelector('#fe-layers-panel');
       const style390 = rect(doc390.querySelector('.fe-basemap-switch'));
-      const panelBox390 = rect(panel390);
-      const layerSmall = smallIn(panel390);
+      const panelBox390 = rect(mapPanel390);
+      const layerSmall = smallIn(mapPanel390);
       const layerClose = rect(doc390.querySelector('.fe-layer-close'));
       const layerLabel = rect(doc390.querySelector('.fe-layer-labels-btn'));
       check('the mobile Layers panel controls are at least 24 px',
@@ -326,7 +341,11 @@ if (frameMode) {
         panelBox390.top >= style390.bottom && panelBox390.right <= style390.right + 1
           && panelBox390.right >= style390.right - 1,
         `panel ${boxText(panelBox390)}, toolbar ${boxText(style390)}`);
+      mapPanel390.querySelector('.fe-layer-close').click();
+      await until(() => mapPanel390.hidden, '390 map layers closed');
 
+      const prefs390 = await win390.__openPage('preferences');
+      const panel390 = prefs390.panel;
       await until(() => panel390.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
         && panel390.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook'), '390 tokens and webhooks loaded');
       const tokenRow390 = panel390.querySelector('.fe-token-row');
@@ -390,9 +409,11 @@ if (frameMode) {
           && panel390.scrollWidth <= panel390.clientWidth + 1,
         `box ${boxText(rect(alertBox390))}, deliveries ${deliveryRows390.map((row) => Math.round(rect(row).right)).join('/')}, retry ${alertRetry390 ? Math.round(rect(alertRetry390).width) + 'x' + Math.round(rect(alertRetry390).height) : 'missing'}, panel ${panel390.scrollWidth}/${panel390.clientWidth}`);
 
-      panel390.querySelector('[data-action="medicine-report"]').click();
+      await win390.__openPage('reports').then((pages) => { window.__reports390 = pages; });
+      const reports390 = window.__reports390;
+      reports390.panel.querySelector('[data-action="medicine-report"]').click();
       const report390 = await until(() => {
-        const box = doc390.querySelector('[data-el="report"]');
+        const box = reports390.mount.querySelector('[data-el="report"]');
         return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]')
           && box.textContent.includes('Penicillin') ? box : null;
       }, '390 medicine report open');
@@ -443,9 +464,11 @@ if (frameMode) {
       report390.querySelector('[data-report-close]').click();
       await until(() => report390.hidden, '390 medicine report closed');
       await wait(60);
-
-      doc390.querySelector('.fe-layer-close').click();
-      await until(() => panel390.hidden, 'layers panel closed');
+      reports390.editor.destroy();
+      reports390.mount.remove();
+      prefs390.editor.destroy();
+      prefs390.mount.remove();
+      window.__reports390 = null;
 
       setFile(doc390.querySelector('[data-el="backup-input"]'), 'check-backup.json', JSON.stringify({ features: [{}], animals: [{}] }));
       const restoreDialog390 = await until(() => {
@@ -684,14 +707,10 @@ if (frameMode) {
       await until(() => !docShort.querySelector('dialog[open]'), 'short restore preview closed');
       await wait(60);
 
-      docShort.querySelector('[data-action="toggle-layers"]').click();
-      const shortPanelLayers = await until(() => {
-        const box = docShort.querySelector('[data-el="layers-panel"]');
-        return box && !box.hidden && box.querySelector('[data-action="medicine-report"]') ? box : null;
-      }, 'short layers panel open');
-      shortPanelLayers.querySelector('[data-action="medicine-report"]').click();
+      const shortReports = await winShort.__openPage('reports');
+      shortReports.panel.querySelector('[data-action="medicine-report"]').click();
       const shortReport = await until(() => {
-        const box = docShort.querySelector('[data-el="report"]');
+        const box = shortReports.mount.querySelector('[data-el="report"]');
         return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]')
           && box.querySelector('.fe-medicine-group') && box.textContent.includes('Check treatment') ? box : null;
       }, 'short medicine report open');
@@ -722,6 +741,8 @@ if (frameMode) {
         `report ${boxText(shortReportBox)} scroll ${shortReport.scrollTop}/${shortReport.scrollHeight - shortReport.clientHeight}, top ${shortReportTopOk}, group bottom ${Math.round(shortGroupBox.bottom)}`);
       shortReport.querySelector('[data-report-close]').click();
       await until(() => shortReport.hidden, 'short medicine report closed');
+      shortReports.editor.destroy();
+      shortReports.mount.remove();
 
       const fZoom = await makeFrame(720, 500, 'zoom');
       const docZoom = fZoom.doc;
@@ -729,14 +750,14 @@ if (frameMode) {
       docZoom.querySelector('[data-action="toggle-layers"]').click();
       const zoomPanel = await until(() => {
         const box = docZoom.querySelector('[data-el="layers-panel"]');
-        return box && !box.hidden && box.querySelector('[data-action="medicine-report"]') ? box : null;
+        return box && !box.hidden && box.querySelector('[data-action="import-csv"]') ? box : null;
       }, 'zoom layers panel open');
       await wait(60);
       const zoomPanelBox = rect(zoomPanel);
       const zoomPanelClose = zoomPanel.querySelector('.fe-layer-close');
       zoomPanel.scrollTop = zoomPanel.scrollHeight;
       await wait(30);
-      const zoomPanelLast = zoomPanel.querySelector('[data-action="bin-refresh"]');
+      const zoomPanelLast = zoomPanel.querySelector('[data-action="import-csv"]');
       const zoomPanelAfter = rect(zoomPanel);
       const zoomLastBox = zoomPanelLast ? rect(zoomPanelLast) : null;
       check('the Layers panel fits a 720 x 500 window at 200% zoom and scrolls to its last control',
@@ -749,9 +770,10 @@ if (frameMode) {
           && (zoomPanel.scrollHeight <= zoomPanel.clientHeight + 1 || zoomPanel.scrollTop > 0)
           && docZoom.documentElement.scrollWidth <= winZoom.innerWidth,
         `panel ${boxText(zoomPanelBox)} scroll ${zoomPanel.scrollTop}/${zoomPanel.scrollHeight - zoomPanel.clientHeight}, last ${zoomLastBox ? boxText(zoomLastBox) : 'missing'}`);
-      zoomPanel.querySelector('[data-action="medicine-report"]').click();
+      const zoomReports = await winZoom.__openPage('reports');
+      zoomReports.panel.querySelector('[data-action="medicine-report"]').click();
       const zoomReport = await until(() => {
-        const box = docZoom.querySelector('[data-el="report"]');
+        const box = zoomReports.mount.querySelector('[data-el="report"]');
         return box && !box.hidden && box.querySelector('[data-report-kind="medicine"]')
           && box.querySelector('.fe-medicine-group') && box.textContent.includes('Check treatment') ? box : null;
       }, 'zoom medicine report open');
@@ -780,6 +802,8 @@ if (frameMode) {
       zoomReport.querySelector('[data-report-close]').click();
       await until(() => zoomReport.hidden, 'zoom medicine report closed');
       await wait(60);
+      zoomReports.editor.destroy();
+      zoomReports.mount.remove();
 
       setFile(docZoom.querySelector('[data-el="backup-input"]'), 'check-backup.json', JSON.stringify({ features: [{}], animals: [{}] }));
       const zoomDialog = await until(() => {

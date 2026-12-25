@@ -15,12 +15,17 @@ Use the built files from `dist/` after you run `bin/build-dist.sh`.
 | `vendor/aurorabox.min.js` | The dialog and menu script. Load it before the module. |
 | `api.php`, `lib/` | The PHP API, SQL accounts and feature flags. Keep the folder structure. |
 | `config.php`, `config.local.php` | The API settings. Copy `config.example.php` to `config.local.php` and set the database login, or open `install.php` to create both. |
-| `index.php`, `login.php`, `logout.php`, `account.php`, `admin-users.php`, `admin-user.php`, `admin-features.php`, `forgot-password.php`, `reset-password.php`, `install.php`, `login-background.php`, `router.php` | The optional standalone pages and the router that gates editor files until sign-in. Keep them when you want the app to run by itself. |
+| `index.php`, `login.php`, `logout.php`, `account.php`, `admin-users.php`, `admin-user.php`, `admin-features.php`, `reports.php`, `rainfall.php`, `forgot-password.php`, `reset-password.php`, `install.php`, `login-background.php`, `router.php` | The optional standalone pages and the router that gates editor files until sign-in. Keep them when you want the app to run by itself. |
+| `LICENSE` | The MIT license for this copy. |
+| `VERSION` | The app version, shown next to the title in the left panel. |
 | `version.txt` | The build stamp for the copy. |
 
 The API creates its tables on the first request. A new database gets one example
 farm with demo areas and animals. To embed clean data, create a new farm with the
 API as shown in section 5.1, or replace the demo rows.
+
+`VERSION` holds the app version, for example `1.0.0`. The editor shows it next
+to the title at the top of the left panel.
 
 `version.txt` holds the build stamp, for example `2026-12-22.0209-62f3268`. It
 has the build time in UTC and a short fingerprint of `farm-editor.js` and
@@ -176,6 +181,9 @@ JavaScript option wins.
 | --- | --- | --- | --- | --- |
 | `apiUrl` | `data-api` | string | `'api.php'` | URL of the PHP API. Relative URLs resolve against the page base URL. The editor adds `resource`, `id`, `farm` and other query parameters. |
 | `iconsUrl` | `data-icons` | string | `'icons'` | Base URL of the icon folder. The editor loads `<iconsUrl>/<name>.svg`. Use this when the icons are not under `icons/` next to the page. |
+| `logoUrl` | `data-logo` | string | `'assets/logo.svg'` | URL of the logo shown next to the title at the top of the left panel. |
+| `version` | `data-version` | string | `''` | App version shown next to the title at the top of the left panel. Empty shows no version. |
+| `page` | `data-page` | string | `''` | Standalone page view: `'preferences'`, `'reports'` or `'rainfall'`. Any other value shows the map editor. |
 | `farmName` | `data-farm-name` | string | `'Briar Ridge Farm'` | Fallback farm name. It shows only before the farm list loads, when the API is not ready, or when there are no farms. The API farm name replaces it. |
 | `storageKey` | `data-storage-key` | string | `'farm-editor-theme'` | Prefix for browser storage: theme, map style, area and distance units, labels, saved shapes, last farm, offline cache and queue. Use a different key for each independent editor on the same origin. |
 | `role` | `data-role` | string | `''` (manager) | Host role: `'viewer'`, `'worker'`, `'editor'` or `'manager'`. An empty value or no role means manager. An unknown value falls back to viewer and becomes read-only. See the role table below. |
@@ -936,7 +944,7 @@ response has `features`, `skipped`, `errors`, `feature_ids`, `import_id` and
 
 ### 5.11 Restore a full backup
 
-For a test farm, add all data at once from the editor with **Layers → Backup**
+For a test farm, add all data at once from the editor with **Preferences → Backup**
 or from the API:
 
 1. `GET ?resource=backup&farm=FARM_ID` returns the full farm JSON.

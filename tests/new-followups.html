@@ -444,6 +444,30 @@ async function run() {
   await until(() => root.querySelectorAll('.fe-feature-row').length === 2
     && root.querySelectorAll('.fe-animal-row').length === 2, 'main rows');
 
+  let reportsPage = null;
+  let prefsPage = null;
+  const mountPage = async (page, storageKey) => {
+    const mount = document.createElement('div');
+    mount.className = 'aux-farm';
+    mount.dataset.api = '../api.php';
+    mount.dataset.icons = '../icons';
+    mount.dataset.farmName = 'New follow-ups farm';
+    mount.dataset.storageKey = storageKey;
+    mount.dataset.page = page;
+    document.body.appendChild(mount);
+    const editor = createFarmEditor(mount, { storageKey, page });
+    await until(() => mount.querySelector('[data-el="layers-panel"] .fe-layer-box'), page + ' page loaded');
+    return { root: mount, editor, state: () => editor.getState() };
+  };
+  const reports = async () => {
+    if (!reportsPage) reportsPage = await mountPage('reports', 'check-new-followups-reports');
+    return reportsPage;
+  };
+  const prefs = async () => {
+    if (!prefsPage) prefsPage = await mountPage('preferences', 'check-new-followups');
+    return prefsPage;
+  };
+
   /* Harvest yield record and report */
   click(root.querySelector('[data-feature-row="1"]'));
   const generalForm = await until(() => {
@@ -466,19 +490,12 @@ async function run() {
   check('a harvest record saves the yield amount and unit',
     /Yield 1200 t/.test(root.querySelector('.fe-record-list')?.textContent || ''), root.querySelector('.fe-record-list')?.textContent || '');
 
-  let panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = root.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-action="harvest-report"]');
-    }, 'layers for harvest report');
-  }
-  click(root.querySelector('[data-action="harvest-report"]'));
-  const harvestTable = await until(() => root.querySelector('[data-report-kind="harvest"] [data-harvest-table]'), 'harvest report table');
+  const rp = await reports();
+  click(rp.root.querySelector('[data-el="layers-panel"] [data-action="harvest-report"]'));
+  const harvestTable = await until(() => rp.root.querySelector('[data-report-kind="harvest"] [data-harvest-table]'), 'harvest report table');
   const reportRow = harvestTable.querySelector('[data-harvest-row="1"]');
   check('the harvest report shows yield totals by area',
-    state().reportKind === 'harvest'
+    rp.state().reportKind === 'harvest'
       && /North paddock/.test(reportRow?.textContent || '')
       && /1200/.test(reportRow?.textContent || '')
       && /House dam/.test(harvestTable.textContent || ''),
@@ -488,32 +505,24 @@ async function run() {
   check('the harvest report shows crop and yield per hectare',
     /Oats/.test(reportRow?.textContent || '') && /4000 kg\/ha/.test(reportRow?.textContent || ''),
     reportRow?.textContent || '');
-  change(root.querySelector('[data-harvest-crop]'), 'oats');
+  change(rp.root.querySelector('[data-harvest-crop]'), 'oats');
   await until(() => calls.some((call) => call.resource === 'harvest-report' && call.params?.crop === 'oats'), 'harvest crop filter');
-  change(root.querySelector('[data-harvest-season]'), '2026');
+  change(rp.root.querySelector('[data-harvest-season]'), '2026');
   await until(() => calls.some((call) => call.resource === 'harvest-report' && call.params?.season === '2026'), 'harvest season filter');
   check('the harvest report sends crop and season filters',
     calls.some((call) => call.resource === 'harvest-report' && call.params?.crop === 'oats' && call.params?.season === '2026'),
     JSON.stringify(calls.slice(-4)));
-  click(root.querySelector('[data-report-close]'));
-  await until(() => !state().reportOpen, 'harvest report closed');
+  click(rp.root.querySelector('[data-report-close]'));
+  await until(() => !rp.state().reportOpen, 'harvest report closed');
 
   /* Harvest season compare */
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = root.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-action="harvest-report"]');
-    }, 'layers for compare report');
-  }
-  click(root.querySelector('[data-action="harvest-report"]'));
-  await until(() => root.querySelector('[data-report-kind="harvest"] [data-harvest-table]'), 'compare harvest table');
-  change(root.querySelector('[data-harvest-season]'), '2026');
+  click(rp.root.querySelector('[data-el="layers-panel"] [data-action="harvest-report"]'));
+  await until(() => rp.root.querySelector('[data-report-kind="harvest"] [data-harvest-table]'), 'compare harvest table');
+  change(rp.root.querySelector('[data-harvest-season]'), '2026');
   await until(() => calls.some((call) => call.resource === 'harvest-report' && call.params?.season === '2026'), 'compare season set');
-  change(root.querySelector('[data-harvest-compare]'), '2025');
+  change(rp.root.querySelector('[data-harvest-compare]'), '2025');
   await until(() => calls.some((call) => call.resource === 'harvest-report' && call.params?.compare === '2025' && call.params?.season === '2026'), 'compare request');
-  const compareSection = await until(() => root.querySelector('section[data-harvest-compare]'), 'compare section');
+  const compareSection = await until(() => rp.root.querySelector('section[data-harvest-compare]'), 'compare section');
   const compareText = compareSection.textContent || '';
   check('harvest report shows two seasons side by side with kg per hectare and rain totals',
     /Season compare: 2026 and 2025/.test(compareText)
@@ -526,7 +535,7 @@ async function run() {
   const originalCompareClick = HTMLAnchorElement.prototype.click;
   URL.createObjectURL = (blob) => { compareBlob = blob; return 'blob:harvest-compare'; };
   HTMLAnchorElement.prototype.click = () => {};
-  click(root.querySelector('[data-action="harvest-compare-export"]'));
+  click(rp.root.querySelector('[data-action="harvest-compare-export"]'));
   await until(() => compareBlob instanceof Blob, 'compare CSV blob');
   const compareCsv = await compareBlob.text();
   URL.createObjectURL = originalCompareCreate;
@@ -535,12 +544,10 @@ async function run() {
     compareCsv.includes('season,feature_name') && compareCsv.includes('"2026","North paddock"') && compareCsv.includes('"2025","North paddock"')
       && compareCsv.includes('"120"') && compareCsv.includes('"35"'),
     compareCsv.slice(0, 200));
-  click(root.querySelector('[data-report-close]'));
-  await until(() => !state().reportOpen, 'compare report closed');
+  click(rp.root.querySelector('[data-report-close]'));
+  await until(() => !rp.state().reportOpen, 'compare report closed');
 
   /* Maintenance reminder */
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (panel && !panel.hidden) click(root.querySelector('[data-action="toggle-layers"]'));
   click(root.querySelector('[data-feature-row="2"]'));
   const maintForm = await until(() => root.querySelector('[data-maintenance-block] form[data-form="record"]'), 'maintenance form');
   maintForm.querySelector('select[name="kind"]').value = 'water';
@@ -567,8 +574,8 @@ async function run() {
     calls.some((call) => call.resource === 'reminders' && call.method === 'PATCH' && call.body?.done === true), '');
 
   /* Nearby list */
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
+  const locatePanel = root.querySelector('[data-el="layers-panel"]');
+  if (!locatePanel || locatePanel.hidden) {
     click(root.querySelector('[data-action="toggle-layers"]'));
     await until(() => {
       const node = root.querySelector('[data-el="layers-panel"]');
@@ -724,14 +731,9 @@ async function run() {
   }
 
   /* Offline map area */
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = root.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('form[data-form="offline-area"]');
-    }, 'layers for offline map area');
-  }
+  const pf = await prefs();
+  const pRoot = pf.root;
+  const pState = () => pf.state();
   const fillArea = (form, name, minZoom, maxZoom) => {
     form.querySelector('input[name="name"]').value = name;
     form.querySelector('input[name="north"]').value = '-37.64';
@@ -741,36 +743,36 @@ async function run() {
     form.querySelector('input[name="min_zoom"]').value = String(minZoom);
     form.querySelector('input[name="max_zoom"]').value = String(maxZoom);
   };
-  const areaForm = root.querySelector('form[data-form="offline-area"]');
+  const areaForm = await until(() => pRoot.querySelector('form[data-form="offline-area"]'), 'offline map area form');
   fillArea(areaForm, 'North block', 15, 15);
   submit(areaForm);
-  await until(() => state().offlineMaps.length === 1, 'offline map saved');
-  await until(() => root.querySelector('[data-offline-map]'), 'offline map list row');
-  const mapRow = root.querySelector('[data-offline-map]');
+  await until(() => pState().offlineMaps.length === 1, 'offline map saved');
+  await until(() => pRoot.querySelector('[data-offline-map]'), 'offline map list row');
+  const mapRow = pRoot.querySelector('[data-offline-map]');
   check('saving a map box and zoom range stores a named offline map',
     /North block/.test(mapRow.textContent || '') && /Zoom 15–15/.test(mapRow.textContent || '')
-      && state().offlineMaps[0].name === 'North block' && state().offlineMaps[0].tiles > 0,
-    `${mapRow.textContent || ''} :: ${JSON.stringify(state().offlineMaps)}`);
+      && pState().offlineMaps[0].name === 'North block' && pState().offlineMaps[0].tiles > 0,
+    `${mapRow.textContent || ''} :: ${JSON.stringify(pState().offlineMaps)}`);
   click(mapRow.querySelector('[data-action="offline-map-show"]'));
-  await until(() => Math.abs(state().view.zoom - 15) < 0.01
-    && Math.abs(state().view.lat + 37.65) < 0.02 && Math.abs(state().view.lng - 144.75) < 0.02, 'offline map show');
+  await until(() => Math.abs(pState().view.zoom - 15) < 0.01
+    && Math.abs(pState().view.lat + 37.65) < 0.02 && Math.abs(pState().view.lng - 144.75) < 0.02, 'offline map show');
   check('Show moves the map to the saved offline area',
-    Math.abs(state().view.lat + 37.65) < 0.02 && Math.abs(state().view.lng - 144.75) < 0.02,
-    JSON.stringify(state().view));
+    Math.abs(pState().view.lat + 37.65) < 0.02 && Math.abs(pState().view.lng - 144.75) < 0.02,
+    JSON.stringify(pState().view));
 
-  const savedBeforeRefresh = state().offlineMaps[0].savedAt;
-  const refreshButton = root.querySelector('[data-action="offline-map-refresh"]');
+  const savedBeforeRefresh = pState().offlineMaps[0].savedAt;
+  const refreshButton = pRoot.querySelector('[data-action="offline-map-refresh"]');
   check('a saved offline map shows its expiry and a Refresh button',
-    Boolean(refreshButton) && /Expires in \d+ day/.test(root.querySelector('[data-offline-map]')?.textContent || ''),
-    root.querySelector('[data-offline-map]')?.textContent || '');
+    Boolean(refreshButton) && /Expires in \d+ day/.test(pRoot.querySelector('[data-offline-map]')?.textContent || ''),
+    pRoot.querySelector('[data-offline-map]')?.textContent || '');
   await wait(5);
   click(refreshButton);
-  await until(() => state().offlineMaps[0].savedAt > savedBeforeRefresh, 'offline map refreshed');
+  await until(() => pState().offlineMaps[0].savedAt > savedBeforeRefresh, 'offline map refreshed');
   check('Refresh renews a saved offline map and restarts its 7-day expiry',
-    state().offlineMaps[0].savedAt > savedBeforeRefresh && state().offlineMaps[0].tiles > 0,
-    JSON.stringify(state().offlineMaps[0]));
+    pState().offlineMaps[0].savedAt > savedBeforeRefresh && pState().offlineMaps[0].tiles > 0,
+    JSON.stringify(pState().offlineMaps[0]));
 
-  const shareButton = root.querySelector('[data-action="offline-map-share"]');
+  const shareButton = pRoot.querySelector('[data-action="offline-map-share"]');
   check('a saved offline map offers Share', Boolean(shareButton), 'no share button');
   click(shareButton);
   await until(() => sharePosts.length === 1 && clipboardText.includes('share=area-share-token'), 'offline map share post');
@@ -781,51 +783,43 @@ async function run() {
       && /readonly=1/.test(clipboardText),
     `${JSON.stringify(sharePosts[0])} :: ${clipboardText}`);
 
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = root.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('form[data-form="offline-area"]');
-    }, 'layers for cancel offline map');
-  }
   tileSlow = true;
-  const cancelForm = root.querySelector('form[data-form="offline-area"]');
+  const cancelForm = pRoot.querySelector('form[data-form="offline-area"]');
   fillArea(cancelForm, 'Cancel block', 16, 16);
   submit(cancelForm);
   const cancelButton = await until(() => {
-    const button = root.querySelector('[data-action="offline-area-cancel"]');
+    const button = pRoot.querySelector('[data-action="offline-area-cancel"]');
     return button && !button.hidden ? button : null;
   }, 'offline area cancel button');
   click(cancelButton);
-  await until(() => /Save cancelled/.test(root.querySelector('[data-offline-area-progress]')?.textContent || ''), 'offline map cancelled');
+  await until(() => /Save cancelled/.test(pRoot.querySelector('[data-offline-area-progress]')?.textContent || ''), 'offline map cancelled');
   check('Cancel stops a long offline map save and keeps the saved list',
-    state().offlineMaps.length === 1 && state().offlineMaps[0].name === 'North block',
-    JSON.stringify(state().offlineMaps));
+    pState().offlineMaps.length === 1 && pState().offlineMaps[0].name === 'North block',
+    JSON.stringify(pState().offlineMaps));
   tileSlow = false;
   check('Cancel removes partial tiles from the map cache',
-    (cacheNames.get('aurora-map-tiles-v1-1')?.size || 0) === state().offlineMaps[0].tiles,
-    `${cacheNames.get('aurora-map-tiles-v1-1')?.size || 0} / ${state().offlineMaps[0].tiles}`);
-  const removeButton = root.querySelector('[data-action="offline-map-remove"]');
+    (cacheNames.get('aurora-map-tiles-v1-1')?.size || 0) === pState().offlineMaps[0].tiles,
+    `${cacheNames.get('aurora-map-tiles-v1-1')?.size || 0} / ${pState().offlineMaps[0].tiles}`);
+  const removeButton = pRoot.querySelector('[data-action="offline-map-remove"]');
   const realConfirm = window.confirm;
   window.confirm = () => true;
   click(removeButton);
   window.confirm = realConfirm;
-  await until(() => state().offlineMaps.length === 0, 'offline map removed');
+  await until(() => pState().offlineMaps.length === 0, 'offline map removed');
   await until(() => (cacheNames.get('aurora-map-tiles-v1-1')?.size || 0) === 0, 'offline map tiles deleted');
   check('Remove takes the saved offline map out of the list and deletes its cached tiles',
-    state().offlineMaps.length === 0 && (cacheNames.get('aurora-map-tiles-v1-1')?.size || 0) === 0,
-    JSON.stringify({ maps: state().offlineMaps, tiles: cacheNames.get('aurora-map-tiles-v1-1')?.size || 0 }));
+    pState().offlineMaps.length === 0 && (cacheNames.get('aurora-map-tiles-v1-1')?.size || 0) === 0,
+    JSON.stringify({ maps: pState().offlineMaps, tiles: cacheNames.get('aurora-map-tiles-v1-1')?.size || 0 }));
 
   /* Persistent storage button */
-  const persistButton = await until(() => root.querySelector('[data-action="storage-persist"]'), 'storage persist button');
+  const persistButton = await until(() => pRoot.querySelector('[data-action="storage-persist"]'), 'storage persist button');
   click(persistButton);
-  await until(() => state().storagePersist === 'granted', 'storage persist granted');
-  const persistState = root.querySelector('[data-storage-persist-state]');
+  await until(() => pState().storagePersist === 'granted', 'storage persist granted');
+  const persistState = pRoot.querySelector('[data-storage-persist-state]');
   check('Ask browser to keep data calls persist and shows the result',
-    persistCalls === 1 && state().storagePersist === 'granted'
+    persistCalls === 1 && pState().storagePersist === 'granted'
       && /will keep offline data/.test(persistState?.textContent || ''),
-    `${persistCalls} / ${state().storagePersist} / ${persistState?.textContent || ''}`);
+    `${persistCalls} / ${pState().storagePersist} / ${persistState?.textContent || ''}`);
 
   /* Encrypted offline data at rest */
   let rawOffline = '';
@@ -833,7 +827,7 @@ async function run() {
     rawOffline = await readRawIdb('check-new-followups-offline-data');
     if (!rawOffline.includes('__auroraEnc')) await wait(30);
   }
-  const usageText = root.querySelector('[data-storage-usage]')?.textContent || '';
+  const usageText = pRoot.querySelector('[data-storage-usage]')?.textContent || '';
   check('saved offline farm data is encrypted in the browser database',
     rawOffline.includes('__auroraEnc') && !rawOffline.includes('North paddock')
       && /browser database is encrypted/.test(usageText)
@@ -914,6 +908,7 @@ async function run() {
   }));
   const queueEditor = createFarmEditor(queueRoot, {
     apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Queue farm', storageKey: queueKey,
+    page: 'preferences',
   });
   await until(() => document.querySelectorAll('#queue-farm .fe-feature-row').length === 2, 'queue farm rows');
   const queuedState = queueEditor.getState();
@@ -978,14 +973,13 @@ async function run() {
   const photoRoot = document.getElementById('photo-queue-farm');
   const photoEditor = createFarmEditor(photoRoot, {
     apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Photo queue farm', storageKey: photoKey,
+    page: 'preferences',
   });
   await until(() => photoRoot.querySelectorAll('.fe-feature-row').length === 2, 'photo queue farm rows');
   await until(() => photoEditor.getState().offlineQueue.length === 2, 'photo queue loaded');
-  click(photoRoot.querySelector('[data-action="toggle-layers"]'));
   const photoWarn = await until(() => {
-    const panelNode = photoRoot.querySelector('[data-el="layers-panel"]');
     const node = photoRoot.querySelector('[data-queue-list]')?.closest('.fe-queue-box')?.querySelector('[data-photo-queue-size]');
-    return panelNode && !panelNode.hidden && node && !node.hidden ? node : null;
+    return node && !node.hidden ? node : null;
   }, 'photo queue warning');
   await until(() => /KB/.test(photoRoot.querySelector('[data-queue-row="0"] small')?.textContent || ''), 'photo row size');
   const warnText = photoWarn.textContent || '';
@@ -1006,11 +1000,13 @@ async function run() {
 
   /* Farm data quality checks */
   const originalAnimals = state().animals;
-  originalAnimals.push({
+  const noPlaceAnimal = {
     id: 999, farm_id: 1, eid: '', name: 'No place', species: 'Cattle', sex: 'female', dob: '',
     weight_kg: 0, health: 'healthy', health_notes: '', area_id: null, lat: null, lng: null,
     version: 1, created_at: '', updated_at: '',
-  });
+  };
+  originalAnimals.push(noPlaceAnimal);
+  animals.push(noPlaceAnimal);
   const emptyCrop = {
     id: 777, farm_id: 1, name: 'Empty crop', category: 'crop', geometry_type: 'polygon',
     crop_type: '', fence_type: '', asset_type: '', irrigation_type: '', water_supply_type: '',
@@ -1019,68 +1015,55 @@ async function run() {
   };
   features.push(emptyCrop);
   state().features.push(emptyCrop);
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = root.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-action="data-quality"]');
-    }, 'layers for data checks');
-  }
-  click(root.querySelector('[data-action="data-quality"]'));
-  const qualityReport = await until(() => root.querySelector('[data-report-kind="quality"]'), 'quality report');
+  await rp.editor.refresh();
+  click(rp.root.querySelector('[data-el="layers-panel"] [data-action="data-quality"]'));
+  const qualityReport = await until(() => rp.root.querySelector('[data-report-kind="quality"]'), 'quality report');
   const qualityText = qualityReport.querySelector('[data-quality-table]')?.textContent || '';
   check('Data checks lists missing animal place, eID and weight problems',
     /No place/.test(qualityText) && /Animal place/.test(qualityText)
       && /Animal eID/.test(qualityText) && /Animal weight/.test(qualityText),
     qualityText);
   check('Data checks has Go to item and quick fix buttons',
-    Boolean(root.querySelector('[data-quality-go="animal:999"]'))
-      && Boolean(root.querySelector('[data-quality-fix="eid"][data-quality-target="animal:999"]'))
-      && Boolean(root.querySelector('[data-quality-fix="crop_type"][data-quality-target="feature:777"]')),
-    root.querySelector('[data-quality-table]')?.textContent || '');
-  click(root.querySelector('[data-quality-go="animal:999"]'));
-  await until(() => !state().reportOpen && state().selectedAnimalIds.includes(999), 'go to quality item');
+    Boolean(rp.root.querySelector('[data-quality-go="animal:999"]'))
+      && Boolean(rp.root.querySelector('[data-quality-fix="eid"][data-quality-target="animal:999"]'))
+      && Boolean(rp.root.querySelector('[data-quality-fix="crop_type"][data-quality-target="feature:777"]')),
+    rp.root.querySelector('[data-quality-table]')?.textContent || '');
+  click(rp.root.querySelector('[data-quality-go="animal:999"]'));
+  await until(() => !rp.state().reportOpen && rp.state().selectedAnimalIds.includes(999), 'go to quality item');
   check('Go to item closes the report and selects the animal',
-    !state().reportOpen && state().selectedAnimalIds.includes(999), JSON.stringify(state().selectedAnimalIds));
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = root.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-action="data-quality"]');
-    }, 'layers for quality fixes');
-  }
-  click(root.querySelector('[data-action="data-quality"]'));
-  await until(() => root.querySelector('[data-report-kind="quality"] [data-quality-fix="eid"]'), 'quality fixes again');
+    !rp.state().reportOpen && rp.state().selectedAnimalIds.includes(999), JSON.stringify(rp.state().selectedAnimalIds));
+  click(rp.root.querySelector('[data-el="layers-panel"] [data-action="data-quality"]'));
+  await until(() => rp.root.querySelector('[data-report-kind="quality"] [data-quality-fix="eid"]'), 'quality fixes again');
   const originalPrompt = window.prompt;
   window.prompt = () => 'TAG-999';
-  click(root.querySelector('[data-quality-fix="eid"][data-quality-target="animal:999"]'));
+  click(rp.root.querySelector('[data-quality-fix="eid"][data-quality-target="animal:999"]'));
   await until(() => calls.some((call) => call.resource === 'livestock' && call.method === 'PATCH'
     && call.id === 999 && call.body?.eid === 'TAG-999'), 'eid quick fix');
-  await until(() => !/Animal eID/.test(root.querySelector('[data-report-kind="quality"] [data-quality-table]')?.textContent || ''), 'eid issue gone');
+  await until(() => !/Animal eID/.test(rp.root.querySelector('[data-report-kind="quality"] [data-quality-table]')?.textContent || ''), 'eid issue gone');
   check('Quick fix saves a missing animal eID and reruns the checks',
-    state().animals.find((animal) => animal.id === 999)?.eid === 'TAG-999'
-      && !/Animal eID/.test(root.querySelector('[data-report-kind="quality"] [data-quality-table]')?.textContent || ''),
-    JSON.stringify(state().animals.find((animal) => animal.id === 999)));
+    rp.state().animals.find((animal) => animal.id === 999)?.eid === 'TAG-999'
+      && !/Animal eID/.test(rp.root.querySelector('[data-report-kind="quality"] [data-quality-table]')?.textContent || ''),
+    JSON.stringify(rp.state().animals.find((animal) => animal.id === 999)));
   window.prompt = () => 'Barley';
-  click(root.querySelector('[data-quality-fix="crop_type"][data-quality-target="feature:777"]'));
+  click(rp.root.querySelector('[data-quality-fix="crop_type"][data-quality-target="feature:777"]'));
   await until(() => calls.some((call) => call.resource === 'features' && call.method === 'PATCH'
     && call.id === 777 && call.body?.crop_type === 'Barley'), 'crop quick fix');
-  await until(() => !/Crop type/.test(root.querySelector('[data-report-kind="quality"] [data-quality-table]')?.textContent || ''), 'crop issue gone');
+  await until(() => !/Crop type/.test(rp.root.querySelector('[data-report-kind="quality"] [data-quality-table]')?.textContent || ''), 'crop issue gone');
   window.prompt = originalPrompt;
   check('Quick fix saves a missing crop type and reruns the checks',
-    state().features.find((feature) => feature.id === 777)?.crop_type === 'Barley'
-      && !/Crop type/.test(root.querySelector('[data-report-kind="quality"] [data-quality-table]')?.textContent || ''),
-    JSON.stringify(state().features.find((feature) => feature.id === 777)));
-  click(root.querySelector('[data-report-close]'));
-  await until(() => !state().reportOpen, 'quality report closed');
+    rp.state().features.find((feature) => feature.id === 777)?.crop_type === 'Barley'
+      && !/Crop type/.test(rp.root.querySelector('[data-report-kind="quality"] [data-quality-table]')?.textContent || ''),
+    JSON.stringify(rp.state().features.find((feature) => feature.id === 777)));
+  click(rp.root.querySelector('[data-report-close]'));
+  await until(() => !rp.state().reportOpen, 'quality report closed');
   const badAt = state().animals.findIndex((animal) => animal.id === 999);
   if (badAt >= 0) state().animals.splice(badAt, 1);
   const cropAt = state().features.findIndex((feature) => feature.id === 777);
   if (cropAt >= 0) state().features.splice(cropAt, 1);
   const mockCropAt = features.findIndex((feature) => feature.id === 777);
   if (mockCropAt >= 0) features.splice(mockCropAt, 1);
+  const mockAnimalAt = animals.findIndex((animal) => animal.id === 999);
+  if (mockAnimalAt >= 0) animals.splice(mockAnimalAt, 1);
 
   /* Livestock weight and withdrawal report */
   animalRecordRows = [
@@ -1088,17 +1071,9 @@ async function run() {
     { id: 802, animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699', kind: 'weight', record_date: '2026-12-11', weight_kg: 470, note: '' },
     { id: 803, animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699', kind: 'treatment', record_date: '2026-12-10', medicine: 'Penicillin', dose: '10 ml', withdrawal_until: '2026-12-30', meat_withdrawal_until: '2026-12-30', milk_withdrawal_until: '2026-12-20', note: '' },
   ];
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = root.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-action="weights-report"]');
-    }, 'layers for weights report');
-  }
-  click(root.querySelector('[data-action="weights-report"]'));
+  click(rp.root.querySelector('[data-el="layers-panel"] [data-action="weights-report"]'));
   const weightRow = await until(() => {
-    const row = root.querySelector('[data-report-kind="weights"] [data-report-animal="50"]');
+    const row = rp.root.querySelector('[data-report-kind="weights"] [data-report-animal="50"]');
     return row && /470\.0 kg/.test(row.textContent || '') ? row : null;
   }, 'weights report row');
   const weightText = weightRow.textContent || '';
@@ -1107,22 +1082,16 @@ async function run() {
       && /2026-12-30 \(active\)/.test(weightText) && /2026-12-20/.test(weightText)
       && calls.some((call) => call.resource === 'animal-records' && call.method === 'GET'),
     JSON.stringify(weightRow.outerHTML || ''));
-  click(root.querySelector('[data-report-close]'));
-  await until(() => !state().reportOpen, 'weights report closed');
-
-  const ensureLayers = async (selector, label) => {
-    const node = root.querySelector('[data-el="layers-panel"]');
-    if (node && !node.hidden && (!selector || node.querySelector(selector))) return;
-    if (!node || node.hidden) click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const panelNode = root.querySelector('[data-el="layers-panel"]');
-      return panelNode && !panelNode.hidden && (!selector || panelNode.querySelector(selector));
-    }, label);
-  };
+  click(rp.root.querySelector('[data-report-close]'));
+  await until(() => !rp.state().reportOpen, 'weights report closed');
+  const mockDaisy = animals.find((animal) => animal.id === 50);
+  if (mockDaisy) mockDaisy.name = 'Daisy';
+  const mockBess = animals.find((animal) => animal.id === 51);
+  if (mockBess) mockBess.name = 'Bess';
+  await main.refresh();
 
   /* Treatment reminders from rules and second dose days */
-  await ensureLayers('form[data-form="treatment-rule"]', 'layers for treatment rules');
-  const ruleForm = root.querySelector('form[data-form="treatment-rule"]');
+  const ruleForm = await until(() => pRoot.querySelector('form[data-form="treatment-rule"]'), 'treatment rules form');
   ruleForm.querySelector('input[name="species"]').value = 'Sheep';
   ruleForm.querySelector('input[name="medicine"]').value = 'Drench';
   ruleForm.querySelector('input[name="meat_days"]').value = '10';
@@ -1131,14 +1100,14 @@ async function run() {
   submit(ruleForm);
   await until(() => calls.some((call) => call.resource === 'treatment-rules' && call.method === 'POST'
     && call.body?.medicine === 'Drench' && call.body?.dose_days === 2), 'treatment rule with dose days');
-  await until(() => /Drench/.test(root.querySelector('[data-treatment-rules-list]')?.textContent || '')
-    && /second dose 2 days/.test(root.querySelector('[data-treatment-rules-list]')?.textContent || ''), 'rule row with dose days');
+  await until(() => /Drench/.test(pRoot.querySelector('[data-treatment-rules-list]')?.textContent || '')
+    && /second dose 2 days/.test(pRoot.querySelector('[data-treatment-rules-list]')?.textContent || ''), 'rule row with dose days');
   check('a treatment rule can save a second dose day and shows it in the list',
     calls.some((call) => call.resource === 'treatment-rules' && call.method === 'POST'
       && call.body?.medicine === 'Drench' && call.body?.dose_days === 2)
-      && /Drench/.test(root.querySelector('[data-treatment-rules-list]')?.textContent || '')
-      && /second dose 2 days/.test(root.querySelector('[data-treatment-rules-list]')?.textContent || ''),
-    root.querySelector('[data-treatment-rules-list]')?.textContent || '');
+      && /Drench/.test(pRoot.querySelector('[data-treatment-rules-list]')?.textContent || '')
+      && /second dose 2 days/.test(pRoot.querySelector('[data-treatment-rules-list]')?.textContent || ''),
+    pRoot.querySelector('[data-treatment-rules-list]')?.textContent || '');
   click(root.querySelector('[data-feature-row="1"]'));
   await until(() => state().reportOpen === false, 'feature selected for reminders');
   const doseReminder = await until(() => root.querySelector('[data-derived-reminder="treat-803-dose"]'), 'second dose reminder');
@@ -1151,27 +1120,26 @@ async function run() {
     `${doseReminder.textContent || ''} :: ${checkReminder.textContent || ''}`);
 
   /* Rainfall chart and CSV */
-  await ensureLayers('[data-action="rain-report"]', 'layers for rain report');
-  click(root.querySelector('[data-action="rain-report"]'));
-  await until(() => root.querySelector('[data-report-kind="rain"] [data-rain-chart]'), 'rain chart');
-  const rainBars = () => [...root.querySelectorAll('[data-rain-chart] .fe-rain-bar')];
+  click(rp.root.querySelector('[data-el="layers-panel"] [data-action="rain-report"]'));
+  await until(() => rp.root.querySelector('[data-report-kind="rain"] [data-rain-chart]'), 'rain chart');
+  const rainBars = () => [...rp.root.querySelectorAll('[data-rain-chart] .fe-rain-bar')];
   const firstBars = rainBars().map((bar) => bar.dataset.rainMm);
   check('Rainfall report draws one bar per month for the whole farm',
     firstBars.length === 2 && firstBars[0] === '15' && firstBars[1] === '20'
-      && /Whole farm/.test(root.querySelector('[data-rain-chart]')?.getAttribute('aria-label') || '')
-      && /North paddock/.test(root.querySelector('[data-rain-area-table]')?.textContent || '')
-      && /30 mm/.test(root.querySelector('[data-rain-area-table]')?.textContent || ''),
+      && /Whole farm/.test(rp.root.querySelector('[data-rain-chart]')?.getAttribute('aria-label') || '')
+      && /North paddock/.test(rp.root.querySelector('[data-rain-area-table]')?.textContent || '')
+      && /30 mm/.test(rp.root.querySelector('[data-rain-area-table]')?.textContent || ''),
     JSON.stringify(firstBars));
-  change(root.querySelector('[data-rain-area]'), '1');
+  change(rp.root.querySelector('[data-rain-area]'), '1');
   await until(() => {
     const bars = rainBars().map((bar) => bar.dataset.rainMm);
     return bars.length === 2 && bars[0] === '12' && bars[1] === '18';
   }, 'rain chart by area');
   check('the area filter redraws the rain chart for one area',
-    /North paddock/.test(root.querySelector('[data-rain-chart]')?.getAttribute('aria-label') || '')
+    /North paddock/.test(rp.root.querySelector('[data-rain-chart]')?.getAttribute('aria-label') || '')
       && rainBars().map((bar) => bar.dataset.rainMm).join(',') === '12,18',
     JSON.stringify(rainBars().map((bar) => bar.dataset.rainMm)));
-  change(root.querySelector('[data-rain-from]'), '2026-11-01');
+  change(rp.root.querySelector('[data-rain-from]'), '2026-11-01');
   await until(() => calls.some((call) => call.resource === 'rain-report' && call.params?.from === '2026-11-01'), 'rain chart date filter');
   check('the date filter asks for a new rain report',
     calls.some((call) => call.resource === 'rain-report' && call.params?.from === '2026-11-01'),
@@ -1181,7 +1149,7 @@ async function run() {
   const originalRainClick = HTMLAnchorElement.prototype.click;
   URL.createObjectURL = (blob) => { rainBlob = blob; return 'blob:rain'; };
   HTMLAnchorElement.prototype.click = () => {};
-  click(root.querySelector('[data-action="rain-export"]'));
+  click(rp.root.querySelector('[data-action="rain-export"]'));
   await until(() => rainBlob instanceof Blob, 'rain CSV blob');
   const rainCsv = await rainBlob.text();
   URL.createObjectURL = originalRainCreate;
@@ -1191,8 +1159,8 @@ async function run() {
       && rainCsv.includes('"Whole farm","2026-11","15","2"')
       && rainCsv.includes('"North paddock","2026-12","18","1"'),
     rainCsv.slice(0, 200));
-  click(root.querySelector('[data-report-close]'));
-  await until(() => !state().reportOpen, 'rain report closed');
+  click(rp.root.querySelector('[data-report-close]'));
+  await until(() => !rp.state().reportOpen, 'rain report closed');
 
   /* Grazing plan and next 30 days */
   const dayOffset = (days) => {
@@ -1225,26 +1193,36 @@ async function run() {
     grazedNorth.rest_days = 10;
     grazedNorth.rest_since = '';
   }
+  const mockNorth = features.find((feature) => feature.id === 1);
+  if (mockNorth) {
+    mockNorth.grazing_days = 5;
+    mockNorth.rest_days = 10;
+    mockNorth.rest_since = '';
+  }
   for (const animal of state().animals) {
     if (Number(animal.area_id) === 1) animal.area_since = dayOffset(-3);
     if (Number(animal.id) === 50) animal.move_on = moveDay;
   }
-  await ensureLayers('[data-action="grazing-plan"]', 'layers for grazing plan');
-  click(root.querySelector('[data-action="grazing-plan"]'));
-  const grazingReport = await until(() => root.querySelector('[data-report-kind="grazing"]'), 'grazing report');
+  for (const animal of animals) {
+    if (Number(animal.area_id) === 1) animal.area_since = dayOffset(-3);
+    if (Number(animal.id) === 50) animal.move_on = moveDay;
+  }
+  await rp.editor.refresh();
+  click(rp.root.querySelector('[data-el="layers-panel"] [data-action="grazing-plan"]'));
+  const grazingReport = await until(() => rp.root.querySelector('[data-report-kind="grazing"]'), 'grazing report');
   const grazingText = grazingReport.textContent || '';
   check('Grazing plan shows the next area, grazing status and rest days',
-    /East rest \(ready since 2026-12-06\)/.test(root.querySelector('[data-grazing-next-area]')?.textContent || '')
-      && /Grazing 3 days/.test(root.querySelector('[data-grazing-row="1"]')?.textContent || '')
-      && (root.querySelector('[data-grazing-row="779"]')?.textContent || '').includes(`Resting until ${tomorrow}`),
+    /East rest \(ready since 2026-12-06\)/.test(rp.root.querySelector('[data-grazing-next-area]')?.textContent || '')
+      && /Grazing 3 days/.test(rp.root.querySelector('[data-grazing-row="1"]')?.textContent || '')
+      && (rp.root.querySelector('[data-grazing-row="779"]')?.textContent || '').includes(`Resting until ${tomorrow}`),
     grazingText.replace(/\s+/g, ' ').trim().slice(0, 800));
-  const calendarText = root.querySelector('[data-grazing-calendar-table]')?.textContent || '';
+  const calendarText = rp.root.querySelector('[data-grazing-calendar-table]')?.textContent || '';
   check('Grazing plan lists rest ends and planned moves for the next 30 days',
     calendarText.includes(tomorrow) && calendarText.includes('Rest ends')
       && calendarText.includes(moveDay) && calendarText.includes('Planned animal move'),
     calendarText);
-  click(root.querySelector('[data-report-close]'));
-  await until(() => !state().reportOpen, 'grazing report closed');
+  click(rp.root.querySelector('[data-report-close]'));
+  await until(() => !rp.state().reportOpen, 'grazing report closed');
   for (const id of [778, 779]) {
     const at = state().features.findIndex((feature) => feature.id === id);
     if (at >= 0) state().features.splice(at, 1);
@@ -1255,6 +1233,11 @@ async function run() {
     grazedNorth.grazing_days = 0;
     grazedNorth.rest_days = 0;
     grazedNorth.rest_since = '';
+  }
+  if (mockNorth) {
+    mockNorth.grazing_days = 0;
+    mockNorth.rest_days = 0;
+    mockNorth.rest_since = '';
   }
 
   /* Worker task sheet */
@@ -1300,13 +1283,13 @@ async function run() {
       body: { title: 'Sync check', kind: 'other', due_on: '2026-12-22', note: '' }, state: 'pending', error: '',
     }],
   }));
-  const syncEditor = createFarmEditor(document.getElementById('sync-farm'), {
-    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Sync farm', storageKey: syncKey,
-  });
   const syncRoot = document.getElementById('sync-farm');
+  const syncEditor = createFarmEditor(syncRoot, {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Sync farm', storageKey: syncKey,
+    page: 'preferences',
+  });
   await until(() => syncRoot.querySelectorAll('.fe-feature-row').length === 2, 'sync farm rows');
   await until(() => syncEditor.getState().offlineQueue.length === 1, 'sync queue loaded');
-  click(syncRoot.querySelector('[data-action="toggle-layers"]'));
   const syncButton = await until(() => {
     const panelNode = syncRoot.querySelector('[data-el="layers-panel"]');
     const button = syncRoot.querySelector('[data-action="sync-now"]');
@@ -1329,15 +1312,7 @@ async function run() {
     `${syncRoot.querySelector('[data-sync-status]')?.textContent || ''} :: ${syncRoot.querySelector('[data-last-sync]')?.textContent || ''}`);
 
   /* Stronger app lock: the server confirms the signed-in user on unlock */
-  panel = root.querySelector('[data-el="layers-panel"]');
-  if (!panel || panel.hidden) {
-    click(root.querySelector('[data-action="toggle-layers"]'));
-    await until(() => {
-      const node = root.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('form[data-form="app-lock"]');
-    }, 'layers for app lock');
-  }
-  const lockForm = root.querySelector('form[data-form="app-lock"]');
+  const lockForm = await until(() => pRoot.querySelector('form[data-form="app-lock"]'), 'app lock form');
   const lockedQueueKey = 'check-new-followups-offline-queue';
   localStorage.setItem(lockedQueueKey, JSON.stringify({
     farmId: 1,
@@ -1353,11 +1328,11 @@ async function run() {
   lockForm.querySelector('input[name="passcode"]').value = '1234';
   lockForm.querySelector('input[name="confirm"]').value = '1234';
   submit(lockForm);
-  await until(() => state().appLocked === false
-    && root.querySelector('[data-lock-state]')?.textContent === 'On'
-    && !root.querySelector('[data-action="lock-now"]').hidden, 'app lock on');
-  check('the app lock hint names the server check', /Unlock asks the server/.test(root.querySelector('[data-lock-hint]')?.textContent || ''),
-    root.querySelector('[data-lock-hint]')?.textContent || '');
+  await until(() => pState().appLocked === false
+    && pRoot.querySelector('[data-lock-state]')?.textContent === 'On'
+    && !pRoot.querySelector('[data-action="lock-now"]').hidden, 'app lock on');
+  check('the app lock hint names the server check', /Unlock asks the server/.test(pRoot.querySelector('[data-lock-hint]')?.textContent || ''),
+    pRoot.querySelector('[data-lock-hint]')?.textContent || '');
   let rawLockedQueue = '';
   for (let tryLock = 0; tryLock < 100 && !rawLockedQueue.includes('__auroraEnc'); tryLock += 1) {
     rawLockedQueue = await readRawIdb(lockedQueueKey);
@@ -1374,30 +1349,30 @@ async function run() {
       && localStorage.getItem('check-new-followups-shape-drafts') === null
       && rawLockedQueue.includes('__auroraEnc') && !rawLockedQueue.includes('Secret locked note'),
     `${JSON.stringify(lockedMirror)} :: ${rawLockedQueue.slice(0, 80)}`);
-  click(root.querySelector('[data-action="lock-now"]'));
-  await until(() => state().appLocked === true && !root.querySelector('[data-el="lock-screen"]').hidden, 'app locked');
+  click(pRoot.querySelector('[data-action="lock-now"]'));
+  await until(() => pState().appLocked === true && !pRoot.querySelector('[data-el="lock-screen"]').hidden, 'app locked');
   const authBefore = calls.filter((call) => call.resource === 'auth' && call.method === 'GET').length;
-  const unlockForm = root.querySelector('form[data-form="unlock-app"]');
+  const unlockForm = pRoot.querySelector('form[data-form="unlock-app"]');
   unlockForm.querySelector('input[name="passcode"]').value = '1234';
   submit(unlockForm);
-  await until(() => state().appLocked === false
+  await until(() => pState().appLocked === false
     && calls.filter((call) => call.resource === 'auth' && call.method === 'GET').length > authBefore, 'unlock server check');
   check('unlock asks the server to confirm the signed-in user and unlocks',
-    state().appLocked === false
+    pState().appLocked === false
       && calls.filter((call) => call.resource === 'auth' && call.method === 'GET').length > authBefore,
     JSON.stringify(calls.slice(-2)));
 
-  click(root.querySelector('[data-action="lock-now"]'));
-  await until(() => state().appLocked === true, 'app locked again');
+  click(pRoot.querySelector('[data-action="lock-now"]'));
+  await until(() => pState().appLocked === true, 'app locked again');
   authRevoked = true;
-  const unlockAgain = root.querySelector('form[data-form="unlock-app"]');
+  const unlockAgain = pRoot.querySelector('form[data-form="unlock-app"]');
   unlockAgain.querySelector('input[name="passcode"]').value = '1234';
   submit(unlockAgain);
   const loginDialog = await until(() => document.querySelector('dialog.aurorabox[data-fe-modal="login-dialog"]'), 'login dialog after revoked unlock');
-  await until(() => state().features.length === 0, 'farm view cleared after revoked unlock');
+  await until(() => pState().features.length === 0, 'farm view cleared after revoked unlock');
   check('a revoked session clears the local farm copy and asks for sign in',
-    Boolean(loginDialog) && state().features.length === 0 && state().appLocked === false,
-    JSON.stringify({ features: state().features.length, locked: state().appLocked }));
+    Boolean(loginDialog) && pState().features.length === 0 && pState().appLocked === false,
+    JSON.stringify({ features: pState().features.length, locked: pState().appLocked }));
   authRevoked = false;
 }
 

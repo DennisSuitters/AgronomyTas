@@ -126,6 +126,21 @@ if (frameMode) {
   window.__editor = createFarmEditor(document.getElementById('farm'), {
     apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm', storageKey,
   });
+  window.__openPage = async (page) => {
+    const mount = document.createElement('div');
+    mount.dataset.api = '../api.php';
+    mount.dataset.icons = '../icons';
+    mount.dataset.farmName = 'Check farm';
+    mount.dataset.storageKey = `${storageKey}-${page}`;
+    mount.dataset.page = page;
+    document.body.appendChild(mount);
+    const editor = createFarmEditor(mount, {});
+    const panel = await until(() => {
+      const node = mount.querySelector('[data-el="layers-panel"]');
+      return node && node.querySelector('.fe-layer-box') ? node : null;
+    }, page + ' page loaded');
+    return { mount, editor, panel };
+  };
 } else {
   document.getElementById('farm').remove();
   const log = [];
@@ -199,23 +214,11 @@ if (frameMode) {
         const panel = doc390.querySelector('[data-el="layers-panel"]');
         return panel && !panel.hidden && rect(panel).width > 0 ? panel : null;
       }, '390 Layers panel open');
-      await until(() => panel390.querySelector('[data-bin-row]'), '390 Bin rows');
       const panel390Box = rect(panel390);
       check(
         'the Layers panel fits inside the 390 px screen',
         panel390Box.left >= -1 && panel390Box.right <= win390.innerWidth + 1,
         `panel ${boxText(panel390Box)} in ${win390.innerWidth}`,
-      );
-      const bin390 = panel390.querySelector('[data-bin-list]');
-      const bin390Style = win390.getComputedStyle(bin390);
-      const bin390Box = rect(bin390);
-      check(
-        'the Bin list keeps its scroll box in the 390 px Layers panel',
-        ['auto', 'scroll'].includes(bin390Style.overflowY)
-          && bin390.clientHeight > 0 && bin390.clientHeight <= 200
-          && bin390.scrollHeight > bin390.clientHeight
-          && bin390Box.left >= panel390Box.left - 1 && bin390Box.right <= panel390Box.right + 1,
-        `overflow ${bin390Style.overflowY}, client ${bin390.clientHeight}, scroll ${bin390.scrollHeight}, list ${boxText(bin390Box)}, panel ${boxText(panel390Box)}`,
       );
       const smallPanel390 = smallButtons(panel390);
       check(
@@ -225,6 +228,31 @@ if (frameMode) {
       );
       panel390.querySelector('.fe-layer-close').click();
       await until(() => panel390.hidden, '390 Layers panel closed');
+
+      const prefs390 = await win390.__openPage('preferences');
+      const prefsPanel390 = prefs390.panel;
+      await until(() => prefsPanel390.querySelector('[data-bin-row]'), '390 Bin rows');
+      const prefsPanel390Box = rect(prefsPanel390);
+      check(
+        'the Preferences page fits inside the 390 px screen',
+        prefsPanel390Box.left >= -1 && prefsPanel390Box.right <= win390.innerWidth + 1
+          && prefsPanel390.scrollWidth <= prefsPanel390.clientWidth + 1
+          && doc390.documentElement.scrollWidth <= win390.innerWidth,
+        `panel ${boxText(prefsPanel390Box)} in ${win390.innerWidth}, scroll ${prefsPanel390.scrollWidth}/${prefsPanel390.clientWidth}`,
+      );
+      const bin390 = prefsPanel390.querySelector('[data-bin-list]');
+      const bin390Style = win390.getComputedStyle(bin390);
+      const bin390Box = rect(bin390);
+      check(
+        'the Bin list keeps its scroll box in the 390 px Preferences page',
+        ['auto', 'scroll'].includes(bin390Style.overflowY)
+          && bin390.clientHeight > 0 && bin390.clientHeight <= 200
+          && bin390.scrollHeight > bin390.clientHeight
+          && bin390Box.left >= prefsPanel390Box.left - 1 && bin390Box.right <= prefsPanel390Box.right + 1,
+        `overflow ${bin390Style.overflowY}, client ${bin390.clientHeight}, scroll ${bin390.scrollHeight}, list ${boxText(bin390Box)}, panel ${boxText(prefsPanel390Box)}`,
+      );
+      prefs390.editor.destroy();
+      prefs390.mount.remove();
 
       const canvas390 = doc390.querySelector('[data-el="canvas"]');
       const canvas390Box = rect(canvas390);

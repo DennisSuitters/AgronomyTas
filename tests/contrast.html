@@ -286,13 +286,31 @@ const waitReady = (async () => {
     document.querySelector('[data-feature-row="1"]').click();
     await until(() => document.querySelector('form[data-form="feature"]'), 'feature form');
     document.querySelector('[data-action="toggle-layers"]').click();
-    const panel = await until(() => {
+    await until(() => {
       const node = document.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-action="medicine-report"]') ? node : null;
+      return node && !node.hidden && node.querySelector('[data-layer]') ? node : null;
     }, 'layers panel');
-    await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
-      && panel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
-      && panel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'layers extras');
+
+    const openPage = async (page) => {
+      const mount = document.createElement('div');
+      mount.dataset.api = '../api.php';
+      mount.dataset.icons = '../icons';
+      mount.dataset.farmName = 'Contrast farm';
+      mount.dataset.storageKey = 'check-contrast-' + page;
+      mount.dataset.page = page;
+      document.body.appendChild(mount);
+      createFarmEditor(mount, {});
+      return await until(() => {
+        const node = mount.querySelector('[data-el="layers-panel"] .fe-layer-box');
+        return node ? mount.querySelector('[data-el="layers-panel"]') : null;
+      }, page + ' page');
+    };
+    const prefsPanel = await openPage('preferences');
+    await until(() => prefsPanel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
+      && prefsPanel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
+      && prefsPanel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'preferences extras');
+    const reportsPanel = await openPage('reports');
+    await until(() => reportsPanel.querySelector('[data-action="medicine-report"]'), 'reports page buttons');
     await wait(80);
     window.__contrastReady = true;
   } catch (error) {

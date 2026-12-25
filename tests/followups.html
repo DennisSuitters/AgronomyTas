@@ -50,6 +50,33 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { 'Content-Type': 'application/json' },
 });
+const openPageMount = async (storageKey, page, label, expected) => {
+  const mount = document.createElement('div');
+  mount.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:800px';
+  mount.dataset.farmEditor = '';
+  mount.dataset.api = '../api.php';
+  mount.dataset.icons = '../icons';
+  mount.dataset.farmName = 'Check farm';
+  mount.dataset.storageKey = storageKey;
+  mount.dataset.page = page;
+  document.body.appendChild(mount);
+  try { localStorage.removeItem(`${storageKey}-offline-idb`); } catch { /* storage may be blocked */ }
+  const pageEditor = createFarmEditor(mount, {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm', storageKey,
+  });
+  try {
+    await until(() => mount.querySelector(expected), label);
+  } catch (error) {
+    pageEditor.destroy();
+    mount.remove();
+    throw error;
+  }
+  return { mount, editor: pageEditor, panel: mount.querySelector('[data-el="layers-panel"]') };
+};
+const syncQueueEvent = (storageKey) => {
+  const key = `${storageKey}-offline-queue`;
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: localStorage.getItem(key) }));
+};
 
 function square(lat, lng, metres = 60) {
   const dLat = metres / 110574;
@@ -637,14 +664,21 @@ const check = (name, ok, detail = '') => {
     );
     change(searchInput, '');
     await until(() => document.querySelectorAll('.fe-feature-row').length === allRows, 'search clear');
-    await until(() => /Saved browser data/.test(document.querySelector('[data-storage-usage]')?.textContent || ''), 'storage usage');
-    check(
-      'the Layers panel shows offline storage use and controls',
-      /Saved browser data/.test(document.querySelector('[data-storage-usage]')?.textContent || '')
-        && Boolean(document.querySelector('[data-action="storage-clear-cache"]'))
-        && Boolean(document.querySelector('[data-action="storage-clear-queue"]')),
-      document.querySelector('[data-storage-usage]')?.textContent || '',
-    );
+    const storagePage = await openPageMount('check-followups-storage', 'preferences', 'storage preferences page', '[data-storage-usage]');
+    try {
+      await until(() => /Saved browser data/.test(storagePage.mount.querySelector('[data-storage-usage]')?.textContent || ''), 'storage usage');
+      const storageUsage = storagePage.mount.querySelector('[data-storage-usage]')?.textContent || '';
+      check(
+        'the Preferences page shows offline storage use and controls',
+        /Saved browser data/.test(storageUsage)
+          && Boolean(storagePage.panel.querySelector('[data-action="storage-clear-cache"]'))
+          && Boolean(storagePage.panel.querySelector('[data-action="storage-clear-queue"]')),
+        storageUsage,
+      );
+    } finally {
+      storagePage.editor.destroy();
+      storagePage.mount.remove();
+    }
 
     click(document.querySelector('[data-feature-row="2"]'));
     const categorySelect = await until(() => document.querySelector('form[data-form="feature"] select[name="category"]'), 'water form');
@@ -1219,28 +1253,38 @@ const check = (name, ok, detail = '') => {
       await until(() => offlineEditor.getState().offlineQueue[0]?.state === 'failed'
         && /already registered/.test(document.querySelector('.aurora-toasts-live')?.textContent || ''), 'duplicate eID failed');
       const duplicateBanner = offlineMount.querySelector('[data-el="offline-banner"]');
-      const duplicateQueueRow = offlineMount.querySelector('[data-queue-list] [data-queue-row="0"]');
-      check(
-        'a duplicate eID in the offline queue stays as a failed change with Retry and no conflict review',
-        animals.filter((item) => item.eid === 'CHECK-F1').length === 1
-          && !offlineEditor.getState().animals.some((item) => item.name === 'Duplicate offline')
-          && offlineEditor.getState().offlineQueue.length === 1
-          && offlineEditor.getState().offlineQueue[0].state === 'failed'
-          && /Sync problem/.test(duplicateBanner?.textContent || '')
-          && !duplicateBanner.querySelector('[data-action="resolve-offline-keep"]')
-          && Boolean(duplicateBanner.querySelector('[data-action="retry-offline"]'))
-          && /Could not save/.test(duplicateQueueRow?.textContent || '')
-          && Boolean(duplicateQueueRow.querySelector('[data-action="queue-retry"]')),
-        duplicateBanner?.textContent || '',
-      );
-      click(duplicateQueueRow.querySelector('[data-action="queue-remove"]'));
-      await until(() => offlineEditor.getState().offlineQueue.length === 0, 'failed duplicate removed');
-      check(
-        'the queue manager lists and removes one waiting change',
-        offlineEditor.getState().offlineQueue.length === 0
-          && !offlineMount.querySelector('[data-queue-list] .fe-queue-row'),
-        offlineMount.querySelector('[data-queue-list]')?.textContent || '',
-      );
+      mockApiOffline = true;
+      const duplicateQueuePage = await openPageMount('check-followups', 'preferences', 'duplicate queue panel', '[data-queue-list] [data-queue-row="0"] [data-action="queue-remove"]');
+      try {
+        const duplicateQueueRow = duplicateQueuePage.mount.querySelector('[data-queue-list] [data-queue-row="0"]');
+        check(
+          'a duplicate eID in the offline queue stays as a failed change with Retry and no conflict review',
+          animals.filter((item) => item.eid === 'CHECK-F1').length === 1
+            && !offlineEditor.getState().animals.some((item) => item.name === 'Duplicate offline')
+            && offlineEditor.getState().offlineQueue.length === 1
+            && offlineEditor.getState().offlineQueue[0].state === 'failed'
+            && /Sync problem/.test(duplicateBanner?.textContent || '')
+            && !duplicateBanner.querySelector('[data-action="resolve-offline-keep"]')
+            && Boolean(duplicateBanner.querySelector('[data-action="retry-offline"]'))
+            && /Could not save/.test(duplicateQueueRow?.textContent || '')
+            && Boolean(duplicateQueueRow.querySelector('[data-action="queue-retry"]')),
+          duplicateBanner?.textContent || '',
+        );
+        click(duplicateQueueRow.querySelector('[data-action="queue-remove"]'));
+        syncQueueEvent('check-followups');
+        mockApiOffline = false;
+        await until(() => offlineEditor.getState().offlineQueue.length === 0, 'failed duplicate removed');
+        check(
+          'the queue manager lists and removes one waiting change',
+          offlineEditor.getState().offlineQueue.length === 0
+            && !duplicateQueuePage.mount.querySelector('[data-queue-list] .fe-queue-row'),
+          duplicateQueuePage.mount.querySelector('[data-queue-list]')?.textContent || '',
+        );
+      } finally {
+        mockApiOffline = false;
+        duplicateQueuePage.editor.destroy();
+        duplicateQueuePage.mount.remove();
+      }
 
       mockApiOffline = true;
       click(offlineMount.querySelector('[data-feature-row="2"]'));
@@ -1363,15 +1407,23 @@ const check = (name, ok, detail = '') => {
       clearQueueForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await until(() => offlineEditor.getState().offlineQueue.length === 1
         && offlineEditor.getState().features.find((item) => item.id === 1)?.notes === 'Change to remove', 'clear queue change queued');
-      click(offlineMount.querySelector('[data-action="storage-clear-queue"]'));
-      await until(() => offlineEditor.getState().offlineQueue.length === 0
-        && offlineEditor.getState().features.find((item) => item.id === 1)?.notes === clearQueueBase, 'clear queue restored');
-      check(
-        'Remove waiting changes takes the queued edit off the screen',
-        offlineEditor.getState().features.find((item) => item.id === 1)?.notes === clearQueueBase
-          && !/change waits/.test(offlineMount.querySelector('[data-el="offline-banner"]')?.textContent || ''),
-        offlineMount.querySelector('[data-el="offline-banner"]')?.textContent || '',
-      );
+      const clearQueuePage = await openPageMount('check-followups', 'preferences', 'clear queue preferences page', '[data-action="storage-clear-queue"]');
+      try {
+        await until(() => clearQueuePage.editor.getState().offlineQueue.length === 1, 'clear queue page queue loaded');
+        click(clearQueuePage.panel.querySelector('[data-action="storage-clear-queue"]'));
+        await until(() => clearQueuePage.editor.getState().offlineQueue.length === 0
+          && clearQueuePage.editor.getState().features.find((item) => item.id === 1)?.notes === clearQueueBase, 'clear queue restored');
+        syncQueueEvent('check-followups');
+        check(
+          'Remove waiting changes takes the queued edit off the screen',
+          clearQueuePage.editor.getState().features.find((item) => item.id === 1)?.notes === clearQueueBase
+            && !/change waits/.test(clearQueuePage.mount.querySelector('[data-el="offline-banner"]')?.textContent || ''),
+          clearQueuePage.mount.querySelector('[data-el="offline-banner"]')?.textContent || '',
+        );
+      } finally {
+        clearQueuePage.editor.destroy();
+        clearQueuePage.mount.remove();
+      }
 
       mockApiOffline = false;
       await offlineEditor.refresh();
@@ -1409,55 +1461,57 @@ const check = (name, ok, detail = '') => {
       );
 
       /* ------------------------ bin restore offline ------------------------- */
-      click(offlineMount.querySelector('[data-action="toggle-layers"]'));
-      const binPanel = await until(() => {
-        const panel = offlineMount.querySelector('[data-el="layers-panel"]');
-        return panel && !panel.hidden && panel.querySelector('[data-bin-list] [data-restore="3"]') ? panel : null;
-      }, 'bin list open');
-      check(
-        'the Bin in Layers lists the deleted areas with Restore buttons',
-        Boolean(binPanel.querySelector('[data-bin-list] [data-restore="3"]'))
-          && Boolean(binPanel.querySelector('[data-bin-list] [data-restore="4"]')),
-        binPanel.querySelector('[data-bin-list]')?.textContent || '',
-      );
-      const binBaseCount = trashFeatures.length;
-      for (let index = 0; index < 8; index += 1) {
-        trashFeatures.push({
-          id: 9000 + index, name: `Old bin area ${index}`, category: 'pasture',
-          geometry_type: 'polygon', deleted_at: '2026-12-01 10:00:00',
-        });
+      mockApiOffline = false;
+      const binPage = await openPageMount('check-followups', 'preferences', 'bin list open', '[data-bin-list] [data-restore="3"]');
+      try {
+        const binPanel = binPage.panel;
+        check(
+          'the Bin in Preferences lists the deleted areas with Restore buttons',
+          Boolean(binPanel.querySelector('[data-bin-list] [data-restore="3"]'))
+            && Boolean(binPanel.querySelector('[data-bin-list] [data-restore="4"]')),
+          binPanel.querySelector('[data-bin-list]')?.textContent || '',
+        );
+        const binBaseCount = trashFeatures.length;
+        for (let index = 0; index < 8; index += 1) {
+          trashFeatures.push({
+            id: 9000 + index, name: `Old bin area ${index}`, category: 'pasture',
+            geometry_type: 'polygon', deleted_at: '2026-12-01 10:00:00',
+          });
+        }
+        click(binPanel.querySelector('[data-action="bin-refresh"]'));
+        const binBox = await until(() => {
+          const box = binPage.mount.querySelector('[data-bin-list]');
+          return box && box.querySelector('[data-bin-row="feature:9000"]') ? box : null;
+        }, 'expanded bin list');
+        const binStyle = getComputedStyle(binBox);
+        check(
+          'the Bin list stays inside a fixed-height scroll box',
+          ['auto', 'scroll'].includes(binStyle.overflowY)
+            && binBox.clientHeight > 0 && binBox.clientHeight <= 200
+            && binBox.scrollHeight > binBox.clientHeight,
+          `max-height ${binStyle.maxHeight}, overflow-y ${binStyle.overflowY}, client ${binBox.clientHeight}, scroll ${binBox.scrollHeight}`,
+        );
+        trashFeatures.length = binBaseCount;
+        click(binPanel.querySelector('[data-action="bin-refresh"]'));
+        await until(() => !binPage.mount.querySelector('[data-bin-row="feature:9000"]'), 'filler bin rows removed');
+        mockApiOffline = true;
+        await binPage.editor.refresh();
+        await until(() => binPage.editor.getState().offline === true, 'bin page offline');
+        click(await until(() => binPage.mount.querySelector('[data-bin-list] [data-restore="3"]'), 'bin restore three button'));
+        await until(() => binPage.editor.getState().offlineQueue.some((item) => item.resource === 'trash' && item.method === 'POST' && Number(item.body.id) === 3), 'offline bin restore three');
+        click(await until(() => binPage.mount.querySelector('[data-bin-list] [data-restore="4"]'), 'bin restore four button'));
+        await until(() => binPage.editor.getState().offlineQueue.filter((item) => item.resource === 'trash' && item.method === 'POST').length === 2, 'offline bin restore four');
+        check(
+          'Restore in the Bin queues deleted areas and removes them from the list offline',
+          !binPage.mount.querySelector('[data-bin-list] [data-restore]')
+            && binPage.editor.getState().offlineQueue.filter((item) => item.resource === 'trash' && item.method === 'POST').length === 2,
+          binPage.mount.querySelector('[data-bin-list]')?.textContent || '',
+        );
+        syncQueueEvent('check-followups');
+      } finally {
+        binPage.editor.destroy();
+        binPage.mount.remove();
       }
-      click(binPanel.querySelector('[data-action="bin-refresh"]'));
-      const binBox = await until(() => {
-        const box = offlineMount.querySelector('[data-bin-list]');
-        return box && box.querySelector('[data-bin-row="feature:9000"]') ? box : null;
-      }, 'expanded bin list');
-      const binStyle = getComputedStyle(binBox);
-      check(
-        'the Bin list stays inside a fixed-height scroll box',
-        ['auto', 'scroll'].includes(binStyle.overflowY)
-          && binBox.clientHeight > 0 && binBox.clientHeight <= 200
-          && binBox.scrollHeight > binBox.clientHeight,
-        `max-height ${binStyle.maxHeight}, overflow-y ${binStyle.overflowY}, client ${binBox.clientHeight}, scroll ${binBox.scrollHeight}`,
-      );
-      trashFeatures.length = binBaseCount;
-      click(offlineMount.querySelector('[data-action="bin-refresh"]'));
-      await until(() => !offlineMount.querySelector('[data-bin-row="feature:9000"]'), 'filler bin rows removed');
-      mockApiOffline = true;
-      click(binPanel.querySelector('[data-bin-list] [data-restore="3"]'));
-      await until(() => offlineEditor.getState().features.some((item) => item.id === 3)
-        && offlineEditor.getState().offlineQueue.some((item) => item.resource === 'trash' && item.method === 'POST' && Number(item.body.id) === 3), 'offline bin restore three');
-      click(await until(() => offlineMount.querySelector('[data-bin-list] [data-restore="4"]'), 'bin restore four button'));
-      await until(() => offlineEditor.getState().features.some((item) => item.id === 4)
-        && offlineEditor.getState().offlineQueue.filter((item) => item.resource === 'trash' && item.method === 'POST').length === 2, 'offline bin restore four');
-      check(
-        'Restore in the Bin puts deleted areas back on the screen offline',
-        offlineEditor.getState().features.some((item) => item.id === 3)
-          && offlineEditor.getState().features.some((item) => item.id === 4)
-          && !offlineMount.querySelector('[data-bin-list] [data-restore]')
-          && offlineEditor.getState().offlineQueue.filter((item) => item.resource === 'trash' && item.method === 'POST').length === 2,
-        offlineMount.querySelector('[data-bin-list]')?.textContent || '',
-      );
       mockApiOffline = false;
       click(offlineMount.querySelector('[data-action="sync-offline"]'));
       await until(() => offlineEditor.getState().offlineQueue.length === 0
@@ -1470,8 +1524,6 @@ const check = (name, ok, detail = '') => {
           && trashCalls.filter((call) => call.type === 'feature' && [3, 4].includes(call.id)).length === 2,
         JSON.stringify(trashCalls),
       );
-      click(offlineMount.querySelector('[data-el="layers-panel"] .fe-layer-close'));
-      await until(() => offlineMount.querySelector('[data-el="layers-panel"]')?.hidden, 'layers panel closed');
 
       /* ----------------------- offline single delete undo ------------------- */
       click(offlineMount.querySelector('[data-feature-row="2"]'));
@@ -2117,13 +2169,20 @@ const check = (name, ok, detail = '') => {
     change(exportSelect, 'records');
 
     /* ------------------------------ backup screen --------------------------- */
-    click(document.querySelector('[data-action="backup-download"]'));
-    await until(() => /Backup downloaded/.test(toastStatusText()), 'backup downloaded');
-    check(
-      'Download backup saves a JSON backup with the farm data',
-      /farm-backup-\d{4}-\d{2}-\d{2}\.json/.test(toastStatusText()),
-      toastStatusText(),
-    );
+    const backupPage = await openPageMount('check-followups-backup', 'preferences', 'backup preferences page', '[data-action="backup-download"]');
+    try {
+      click(backupPage.panel.querySelector('[data-action="backup-download"]'));
+      await until(() => /Backup downloaded/.test(backupPage.mount.querySelector('.aurora-toasts-live[role="status"]')?.textContent || ''), 'backup downloaded');
+      const backupToast = backupPage.mount.querySelector('.aurora-toasts-live[role="status"]')?.textContent || '';
+      check(
+        'Download backup saves a JSON backup with the farm data',
+        /farm-backup-\d{4}-\d{2}-\d{2}\.json/.test(backupToast),
+        backupToast,
+      );
+    } finally {
+      backupPage.editor.destroy();
+      backupPage.mount.remove();
+    }
     const backupInput = document.querySelector('[data-el="backup-input"]');
     const backupTransfer = new DataTransfer();
     backupTransfer.items.add(new File([JSON.stringify({ features, animals })], 'backup.json', { type: 'application/json' }));

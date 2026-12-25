@@ -460,20 +460,34 @@ try {
     if (!panel.hidden) click(layersChip);
     await until(() => panel.hidden, 'layers panel closed');
   };
+  const openPage = async (page) => {
+    const mount = document.createElement('div');
+    mount.dataset.api = '../api.php';
+    mount.dataset.icons = '../icons';
+    mount.dataset.farmName = 'Check farm';
+    mount.dataset.storageKey = 'check-extras-' + page;
+    mount.dataset.page = page;
+    document.body.appendChild(mount);
+    const editor = createFarmEditor(mount, {});
+    await until(() => mount.querySelector('[data-el="layers-panel"] .fe-layer-box'), page + ' page loaded');
+    return { mount, editor, panel: mount.querySelector('[data-el="layers-panel"]') };
+  };
   const openDialog = (name) => until(() => {
     const dialog = document.querySelector(`dialog.aurorabox[data-fe-modal="${name}"]`);
     return dialog && dialog.open ? dialog : null;
   }, `dialog ${name}`);
 
-  /* ------------------------------ Layers boxes ----------------------------- */
-  let panel = await openLayers();
+  /* --------------------------- Preferences boxes --------------------------- */
+  const prefsPage = await openPage('preferences');
+  let panel = prefsPage.panel;
   await until(() => panel.querySelector('[data-backup-safety]')?.textContent.includes('Automatic backup'), 'backup safety loaded');
   await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app'), 'access lists loaded');
-  const boxTitles = [...panel.querySelectorAll('.fe-extra-layers .fe-layer-box h3')]
+  const boxTitles = [...panel.querySelectorAll('.fe-layer-box h2, .fe-layer-box h3')]
     .map((node) => node.textContent.trim());
   check(
-    'Layers shows the backup, alert, rule, rainfall, report and access boxes',
-    ['Backup safety', 'Outside-editor alerts', 'Treatment withdrawal rules', 'Rainfall log', 'Reports', 'API access']
+    'Preferences shows the backup, alert, rule, access, security, map, storage, lock, queue and bin boxes',
+    ['Backup safety', 'Outside-editor alerts', 'Treatment withdrawal rules', 'API access', 'Security', 'Map data',
+      'Backup', 'Offline storage', 'Offline map area', 'App lock', 'Waiting changes', 'Bin']
       .every((title) => boxTitles.includes(title)),
     boxTitles.join(' | '),
   );
@@ -576,6 +590,9 @@ try {
   );
 
   /* ------------------------------- Rainfall -------------------------------- */
+  const rainPage = await openPage('rainfall');
+  panel = rainPage.panel;
+  await until(() => panel.querySelector('[data-rain-list]')?.textContent.includes('12.5 mm'), 'rainfall page loaded');
   check(
     'Rainfall log lists seeded rain and its total',
     panel.querySelector('[data-rain-list]').textContent.includes('12.5 mm')
@@ -612,6 +629,7 @@ try {
   );
 
   /* --------------------------- API tokens and webhooks --------------------- */
+  panel = prefsPage.panel;
   check(
     'API token list shows the seeded active token and revoke button',
     panel.querySelector('[data-api-token-list]').textContent.includes('Weather app')
@@ -701,7 +719,17 @@ try {
     panel.querySelector('[data-webhook-list]').textContent,
   );
 
-  await closeLayers();
+  prefsPage.editor.destroy();
+  prefsPage.mount.remove();
+  rainPage.editor.destroy();
+  rainPage.mount.remove();
+  check(
+    'The one-time API token leaves the page when the Preferences page closes',
+    ![...document.querySelectorAll('.fe-app')].some((app) => app.textContent.includes('farm_tok_secret_123')),
+    'token still shown',
+  );
+  /* Reload the map editor so it sees the treatment rule changes made on the Preferences page. */
+  await editor.refresh();
 
   /* ------------------------------- Quick entry ----------------------------- */
   click(document.querySelector('[data-action="quick-capture"]'));
@@ -934,15 +962,13 @@ try {
   );
 
   /* --------------------------- Treatment register -------------------------- */
-  panel = await openLayers();
-  await until(() => panel.querySelector('[data-reports-box]'), 'layers extras after reopen');
-  check(
-    'Closing Layers hides the one-time API token',
-    Boolean(panel.querySelector('[data-new-token]')?.hidden)
-      && !panel.querySelector('[data-new-token]').textContent.includes('farm_tok_secret_123'),
-    panel.querySelector('[data-new-token]').textContent,
-  );
-  click(panel.querySelector('[data-reports-box] [data-action="treatment-report"]'));
+  const reportTrigger = document.createElement('button');
+  reportTrigger.type = 'button';
+  reportTrigger.dataset.action = 'treatment-report';
+  reportTrigger.hidden = true;
+  document.querySelector('.fe-app')?.appendChild(reportTrigger);
+  click(reportTrigger);
+  reportTrigger.remove();
   const report = await until(() => {
     const box = document.querySelector('[data-el="report"]');
     return box && !box.hidden && box.querySelector('[data-report-kind="treatments"]') ? box : null;
@@ -965,7 +991,6 @@ try {
   );
   click(report.querySelector('[data-report-close]'));
   await until(() => document.querySelector('[data-el="report"]')?.hidden, 'treatment report closed');
-  await closeLayers();
 
   check('the check page had no script errors', errors.length === 0, errors.join('; '));
 } catch (error) {

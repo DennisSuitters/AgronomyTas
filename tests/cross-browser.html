@@ -161,6 +161,8 @@ window.addEventListener('unhandledrejection', (event) => errors.push('rejection:
 
 const result = document.getElementById('cross-result');
 let editor = null;
+let reportsEditor = null;
+let prefsEditor = null;
 try {
   window.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 0);
   window.cancelAnimationFrame = (id) => clearTimeout(id);
@@ -184,19 +186,17 @@ try {
   document.querySelector('[data-action="toggle-layers"]').click();
   const panel = await until(() => {
     const node = document.querySelector('[data-el="layers-panel"]');
-    return node && !node.hidden && node.querySelector('[data-action="medicine-report"]') ? node : null;
+    return node && !node.hidden && node.querySelector('[data-label-mode]') ? node : null;
   }, 'layers panel open');
-  await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
-    && panel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
-    && panel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'layers extras');
   await wait(40);
   const closeButton = panel.querySelector('.fe-layer-close');
   const closeReachable = visible(closeButton) && inside(rect(closeButton), rect(panel)) && rect(closeButton).height >= 24;
   const panelBox = rect(panel);
   panel.scrollTop = panel.scrollHeight;
   await wait(20);
-  const lastButton = panel.querySelector('[data-action="bin-refresh"]');
-  const lastBox = rect(lastButton);
+  const panelControls = [...panel.querySelectorAll('button, select, input')].filter(visible);
+  const lastButton = panelControls[panelControls.length - 1];
+  const lastBox = lastButton ? rect(lastButton) : { left: 0, top: 0, right: 0, bottom: 0 };
   const panelAfter = rect(panel);
   check('the Layers panel fits with large browser text and its actions stay reachable',
     inside(panelBox, viewport) && panel.scrollWidth <= panel.clientWidth + 1
@@ -205,9 +205,23 @@ try {
       && document.documentElement.scrollWidth <= window.innerWidth,
     `panel ${boxText(panelBox)} width ${panel.scrollWidth}/${panel.clientWidth}, close ${closeReachable}, last ${boxText(lastBox)}`);
 
-  panel.querySelector('[data-action="medicine-report"]').click();
+  const reportsHost = document.createElement('div');
+  reportsHost.id = 'cross-reports-page';
+  reportsHost.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:800px';
+  reportsHost.dataset.api = '../api.php';
+  reportsHost.dataset.icons = '../icons';
+  reportsHost.dataset.farmName = 'Cross browser farm';
+  reportsHost.dataset.storageKey = 'check-cross-browser-reports';
+  reportsHost.dataset.page = 'reports';
+  document.body.appendChild(reportsHost);
+  reportsEditor = createFarmEditor(reportsHost, { storageKey: 'check-cross-browser-reports' });
+  const reportsPanel = await until(() => {
+    const node = reportsHost.querySelector('[data-el="layers-panel"]');
+    return node && node.querySelector('[data-action="medicine-report"]') ? node : null;
+  }, 'reports page');
+  reportsPanel.querySelector('[data-action="medicine-report"]').click();
   const report = await until(() => {
-    const node = document.querySelector('[data-el="report"]');
+    const node = reportsHost.querySelector('[data-el="report"]');
     return node && !node.hidden && node.querySelector('[data-report-kind="medicine"]')
       && node.querySelector('.fe-medicine-group') && node.textContent.includes('Check treatment') ? node : null;
   }, 'medicine report open');
@@ -234,6 +248,28 @@ try {
     `report ${boxText(reportBox)} title ${reportTopOk}, actions ${reportActionsOk} (${reportActions.length}), scroll ${report.scrollTop}/${report.scrollHeight - report.clientHeight}`);
   report.querySelector('[data-report-close]').click();
   await until(() => report.hidden, 'medicine report closed');
+
+  const prefsHost = document.createElement('div');
+  prefsHost.id = 'cross-prefs-page';
+  prefsHost.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:800px';
+  prefsHost.dataset.api = '../api.php';
+  prefsHost.dataset.icons = '../icons';
+  prefsHost.dataset.farmName = 'Cross browser farm';
+  prefsHost.dataset.storageKey = 'check-cross-browser-prefs';
+  prefsHost.dataset.page = 'preferences';
+  document.body.appendChild(prefsHost);
+  prefsEditor = createFarmEditor(prefsHost, { storageKey: 'check-cross-browser-prefs' });
+  const prefsPanel = await until(() => {
+    const node = prefsHost.querySelector('[data-el="layers-panel"]');
+    return node && node.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
+      && node.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
+      && node.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed') ? node : null;
+  }, 'preferences page extras');
+  check('the Preferences page loads tokens, webhooks and alert status',
+    prefsPanel.querySelector('[data-api-token-list]').textContent.includes('Weather app')
+      && prefsPanel.querySelector('[data-webhook-list]').textContent.includes('Farm hook')
+      && prefsPanel.querySelector('[data-alert-status]').textContent.includes('Webhook: failed'),
+    'preferences extras');
 
   const backupInput = document.querySelector('[data-el="backup-input"]');
   const transfer = new DataTransfer();
@@ -378,6 +414,8 @@ out.textContent = log.join('\n');
 document.body.appendChild(out);
 try { await fetch('/__cross_done', { cache: 'no-store' }); } catch { /* Firefox load waiter */ }
 try { editor?.destroy(); } catch { /* ignore */ }
+try { reportsEditor?.destroy(); } catch { /* ignore */ }
+try { prefsEditor?.destroy(); } catch { /* ignore */ }
 </script>
 <img src="/__cross_wait" alt="" aria-hidden="true" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">
 </body>

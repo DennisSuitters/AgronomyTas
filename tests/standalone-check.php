@@ -112,7 +112,7 @@ try {
     $pageFiles = [
         'api.php', 'config.php', 'index.php', 'login.php', 'logout.php', 'install.php',
         'account.php', 'forgot-password.php', 'reset-password.php', 'login-background.php',
-        'admin-users.php', 'admin-user.php', 'admin-features.php', 'docs.php', 'router.php',
+        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'rainfall.php', 'docs.php', 'router.php', 'VERSION', 'LICENSE',
     ];
     foreach ($pageFiles as $file) {
         if (!copy($root . '/' . $file, $tempRoot . '/' . $file)) {
@@ -462,6 +462,16 @@ try {
             && str_contains($docs['body'], '/docs/example-farm'),
         'index ' . $docs['status'] . ' page ' . $docsPage['status'] . ' example ' . $docsExample['status'],
     );
+    $license = $http('guest', 'GET', '/LICENSE');
+    $check(
+        'the public docs show the MIT license note and link, and the license file is public',
+        $license['status'] === 200
+            && str_contains($license['body'], 'MIT License')
+            && str_contains($license['body'], 'Permission is hereby granted')
+            && str_contains($docs['body'], 'free and open source under the')
+            && preg_match('/href="[^"]*LICENSE"/', $docs['body']) === 1,
+        'license ' . $license['status'] . ' docs note ' . (str_contains($docs['body'], 'MIT License') ? 'yes' : 'no'),
+    );
     $check(
         'docs cover the example farm, Nginx, heading links and scrollable tables',
         str_contains($docsExample['body'], 'What is in the example farm')
@@ -538,6 +548,14 @@ try {
             && str_contains($editorPage['body'], 'data-standalone-login="1"')
             && str_contains($editorPage['body'], '<link rel="manifest"'),
         'status ' . $editorPage['status'],
+    );
+    $versionLabel = trim((string) file_get_contents($root . '/VERSION'));
+    $check(
+        'the editor page shows the app version from VERSION, not the build date',
+        $versionLabel === '1.0.0'
+            && str_contains($editorPage['body'], 'data-version="1.0.0"')
+            && !str_contains($editorPage['body'], 'data-version="20'),
+        'status ' . $editorPage['status'] . ' version ' . $versionLabel,
     );
     $manifestSigned = $http('admin', 'GET', '/manifest.webmanifest');
     $check(
@@ -753,6 +771,53 @@ try {
             && (int) $pdo->query("SELECT enabled FROM `{$prefix}feature_flags` WHERE `key` = 'weather'")->fetchColumn() === 1
             && !($weatherBack['status'] === 403 && ($weatherBack['json']['code'] ?? '') === 'feature_disabled'),
         'post ' . $enableWeather['status'] . ' weather api ' . $weatherBack['status'],
+    );
+
+    /* Preferences page: weather key editor lives here, not in the Layers panel. */
+    $prefPage = $http('admin', 'GET', '/preferences');
+    $prefCsrf = $csrfFrom($prefPage['body']);
+    $saveKeyPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'save-key',
+        'api_key' => 'prefkey123456',
+    ]);
+    $prefAfter = $http('admin', 'GET', '/preferences');
+    $clearKeyPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'clear-key',
+    ]);
+    $editorAfter = $http('admin', 'GET', '/');
+    $check(
+        'preferences page holds the weather API key editor',
+        $prefPage['status'] === 200
+            && str_contains($prefPage['body'], 'Preferences')
+            && str_contains($prefPage['body'], 'Weather API key')
+            && str_contains($prefPage['body'], 'Save API key')
+            && $saveKeyPost['status'] === 303
+            && str_contains($prefAfter['body'], 'Saved key')
+            && $clearKeyPost['status'] === 303
+            && !str_contains($editorAfter['body'], 'data-weather-box'),
+        'pref ' . $prefPage['status'] . ' save ' . $saveKeyPost['status'] . ' clear ' . $clearKeyPost['status'],
+    );
+
+    /* Reports, Rainfall and Preferences are mounted pages, and Layers holds only map content. */
+    $reportsPage = $http('admin', 'GET', '/reports');
+    $rainfallPage = $http('admin', 'GET', '/rainfall');
+    $check(
+        'reports, rainfall and preferences mount their own editor pages',
+        $reportsPage['status'] === 200 && str_contains($reportsPage['body'], 'data-page="reports"')
+            && $rainfallPage['status'] === 200 && str_contains($rainfallPage['body'], 'data-page="rainfall"')
+            && $prefPage['status'] === 200 && str_contains($prefPage['body'], 'data-page="preferences"'),
+        'reports ' . $reportsPage['status'] . ' rainfall ' . $rainfallPage['status'] . ' pref ' . $prefPage['status'],
+    );
+    $check(
+        'the map editor Layers panel no longer holds the moved preferences, reports or rainfall sections',
+        !str_contains($editorAfter['body'], 'data-reports-box')
+            && !str_contains($editorAfter['body'], 'data-rainfall-box')
+            && !str_contains($editorAfter['body'], 'data-bin-box'),
+        'editor body still has a moved section',
     );
 
     /* Email two-factor sign-in. */

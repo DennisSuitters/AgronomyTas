@@ -34,19 +34,19 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       camera opens, the photo uploads to that area, and the saved file is a
       smaller JPEG. Open **Quick entry**, choose an animal, tap **Take photo**,
       enter a weight, and save. Check the JPEG uploads to the chosen animal.
-- [ ] Open **Layers → Offline storage → App lock**. Set a 4-digit passcode,
+- [ ] Open **Preferences → Offline storage → App lock**. Set a 4-digit passcode,
       lock with **Lock now**, check a wrong passcode keeps the lock screen, then
       unlock with the right passcode. Check the app locks after 15 minutes
       without use. Check the hint says unlock asks the server. On a test copy,
       end the server session while locked and unlock: the app clears the local
       farm copy and asks for sign in. Remove the lock afterward.
 - [ ] Open a crop area, add a harvest record with a yield amount and unit.
-      Check the row shows the yield. Open **Layers → Reports → Harvest yield**
+      Check the row shows the yield. Open **Reports → Harvest yield**
       and check the area total, crop, yield per hectare and date range. Filter
       by crop and season year. Set **Season** and **Compare season**, check the
       side-by-side kg, kg per hectare, change and rain totals, then tap **Export
       compare CSV** and open it.
-- [ ] Open **Layers → Reports → Weight & withdrawal**. Check first and last
+- [ ] Open **Reports → Weight & withdrawal**. Check first and last
       weight, gain, gain per day, treatment count and meat and milk withdrawal
       dates for the date range. Export the CSV and open it. Open **Data checks**,
       check the issue list, and tap **Run checks**. Tap **Quick fix** on a
@@ -57,13 +57,13 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       reminder and a **Check after withdrawal** reminder. Open the area form and
       tap **Task sheet**. Check the notes, open tasks, map snapshot and print
       preview. Turn on airplane mode and check **Task sheet** still opens.
-- [ ] Set grazing and rest days on a test pasture. Open **Layers → Reports →
+- [ ] Set grazing and rest days on a test pasture. Open **Reports →
       Grazing plan**. Check **Next to graze**, the area status rows and the next
       30 days tasks, then check print preview fits the page.
-- [ ] Add rain records for whole farm and one area. Open **Layers → Reports →
+- [ ] Add rain records for whole farm and one area. Open **Reports →
       Rainfall chart**, check the monthly bars, switch **Area** and a date, check
       the table updates, and tap **Export CSV** and open it.
-- [ ] Put more than 1 MB of queued photos in **Layers → Waiting changes** while
+- [ ] Put more than 1 MB of queued photos in **Preferences → Waiting changes** while
       offline. Check the photo size warning and each row size show, then remove
       one photo and check the warning updates.
 - [ ] Open a water area, add maintenance with a **Service reminder** repeat.
@@ -73,14 +73,14 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] Choose a JPEG photo with EXIF time and place in **Quick entry → Add
       photo**. Check the photo time and place fields fill. Add a photo to an
       area and check the map shows a photo marker.
-- [ ] Open **Layers → Offline map area**, save a named map box and zoom range,
+- [ ] Open **Preferences → Offline map area**, save a named map box and zoom range,
       check progress and **Show**. Check the row shows **Expires in** days and
       **Refresh** updates the saved time. Check **Share** copies a read-only link
       to the area view. Start a larger save and check **Cancel save** removes
       partial tiles. Check **Remove** clears the map and its tiles.
-- [ ] Open **Layers → Offline storage** and check usage, quota, the low-space
+- [ ] Open **Preferences → Offline storage** and check usage, quota, the low-space
       warning and **Ask browser to keep data**.
-- [ ] Open **Layers → Waiting changes**. Check the background sync status,
+- [ ] Open **Preferences → Waiting changes**. Check the background sync status,
       last sync time and **Sync now** button. Make a change while offline, tap
       **Sync now**, and check the change saves once. On a test copy, close all
       app windows, let a background sync run, and reopen the app. Check the
@@ -97,13 +97,13 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 
 - [ ] Open the editor in Chrome on a test farm. No page errors show.
 - [ ] Turn TalkBack on. Swipe through the map toolbar, lists and the inspector.
-- [ ] Open **Layers → Restore drill**. TalkBack reads the result message.
+- [ ] Open **Preferences → Backup → Restore drill**. TalkBack reads the result message.
       A failed or old backup warning is announced.
-- [ ] In a test copy with remote backup settings, open **Layers → Backup
+- [ ] In a test copy with remote backup settings, open **Preferences → Backup
       safety**. Check **Check remote backup** shows the check time, result and
       checksum. Check **Restore remote backup** asks first and keeps a safety
       snapshot.
-- [ ] Open **Layers → Outside-editor alerts**. The last alert job run time and
+- [ ] Open **Preferences → Outside-editor alerts**. The last alert job run time and
       any job warning are announced.
 - [ ] Sign in as a worker test user. The worker banner shows. Structure
       controls and exports are hidden or blocked. A record and a weight still
@@ -116,7 +116,7 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] With two or more conflicts of the same resource and method (for example
       two livestock edits), open **Review**. Check **Keep mine for all** and
       **Use server for all** resolve the group.
-- [ ] Open **Layers → Offline storage**. Check tile count, size and the 50 MB
+- [ ] Open **Preferences → Offline storage**. Check tile count, size and the 50 MB
       limit text. On a test copy, check saved offline data older than 7 days is
       removed after a reload.
 - [ ] Add a reminder. The due date defaults to the farm's local date, not UTC.
@@ -125,15 +125,15 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] Tap **Camera** in an area photo block and **Take photo** in Quick
       entry. Check the phone camera opens and both photos upload as smaller
       JPEGs to the selected area and chosen animal.
-- [ ] Open **Layers → Waiting changes**. The last sync time, background sync
+- [ ] Open **Preferences → Waiting changes**. The last sync time, background sync
       status, **Sync now** button and conflict guide are readable. Make an
       offline change, tap **Sync now**, and check it saves once.
-- [ ] Open **Layers → Offline map area**. Save a named map box and zoom range,
+- [ ] Open **Preferences → Offline map area**. Save a named map box and zoom range,
       check progress and **Show**. Check the expiry text and **Refresh**. Check
       **Share** copies a read-only link. Start a larger save and check
       **Cancel save** removes partial tiles. Check **Remove** clears the map and
       its tiles.
-- [ ] Open **Layers → Reports**. Check **Harvest yield** with crop, yield per
+- [ ] Open **Reports**. Check **Harvest yield** with crop, yield per
       hectare, crop and season filters, **Compare season** beside it and
       **Export compare CSV**. Check **Weight & withdrawal** with gain, gain per
       day and withdrawal dates, and export the CSV. Check **Rainfall chart**
@@ -145,38 +145,32 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] Open a reminder form and assign it to a worker. Mark it done, check the
       row shows the worker and time, and add a proof photo. Check the proof
       preview and that the photo is smaller after upload.
-- [ ] Add pasture cover and a cover date to a pasture. Open **Layers → Reports
+- [ ] Add pasture cover and a cover date to a pasture. Open **Reports
       → Grazing plan** and check the cover and feed days columns update.
 - [ ] Add a spray record with product, rate, re-entry date and harvest
       withholding date. Add a fertiliser record. Check both rows show the
       product details.
-- [ ] Open **Layers → Reports → QR labels**. Check area, trough and gate
+- [ ] Open **Reports → QR labels**. Check area, trough and gate
       labels appear and print. Scan one code with the phone camera and check it
       opens the linked item.
 - [ ] Add a scouting issue with type, severity, status, note and map pin. Tap
       **Use my location** and check the pin fields fill. Check the pin shows on
       the map, then tap the pin and check the issue record opens. Add a photo to
       the issue and tap **Make task**. Set the due date and worker, save, and
-      check the new task appears in the reminder list. Open **Layers → Reports →
+      check the new task appears in the reminder list. Open **Reports →
       Scouting issues**, filter by status and area, and export the CSV.
-- [ ] Set a target sale weight on an animal. Open **Layers → Reports →
+- [ ] Set a target sale weight on an animal. Open **Reports →
       Sale-ready list** and check current weight, target, weight to go and
       status. Print the list.
-- [ ] Open **Layers → Weather API key**. As a manager, check the key button
-      says **Test saved key** when the field is empty. Paste a bad key and tap
-      **Test key**; check the button disables while it waits and shows the
-      provider error. Test a good key and save it. Check the map widget shows
-      today, an **Updated** time and age, and the forecast; check the panel
-      shows the **Forecast source** select and **Save source** button. Switch to
-      One Call 3.0 with a 5-day key and save the key; check the warning says a
-      5-day key cannot call One Call 3.0. Switch back to 5-day forecast. Switch
-      to One Call 3.0 and back and check the source line updates. Check the
-      panel shows the source mode (OpenWeatherMap 5-day forecast or One Call), key
-      and location controls, not forecast details. Search a town with two matches
-      (for example Richmond) and check the place choices show; tap one and
-      check the exact name and coordinates save. Save a single town or
-      `lat,lng`; check the location line and field update. Tap **Use farm
-      centre** and check it clears. Clear the saved key and check the key is
+- [ ] Open **Preferences → Weather API key** (manager only). Paste a bad key
+      and press **Test key**; check the page shows the provider error. Test a
+      good key and press **Save API key**. Check the map widget shows today, an
+      **Updated** time and age, and the forecast. Switch to One Call 3.0 with a
+      5-day key and save the key; check the warning says a 5-day key cannot call
+      One Call 3.0. Switch back to 5-day forecast. Check that the **Layers**
+      panel no longer has any weather controls. Save a town or `lat,lng` and
+      check the status line shows the location. Press **Use farm centre** and
+      check the location clears. Press **Clear saved key** and check the key is
       not shown and the widget hides.
 - [ ] In the weather widget, check alert rows show High or Watch badges and
       times in the farm or forecast time zone. Check the note says forecast
@@ -201,17 +195,17 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       check the widget shows the last forecast saved on the device with its age.
       Turn the app lock on and check the saved weather copy leaves browser
       storage and does not come back while the lock is on.
-      Open **Layers → Outside-editor alerts** with a weather key and check high
+      Open **Preferences → Outside-editor alerts** with a weather key and check high
       weather alerts or advice show in the due list and in a sent alert.
-- [ ] Open **Layers → Map data → Import GeoJSON** and choose a KML, KMZ, GPX,
+- [ ] Open **Preferences → Map data → Import GeoJSON** and choose a KML, KMZ, GPX,
       GeoJSON or shapefile ZIP file. Check the preview draws the shapes on a map
       and lists skipped points or duplicate names before import. Tap **Export
       KML** and open the file in a map app.
-- [ ] Open **Layers → Reports → Farm map pack**. Check the map snapshot,
+- [ ] Open **Reports → Farm map pack**. Check the map snapshot,
       numbered list, pasture cover and open issues print.
 - [ ] On a test copy, check saved offline data older than 7 days is removed
       after a reload.
-- [ ] Open **Layers → Offline storage** and check it says saved offline data
+- [ ] Open **Preferences → Offline storage** and check it says saved offline data
       in the browser database is encrypted, the small localStorage copy is not
       encrypted, and with the app lock on it keeps no farm notes or waiting
       changes. With the app lock on, check browser developer tools show no

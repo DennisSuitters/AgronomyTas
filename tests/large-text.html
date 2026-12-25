@@ -201,19 +201,17 @@ window.addEventListener('unhandledrejection', (event) => errors.push('rejection:
     document.querySelector('[data-action="toggle-layers"]').click();
     const panel = await until(() => {
       const node = document.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-action="medicine-report"]') ? node : null;
+      return node && !node.hidden && node.querySelector('[data-action="summary"]')
+        && node.querySelector('[data-action="import-csv"]') ? node : null;
     }, 'layers panel open');
-    await until(() => panel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
-      && panel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
-      && panel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'layers extras');
     await wait(60);
     const closeButton = panel.querySelector('.fe-layer-close');
     const closeReachable = visible(closeButton) && inside(rect(closeButton), rect(panel)) && rect(closeButton).height >= 24;
     const panelBox = rect(panel);
     controlOverflow(panel, 'layers');
-    panel.scrollTop = panel.scrollHeight;
+    const lastButton = panel.querySelector('[data-action="import-csv"]');
+    lastButton.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     await wait(30);
-    const lastButton = panel.querySelector('[data-action="bin-refresh"]');
     const lastBox = rect(lastButton);
     const panelAfter = rect(panel);
     check('the Layers panel fits with large browser text and its actions stay reachable',
@@ -224,9 +222,52 @@ window.addEventListener('unhandledrejection', (event) => errors.push('rejection:
         && document.documentElement.scrollWidth <= window.innerWidth,
       `panel ${boxText(panelBox)} width ${panel.scrollWidth}/${panel.clientWidth} scroll ${panel.scrollTop}/${panel.scrollHeight - panel.clientHeight}, close ${closeReachable}, last ${boxText(lastBox)}, viewport ${boxText(viewport)}`);
 
-    panel.querySelector('[data-action="medicine-report"]').click();
+    const openPage = async (page) => {
+      const mount = document.createElement('div');
+      mount.dataset.api = '../api.php';
+      mount.dataset.icons = '../icons';
+      mount.dataset.farmName = 'Large text farm';
+      mount.dataset.storageKey = `check-large-text-${profile}${spacingMode ? '-spacing' : ''}-${page}`;
+      mount.dataset.page = page;
+      document.body.appendChild(mount);
+      const pageEditor = createFarmEditor(mount, {});
+      const pagePanel = await until(() => {
+        const node = mount.querySelector('[data-el="layers-panel"] .fe-layer-box');
+        return node ? mount.querySelector('[data-el="layers-panel"]') : null;
+      }, page + ' page open');
+      return { mount, editor: pageEditor, panel: pagePanel };
+    };
+
+    const prefsPage = await openPage('preferences');
+    const prefsPanel = prefsPage.panel;
+    await until(() => prefsPanel.querySelector('[data-api-token-list]')?.textContent.includes('Weather app')
+      && prefsPanel.querySelector('[data-webhook-list]')?.textContent.includes('Farm hook')
+      && prefsPanel.querySelector('[data-alert-status]')?.textContent.includes('Webhook: failed'), 'preferences extras');
+    await wait(60);
+    const prefsBox = rect(prefsPanel);
+    const backLink = prefsPanel.querySelector('.fe-layer-head a');
+    const backReachable = visible(backLink) && inside(rect(backLink), prefsBox, 2);
+    controlOverflow(prefsPanel, 'preferences');
+    const prefsControls = [...prefsPanel.querySelectorAll('button, input, select, textarea, a[href]')].filter(visible);
+    const prefsLast = prefsControls[prefsControls.length - 1];
+    if (prefsLast) {
+      prefsLast.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await wait(30);
+    }
+    check('the Preferences page fits with large browser text and its actions stay reachable',
+      prefsBox.left >= -1 && prefsBox.right <= window.innerWidth + 1
+        && prefsPanel.scrollWidth <= prefsPanel.clientWidth + 1
+        && backReachable
+        && visible(prefsLast) && inside(rect(prefsLast), rect(prefsPanel), 2)
+        && document.documentElement.scrollWidth <= window.innerWidth,
+      `panel ${boxText(prefsBox)} width ${prefsPanel.scrollWidth}/${prefsPanel.clientWidth}, back ${backReachable}, last ${prefsLast ? boxText(rect(prefsLast)) : 'missing'}, viewport ${boxText(viewport)}`);
+
+    const reportsPage = await openPage('reports');
+    const reportsPanel = reportsPage.panel;
+    const medicineButton = await until(() => reportsPanel.querySelector('[data-action="medicine-report"]'), 'reports page button');
+    medicineButton.click();
     const report = await until(() => {
-      const node = document.querySelector('[data-el="report"]');
+      const node = reportsPage.mount.querySelector('[data-el="report"]');
       return node && !node.hidden && node.querySelector('[data-report-kind="medicine"]')
         && node.querySelector('.fe-medicine-group') && node.textContent.includes('Check treatment') ? node : null;
     }, 'medicine report open');

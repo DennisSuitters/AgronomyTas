@@ -33,6 +33,7 @@ if ($mode === 'login' || $mode === 'cms') {
 
 $assetCss = is_file(__DIR__ . '/farm-editor.css') ? 'farm-editor.css' : 'assets/style.css';
 $assetJs = is_file(__DIR__ . '/farm-editor.js') ? 'farm-editor.js' : 'assets/editor.js';
+$appVersion = FarmRuntime::appVersion();
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -82,6 +83,8 @@ $assetJs = is_file(__DIR__ . '/farm-editor.js') ? 'farm-editor.js' : 'assets/edi
         data-farm-name="Briar Ridge Farm"
         data-map-style="satellite"
         data-storage-key="farm-editor-theme"
+        data-logo="assets/logo.svg"
+        <?= $appVersion !== '' ? 'data-version="' . htmlspecialchars($appVersion, ENT_QUOTES) . '"' : '' ?>
         <?= $standaloneLogin ? 'data-standalone-login="1"' : '' ?>
     ></div>
 </div>

@@ -148,6 +148,21 @@ createFarmEditor(document.getElementById('farm'), {
 await until(() => document.querySelectorAll('.fe-feature-row').length === 1
   && document.querySelectorAll('.fe-animal-row').length === 1, 'farm load');
 
+const pageApps = {};
+const openPageApp = async (page) => {
+  if (pageApps[page]) return pageApps[page];
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:700px';
+  document.body.appendChild(host);
+  createFarmEditor(host, {
+    apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Check farm',
+    storageKey: `check-screen-reader-${page}`, page,
+  });
+  await until(() => host.querySelector('[data-el="layers-panel"] .fe-layer-box'), page + ' page loaded');
+  pageApps[page] = host;
+  return host;
+};
+
 window.__sr = {
   async openRestore() {
     const input = document.querySelector('[data-el="backup-input"]');
@@ -166,12 +181,12 @@ window.__sr = {
     document.querySelector('dialog.aurorabox[open] [data-action="close-dialog"]')?.click();
   },
   async openMedicine() {
-    const panel = document.querySelector('[data-el="layers-panel"]');
-    if (panel.hidden) document.querySelector('[data-action="toggle-layers"]').click();
-    await until(() => !panel.hidden && panel.querySelector('[data-action="medicine-report"]'), 'layers panel open');
+    const host = await openPageApp('reports');
+    const panel = host.querySelector('[data-el="layers-panel"]');
+    await until(() => panel?.querySelector('[data-action="medicine-report"]'), 'reports panel open');
     panel.querySelector('[data-action="medicine-report"]').click();
     const report = await until(() => {
-      const node = document.querySelector('[data-el="report"]');
+      const node = host.querySelector('[data-el="report"]');
       return node && !node.hidden && node.querySelector('[data-report-kind="medicine"]')
         && node.querySelector('.fe-medicine-group') ? node : null;
     }, 'medicine report open');
@@ -182,15 +197,15 @@ window.__sr = {
     document.querySelector('[data-report-close]')?.click();
   },
   async focusBackupWarning() {
-    const panel = await window.__sr.openLayers();
-    const warning = await until(() => panel.querySelector('[data-backup-warning]'), 'backup warning');
+    const host = await openPageApp('preferences');
+    const warning = await until(() => host.querySelector('[data-backup-warning]'), 'backup warning');
     warning.tabIndex = -1;
     warning.focus();
     return warning.textContent.trim();
   },
   async focusOfflineGuide() {
-    const panel = await window.__sr.openLayers();
-    const guide = panel.querySelector('[data-offline-guide]');
+    const host = await openPageApp('preferences');
+    const guide = await until(() => host.querySelector('[data-offline-guide]'), 'offline guide');
     guide.tabIndex = -1;
     guide.focus();
     return guide.textContent.trim();
@@ -234,7 +249,7 @@ window.__sr = {
     if (panel.hidden) document.querySelector('[data-action="toggle-layers"]').click();
     return await until(() => {
       const node = document.querySelector('[data-el="layers-panel"]');
-      return node && !node.hidden && node.querySelector('[data-offline-guide]') ? node : null;
+      return node && !node.hidden && node.querySelector('[data-layer-toggle="patterns"]') ? node : null;
     }, 'layers panel open');
   },
 };

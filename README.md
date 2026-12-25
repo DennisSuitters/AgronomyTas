@@ -7,6 +7,10 @@ photos and history. Native PHP and JavaScript. No build step for development;
 To embed the editor in another page, set its options and add data, see
 [EMBEDDING.md](EMBEDDING.md).
 
+## License
+
+AgronomyTas is released under the MIT Open Source License. See [LICENSE](LICENSE).
+
 ## Requirements
 
 - PHP 8.0 or newer with PDO MySQL, sessions, JSON, mbstring, OpenSSL,
@@ -163,7 +167,7 @@ some of the values. Keep `config.local.php` out of version control.
 
 ### Standalone install and accounts
 
-A fresh copy opens the install page when you request the site root or the login page. Clean URLs use the mod_rewrite rules in `.htaccess` or the same routes in `router.php`: `/install`, `/login`, `/logout`, `/account`, `/forgot-password`, `/reset-password`, `/login-background`, `/users`, `/users/add`, `/users/{id}`, `/features`, `/docs`, `/docs/{slug}` and `/api`. GET and HEAD requests to older `.php` addresses redirect with 301 to the clean URL and keep the query string; `/api.php` and `/index.php` still work directly. Unknown paths show a friendly 404 page with links to the map, sign in and docs.
+A fresh copy opens the install page when you request the site root or the login page. Clean URLs use the mod_rewrite rules in `.htaccess` or the same routes in `router.php`: `/install`, `/login`, `/logout`, `/account`, `/forgot-password`, `/reset-password`, `/login-background`, `/users`, `/users/add`, `/users/{id}`, `/preferences`, `/reports`, `/rainfall`, `/docs`, `/docs/{slug}` and `/api`. GET and HEAD requests to older `.php` addresses redirect with 301 to the clean URL and keep the query string; `/api.php` and `/index.php` still work directly. Unknown paths show a friendly 404 page with links to the map, sign in and docs.
 The installer adds the redirect from HTTP to HTTPS to `.htaccess` when the install page itself runs over HTTPS (directly or behind a proxy with `X-Forwarded-Proto: https`), and removes it when the page runs over HTTP. The install page says which case applies.
 The page checks PHP 8 and the required PHP functions, shows a warning when
 JavaScript is off, and asks for the database details and the first
@@ -173,7 +177,7 @@ example farm with showcase data for the main features, plus example photos, shar
 `demo` account. The login page has an **Open the demo farm** button that signs
 in to that account; the API, editor and account page block all changes from the demo role. The demo account is created only when the example farm was seeded, and it can open only that farm.
 
-Demo separation: the demo role can read only the example farm data plus the example share link list (without visitor IP addresses) and the backup snapshot list. It cannot open the users page, features page, sign-in log, active sessions, API tokens or webhooks (`403 The demo account cannot open account data.`), cannot use full backup download or other farms, and does not publish presence. The editor clears saved farm data in the browser when a demo session starts. **Sign out** stays visible in the demo view and works like a normal account sign-out, returning to `/login?logged_out=1`.
+Demo separation: the demo role can read only the example farm data plus the example share link list (without visitor IP addresses) and the backup snapshot list. It cannot open the users page, preferences page, sign-in log, active sessions, API tokens or webhooks (`403 The demo account cannot open account data.`), cannot use full backup download or other farms, and does not publish presence. The editor clears saved farm data in the browser when a demo session starts. **Sign out** stays visible in the demo view and works like a normal account sign-out, returning to `/login?logged_out=1`.
 
 Accounts live in the SQL `users` table. Passwords use `password_hash()` and
 `password_verify()` through `lib/password_compat.php`, so PHP versions without
@@ -198,7 +202,7 @@ to the install page or the sign-in page when needed. The login page has a
   seconds and allows `auth.two_factor_max_attempts` tries.
 - **Manager users pages:** `admin-users.php` lists accounts; `admin-user.php`
   creates and edits accounts, roles, farm access, active state and 2FA.
-- **Manager features page:** `admin-features.php` turns `weather`, `sharing`,
+- **Manager preferences page:** `admin-features.php` (at `/preferences`) turns `weather`, `sharing`,
   `backup`, `reports`, `api_tokens`, `webhooks`, `notifications` and
   `offline_maps` on or off. The API refuses disabled resources with
   `403 feature_disabled` and sends `X-Farm-Features`; the editor hides those
@@ -248,7 +252,7 @@ that IP is locked for `ip_lockout_seconds`. A locked reply is a `429` with code
 `login_locked` and a `retry_after` value; the editor shows the wait time and
 disables the button. The `farm_auth_log` table keeps sign-in, sign-out, failed
 try, lockout, expired session and refused role events. A manager can open
-**Open sign-in log** in **Layers → Security**. The log filters by event, user
+**Open sign-in log** in **Preferences → Security**. The log filters by event, user
 and date range, pages older rows with a cursor, and exports the filtered rows
 as CSV. **Active sessions** in the same box lists the signed-in devices for the
 account, marks this device and can sign out another session or every other
@@ -317,7 +321,7 @@ existing embed pages.
 - `icons/` and `vendor/`: the files the editor loads at run time
 - `index.php`, `login.php`, `logout.php`, `install.php`, `account.php`,
   `forgot-password.php`, `reset-password.php`, `login-background.php`,
-  `admin-users.php`, `admin-user.php`, `admin-features.php`, `docs.php`: the
+  `admin-users.php`, `admin-user.php`, `admin-features.php`, `reports.php`, `rainfall.php`, `docs.php`: the
   standalone pages, documentation and login background image endpoint
 - `assets/icon-192.png`, `assets/icon-512.png`,
   `assets/icon-maskable-512.png`, `assets/apple-touch-icon.png`: app icons
@@ -327,6 +331,7 @@ existing embed pages.
 - `schema.sql` and `bin/`: database setup and upgrade tools plus the
   `send-reminders.php` cron script, ready to run from `dist/`
 - `index.html`: a small fallback that sends the browser to `index.php`
+- `VERSION`: the app version, shown next to the title at the top of the left panel (starts at `1.0.0`)
 - `version.txt`: the build stamp of this folder
 
 ```bash
@@ -460,23 +465,23 @@ default: **On hover**, full labels, and every layer on.
 - **Worklist** in the left panel lists open reminders, crop dates, animals that need care and animals whose saved position is outside their assigned area. Click a row to open the linked area or animal, or to focus the reminder in the list.
 - **Global search** sits at the top of the left panel. Press **Ctrl+K** (or **⌘K**) or **/** to focus it. It finds areas and fences, animals, notes, reminders and saved views. Pick a result to open the item, focus the reminder or open the saved view. **Esc** closes the results.
 - **Overlap warnings** list grazing, crop and garden areas that cross or overlap in the **Layers** panel. Pick a warning to open the first area. The list updates after drawing, editing, import or sync.
-- **Offline auto-retry** schedules a waiting queue flush with backoff (2 s up to 30 s) and shows the next try time and last error in **Layers → Waiting changes**. When the browser supports background sync, the service worker asks open pages to flush when the connection returns.
+- **Offline auto-retry** schedules a waiting queue flush with backoff (2 s up to 30 s) and shows the next try time and last error in **Preferences → Waiting changes**. When the browser supports background sync, the service worker asks open pages to flush when the connection returns.
 - Bulk edit changes the selected animals, and a bulk treatment adds one record to each selected animal.
 - Water and irrigation assets have a maintenance record block.
 - Undo brings back a deleted reminder, record, animal record or photo.
 - Offline changes keep their order. A repeated send reuses the first result. An edit saved from an older version (area or animal fields, moves, shape edits, gates, reminders, photo captions, farm settings or farm name) waits for review. Your other waiting changes still sync. **Review** opens a compare screen with your change beside the server version. Each change has **Keep mine**, **Use server** and **Remove**. The compare screen has a Mine or Server choice for each field, so one save can keep some server fields and some of your fields. Shape changes keep the whole shape from one copy. When more than one shape change needs review, the dialog has **Use my shape for all** and **Use server shape for all** buttons.
 - A change that fails to sync (for example a duplicate eID or a server error) stays in the queue as a failed change with **Retry** and **Remove**. Unrelated waiting changes still sync while a failed change waits.
-- **Layers → Waiting changes** lists each queued change, its state and its own **Retry**, **Remove**, **Compare**, **Keep mine** or **Use server** buttons. A stale online save for an area, animal, reminder, photo caption or farm setting opens the same compare dialog with **Keep my changes** and **Use server copy**. It shows each queued photo size and warns when offline photos pass 1 MB, so you can sync or remove a photo before the browser storage fills.
+- **Preferences → Waiting changes** lists each queued change, its state and its own **Retry**, **Remove**, **Compare**, **Keep mine** or **Use server** buttons. A stale online save for an area, animal, reminder, photo caption or farm setting opens the same compare dialog with **Keep my changes** and **Use server copy**. It shows each queued photo size and warns when offline photos pass 1 MB, so you can sync or remove a photo before the browser storage fills.
 - Offline edits include areas, fences, animals, reminders, records, animal records, photos, gates, moves, shape edits, farm settings, farm name, divide, merge and removed items. Treatments, weights, movements, area moves and rainfall also wait in the queue and sync when the connection returns. New photos wait in the offline queue and sync when the connection returns. Creating a farm, restoring a backup and importing a CSV file need a connection.
-- **Backup** in the **Layers** panel downloads all farm data as one JSON file, including photo image data and the farm settings and saved views. **Restore backup** shows a preview first: the backup file name, before and after counts, and what will change or be removed. After you confirm, it replaces the farm data and first saves a safety snapshot. Backups keep stable IDs, so photos, records, reminders, animal records, movements and rainfall link to the right area or animal even when area names repeat. Old backups without IDs fall back to name matching. **Backup snapshots** lists the last 10 safety copies, restores one after a confirm and deletes one. `POST backup?preview=1` returns the same preview counts, changes and removed items without changing live data. Restore and preview need a manager.
-- **Bin** in the **Layers** panel lists deleted areas, fences and animals. **Restore** puts an item back, online or offline.
-- **Offline storage** in the **Layers** panel shows saved browser data, the count and size of saved map tiles for the current farm, and lets you clear the saved map or waiting changes. **Save offline** replaces the saved map cache for that farm and refuses a view over 500 tiles or 50 MB, so a refused save keeps the old map. Saved offline maps, extra lists and map views expire after 7 days, and old tiles are removed at start or on the next load. **Sign out** clears every per-farm tile cache in this browser.
+- **Backup** on the **Preferences** page downloads all farm data as one JSON file, including photo image data and the farm settings and saved views. **Restore backup** shows a preview first: the backup file name, before and after counts, and what will change or be removed. After you confirm, it replaces the farm data and first saves a safety snapshot. Backups keep stable IDs, so photos, records, reminders, animal records, movements and rainfall link to the right area or animal even when area names repeat. Old backups without IDs fall back to name matching. **Backup snapshots** lists the last 10 safety copies, restores one after a confirm and deletes one. `POST backup?preview=1` returns the same preview counts, changes and removed items without changing live data. Restore and preview need a manager.
+- **Bin** on the **Preferences** page lists deleted areas, fences and animals. **Restore** puts an item back, online or offline.
+- **Offline storage** on the **Preferences** page shows saved browser data, the count and size of saved map tiles for the current farm, and lets you clear the saved map or waiting changes. **Save offline** replaces the saved map cache for that farm and refuses a view over 500 tiles or 50 MB, so a refused save keeps the old map. Saved offline maps, extra lists and map views expire after 7 days, and old tiles are removed at start or on the next load. **Sign out** clears every per-farm tile cache in this browser.
 - **Export CSV** in the **Layers** panel saves areas, animals, area records, animal records and reminders. **Import CSV** reads all five kinds, shows a preview with the rows that will be skipped, and imports after you confirm. The toast offers **Undo** to remove the imported rows, and farm history labels the action **Undo this import**. Exported CSV files can be imported again.
 - **Farm** in the left panel switches the current farm, creates a new farm and renames the current farm. A farm with waiting changes must sync or clear them before you switch.
 - Long lists load in pages. Livestock, rainfall, photos, history, animal movements, area records and animal records accept `page` and `per_page` (default 50, max 200) and return `{ items, page, per_page, total, pages }`. Without page parameters they return the old array. The editor has **Load more** controls for these lists.
 - **CMS role permissions and server login**: set `data-role="viewer"`, `"editor"` or `"manager"` on the editor mount, or set `data-permissions='{"edit":true,"delete":false,"bulk":false}'`. A viewer can only read. An editor can edit but cannot delete or use bulk actions. A manager can do all three. With `data-permissions`, a true or false value can only remove a permission the role allows. It cannot add a permission above the role. The editor disables the controls and blocks its own write requests for actions the role does not allow. All false is read-only. An unknown role or bad permissions value is read-only. When the server sends a user role in `X-Farm-User-Role`, the editor uses the stricter of the host role and the server role. Divide and GeoJSON undo move an area to the bin, so they need the delete permission. All editor requests, including CSV and GeoJSON downloads, send `X-Farm-Request: 1`.
 - **Host events**: the mount sends `farm-editor:ready`, `farm-editor:farmchange`, `farm-editor:viewchange` (debounced), `farm-editor:dirtychange` and `farm-editor:permissionschange`. The details have the farm id, view, pending count or permissions. The returned editor object has `setPermissions({ role, permissions, readOnly })`, which recalculates the controls without a remount.
-- **GeoJSON import and export**: **Map data** in the **Layers** panel exports areas, fences and gates as a GeoJSON FeatureCollection with `[lng, lat]` points. Scouting issues with a saved pin are exported as Point features. **Export KML** downloads the same map as a KML file with areas, fences, gates and scouting issues. **Import GeoJSON** reads Polygon and LineString features, keeps names, categories, crop dates, notes and gates, and skips bad features with a message. Import also skips a feature whose name and type match an existing item. The preview shows a small map of the shapes to add and the skipped rows before it writes. After import, the toast **Undo** moves the new features to the bin and unassigns their animals. Import and its undo need a connection.
+- **GeoJSON import and export**: **Map data** on the **Preferences** page exports areas, fences and gates as a GeoJSON FeatureCollection with `[lng, lat]` points. Scouting issues with a saved pin are exported as Point features. **Export KML** downloads the same map as a KML file with areas, fences, gates and scouting issues. **Import GeoJSON** reads Polygon and LineString features, keeps names, categories, crop dates, notes and gates, and skips bad features with a message. Import also skips a feature whose name and type match an existing item. The preview shows a small map of the shapes to add and the skipped rows before it writes. After import, the toast **Undo** moves the new features to the bin and unassigns their animals. Import and its undo need a connection.
 - **Farm history**: **Farm history** in the **Layers** panel opens a log with type, item, date and user filters. Item filters areas and animals, and areas for area records. Each row shows the user name. **Load more** uses the last row id as the cursor, and **Export CSV** downloads the filtered log. **Restore** opens a preview of the current and earlier values before it runs. After a restore, the toast **Undo** puts the newer values back. A bulk action shares one `batch_id` and shows one **Undo batch** button. It asks first and restores the whole batch in one request with `POST history { batch_id }`.
 - **Saved views and share links**: in the **Layers** panel or the **Views** panel, name the current view and choose **Save view** or **Save current view** to keep it on the farm. **Views** above the map opens the same saved views quickly. **Open** moves the map there, **Delete** removes it, and **Link** or **Copy link** creates a signed read-only URL with the farm, view position, zoom and visible layers. Choose a link expiry of 7, 30, 90 days or never, and add an optional link label. Under **Link layers and privacy**, choose the layers to show, hide notes and captions, and add an optional passcode. The panel lists active share links with expiry, creator, layer scope, hidden-notes and passcode flags, open count, last use time and last IP. **Revoke** ends one link, and **Revoke links** ends every link for the farm. Opening a passcode share URL asks for the passcode first, then restores the farm, view and layers without login. Saved view changes also wait offline. A farm keeps up to 20 views.
 - **Change feed and presence**: after load, the editor checks `GET ?resource=changes&farm=ID&since=REV&client=CLIENT&item_type=TYPE&item_id=ID` every 5 seconds. The reply lists recent viewers and the item they are looking at. The map shows **Viewing now** and warns when another user is viewing the same area or animal. When another user saves a change, the editor reloads by itself only when it is safe: no form, dialog, panel, input, draft or waiting change. Otherwise it shows the **Reload** notice. Share links can read the change feed but do not publish presence.
@@ -487,29 +492,29 @@ default: **On hover**, full labels, and every layer on.
 - **CMS frame bridge**: inside an iframe, the editor posts `{ source: 'aurora-farm-editor', type, detail, farmId, readOnly }` messages for `ready`, `permissionschange`, `farmchange`, `dirtychange`, `viewchange` and `remotechange`. A host can post commands `{ type: 'setPermissions', payload }`, `{ type: 'switchFarm', payload: { farmId } }` or `{ type: 'reload' }` and gets a `commandresult` message back. The returned editor object also has `reload()` and `switchFarm(id)`.
 - **History and GeoJSON undo**: history filters include reminders and photos, and restore works for farm settings, records, reminders and photos. A GeoJSON import appears in farm history and its **Restore** action moves the imported features to the bin.
 - **Photo quota and cleanup**: the server resizes photos to a JPEG up to 1400 px with a 360 px thumbnail, reports per-farm usage at `GET ?resource=storage&farm=ID`, and refuses photos over the quota with `413`. The photo block shows quota usage and the server error. Backup restore and item purge remove old photo files.
-- **Automatic backups**: the server writes one backup JSON file for each farm every day to a folder beside the site folder, `aurora-maps-backups` (or `FARM_BACKUP_DIR`). It keeps the newest 7 copies by default (`FARM_BACKUP_KEEP`). **Newest automatic backup** in **Layers → Backup** downloads the latest file through the signed-in API. The backup snapshots dialog also shows the latest automatic backup time.
+- **Automatic backups**: the server writes one backup JSON file for each farm every day to a folder beside the site folder, `aurora-maps-backups` (or `FARM_BACKUP_DIR`). It keeps the newest 7 copies by default (`FARM_BACKUP_KEEP`). **Newest automatic backup** in **Preferences → Backup** downloads the latest file through the signed-in API. The backup snapshots dialog also shows the latest automatic backup time.
 - **Share link safety**: wrong passcode tries have a limit and lockout for each link and address. Managers can change a link's passcode or expiry without making a new link. The sign-in log records passcode failures and link changes.
 - **Treatment details and withdrawal dates**: treatment records keep the medicine, dose and withdrawal end date. Active withdrawals show in the worklist and the calendar feed. The herd report includes treatment and withdrawal details.
 - **Area and animal record edits**: area records and animal records have edit buttons and save stamps. A stale edit returns `409 stale_version` and asks you to reload. You can restore an earlier edit from history.
 - **Reminder notices**: the **Notify** button in Reminders asks the browser for notice permission. While the editor is open, due and overdue reminders show one browser notice each day.
-- **Grazing rotation**: areas can keep Grazing days and Rest days. Animals show the days in their area and an optional planned move date. The worklist warns when an animal reaches the grazing limit, reaches its move date, or is in an area that is still resting. **Layers → Reports → Grazing plan** shows the next area to graze, each area's animals, grazing limit, days grazed, rest end and status, plus rest ends and planned moves for the next 30 days. It prints with a farm and date header.
+- **Grazing rotation**: areas can keep Grazing days and Rest days. Animals show the days in their area and an optional planned move date. The worklist warns when an animal reaches the grazing limit, reaches its move date, or is in an area that is still resting. **Reports → Grazing plan** shows the next area to graze, each area's animals, grazing limit, days grazed, rest end and status, plus rest ends and planned moves for the next 30 days. It prints with a farm and date header.
 - **Herd health and weight report**: **Herd report** shows each animal's latest weight, weight change from its first weight record, treatment count, last treatment, medicine and withdrawal date. You can print it or export it as CSV. **Weight & withdrawal** shows the first and last weight, gain, gain per day, treatment count and meat and milk withdrawal dates for each animal in the date range, with CSV export.
 - **Harvest yield report by crop and season**: the **Harvest yield** report filters by date range, crop and season year. Each row shows the crop, yield totals, converted kg total and yield per hectare for kg, tonne and lb records. The **Compare season** field shows the current and earlier season side by side with kg, kg per hectare, the change and rain totals, and **Export compare CSV** saves both seasons. `GET ?resource=harvest-report&from=&to=&crop=&season=&compare=` returns the rows and compare data.
 - **Farm data checks**: **Data checks** in the farm reports lists areas with missing shape points, no size or no crop type, duplicate names and eIDs, crop dates in the wrong order, animals without a place or eID, weights outside 0 to 10000 kg, reminders with a missing linked item and records with a future date. Each row has **Go to item** to open the area, animal or reminder, and **Quick fix** for a missing crop type or animal eID. Quick fix asks for the value, saves it and runs the checks again.
 - **Camera capture and photo compression**: the photo block has **Camera** and the quick entry form has **Take photo** to open the phone camera. The editor resizes a photo to at most 1600 px and shrinks it to a smaller JPEG before upload.
-- **Background sync status**: **Layers → Waiting changes** shows whether background sync can repeat, how many changes wait and the last background sync result. **Sync now** sends the queue at once and asks the service worker to check it too.
+- **Background sync status**: **Preferences → Waiting changes** shows whether background sync can repeat, how many changes wait and the last background sync result. **Sync now** sends the queue at once and asks the service worker to check it too.
 - **Encrypted offline data**: the browser database copy of offline farm data, waiting changes and cached lists is stored with AES-GCM. The key is a non-extractable device key kept in the same browser database, so stored rows are not readable as plain text. The small localStorage queue copy is not encrypted and leaves out photo image data. When the app lock is on, the editor also moves farm drafts, undo history, saved shapes and queue rows to the browser database. Only a short queue marker stays in localStorage then, so no plain farm notes or queue rows stay there.
 - **Global search**: search also finds area records, animal records and photo captions, and opens the linked area or animal.
 - **Unified bin**: deleted records, animal records, reminders and photos now join areas, fences and animals in the Bin. Restore puts any of them back.
 - **Archive a farm**: **Archive** in the Farm panel asks for the farm name and offers a backup first. **Archived** lists archived farms so you can restore one. The server keeps at least one active farm.
-- **Backup safety**: set `FARM_BACKUP_KEY` to encrypt automatic backups with AES-256-GCM (`FARMENC1:` format). Set `FARM_BACKUP_REMOTE_URL` and `FARM_BACKUP_REMOTE_TOKEN` to upload each daily backup to a remote endpoint. `Layers → Backup safety` shows the latest backup time, encryption state, remote copy, remote check result and checksum, last error, last verified time and schema version. **Verify backup** reads and checks the newest automatic backup, including photo data. Managers also get **Check remote backup**, which downloads the remote copy, decrypts it, checks its SHA-256 checksum and counts, and **Restore remote backup**, which saves a safety snapshot and restores the remote copy. Old backups left under the public `backups/` folder are listed and can be moved into the private backup folder. Each schema upgrade first saves a pre-upgrade database copy; run `php bin/migrate.php` to upgrade by hand.
-- **Outside-editor alerts**: `bin/send-reminders.php` builds a digest of due reminders, worklist items and active withdrawals. Set `FARM_NOTIFY_EMAIL` (uses PHP `mail()`), `FARM_NOTIFY_WEBHOOK` and optionally `FARM_NOTIFY_TOKEN` in config or the environment. `Layers → Outside-editor alerts` shows the channel state, due count, last send and last alert job run time. It shows a warning when the reminder job has not run for 36 hours or its last run failed. **Send alerts now** sends a test digest when nothing is due. Each channel attempt is logged in `farm_notification_deliveries`, and `GET notifications` shows the last status for each channel and recent deliveries. `POST notifications` accepts `channels` and `retry_failed: true`, so a failed channel can retry without sending again to a channel that worked. When a farm has a weather key, high weather alerts and farm advice join the digest. The alerts status list reads only a fresh saved forecast and never calls the provider. Sending alerts can fetch a new forecast. Run the script from cron each morning.
-- **Treatment rules and register**: `Layers → Treatment withdrawal rules` stores medicine rules by species with meat, milk and second dose days. New treatment records fill meat and milk end dates from a matching rule. The treatment form also has separate meat and milk end dates. A treatment record with a matching rule adds a **Second dose** reminder and a **Check after withdrawal** reminder to the reminder list, due alert, browser notices and worklist. **Treatment register** on the farm report lists all treatments with withdrawal dates, prints, exports CSV and filters by date range.
+- **Backup safety**: set `FARM_BACKUP_KEY` to encrypt automatic backups with AES-256-GCM (`FARMENC1:` format). Set `FARM_BACKUP_REMOTE_URL` and `FARM_BACKUP_REMOTE_TOKEN` to upload each daily backup to a remote endpoint. `Preferences → Backup safety` shows the latest backup time, encryption state, remote copy, remote check result and checksum, last error, last verified time and schema version. **Verify backup** reads and checks the newest automatic backup, including photo data. Managers also get **Check remote backup**, which downloads the remote copy, decrypts it, checks its SHA-256 checksum and counts, and **Restore remote backup**, which saves a safety snapshot and restores the remote copy. Old backups left under the public `backups/` folder are listed and can be moved into the private backup folder. Each schema upgrade first saves a pre-upgrade database copy; run `php bin/migrate.php` to upgrade by hand.
+- **Outside-editor alerts**: `bin/send-reminders.php` builds a digest of due reminders, worklist items and active withdrawals. Set `FARM_NOTIFY_EMAIL` (uses PHP `mail()`), `FARM_NOTIFY_WEBHOOK` and optionally `FARM_NOTIFY_TOKEN` in config or the environment. `Preferences → Outside-editor alerts` shows the channel state, due count, last send and last alert job run time. It shows a warning when the reminder job has not run for 36 hours or its last run failed. **Send alerts now** sends a test digest when nothing is due. Each channel attempt is logged in `farm_notification_deliveries`, and `GET notifications` shows the last status for each channel and recent deliveries. `POST notifications` accepts `channels` and `retry_failed: true`, so a failed channel can retry without sending again to a channel that worked. When a farm has a weather key, high weather alerts and farm advice join the digest. The alerts status list reads only a fresh saved forecast and never calls the provider. Sending alerts can fetch a new forecast. Run the script from cron each morning.
+- **Treatment rules and register**: `Preferences → Treatment withdrawal rules` stores medicine rules by species with meat, milk and second dose days. New treatment records fill meat and milk end dates from a matching rule. The treatment form also has separate meat and milk end dates. A treatment record with a matching rule adds a **Second dose** reminder and a **Check after withdrawal** reminder to the reminder list, due alert, browser notices and worklist. **Treatment register** on the farm report lists all treatments with withdrawal dates, prints, exports CSV and filters by date range.
 - **Livestock lifecycle and movements**: animals keep a status (`active`, `sold`, `dead`, `transferred`), status date, status note, dam and sire. The animal sheet lists movements and lets you add, edit or delete a move, sale, death, transfer, birth or purchase (`PATCH` and `DELETE ?resource=animal-movements&id=ID`). Moving to another area updates the area; sale, death and transfer update the status. When you edit or delete a movement, the server rebuilds the animal's area, position and status from the remaining movements. Movement create, edit and delete each run in one database transaction. The animal report shows status and parents.
 - **Withdrawal safety**: animals show an active meat or milk withdrawal with a **Withdrawal until** badge in the list and animal form. A sale, death or transfer movement for an animal in withdrawal returns `409 withdrawal_active` with the withdrawal dates. The editor asks you to confirm, then sends `confirm_withdrawal: true`. Both dates also show in the animal record row.
 - **Medicine use report**: **Medicine report** in the farm reports filters by date range, species and medicine. It lists treatment counts, animals treated, first and last date and the latest meat and milk withdrawal dates for each medicine group, with the treatment rows below. `GET ?resource=medicine-report&from=&to=&species=&medicine=` returns the same grouped data.
-- **Offline map areas**: **Layers → Offline map area** saves a named map box and zoom range. Each row shows its expiry, and **Refresh** downloads its tiles again and restarts the 7-day expiry. **Remove** deletes the tiles of that map that no other saved area uses. **Cancel save** also removes the partial tiles it fetched. **Share** copies a read-only link to the map area view.
-- **Rainfall log**: `Layers → Rainfall log` records rain amount, date, area or whole farm, and note. A resting area shows the rain total for the last 90 days in its sheet. **Layers → Reports → Rainfall chart** shows a bar per month with From, To and Area filters, a monthly table, rain by area and whole farm total, print and CSV export. `GET ?resource=rain-report&from=&to=` returns the same report.
+- **Offline map areas**: **Preferences → Offline map area** saves a named map box and zoom range. Each row shows its expiry, and **Refresh** downloads its tiles again and restarts the 7-day expiry. **Remove** deletes the tiles of that map that no other saved area uses. **Cancel save** also removes the partial tiles it fetched. **Share** copies a read-only link to the map area view.
+- **Rainfall log**: **Rainfall → Rainfall log** records rain amount, date, area or whole farm, and note. A resting area shows the rain total for the last 90 days in its sheet. **Reports → Rainfall chart** shows a bar per month with From, To and Area filters, a monthly table, rain by area and whole farm total, print and CSV export. `GET ?resource=rain-report&from=&to=` returns the same report.
 - **API tokens and webhooks**: managers can create API tokens and view the token value once. A token has a scope: `read` (default) or `write`, and an optional expiry date. Expired or revoked tokens return `401 invalid_token`. Apps send `Authorization: Bearer <token>` or `X-Farm-API-Token`. Read tokens can only use GET and HEAD and cannot read secrets. Write tokens can send writes to the daily farm resources. Tokens can read farms and the medicine report but cannot change farm settings. The token list shows scope, expiry, expired state and last used time and IP, and never shows the hash. Webhooks get a signed POST (`X-Farm-Signature`) for each change; managers can pause, resume, rotate the secret with `PATCH rotate_secret=true` or delete them.
 - **Quick field entry and phone use**: **Quick entry** in the map toolbar opens a one-handed form for a weight, treatment, rainfall record, animal area move, reminder completion or photo with a caption. The photo form asks for a photo time and keeps the latitude and longitude from **Use my location**. It also has **Use my location** to save the current position and **Add photo** to attach a photo. Rainfall records and reminder completion do not need an animal. Entries wait in the offline queue when the connection is down. The app installs to a home screen from `manifest.webmanifest`, and **Layers** shows **Install app** when the browser offers it. Photos shrink further when needed, strip metadata and are re-encoded by the server.
 - **Date-range reports and activity export**: herd, animal and area reports have From and To date fields for weights, treatments and records. Farm history exports CSV for the selected date range and user.
@@ -525,7 +530,7 @@ default: **On hover**, full labels, and every layer on.
   reports use that farm's local date. The server also uses the farm date for
   due reminders and default record dates. The farm summary report lists the
   time zone.
-- **Backup drill and alarms**: **Restore drill** in **Layers → Backup** checks
+- **Backup drill and alarms**: **Restore drill** in **Preferences → Backup** checks
   the newest automatic backup without changing live data. **Layers** shows the
   last drill result and a warning when a backup is missing, the last backup
   failed, the newest backup is over 36 hours old, or the last drill failed.
@@ -545,7 +550,7 @@ default: **On hover**, full labels, and every layer on.
   and reminders, but structure controls and exports are hidden and blocked on
   both the client and the server. **Audit report** in **Layers** or the farm
   summary opens a printable change report with **Export CSV**.
-- **Offline guide**: **Layers → Waiting changes** shows the last sync time and a
+- **Offline guide**: **Preferences → Waiting changes** shows the last sync time and a
   short guide for **Compare**, **Mine**, **Server**, **Keep mine** and **Use
   server**. The offline banner uses the same words.
 - **Print-safe map patterns**: **Layers → Patterns (print safe)** adds
@@ -553,20 +558,20 @@ default: **On hover**, full labels, and every layer on.
   do not rely on colour alone.
 - **My location distance**: **My location** draws your position and accuracy
   on the map and shows the distance to the selected area, fence or animal.
-- **Remote backup check and restore**: **Layers → Backup safety** shows the
+- **Remote backup check and restore**: **Preferences → Backup safety** shows the
   remote check time, result and checksum. Managers can check the remote copy
   and restore it after a confirm; the server keeps a safety snapshot first.
-- **Alert job watchdog**: **Layers → Outside-editor alerts** shows the last
+- **Alert job watchdog**: **Preferences → Outside-editor alerts** shows the last
   alert job run and a warning when `bin/send-reminders.php` has not run for 36
   hours or its last run failed.
 - **Offline data budget and expiry**: **Save offline** refuses a view over 500
   tiles or 50 MB and keeps the old map. Saved data, extra lists, views and map
-  tiles expire after 7 days. **Layers → Offline storage** shows tile count and size.
+  tiles expire after 7 days. **Preferences → Offline storage** shows tile count and size.
 - **Photo time and place**: each photo has **Time and place** fields for a
   photo time, latitude and longitude. New photos keep the file time, and quick
   photo entry sends its time and the current place. Photos offline keep these
   fields and sync them.
-- **App lock**: **Layers → Offline storage → App lock** sets an optional digit
+- **App lock**: **Preferences → Offline storage → App lock** sets an optional digit
   passcode for this browser. The app locks after 15 minutes without use or
   with **Lock now**, closes open dialogs and reports, hides farm data behind a
   lock screen, and unlocks with the passcode. When the app is online, unlock
@@ -583,7 +588,7 @@ default: **On hover**, full labels, and every layer on.
 - **Harvest yield and report**: harvest records have optional **Yield amount**
   and **Yield unit** fields (`kg`, `t`, `lb`, `bu`, `bales`). The server checks
   the amount and unit, keeps them on edit and restore, and includes them in
-  backup, CSV export and import. **Layers → Reports → Harvest yield** shows
+  backup, CSV export and import. **Reports → Harvest yield** shows
   totals by area and unit for a date range, with **Export CSV**. The API route
   is `harvest-report`; API tokens can read it, and read-only share links
   cannot use it.
@@ -598,7 +603,7 @@ default: **On hover**, full labels, and every layer on.
   JPEG EXIF data in the browser. **Quick entry → Add photo** fills the photo
   time and place fields, and gallery uploads keep the EXIF time and place when
   no other value is given. Photos with a place draw a marker on the map.
-- **Offline map area**: **Layers → Offline map area** saves a named map box
+- **Offline map area**: **Preferences → Offline map area** saves a named map box
   and zoom range for the current farm. It shows progress, offers **Cancel
   save**, counts tiles and bytes, keeps the 50 MB and 1600-tile budget, and
   lists saved maps with **Show** and **Remove**. Saved maps stay separate for
@@ -607,7 +612,7 @@ default: **On hover**, full labels, and every layer on.
   and queued photo images live in IndexedDB. The browser database copy is
   encrypted with AES-GCM. The small localStorage copy is not encrypted; it
   leaves out photo image data, and with the app lock on it also leaves out farm
-  notes and queue rows. **Layers → Offline storage** shows browser usage
+  notes and queue rows. **Preferences → Offline storage** shows browser usage
   and quota, warns when space is low, and offers **Ask browser to keep data**
   (`navigator.storage.persist()`).
 - **Background sync**: the service worker sends the stored queue from
@@ -629,7 +634,7 @@ default: **On hover**, full labels, and every layer on.
   photos are stored on the server as `reminder` photos and show as a small
   preview on the reminder row.
 - **Pasture cover and feed budget**: area forms have **Pasture cover
-  (kg DM/ha)** and **Cover date** fields. **Layers → Reports → Grazing plan**
+  (kg DM/ha)** and **Cover date** fields. **Reports → Grazing plan**
   adds pasture cover and estimated feed days for each area. Feed days use 70%
   of the cover on the grazed area and 2.5% of animal body weight per day
   (500 kg when no weight is set).
@@ -637,7 +642,7 @@ default: **On hover**, full labels, and every layer on.
   Spray and fertiliser records store product, rate, re-entry date and harvest
   withholding date. The record row shows them. Active dates show as a warning
   on the area form, the worker task sheet and the farm map pack.
-- **QR labels**: **Layers → Reports → QR labels** makes a printable label sheet
+- **QR labels**: **Reports → QR labels** makes a printable label sheet
   with a QR code for each area, water asset and gate. Codes open the linked
   map item. Gate codes use the stable gate id, so an old label still opens the
   right gate after gates are reordered or removed. Links printed before gate
@@ -647,17 +652,17 @@ default: **On hover**, full labels, and every layer on.
   the phone. Open issues draw red or amber diamond pins on the map, and a tap
   on a pin opens the issue record. Each issue row can add a photo and **Make
   task** opens a prefilled task form with a due date and worker field.
-  **Layers → Reports → Scouting issues** lists issues with date, type,
+  **Reports → Scouting issues** lists issues with date, type,
   severity, status and area filters, totals and CSV export. The API route is
   `GET ?resource=issue-report&farm=FARM_ID`, with optional `from`, `to`, `type`,
   `severity`, `status` and `area` filters.
 - **Sale-ready list**: animals have a **Target sale weight (kg)** field.
-  **Layers → Reports → Sale-ready list** shows current weight, target weight,
+  **Reports → Sale-ready list** shows current weight, target weight,
   weight to go and status (Ready, Under target or Withdrawal) and prints.
 - **OpenWeatherMap forecast**: A draggable weather widget shows the current day
   with temperature, icon, description and wind, the next 6 days, later days in
   **More forecast**, a trend line, rain and wind details, alerts and farm
-  advice. **Layers → Weather API key** holds the key, **Test key** button and
+  advice. **Preferences → Weather API key** holds the key, **Test key** button and
   location controls. See **Weather widget and API** below for setup, limits,
   thresholds and routes.
 - **KML, KMZ, GPX, GeoJSON and shapefile import**: **Import GeoJSON** reads
@@ -665,7 +670,7 @@ default: **On hover**, full labels, and every layer on.
   same preview before it saves polygons and lines. The preview draws the shapes
   on a small map. Points, GPX waypoints, KML inner rings and duplicate names are
   listed as skipped. Shapefiles must use WGS 84.
-- **Printable farm map pack**: **Layers → Reports → Farm map pack** opens a
+- **Printable farm map pack**: **Reports → Farm map pack** opens a
   printable pack with a map snapshot, a numbered list of areas and fences,
   pasture cover, active withholding and open scouting issues.
 - **Real-device checklist**: `tests/device-checklist.md` adds steps for these
@@ -681,7 +686,7 @@ default: **On hover**, full labels, and every layer on.
 
 ### Setup and keys
 
-- A manager sets the key in **Layers → Weather API key**. The key is stored on
+- A manager sets the key in **Preferences → Weather API key**. The key is stored on
   the server for one farm and is never sent back to the browser. Backups do not
   include the key.
 - Set `key_secret` in the `weather` block, or set `FARM_WEATHER_KEY_SECRET`, to
@@ -692,16 +697,16 @@ default: **On hover**, full labels, and every layer on.
   instead. A saved key takes the place of the config key.
 - `provider` in `config.local.php` sets the default source: `forecast` (5-day
   key) or `onecall` (One Call 3.0 key, up to 8 days and official alerts). A
-  manager can change the source in **Layers → Weather API key** with **Save
+  manager can change the source in **Preferences → Weather API key** with **Save
   source**. A saved source belongs to one farm and takes the place of the
   config default. The panel shows the active mode.
 - A 5-day key fails One Call 3.0. OpenWeatherMap rejects the key. In One Call
   mode the app shows "OpenWeatherMap rejected the API key for One Call 3.0. A
-  5-day key cannot call One Call 3.0. Check the key in Layers > Weather API
+  5-day key cannot call One Call 3.0. Check the key in Preferences > Weather API
   key, or switch the forecast source to 5-day forecast." Saving a key in One
   Call mode tests the key too and returns a `warning` with that message when
   the key is rejected. To check which key type is set, look at the mode in
-  **Layers → Weather API key**: **5-day forecast** means a 5-day key and **One
+  **Preferences → Weather API key**: **5-day forecast** means a 5-day key and **One
   Call** means a One Call 3.0 key. **Test key** checks the current weather
   endpoint, and in One Call mode it also checks the One Call 3.0 endpoint.
 - `cache_seconds` defaults to 600. `stale_seconds` defaults to 86400.

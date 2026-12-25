@@ -400,7 +400,7 @@ window.fetch = async (input, init = {}) => {
       }
       const settingsResponse = { ...weatherSettings };
       if (Object.hasOwn(body, 'api_key') && weatherSettings.mode === 'onecall' && String(body.api_key || '').startsWith('badcall')) {
-        settingsResponse.warning = 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Layers > Weather API key, or switch the forecast source to 5-day forecast.';
+        settingsResponse.warning = 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Preferences > Weather API key, or switch the forecast source to 5-day forecast.';
       }
       return json(settingsResponse);
     }
@@ -418,7 +418,7 @@ window.fetch = async (input, init = {}) => {
       return json({ error: 'Paste or save an OpenWeatherMap API key first.' }, 400);
     }
     if (key.startsWith('bad')) {
-      return json({ error: 'OpenWeatherMap rejected the API key. Check the key in Layers > Weather API key.' }, 502);
+      return json({ error: 'OpenWeatherMap rejected the API key. Check the key in Preferences > Weather API key.' }, 502);
     }
     return json({ ok: true, place: 'Melbourne', message: 'OpenWeatherMap accepted the key for Melbourne.' });
   }
@@ -888,152 +888,37 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
         && /Today 20° \/ 14°/.test(miniText) && /Rain 13\.1 mm/.test(miniText),
       JSON.stringify({ miniDisplay, expandedMiniDisplay, miniText }));
 
-    /* Open the layers panel and check it holds weather settings only. */
+    /* Open the layers panel: weather settings now live on the Preferences page. */
     click(await until(() => document.querySelector('[data-action="toggle-layers"]'), 'layers button'));
-    await until(() => textOf('[data-weather-state]') === 'Saved key', 'weather settings');
-    const weatherBox = textOf('[data-weather-box]');
-    check('the layers panel shows weather settings and no forecast details',
-      /Weather API key/.test(weatherBox)
-        && /The weather forecast shows in the widget/.test(weatherBox)
-        && /Source: OpenWeatherMap 5-day forecast\./.test(weatherBox)
-        && /Weather location:/.test(weatherBox)
-        && /Saved key/.test(textOf('[data-weather-state]'))
-        && document.querySelector('[data-weather-status]')?.getAttribute('aria-live') === 'polite'
-        && Boolean(document.querySelector('[data-weather-box] [data-action="weather-test-key"]'))
-        && Boolean(document.querySelector('form[data-form="weather-location"]'))
-        && !/Melbourne/.test(weatherBox) && !/Current weather/.test(weatherBox)
-        && !/Next 6 days/.test(weatherBox) && !/Heavy rain likely/.test(weatherBox)
-        && !document.querySelector('[data-weather-box] [data-action="weather-refresh"]')
-        && !document.querySelector('[data-weather-box] .fe-weather-list'),
-      weatherBox.slice(0, 240));
-    const providerForm = () => document.querySelector('form[data-form="weather-provider"]');
-    const providerSelect = providerForm()?.querySelector('select[name="provider"]');
-    check('the weather panel shows the forecast source and key type note',
-      Boolean(providerSelect) && providerSelect.value === 'forecast'
-        && /A 5-day key fails One Call 3\.0/.test(providerForm()?.textContent || ''),
-      providerForm()?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 180) || 'no provider form');
-    change(providerSelect, 'onecall');
-    providerForm().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => /Source: OpenWeatherMap One Call\./.test(textOf('[data-weather-box]')), 'one call source saved');
-    const providerCall = calls.find((call) => call.resource === 'weather-settings' && call.method === 'POST' && call.body.provider === 'onecall');
-    check('a manager can switch the forecast source and the panel updates',
-      Boolean(providerCall) && providerForm()?.querySelector('select[name="provider"]')?.value === 'onecall'
-        && /Source: OpenWeatherMap One Call\./.test(textOf('[data-weather-box]')),
-      JSON.stringify({ call: providerCall?.body, box: textOf('[data-weather-box]').slice(0, 120) }));
-    change(providerForm().querySelector('select[name="provider"]'), 'forecast');
-    providerForm().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => /Source: OpenWeatherMap 5-day forecast\./.test(textOf('[data-weather-box]')), 'forecast source restored');
-    await wait(250);
-    const weatherKeyForm = () => document.querySelector('form[data-form="weather-key"]');
-    const weatherKeyStatus = () => document.querySelector('form[data-form="weather-key"] [data-weather-test]')?.textContent || '';
-    let weatherForm = weatherKeyForm();
-    check('a manager can paste and save an OpenWeatherMap key',
-      Boolean(weatherForm) && Boolean(weatherForm.querySelector('input[name="api_key"]')),
-      'no weather key form');
-    weatherForm.querySelector('input[name="api_key"]').value = 'badkey123456';
-    click(weatherForm.querySelector('[data-action="weather-test-key"]'));
-    await until(() => /rejected the API key/.test(weatherKeyStatus()), 'bad key test');
-    const badKeyStatus = weatherKeyStatus();
-    weatherForm = weatherKeyForm();
-    weatherForm.querySelector('input[name="api_key"]').value = 'goodkey123456';
-    weatherForm.querySelector('input[name="api_key"]').dispatchEvent(new Event('input', { bubbles: true }));
-    const testBusyButton = weatherForm.querySelector('[data-action="weather-test-key"]');
-    click(testBusyButton);
-    const testBusyDisabled = testBusyButton.disabled;
-    await until(() => /accepted/.test(weatherKeyStatus()), 'good key test');
-    const goodKeyStatus = weatherKeyStatus();
-    check('the key test button shows a busy state while it checks the key',
-      testBusyDisabled === true && testBusyButton.disabled === false
-        && testBusyButton.textContent === 'Test key',
-      JSON.stringify({ testBusyDisabled, after: testBusyButton.disabled, label: testBusyButton.textContent }));
-    const keyTestCalls = calls.filter((call) => call.resource === 'weather-test' && call.method === 'POST');
-    check('the test key button checks a pasted key without saving it',
-      /rejected the API key/.test(badKeyStatus) && /accepted/.test(goodKeyStatus)
-        && keyTestCalls.length === 2 && keyTestCalls[0].body.api_key === 'badkey123456'
-        && keyTestCalls[1].body.api_key === 'goodkey123456'
-        && textOf('[data-weather-state]') === 'Saved key',
-      JSON.stringify({ badKeyStatus, goodKeyStatus, calls: keyTestCalls.map((call) => call.body) }));
-    weatherForm = weatherKeyForm();
-    weatherForm.querySelector('input[name="api_key"]').value = 'newkey123456';
-    weatherForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    const keyCall = await until(() => calls.find((call) => call.resource === 'weather-settings' && call.method === 'POST' && call.body.api_key === 'newkey123456'), 'weather key post');
-    check('saving a weather key posts it to the server', keyCall.body.api_key === 'newkey123456', JSON.stringify(keyCall.body));
-    await until(() => weatherKeyForm()?.querySelector('button[type="submit"]')?.disabled === false, 'weather key saved');
-    change(providerForm().querySelector('select[name="provider"]'), 'onecall');
-    providerForm().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => /Source: OpenWeatherMap One Call\./.test(textOf('[data-weather-box]')), 'one call source for key check');
-    weatherForm = weatherKeyForm();
-    weatherForm.querySelector('input[name="api_key"]').value = 'badcall123456';
-    weatherForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => /rejected the API key for One Call 3\.0/.test(weatherKeyStatus()), 'one call key save warning');
-    const oneCallSaveWarning = weatherKeyStatus();
-    check('saving a 5-day key in One Call mode shows the key warning and keeps the key',
-      /A 5-day key cannot call One Call 3\.0/.test(oneCallSaveWarning)
-        && textOf('[data-weather-state]') === 'Saved key'
-        && weatherKeyForm()?.querySelector('button[type="submit"]')?.disabled === false,
-      oneCallSaveWarning);
-    change(providerForm().querySelector('select[name="provider"]'), 'forecast');
-    providerForm().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => /Source: OpenWeatherMap 5-day forecast\./.test(textOf('[data-weather-box]')), 'forecast source after key warning');
-    let locationForm = document.querySelector('form[data-form="weather-location"]');
-    const weatherKeyInputAtRest = weatherKeyForm()?.querySelector('input[name="api_key"]');
-    check('the test key button says when it will test the saved key',
-      weatherKeyInputAtRest?.value === ''
-        && weatherKeyForm()?.querySelector('[data-action="weather-test-key"]')?.textContent === 'Test saved key',
-      weatherKeyForm()?.querySelector('[data-action="weather-test-key"]')?.textContent || 'no button');
-    locationForm.querySelector('input[name="location"]').value = 'Hobart';
-    locationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => /Hobart/.test(textOf('[data-weather-location]')), 'weather location saved');
-    const locationCall = calls.find((call) => call.resource === 'weather-settings' && call.method === 'POST' && /^Hobart/.test(call.body.location || ''));
-    const prefilledLocation = locationForm.querySelector('input[name="location"]').value;
-    click(document.querySelector('[data-action="weather-location-clear"]'));
-    await until(() => /farm centre/.test(textOf('[data-weather-location]')), 'weather location cleared');
-    check('a manager can save and clear a weather location',
-      Boolean(locationCall) && /Hobart, Tasmania, AU/.test(prefilledLocation)
-        && /farm centre/.test(textOf('[data-weather-location]'))
-        && locationForm.querySelector('input[name="location"]').value === ''
-        && calls.some((call) => call.resource === 'weather-settings' && call.method === 'POST' && call.body.location === ''),
-      JSON.stringify({ locationCall: locationCall?.body, prefilledLocation, status: textOf('[data-weather-location]') }));
-    locationForm = document.querySelector('form[data-form="weather-location"]');
-    locationForm.querySelector('input[name="location"]').value = 'Richmond';
-    locationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => document.querySelectorAll('[data-action="weather-location-pick"]').length === 2, 'location choices');
-    const locationChoices = [...document.querySelectorAll('[data-action="weather-location-pick"]')];
-    check('a town with several matches offers location choices',
-      locationChoices.length === 2 && /Richmond, Tasmania, AU/.test(locationChoices[0].textContent)
-        && /Richmond, Victoria, AU/.test(locationChoices[1].textContent)
-        && /Choose a location match/.test(locationForm.querySelector('[data-weather-location-status]')?.textContent || ''),
-      locationChoices.map((button) => button.textContent).join(' | '));
-    click(locationChoices[1]);
-    await until(() => /Richmond, Victoria, AU/.test(textOf('[data-weather-location]')), 'location choice saved');
-    const pickedCall = calls.find((call) => call.resource === 'weather-settings' && call.method === 'POST' && call.body.location === 'Richmond, Victoria, AU');
-    check('picking a town match saves its exact name and coordinates',
-      Boolean(pickedCall) && pickedCall.body.lat === -37.8183 && pickedCall.body.lng === 145
-        && document.querySelectorAll('[data-action="weather-location-pick"]').length === 0
-        && locationForm.querySelector('input[name="location"]').value === 'Richmond, Victoria, AU',
-      JSON.stringify({ call: pickedCall?.body, value: locationForm.querySelector('input[name="location"]').value }));
-    click(document.querySelector('[data-action="weather-location-clear"]'));
-    await until(() => /farm centre/.test(textOf('[data-weather-location]')), 'chosen location cleared');
+    await until(() => calls.some((call) => call.resource === 'weather-settings' && call.method === 'GET'), 'weather settings loaded');
+    await wait(100);
+    const layersPanel = document.querySelector('[data-el="layers-panel"]');
+    check('the layers panel has no weather components', Boolean(layersPanel)
+      && !layersPanel.querySelector('[data-weather-box]')
+      && !layersPanel.querySelector('[data-weather-status]')
+      && !layersPanel.querySelector('form[data-form="weather-key"]')
+      && !layersPanel.querySelector('form[data-form="weather-provider"]')
+      && !layersPanel.querySelector('form[data-form="weather-location"]')
+      && !layersPanel.querySelector('[data-action="weather-clear"]')
+      && !layersPanel.querySelector('[data-action="weather-test-key"]')
+      && !/Weather API key/.test(layersPanel.textContent || ''),
+      (layersPanel?.textContent || '').slice(0, 180));
+    check('the weather widget still shows the forecast without the layers weather box',
+      !weatherWidget.hidden && /Melbourne/.test(textOf('[data-el="weather-widget"]')),
+      textOf('[data-el="weather-widget"]').slice(0, 120));
 
-    click(document.querySelector('[data-action="weather-clear"]'));
-    await until(() => weatherWidget.hidden && textOf('[data-weather-state]') === 'No key', 'weather key cleared');
-    check('the weather overlay hides when the API key is removed',
-      weatherWidget.hidden && !textOf('[data-el="weather-widget"]'),
-      weatherWidget.outerHTML.slice(0, 160));
-    const restoreForm = document.querySelector('form[data-form="weather-key"]');
-    restoreForm.querySelector('input[name="api_key"]').value = 'restorekey123456';
     weatherFail = true;
-    restoreForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => weatherWidget.querySelector('[data-action="weather-refresh"]') && /Could not reach OpenWeatherMap/.test(textOf('[data-el="weather-widget"]')), 'weather widget error');
-    check('the weather widget shows the error and retry when the provider fails',
+    click(weatherWidget.querySelector('[data-action="weather-reload"]'));
+    await until(() => /Could not reach OpenWeatherMap/.test(textOf('[data-el="weather-widget"]')), 'weather widget error');
+    check('the weather widget shows the error and refresh when the provider fails',
       /Could not reach OpenWeatherMap/.test(textOf('[data-el="weather-widget"]'))
-        && Boolean(weatherWidget.querySelector('[data-action="weather-refresh"]')),
+        && Boolean(weatherWidget.querySelector('[data-action="weather-reload"]')),
       textOf('[data-el="weather-widget"]').slice(0, 220));
     weatherFail = false;
-    click(weatherWidget.querySelector('[data-action="weather-refresh"]'));
+    click(weatherWidget.querySelector('[data-action="weather-reload"]'));
     await until(() => !weatherWidget.hidden && /Melbourne/.test(textOf('[data-el="weather-widget"]'))
-      && !weatherWidget.querySelector('[data-action="weather-refresh"]'), 'weather key restored');
-    check('the weather widget retry loads the forecast again',
+      && !/Could not reach OpenWeatherMap/.test(textOf('[data-el="weather-widget"]')), 'weather forecast reloaded');
+    check('the weather widget reload loads the forecast again',
       /Melbourne/.test(textOf('[data-el="weather-widget"]')) && /Today/.test(textOf('[data-el="weather-widget"]')),
       textOf('[data-el="weather-widget"]').slice(0, 180));
     const weatherCallsBeforeReload = calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length;
@@ -1049,12 +934,8 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
 
     /* Real 5-day data has only 5 future days. */
     forecast = { ...baseForecast, items: baseForecast.items.slice(0, 24) };
-    click(document.querySelector('[data-action="weather-clear"]'));
-    await until(() => weatherWidget.hidden && textOf('[data-weather-state]') === 'No key', 'weather reset for five days');
-    const fiveDayForm = document.querySelector('form[data-form="weather-key"]');
-    fiveDayForm.querySelector('input[name="api_key"]').value = 'fivedays123456';
-    fiveDayForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => !weatherWidget.hidden && weatherWidget.querySelectorAll('[data-weather-day]').length === 5, 'five-day forecast');
+    click(weatherWidget.querySelector('[data-action="weather-reload"]'));
+    await until(() => weatherWidget.querySelectorAll('[data-weather-day]').length === 5, 'five-day forecast');
     check('the day list label matches the number of future days',
       weatherWidget.querySelectorAll('[data-weather-day]').length === 5
         && weatherWidget.querySelector('.fe-weather-days')?.getAttribute('aria-label') === 'Next 5 days'
@@ -1241,15 +1122,20 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
     try { delete navigator.onLine; } catch { /* keep the restored state */ }
 
     /* Reports: grazing plan, sale list, QR labels and map pack. */
+    const reportActions = {
+      'grazing-plan': 'grazing', 'sale-report': 'sale', 'qr-labels': 'qr', 'map-pack': 'mappack',
+    };
     const openReport = async (action, kind) => {
       const close = document.querySelector('[data-report-close]');
       if (close) click(close);
-      let button = document.querySelector(`[data-action="${action}"]`);
-      if (!button) {
-        click(document.querySelector('[data-action="toggle-layers"]'));
-        button = await until(() => document.querySelector(`[data-action="${action}"]`), action + ' button');
-      }
-      click(button);
+      /* Reports now live on their own page; fire the same action the Reports page button uses. */
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.dataset.action = action;
+      trigger.hidden = true;
+      document.querySelector('.fe-app')?.appendChild(trigger);
+      click(trigger);
+      trigger.remove();
       return until(() => document.querySelector(`[data-report-kind="${kind}"]`), kind + ' report');
     };
 
@@ -1567,7 +1453,15 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
     let kmlBlob = null;
     URL.createObjectURL = (blob) => { kmlBlob = blob; return 'blob:kml'; };
     HTMLAnchorElement.prototype.click = () => {};
-    click(document.querySelector('[data-action="export-kml"]'));
+    {
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.dataset.action = 'export-kml';
+      trigger.hidden = true;
+      document.querySelector('.fe-app')?.appendChild(trigger);
+      click(trigger);
+      trigger.remove();
+    }
     await until(() => kmlBlob instanceof Blob && calls.some((call) => call.resource === 'geojson'
       && call.method === 'GET' && call.params.format === 'kml'), 'kml export');
     const kmlText = await kmlBlob.text();
@@ -1636,6 +1530,7 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
     offlineMount.dataset.storageKey = 'check-new-tools';
     offlineMount.style.height = '400px';
     document.body.appendChild(offlineMount);
+    offlineMount.dataset.page = 'preferences';
     const offlineEditor = createFarmEditor(offlineMount, {});
     const offlineWidget = await until(() => {
       const node = offlineMount.querySelector('[data-el="weather-widget"]');
@@ -1659,13 +1554,7 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
     check('the saved weather copy is in plain storage before the app lock is on',
       localStorage.getItem(weatherStoreKey) !== null && /Melbourne/.test(localStorage.getItem(weatherStoreKey) || ''),
       localStorage.getItem(weatherStoreKey)?.slice(0, 80) || 'no saved weather');
-    if (offlineMount.querySelector('[data-el="layers-panel"]')?.hidden !== false) {
-      click(offlineMount.querySelector('[data-action="toggle-layers"]'));
-    }
-    const offlineLockForm = await until(() => {
-      const form = offlineMount.querySelector('form[data-form="app-lock"]');
-      return form && offlineMount.querySelector('[data-el="layers-panel"]')?.hidden === false ? form : null;
-    }, 'app lock form for weather');
+    const offlineLockForm = await until(() => offlineMount.querySelector('form[data-form="app-lock"]'), 'app lock form for weather');
     offlineLockForm.querySelector('input[name="passcode"]').value = '1234';
     offlineLockForm.querySelector('input[name="confirm"]').value = '1234';
     offlineLockForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));

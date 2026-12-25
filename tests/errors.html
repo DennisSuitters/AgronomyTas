@@ -273,6 +273,8 @@ const importDialog = () => {
 
 (async () => {
   let editor = null;
+  let prefsEditor = null;
+  let prefsMount = null;
   try {
     editor = createFarmEditor(document.getElementById('farm'), {});
     await until(() => document.querySelectorAll('.fe-feature-row').length === features.length, 'initial feature list');
@@ -453,9 +455,21 @@ const importDialog = () => {
       return panel && !panel.hidden ? panel : null;
     }, 'layers panel open');
 
+    prefsMount = document.createElement('div');
+    prefsMount.dataset.api = '../api.php';
+    prefsMount.dataset.icons = '../icons';
+    prefsMount.dataset.farmName = 'Check farm';
+    prefsMount.dataset.storageKey = 'check-errors-prefs';
+    prefsMount.dataset.page = 'preferences';
+    document.body.appendChild(prefsMount);
+    prefsEditor = createFarmEditor(prefsMount, {});
+    const prefsPanel = await until(() => {
+      const panel = prefsMount.querySelector('[data-el="layers-panel"]');
+      return panel && panel.querySelector('[data-action="backup-download"]') ? panel : null;
+    }, 'preferences page loaded');
     const downloadsBefore = downloadClicks.length;
     queueFailure('backup', 'GET', { status: 500, message: 'Backup store is offline.' });
-    click(layersPanel.querySelector('[data-action="backup-download"]'));
+    click(prefsPanel.querySelector('[data-action="backup-download"]'));
     await waitToast(/Backup store is offline/, 'backup download error');
     check(
       'a failed backup download shows the message and downloads no file',
@@ -494,7 +508,7 @@ const importDialog = () => {
     const backupJson = JSON.stringify({ features: [], animals: [] });
     const restorePreviewOpen = (name) => until(() => {
       const dialog = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]');
-      const body = document.querySelector('[data-el="restore-preview-body"]');
+      const body = dialog?.querySelector('[data-el="restore-preview-body"]');
       return dialog?.open && body?.textContent.includes(name) ? dialog : null;
     }, 'backup preview shown');
     setFile(backupInput, 'cancel.json', backupJson, 'application/json');
@@ -510,9 +524,9 @@ const importDialog = () => {
     );
 
     setFile(backupInput, 'restore.json', JSON.stringify({ features, animals }), 'application/json');
-    await restorePreviewOpen('restore.json');
+    const restoreDialog = await restorePreviewOpen('restore.json');
     queueFailure('backup', 'POST', { status: 500, message: 'Could not restore the backup.' });
-    click(document.querySelector('[data-el="restore-preview-confirm"]'));
+    click(restoreDialog.querySelector('[data-el="restore-preview-confirm"]'));
     await waitToast(/Could not restore the backup/, 'backup restore 500');
     const backupAttempts = () => attempts.filter((entry) => entry.resource === 'backup' && entry.method === 'POST').length;
     check(
@@ -522,7 +536,7 @@ const importDialog = () => {
         && editor.getState().features.length === 1 && editor.getState().animals.length === 1,
       `${toastText()} / attempts ${backupAttempts()} / features ${features.length} animals ${animals.length}`,
     );
-    click(document.querySelector('[data-el="restore-preview-confirm"]'));
+    click(restoreDialog.querySelector('[data-el="restore-preview-confirm"]'));
     await waitToast(/Backup restored/, 'backup restore retry');
     check(
       'a backup restore works again after the failure',
@@ -617,6 +631,8 @@ const importDialog = () => {
     log.push('FAIL harness ' + error.message + (errors.length ? ' :: page errors: ' + errors.join(' | ') : ''));
   } finally {
     HTMLAnchorElement.prototype.click = originalAnchorClick;
+    prefsEditor?.destroy();
+    prefsMount?.remove();
     editor?.destroy();
   }
 

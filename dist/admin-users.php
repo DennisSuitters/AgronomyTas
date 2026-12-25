@@ -73,6 +73,6 @@ FarmPage::begin('Users', $user, ['base' => $base]);
             </table>
         </div>
     <?php endif; ?>
-    <p class="hint" style="margin-top: 12px;">To change which features are on, open <a href="<?= $base ?>features">Features</a>.</p>
+    <p class="hint" style="margin-top: 12px;">To change which features are on, open <a href="<?= $base ?>preferences">Preferences</a>.</p>
 </section>
 <?php FarmPage::end(); ?>

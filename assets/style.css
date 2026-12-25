@@ -1073,7 +1073,7 @@ body[data-theme="hc"] .fe-draw-hint {
 
 /* -------------------------------- inspector ------------------------------- */
 
-.fe-sidebar.fe-right > div {
+.fe-sidebar.fe-right > div[data-el="inspector"] {
   min-height: 100%;
 }
 
@@ -2060,7 +2060,8 @@ body[data-theme="hc"] .fe-app .fe-animal-row.is-selected {
   margin-bottom: 7px;
 }
 
-.fe-block-head h3 {
+.fe-block-head h3,
+.fe-block-head h2 {
   margin: 0;
   font-size: 0.75rem;
   font-weight: 650;
@@ -3004,9 +3005,102 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
 
 /* ------------------------- selection additions 2026 ------------------------ */
 
-.fe-left-toggle,
-.fe-left-bar {
+.fe-left-toggle {
   display: none;
+}
+
+.fe-left-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 8px 14px;
+  border-bottom: 1px solid var(--fe-line);
+  background: var(--fe-panel);
+}
+
+.fe-left-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fe-left-logo {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.fe-left-brand strong {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.fe-left-version {
+  color: var(--fe-muted);
+  font-size: 0.625rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Collapsible left-pane sections. */
+.fe-section-title {
+  margin: 0;
+  min-width: 0;
+}
+
+.fe-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.fe-section-toggle:hover {
+  color: var(--fe-ink);
+}
+
+.fe-panel-chevron {
+  width: 0;
+  height: 0;
+  flex: none;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.15s ease;
+}
+
+.fe-section-toggle[aria-expanded="true"] .fe-panel-chevron {
+  transform: rotate(90deg);
+}
+
+.fe-panel-body[hidden] {
+  display: none;
+}
+
+.fe-section.is-collapsed.fe-livestock {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.fe-section.has-alert .fe-section-head h2 {
+  color: var(--fe-danger);
+}
+
+.fe-section.has-alert [data-el="worklist-count"] {
+  color: var(--fe-danger);
 }
 
 .fe-select-box {
@@ -3232,6 +3326,7 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
 .fe-readonly-banner .fe-btn { flex: none; }
 
 .fe-app.is-readonly .fe-left .fe-mini:not([data-action="sign-out"]),
+.fe-app.is-readonly .fe-right .fe-user-links .fe-mini:not([data-action="sign-out"]),
 .fe-app.is-readonly .fe-segmented [data-tool="area"],
 .fe-app.is-readonly .fe-segmented [data-tool="rect"],
 .fe-app.is-readonly .fe-select-box,
@@ -3937,7 +4032,8 @@ body[data-theme="hc"] .fe-due-alert { background: #000; color: #fff; border: 1px
 .fe-rule-row > span, .fe-rain-row > span, .fe-token-row > span, .fe-webhook-row > span, .fe-movement-row > span { min-width: 0; overflow-wrap: anywhere; }
 .fe-webhook-actions { display: inline-flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; flex: none; }
 @media (max-width: 760px) {
-  .fe-extra-layers .fe-form-row { grid-template-columns: minmax(0, 1fr); }
+  .fe-extra-layers .fe-form-row,
+  .fe-page-view .fe-form-row { grid-template-columns: minmax(0, 1fr); }
   .fe-token-row, .fe-webhook-row { flex-direction: column; align-items: stretch; }
   .fe-token-row > .fe-btn { align-self: flex-start; }
   .fe-webhook-actions { width: 100%; justify-content: flex-start; }
@@ -4466,3 +4562,104 @@ body[data-theme="hc"] .fe-due-alert { background: #000; color: #fff; border: 1px
 .fe-feature-offline_maps-off [data-action^="offline-"],
 .fe-feature-offline_maps-off [data-offline-area-box],
 .fe-feature-offline_maps-off [data-action="map-pack"] { display: none !important; }
+
+/* ------------------- account bar and panel drop-downs 2026 --------------- */
+
+/* Account area at the top of the right pane, all items on one line. */
+.fe-sidebar.fe-right > .fe-user-row {
+  min-height: 0;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 5px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--fe-line);
+  border-radius: 0;
+  overflow: hidden;
+}
+
+.fe-sidebar.fe-right > .fe-user-row .fe-user-name {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.fe-sidebar.fe-right > .fe-user-row .fe-user-name strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fe-sidebar.fe-right > .fe-user-row .fe-user-name small {
+  flex: none;
+  white-space: nowrap;
+}
+
+.fe-sidebar.fe-right > .fe-user-row .fe-user-links {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.fe-sidebar.fe-right > .fe-user-row .fe-mini {
+  height: 22px;
+  padding: 0 5px;
+  font-size: 0.625rem;
+  white-space: nowrap;
+}
+
+/* Standalone page views used by the Preferences, Reports and Rainfall pages. */
+.fe-app.fe-page-mode {
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+  background: transparent;
+}
+.fe-page-mode .fe-workspace,
+.fe-page-mode .fe-skip { display: none !important; }
+.fe-page-view { display: block; min-width: 0; }
+.fe-page-view .fe-layers-panel {
+  position: static;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 12px;
+}
+.fe-page-view .fe-layers-panel > * { width: 100%; }
+.fe-page-view .fe-layer-head { border-bottom: 1px solid var(--fe-line); padding-bottom: 10px; }
+.fe-page-view .fe-layer-box,
+.fe-page-view .fe-auth-box,
+.fe-page-view .fe-data-box,
+.fe-page-view .fe-storage-box,
+.fe-page-view .fe-queue-box,
+.fe-page-view .fe-bin-box {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--fe-line);
+  border-radius: 10px;
+  background: var(--fe-panel);
+}
+.fe-page-view .fe-layer-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.fe-page-view .fe-layer-tools .fe-btn { height: auto; min-height: 36px; padding-top: 6px; padding-bottom: 6px; white-space: normal; }
+.fe-page-mode .fe-report {
+  position: fixed;
+  inset: 0;
+  max-height: none;
+  padding: 20px;
+}
+.fe-page-mode .fe-report-card { max-width: 980px; }

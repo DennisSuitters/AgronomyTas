@@ -125,6 +125,30 @@ try {
   await until(() => document.querySelectorAll('.fe-feature-row').length === 1
     && document.querySelectorAll('.fe-animal-row').length === 1, 'farm load');
   window.__a11y.editor = editor;
+  window.__a11y.openMedicine = async () => {
+    if (!window.__a11y.reportMount) {
+      const mount = document.createElement('div');
+      mount.id = 'a11y-report-page';
+      mount.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:800px';
+      mount.dataset.api = '../api.php';
+      mount.dataset.icons = '../icons';
+      mount.dataset.farmName = 'Accessibility farm';
+      mount.dataset.storageKey = 'check-a11y-viewport-reports';
+      mount.dataset.page = 'reports';
+      document.body.appendChild(mount);
+      window.__a11y.reportEditor = createFarmEditor(mount, { storageKey: 'check-a11y-viewport-reports' });
+      window.__a11y.reportMount = mount;
+    }
+    const mount = window.__a11y.reportMount;
+    const button = await until(() => mount.querySelector('[data-el="layers-panel"] [data-action="medicine-report"]'), 'reports page button');
+    button.click();
+    await until(() => {
+      const node = mount.querySelector('[data-el="report"]');
+      return node && !node.hidden && node.querySelector('[data-medicine-medicine]')
+        && node.querySelector('.fe-medicine-group') ? node : null;
+    }, 'medicine report open');
+    return true;
+  };
   window.__a11y.ready = true;
 } catch (error) {
   window.__a11y.errors.push('load: ' + (error?.message || error));

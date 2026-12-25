@@ -76,7 +76,7 @@ const data = {
     features: [feature(1, 1, 'North paddock'), feature(2, 1, 'South paddock')],
     animals: [animal(11, 1, 'RACE-1', 'Bess')],
     reminders: [],
-    trash: { features: [{ id: 3, farm_id: 1, name: 'Deleted paddock', category: 'pasture', geometry_type: 'polygon', deleted_at: '2026-12-01 10:00:00' }], animals: [] },
+    trash: { features: [{ ...feature(3, 1, 'Deleted paddock'), deleted_at: '2026-12-01 10:00:00' }], animals: [] },
   },
   2: {
     features: [feature(201, 2, 'East paddock'), feature(202, 2, 'West paddock')],
@@ -279,27 +279,43 @@ const countCalls = (from, filter) => calls.slice(from).filter(filter).length;
     );
 
     /* --------------------------- double click Restore ----------------------- */
-    click(document.querySelector('[data-action="toggle-layers"]'));
-    const binPanel = await until(() => {
-      const panel = document.querySelector('[data-el="layers-panel"]');
-      return panel && !panel.hidden && panel.querySelector('[data-bin-list] [data-restore="3"]') ? panel : null;
-    }, 'bin panel');
-    const restoreButton = binPanel.querySelector('[data-bin-list] [data-restore="3"]');
-    const restoreStart = calls.length;
-    trashRestoreDelay = 250;
-    click(restoreButton);
-    click(restoreButton);
-    await until(() => editor.getState().features.some((item) => item.id === 3), 'area restored');
-    await wait(300);
-    trashRestoreDelay = 0;
-    const restoreCalls = countCalls(restoreStart, (call) => call.method === 'POST' && call.resource === 'trash' && Number(call.body.id) === 3);
-    check(
-      'a double click on Restore sends one restore',
-      restoreCalls === 1 && editor.getState().features.filter((item) => item.id === 3).length === 1,
-      `calls ${restoreCalls}`,
-    );
-    click(binPanel.querySelector('.fe-layer-close'));
-    await until(() => document.querySelector('[data-el="layers-panel"]')?.hidden, 'bin closed');
+    const binMount = document.createElement('div');
+    binMount.className = 'test-mount';
+    binMount.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:800px';
+    binMount.dataset.farmEditor = '';
+    binMount.dataset.api = '../api.php';
+    binMount.dataset.icons = '../icons';
+    binMount.dataset.farmName = 'Race farm';
+    binMount.dataset.storageKey = 'check-races-prefs';
+    binMount.dataset.page = 'preferences';
+    document.body.appendChild(binMount);
+    const binEditor = createFarmEditor(binMount, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Race farm', storageKey: 'check-races-prefs',
+    });
+    try {
+      const binPanel = await until(() => {
+        const panel = binMount.querySelector('[data-el="layers-panel"]');
+        return panel && panel.querySelector('[data-bin-list] [data-restore="3"]') ? panel : null;
+      }, 'bin panel');
+      const restoreButton = binPanel.querySelector('[data-bin-list] [data-restore="3"]');
+      const restoreStart = calls.length;
+      trashRestoreDelay = 250;
+      click(restoreButton);
+      click(restoreButton);
+      await until(() => binEditor.getState().features.some((item) => item.id === 3), 'area restored');
+      await wait(300);
+      trashRestoreDelay = 0;
+      const restoreCalls = countCalls(restoreStart, (call) => call.method === 'POST' && call.resource === 'trash' && Number(call.body.id) === 3);
+      await editor.refresh();
+      check(
+        'a double click on Restore sends one restore',
+        restoreCalls === 1 && editor.getState().features.filter((item) => item.id === 3).length === 1,
+        `calls ${restoreCalls}`,
+      );
+    } finally {
+      binEditor.destroy();
+      binMount.remove();
+    }
 
     /* ----------------------------- double click Sync ------------------------ */
     mockOffline = true;
