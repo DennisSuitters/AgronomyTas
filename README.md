@@ -462,7 +462,7 @@ default: **On hover**, full labels, and every layer on.
 
 - Search in the item list finds areas, fences and water items by name or type.
 - A reminder due today or overdue shows an alert. A repeating reminder moves to its next date when marked done. The reminder row has **+1d** and **+7d** snooze buttons. **Calendar** or the **Reminder calendar (.ics)** export saves open, dated reminders as a calendar file.
-- **Worklist** in the left panel lists open reminders, crop dates, animals that need care and animals whose saved position is outside their assigned area. Click a row to open the linked area or animal, or to focus the reminder in the list.
+- **Map panels:** click the handle on either map edge to hide or show that panel, or drag the handle to set its width. Press **[** for the left panel and **]** for the right panel. The **Map only** button in the map toolbar hides both panels, and a second click shows them. The editor remembers the panel state and widths in this browser, with separate choices for wide and small screens. On a narrow screen the left list slides over the map, and the right handle shows from 701 px up.
 - **Global search** sits at the top of the left panel. Press **Ctrl+K** (or **⌘K**) or **/** to focus it. It finds areas and fences, animals, notes, reminders and saved views. Pick a result to open the item, focus the reminder or open the saved view. **Esc** closes the results.
 - **Overlap warnings** list grazing, crop and garden areas that cross or overlap in the **Layers** panel. Pick a warning to open the first area. The list updates after drawing, editing, import or sync.
 - **Offline auto-retry** schedules a waiting queue flush with backoff (2 s up to 30 s) and shows the next try time and last error in **Preferences → Waiting changes**. When the browser supports background sync, the service worker asks open pages to flush when the connection returns.
@@ -927,6 +927,7 @@ Open these pages in a browser for the visual checks:
 - `tests/undo.html`
 - `tests/large-farm.html`
 - `tests/new-tools.html`
+- `tests/panel-handles.html`
 
 The pages fake the API, so they read and write no farm data.
 

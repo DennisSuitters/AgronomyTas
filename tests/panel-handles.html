@@ -76,6 +76,12 @@ const rectText = (node) => {
   const r = box(node);
   return `${Math.round(r.left)}..${Math.round(r.right)} (w ${Math.round(r.width)})`;
 };
+const TILE = 256;
+const lonToX = (lng, zoom) => ((lng + 180) / 360) * 2 ** zoom * TILE;
+const latToY = (lat, zoom) => {
+  const sin = Math.sin((lat * Math.PI) / 180);
+  return (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 2 ** zoom * TILE;
+};
 
 (async () => {
   try {
@@ -111,9 +117,31 @@ const rectText = (node) => {
           && leftHandle.getAttribute('aria-expanded') === 'true'
           && rightHandle.getAttribute('aria-expanded') === 'true'
           && /^Hide /.test(leftHandle.getAttribute('aria-label') || '')
-          && /^Hide /.test(rightHandle.getAttribute('aria-label') || ''),
-        `left handle ${rectText(leftHandle)}, right handle ${rectText(rightHandle)}, map ${rectText(map)}`);
+          && /^Hide /.test(rightHandle.getAttribute('aria-label') || '')
+          && box(leftHandle).width >= 24 && box(leftHandle).height >= 24
+          && box(rightHandle).width >= 24 && box(rightHandle).height >= 24,
+        `left handle ${rectText(leftHandle)} h ${Math.round(box(leftHandle).height)}, right handle ${rectText(rightHandle)} h ${Math.round(box(rightHandle).height)}, map ${rectText(map)}`);
 
+      click(host.querySelector('[data-feature-row="1"]'));
+      await wait(120);
+      const anchorPoint = [-37.65, 144.75];
+      const screenPoint = () => {
+        const view = editor.getState().view;
+        const r = box(map);
+        return {
+          x: r.left + lonToX(anchorPoint[1], view.zoom) - lonToX(view.lng, view.zoom) + r.width / 2,
+          y: r.top + latToY(anchorPoint[0], view.zoom) - latToY(view.lat, view.zoom) + r.height / 2,
+        };
+      };
+      const anchorStart = screenPoint();
+      const mapStart = box(map);
+      check('the selected feature starts on screen',
+        host.querySelector('.fe-feature-row.is-selected')
+          && anchorStart.x >= mapStart.left && anchorStart.x <= mapStart.right
+          && anchorStart.y >= mapStart.top && anchorStart.y <= mapStart.bottom,
+        `selected ${Boolean(host.querySelector('.fe-feature-row.is-selected'))}, point ${Math.round(anchorStart.x)},${Math.round(anchorStart.y)} map ${rectText(map)}`);
+
+      const viewStart = editor.getState().view;
       click(leftHandle);
       await until(() => app.classList.contains('is-left-collapsed') && leftHandle.getAttribute('aria-expanded') === 'false', 'left panel collapsed');
       await wait(50);
@@ -122,25 +150,37 @@ const rectText = (node) => {
           && near(box(leftHandle).left, box(map).left)
           && /^Show /.test(leftHandle.getAttribute('aria-label') || ''),
         `left ${rectText(left)}, map ${rectText(map)}, workspace ${rectText(workspace)}, width ${Math.round(startMapWidth)}`);
+      const viewLeft = editor.getState().view;
+      const anchorLeft = screenPoint();
+      const mapAfterLeft = box(map);
+      check('the map view shifts with the left panel edge to keep the selected feature in place',
+        viewLeft.lat === viewStart.lat && viewLeft.zoom === viewStart.zoom && viewLeft.lng < viewStart.lng
+          && Math.abs(anchorLeft.x - anchorStart.x) <= 2 && Math.abs(anchorLeft.y - anchorStart.y) <= 2
+          && anchorLeft.x >= mapAfterLeft.left && anchorLeft.x <= mapAfterLeft.right,
+        `point ${Math.round(anchorStart.x)},${Math.round(anchorStart.y)} -> ${Math.round(anchorLeft.x)},${Math.round(anchorLeft.y)}, view ${JSON.stringify(viewStart)} -> ${JSON.stringify(viewLeft)}`);
 
       const afterLeftWidth = box(map).width;
       click(rightHandle);
       await until(() => app.classList.contains('is-right-collapsed') && rightHandle.getAttribute('aria-expanded') === 'false', 'right panel collapsed');
       await wait(50);
-      check('the right handle hides the right panel and the map fills the full width',
+      const anchorAfterRight = screenPoint();
+      check('the right handle hides the right panel, the map fills the full width, and the feature stays in place',
         !visible(right) && near(box(map).left, startWorkspace.left) && near(box(map).right, startWorkspace.right)
           && box(map).width > afterLeftWidth && near(box(map).width, startWorkspace.width)
           && near(box(rightHandle).right, box(map).right)
-          && /^Show /.test(rightHandle.getAttribute('aria-label') || ''),
-        `map ${rectText(map)}, workspace ${rectText(workspace)}, width ${Math.round(afterLeftWidth)}`);
+          && /^Show /.test(rightHandle.getAttribute('aria-label') || '')
+          && Math.abs(anchorAfterRight.x - anchorStart.x) <= 2 && Math.abs(anchorAfterRight.y - anchorStart.y) <= 2,
+        `map ${rectText(map)}, workspace ${rectText(workspace)}, point ${Math.round(anchorStart.x)} -> ${Math.round(anchorAfterRight.x)}`);
 
       click(leftHandle);
       await until(() => !app.classList.contains('is-left-collapsed') && leftHandle.getAttribute('aria-expanded') === 'true', 'left panel reopened');
       await wait(50);
-      check('the left handle reopens the left panel while the right panel stays hidden',
+      const anchorAfterLeftReopen = screenPoint();
+      check('the left handle reopens the left panel while the right panel stays hidden and the feature stays in place',
         visible(left) && !visible(right) && near(box(map).left, startLeft.right) && near(box(map).right, startWorkspace.right)
-          && /^Hide /.test(leftHandle.getAttribute('aria-label') || ''),
-        `left ${rectText(left)}, map ${rectText(map)}, right ${rectText(right)}`);
+          && /^Hide /.test(leftHandle.getAttribute('aria-label') || '')
+          && Math.abs(anchorAfterLeftReopen.x - anchorStart.x) <= 2 && Math.abs(anchorAfterLeftReopen.y - anchorStart.y) <= 2,
+        `left ${rectText(left)}, map ${rectText(map)}, point ${Math.round(anchorStart.x)} -> ${Math.round(anchorAfterLeftReopen.x)}`);
 
       click(rightHandle);
       await until(() => !app.classList.contains('is-right-collapsed') && rightHandle.getAttribute('aria-expanded') === 'true', 'right panel reopened');
@@ -152,6 +192,55 @@ const rectText = (node) => {
           && leftHandle.getAttribute('aria-expanded') === 'true' && rightHandle.getAttribute('aria-expanded') === 'true'
           && /^Hide /.test(rightHandle.getAttribute('aria-label') || ''),
         `left ${rectText(left)}, map ${rectText(map)}, right ${rectText(right)}, start map ${Math.round(startMapWidth)}`);
+      const viewEnd = editor.getState().view;
+      const anchorEnd = screenPoint();
+      check('reopening the panels returns the map view and the selected feature to their first place',
+        Math.abs(viewEnd.lng - viewStart.lng) < 1e-6 && Math.abs(viewEnd.lat - viewStart.lat) < 1e-6
+          && Math.abs(anchorEnd.x - anchorStart.x) <= 2 && Math.abs(anchorEnd.y - anchorStart.y) <= 2,
+        `point ${Math.round(anchorStart.x)},${Math.round(anchorStart.y)} -> ${Math.round(anchorEnd.x)},${Math.round(anchorEnd.y)}, view ${JSON.stringify(viewStart)} -> ${JSON.stringify(viewEnd)}`);
+
+      const mapOnly = host.querySelector('[data-action="toggle-map-only"]');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', bubbles: true }));
+      await until(() => app.classList.contains('is-left-collapsed') && document.activeElement === leftHandle, 'left shortcut collapsed');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+      await until(() => app.classList.contains('is-right-collapsed') && document.activeElement === rightHandle, 'right shortcut collapsed');
+      check('the [ and ] keys collapse the panels, focus their handles, and mark map-only',
+        mapOnly.getAttribute('aria-pressed') === 'true' && mapOnly.getAttribute('aria-label') === 'Show the side panels',
+        `pressed ${mapOnly.getAttribute('aria-pressed')}, label ${mapOnly.getAttribute('aria-label')}`);
+      click(mapOnly);
+      await until(() => !app.classList.contains('is-left-collapsed') && !app.classList.contains('is-right-collapsed'), 'map-only button reopened both panels');
+      check('the map-only button reopens both panels',
+        visible(left) && visible(right) && mapOnly.getAttribute('aria-pressed') === 'false'
+          && mapOnly.getAttribute('aria-label') === 'Show the map only',
+        `pressed ${mapOnly.getAttribute('aria-pressed')}, label ${mapOnly.getAttribute('aria-label')}`);
+
+      click(host.querySelector('[data-action="rename-farm"]'));
+      await until(() => document.querySelector('dialog[open]'), 'farm dialog open');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+      await wait(50);
+      check('the [ and ] keys do nothing while a dialog is open',
+        !app.classList.contains('is-left-collapsed') && !app.classList.contains('is-right-collapsed')
+          && visible(left) && visible(right),
+        `left ${app.classList.contains('is-left-collapsed')}, right ${app.classList.contains('is-right-collapsed')}`);
+      click(document.querySelector('dialog[open] [data-action="close-dialog"]'));
+      await until(() => !document.querySelector('dialog[open]'), 'farm dialog closed');
+
+      await wait(50);
+      const leftWidthBefore = box(left).width;
+      const anchorBeforeDrag = screenPoint();
+      const grabX = box(leftHandle).left + 10;
+      leftHandle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 7, clientX: grabX }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: grabX + 60 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, clientX: grabX + 60 }));
+      await wait(60);
+      const anchorAfterDrag = screenPoint();
+      check('dragging the left handle widens the panel, moves the map edge, and keeps the selected feature in place',
+        Math.abs(box(left).width - (leftWidthBefore + 60)) <= 2 && near(box(map).left, box(left).right)
+          && !app.classList.contains('is-left-collapsed')
+          && Math.abs(anchorAfterDrag.x - anchorBeforeDrag.x) <= 2
+          && Math.abs(anchorAfterDrag.y - anchorBeforeDrag.y) <= 2,
+        `left ${Math.round(box(left).width)} from ${Math.round(leftWidthBefore)}, point ${Math.round(anchorBeforeDrag.x)},${Math.round(anchorBeforeDrag.y)} -> ${Math.round(anchorAfterDrag.x)},${Math.round(anchorAfterDrag.y)}, map ${rectText(map)}`);
 
       click(leftHandle);
       click(rightHandle);

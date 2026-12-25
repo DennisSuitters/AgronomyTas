@@ -185,7 +185,7 @@ JavaScript option wins.
 | `version` | `data-version` | string | `''` | App version shown next to the title at the top of the left panel. Empty shows no version. |
 | `page` | `data-page` | string | `''` | Standalone page view: `'preferences'`, `'reports'` or `'rainfall'`. Any other value shows the map editor. |
 | `farmName` | `data-farm-name` | string | `'Briar Ridge Farm'` | Fallback farm name. It shows only before the farm list loads, when the API is not ready, or when there are no farms. The API farm name replaces it. |
-| `storageKey` | `data-storage-key` | string | `'farm-editor-theme'` | Prefix for browser storage: theme, map style, area and distance units, labels, saved shapes, last farm, offline cache and queue. Use a different key for each independent editor on the same origin. |
+| `storageKey` | `data-storage-key` | string | `'farm-editor-theme'` | Prefix for browser storage: theme, map style, area and distance units, labels, saved shapes, side panel state and widths, last farm, offline cache and queue. Use a different key for each independent editor on the same origin. |
 | `role` | `data-role` | string | `''` (manager) | Host role: `'viewer'`, `'worker'`, `'editor'` or `'manager'`. An empty value or no role means manager. An unknown value falls back to viewer and becomes read-only. See the role table below. |
 | `permissions` | `data-permissions` | object or JSON string | `undefined` | Fine-grained override with boolean keys `edit`, `delete`, `bulk`. Values can only remove a permission the role already has. They cannot add a permission. A bad JSON value makes the editor read-only. See section 4.1. |
 | `readOnly` | none | boolean | `false` | `true` locks the editor to read-only. The page URL can also lock it. |

@@ -196,6 +196,12 @@ HTML,
         'summary' => 'Areas, fences, gates, labels, saved views, map styles and offline maps.',
         'body' => <<<'HTML'
 <p>The map is the main workspace. The left panel lists the farm, worklist, search and layers for map content. The map toolbar has quick actions such as location, offline save, reports, share and print.</p>
+
+<h2>Panels and the map</h2>
+<p>Each side panel has a handle on the map edge. Click the handle to hide or show the panel. Drag the handle to change the panel width. The arrow on the handle shows the direction it moves.</p>
+<p>Press <strong>[</strong> to hide or show the left panel, or <strong>]</strong> to hide or show the right panel. The <strong>Map only</strong> button in the map toolbar hides both panels, and a second click shows them again.</p>
+<p>The editor remembers each panel's open or closed state and width in this browser. A wide screen and a smaller screen keep separate choices. On a narrow screen the left list slides over the map, and the right handle is available from 701 px up.</p>
+
 <p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. The editor preferences, backup and offline tools open on the <strong>Preferences</strong> page at <code>/preferences</code>. Manager tools, including feature flags and the weather API key, are at the top of that server Preferences page. The report buttons on the map toolbar still open reports.</p>
 
 <h2>Areas, fences and assets</h2>

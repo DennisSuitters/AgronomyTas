@@ -218,8 +218,10 @@ body[data-theme="hc"] {
 /* --------------------------------- layout -------------------------------- */
 
 .fe-workspace {
+  --fe-left-w: 306px;
+  --fe-right-w: 350px;
   display: grid;
-  grid-template-columns: 306px minmax(0, 1fr) 350px;
+  grid-template-columns: var(--fe-left-w) minmax(0, 1fr) var(--fe-right-w);
   flex: 1;
   min-height: 0;
 }
@@ -1568,7 +1570,8 @@ body[data-theme="hc"] .fe-app input[type="date"] {
 
 @media (max-width: 1180px) {
   .fe-workspace {
-    grid-template-columns: 274px minmax(0, 1fr) 318px;
+    --fe-left-w: 274px;
+    --fe-right-w: 318px;
   }
 
   .fe-inspector {
@@ -1596,7 +1599,7 @@ body[data-theme="hc"] .fe-app input[type="date"] {
 
 @media (max-width: 1020px) {
   .fe-workspace {
-    grid-template-columns: minmax(0, 1fr) 318px;
+    grid-template-columns: minmax(0, 1fr) var(--fe-right-w);
   }
 
   .fe-sidebar.fe-left {
@@ -3167,7 +3170,7 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
   }
 }
 
-/* Handles on the map edge collapse and reopen the side panels on desktop. */
+/* Handles on the map edge collapse, reopen and resize the side panels. */
 .fe-panel-handle {
   position: absolute;
   top: 50%;
@@ -3175,17 +3178,20 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
   display: none;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 48px;
+  width: 28px;
+  height: 56px;
   padding: 0;
   border: 1px solid var(--fe-line);
   background: var(--fe-panel);
   color: var(--fe-muted);
   box-shadow: var(--fe-shadow);
+  cursor: col-resize;
+  touch-action: none;
   transform: translateY(-50%);
 }
 
-.fe-panel-handle:hover {
+.fe-panel-handle:hover,
+.fe-panel-handle:focus-visible {
   background: var(--fe-panel-soft);
   color: var(--fe-ink);
 }
@@ -3219,17 +3225,22 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
   transform: none;
 }
 
+.fe-map-only {
+  display: none;
+}
+
 @media (min-width: 1021px) {
-  .fe-panel-handle {
-    display: flex;
+  .fe-panel-handle,
+  .fe-map-only {
+    display: inline-flex;
   }
 
   .fe-app.is-left-collapsed .fe-workspace {
-    grid-template-columns: minmax(0, 1fr) 350px;
+    grid-template-columns: minmax(0, 1fr) var(--fe-right-w);
   }
 
   .fe-app.is-right-collapsed .fe-workspace {
-    grid-template-columns: 306px minmax(0, 1fr);
+    grid-template-columns: var(--fe-left-w) minmax(0, 1fr);
   }
 
   .fe-app.is-left-collapsed .fe-sidebar.fe-left,
@@ -3242,13 +3253,18 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
   }
 }
 
-@media (min-width: 1021px) and (max-width: 1180px) {
-  .fe-app.is-left-collapsed .fe-workspace {
-    grid-template-columns: minmax(0, 1fr) 318px;
+/* On tablets the left list is an overlay, so only the right panel collapses. */
+@media (min-width: 701px) and (max-width: 1020px) {
+  .fe-panel-handle-right {
+    display: inline-flex;
   }
 
   .fe-app.is-right-collapsed .fe-workspace {
-    grid-template-columns: 274px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fe-app.is-right-collapsed .fe-sidebar.fe-right {
+    display: none;
   }
 }
 

@@ -610,6 +610,26 @@ if (frameMode) {
           && wrapped768.length === 0,
         `page ${doc768.documentElement.scrollWidth}/${doc768.documentElement.clientWidth} x ${doc768.documentElement.scrollHeight}/${doc768.documentElement.clientHeight}, scrollY ${f768.win.scrollY}, panel ${right768.scrollWidth}/${right768.clientWidth}, wrapped ${wrapped768.map(nameOf).join(', ')}`);
 
+      const leftHandle768 = doc768.querySelector('.fe-panel-handle-left');
+      const rightHandle768 = doc768.querySelector('.fe-panel-handle-right');
+      const map768 = doc768.querySelector('.fe-map-pane');
+      const workspace768 = doc768.querySelector('.fe-workspace');
+      const style768 = (node) => doc768.defaultView.getComputedStyle(node);
+      rightHandle768.click();
+      await until(() => doc768.querySelector('.fe-app').classList.contains('is-right-collapsed'), '768 right panel collapsed');
+      await wait(50);
+      check('on a 768 px tablet, only the right handle shows and it collapses the right panel',
+        style768(leftHandle768).display === 'none' && style768(rightHandle768).display !== 'none'
+          && rect(rightHandle768).width >= 24 && rect(rightHandle768).height >= 24
+          && style768(right768).display === 'none'
+          && Math.abs(rect(map768).left - rect(workspace768).left) <= 1
+          && Math.abs(rect(map768).right - rect(workspace768).right) <= 1
+          && f768.win.localStorage.getItem('check-responsive-768-main-compact-right-collapsed') === '1'
+          && f768.win.localStorage.getItem('check-responsive-768-main-wide-right-collapsed') === null,
+        `left handle ${style768(leftHandle768).display}, right handle ${boxText(rect(rightHandle768))}, right panel ${style768(right768).display}, map ${boxText(rect(map768))}, workspace ${boxText(rect(workspace768))}`);
+      rightHandle768.click();
+      await until(() => !doc768.querySelector('.fe-app').classList.contains('is-right-collapsed'), '768 right panel reopened');
+
       const f667s = await makeFrame(667, 375);
       const doc667s = f667s.doc;
       doc667s.querySelector('.fe-left-toggle').click();

@@ -681,6 +681,19 @@ export function createFarmEditor(mount, options = {}) {
     return `<span class="fe-icon${extra ? ` ${extra}` : ''}" style="--fe-icon:url(&quot;${escapeHtml(url)}&quot;)" aria-hidden="true"></span>`;
   };
 
+  /** Save panel layout per screen class, so a desktop choice does not change a phone view. */
+  const panelLayout = () => (window.innerWidth <= 1020 ? 'compact' : 'wide');
+  const panelStoreKey = (side, name) => `${storageKey}-${panelLayout()}-${side}-${name}`;
+  const PANEL_MIN_WIDTH = 200;
+  const PANEL_MAX_WIDTH = 560;
+  function clampPanelWidth(width) {
+    const max = Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, window.innerWidth - 240));
+    return Math.round(Math.max(PANEL_MIN_WIDTH, Math.min(max, Number(width) || 0)));
+  }
+  function readPanelWidth(side) {
+    return Number(readStore(panelStoreKey(side, 'width'))) || 0;
+  }
+
   const state = {
     layers: Object.fromEntries(LAYER_KEYS.map((key) => [
       key,
@@ -761,8 +774,8 @@ export function createFarmEditor(mount, options = {}) {
     redoHistory: [],
     selectBox: false,
     leftOpen: false,
-    leftCollapsed: readStore(`${storageKey}-left-collapsed`) === '1',
-    rightCollapsed: readStore(`${storageKey}-right-collapsed`) === '1',
+    leftCollapsed: readStore(panelStoreKey('left', 'collapsed')) === '1',
+    rightCollapsed: readStore(panelStoreKey('right', 'collapsed')) === '1',
     reminders: [],
     reminderFormOpen: false,
     reminderFormLink: '',
@@ -967,14 +980,15 @@ export function createFarmEditor(mount, options = {}) {
         </aside>
 
         <section class="fe-map-pane" id="fe-map-pane" aria-label="Farm map">
-          <button type="button" class="fe-panel-handle fe-panel-handle-left" data-action="toggle-left-panel" aria-controls="fe-left-panel" aria-expanded="true" aria-label="Hide the areas and livestock list" data-tooltip="Hide the areas and livestock list"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
-          <button type="button" class="fe-panel-handle fe-panel-handle-right" data-action="toggle-right-panel" aria-controls="fe-right-panel" aria-expanded="true" aria-label="Hide the details panel" data-tooltip="Hide the details panel"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
+          <button type="button" class="fe-panel-handle fe-panel-handle-left" data-action="toggle-left-panel" aria-controls="fe-left-panel" aria-expanded="true" aria-keyshortcuts="[" aria-label="Hide the areas and livestock list" data-tooltip="Hide the areas and livestock list (["><span class="fe-handle-chevron" aria-hidden="true"></span></button>
+          <button type="button" class="fe-panel-handle fe-panel-handle-right" data-action="toggle-right-panel" aria-controls="fe-right-panel" aria-expanded="true" aria-keyshortcuts="]" aria-label="Hide the details panel" data-tooltip="Hide the details panel (]"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
           <div class="fe-canvas-wrap"><canvas data-el="canvas" tabindex="0" role="application" aria-label="Farm map. Arrow keys move the map, plus and minus zoom, and 0 fits the farm. N and Shift+N step through the nearest items. Press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin. Hold Shift and drag a box to select several items, then drag a selected area to move the group. Press L to change the map labels. In the area tool, press P to add a point at the map centre and Enter to finish. In gate placing, Enter places the gate at the map centre."></canvas></div>
           <div class="fe-readonly-banner" data-el="readonly-banner" hidden><strong>Read-only view</strong><span>You can look at the map and print it. Changes are off.</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="print">Print map</button></div>
           <div class="fe-readonly-banner fe-worker-banner" data-el="worker-banner" hidden><strong>Worker access</strong><span>You can add records, weights, photos and reminders. Changes to areas, settings and exports are off.</span></div>
 
           <div class="fe-map-toolbar">
             <button type="button" class="fe-icon-btn fe-left-toggle" data-action="toggle-left" aria-label="Areas and livestock list" aria-expanded="false" aria-controls="fe-left-panel" data-tooltip="Show or hide the areas and livestock list">${icon('livestock')}</button>
+            <button type="button" class="fe-icon-btn fe-map-only" data-action="toggle-map-only" aria-label="Show the map only" aria-pressed="false" data-tooltip="Show the map only">${icon('panels')}</button>
             <div class="fe-segmented" role="group" aria-label="Map tool">
               <button type="button" class="fe-tool" data-tool="edit" aria-label="Select" aria-pressed="true" data-tooltip="Select and move items">${icon('select')}</button>
               <button type="button" class="fe-tool" data-tool="area" aria-label="Draw area" aria-pressed="false" data-tooltip="Draw an area point by point">${icon('area')}</button>
@@ -1513,11 +1527,49 @@ export function createFarmEditor(mount, options = {}) {
     el[node.dataset.el] = node;
   });
   const root = mount.querySelector('.fe-app');
+  let mapReady = false;
   applyPanelCollapsed('left', state.leftCollapsed, false);
   applyPanelCollapsed('right', state.rightCollapsed, false);
+  applyPanelWidth('left', readPanelWidth('left'), false);
+  applyPanelWidth('right', readPanelWidth('right'), false);
   const controller = new AbortController();
   const listen = (target, type, handler, options) =>
     target.addEventListener(type, handler, { ...(options || {}), signal: controller.signal });
+
+  let currentPanelLayout = panelLayout();
+  let panelDrag = null;
+  let suppressPanelClick = false;
+  listen(root, 'pointerdown', (event) => {
+    const handle = event.target.closest?.('.fe-panel-handle');
+    if (!handle || event.button !== 0 || handle.getAttribute('aria-expanded') === 'false') return;
+    const side = handle.classList.contains('fe-panel-handle-left') ? 'left' : 'right';
+    const sidebar = root.querySelector(side === 'left' ? '#fe-left-panel' : '#fe-right-panel');
+    panelDrag = {
+      side, pointerId: event.pointerId, startX: event.clientX,
+      startWidth: sidebar?.getBoundingClientRect().width || 0, moved: false,
+    };
+  });
+  listen(window, 'pointermove', (event) => {
+    if (!panelDrag || event.pointerId !== panelDrag.pointerId) return;
+    const dx = event.clientX - panelDrag.startX;
+    if (Math.abs(dx) > 3) panelDrag.moved = true;
+    if (!panelDrag.moved) return;
+    event.preventDefault();
+    applyPanelWidth(panelDrag.side, panelDrag.side === 'left' ? panelDrag.startWidth + dx : panelDrag.startWidth - dx, false);
+  });
+  const endPanelDrag = (event) => {
+    if (!panelDrag || event.pointerId !== panelDrag.pointerId) return;
+    if (panelDrag.moved) {
+      const sidebar = root.querySelector(panelDrag.side === 'left' ? '#fe-left-panel' : '#fe-right-panel');
+      applyPanelWidth(panelDrag.side, sidebar?.getBoundingClientRect().width || 0);
+      suppressPanelClick = true;
+      window.setTimeout(() => { suppressPanelClick = false; }, 0);
+    }
+    panelDrag = null;
+  };
+  listen(window, 'pointerup', endPanelDrag);
+  listen(window, 'pointercancel', endPanelDrag);
+  listen(window, 'resize', syncPanelLayout);
 
   let fitDone = false;
   let hoverItem = null;
@@ -5575,6 +5627,7 @@ export function createFarmEditor(mount, options = {}) {
       },
     },
   );
+  mapReady = true;
 
   /* --------------------------------- data --------------------------------- */
 
@@ -9191,6 +9244,14 @@ export function createFarmEditor(mount, options = {}) {
     const leftButton = root.querySelector('.fe-left-toggle');
     if (leftButton) leftButton.setAttribute('aria-expanded', String(state.leftOpen));
     root.classList.toggle('show-left', state.leftOpen);
+    const mapOnlyButton = root.querySelector('[data-action="toggle-map-only"]');
+    if (mapOnlyButton) {
+      const only = state.leftCollapsed && state.rightCollapsed;
+      const label = only ? 'Show the side panels' : 'Show the map only';
+      mapOnlyButton.setAttribute('aria-pressed', String(only));
+      mapOnlyButton.setAttribute('aria-label', label);
+      mapOnlyButton.dataset.tooltip = label;
+    }
     root.querySelectorAll('[data-tool]').forEach((button) => {
       const active = button.dataset.tool === state.tool;
       button.classList.toggle('is-active', active);
@@ -12545,19 +12606,56 @@ export function createFarmEditor(mount, options = {}) {
     renderToolbar();
   }
 
-  /** Hide or show a desktop side panel, so the map can fill the width. */
+  function mapPaneWidth() {
+    return root.querySelector('.fe-map-pane')?.getBoundingClientRect().width || 0;
+  }
+
+  /** Shift the view so the map content stays on screen when the map grows. */
+  function panMapAfterPanelChange(side, beforeWidth) {
+    const delta = mapPaneWidth() - beforeWidth;
+    if (delta) engine.panByPixels(side === 'left' ? -delta / 2 : delta / 2, 0);
+  }
+
+  /** Hide or show a side panel, so the map can fill the width. */
   function applyPanelCollapsed(side, value, save = true) {
     const collapsed = Boolean(value);
+    const beforeWidth = mapReady ? mapPaneWidth() : 0;
     const name = side === 'left' ? 'areas and livestock list' : 'details panel';
     state[side === 'left' ? 'leftCollapsed' : 'rightCollapsed'] = collapsed;
     root.classList.toggle(side === 'left' ? 'is-left-collapsed' : 'is-right-collapsed', collapsed);
     const handle = root.querySelector(`.fe-panel-handle-${side}`);
-    if (!handle) return;
-    const label = `${collapsed ? 'Show' : 'Hide'} the ${name}`;
-    handle.setAttribute('aria-expanded', String(!collapsed));
-    handle.setAttribute('aria-label', label);
-    handle.dataset.tooltip = label;
-    if (save) writeStore(`${storageKey}-${side}-collapsed`, collapsed ? '1' : '0');
+    if (handle) {
+      const label = `${collapsed ? 'Show' : 'Hide'} the ${name}`;
+      handle.setAttribute('aria-expanded', String(!collapsed));
+      handle.setAttribute('aria-label', label);
+      handle.dataset.tooltip = `${label} (${side === 'left' ? '[' : ']'})`;
+    }
+    if (mapReady) panMapAfterPanelChange(side, beforeWidth);
+    if (save) writeStore(panelStoreKey(side, 'collapsed'), collapsed ? '1' : '0');
+    renderToolbar();
+  }
+
+  /** Set a side panel width, from a drag or from storage. */
+  function applyPanelWidth(side, width, save = true) {
+    const workspace = root.querySelector('.fe-workspace');
+    if (!workspace) return;
+    const beforeWidth = mapReady ? mapPaneWidth() : 0;
+    const next = width ? clampPanelWidth(width) : 0;
+    const prop = side === 'left' ? '--fe-left-w' : '--fe-right-w';
+    if (next) workspace.style.setProperty(prop, `${next}px`);
+    else workspace.style.removeProperty(prop);
+    if (mapReady) panMapAfterPanelChange(side, beforeWidth);
+    if (save) writeStore(panelStoreKey(side, 'width'), next ? String(next) : '');
+  }
+
+  /** Re-read the panel choices and widths when the screen changes class. */
+  function syncPanelLayout() {
+    if (panelLayout() === currentPanelLayout) return;
+    currentPanelLayout = panelLayout();
+    for (const side of ['left', 'right']) {
+      applyPanelWidth(side, readPanelWidth(side), false);
+      applyPanelCollapsed(side, readStore(panelStoreKey(side, 'collapsed')) === '1', false);
+    }
   }
 
   function moveSelectedGroup(areaId) {
@@ -18130,8 +18228,21 @@ export function createFarmEditor(mount, options = {}) {
       if (action === 'fit') engine.fitAll();
       if (action === 'select-box') toggleSelectBox();
       if (action === 'toggle-left') applyLeftOpen(!state.leftOpen);
-      if (action === 'toggle-left-panel') applyPanelCollapsed('left', !state.leftCollapsed);
-      if (action === 'toggle-right-panel') applyPanelCollapsed('right', !state.rightCollapsed);
+      if (action === 'toggle-left-panel' || action === 'toggle-right-panel') {
+        if (suppressPanelClick) {
+          suppressPanelClick = false;
+          return;
+        }
+        const side = action === 'toggle-left-panel' ? 'left' : 'right';
+        applyPanelCollapsed(side, !state[side === 'left' ? 'leftCollapsed' : 'rightCollapsed']);
+        return;
+      }
+      if (action === 'toggle-map-only') {
+        const only = state.leftCollapsed && state.rightCollapsed;
+        applyPanelCollapsed('left', !only);
+        applyPanelCollapsed('right', !only);
+        return;
+      }
       if (action === 'zoom-selection') zoomToSelection();
       if (action === 'toggle-layers') toggleLayers();
       if (action === 'close-dialog') closeClickedDialog(event);
@@ -22213,6 +22324,21 @@ export function createFarmEditor(mount, options = {}) {
     }
     const tag = (document.activeElement?.tagName || '').toLowerCase();
     if (['input', 'textarea', 'select'].includes(tag)) return;
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === '[' || event.key === ']')) {
+      if (document.querySelector('dialog[open]') || state.reportOpen) return;
+      const side = event.key === '[' ? 'left' : 'right';
+      if (side === 'left' && panelLayout() !== 'wide') {
+        event.preventDefault();
+        applyLeftOpen(!state.leftOpen);
+        root.querySelector('.fe-left-toggle')?.focus();
+        return;
+      }
+      if (side === 'right' && panelLayout() === 'compact' && window.innerWidth <= 700) return;
+      event.preventDefault();
+      applyPanelCollapsed(side, !state[side === 'left' ? 'leftCollapsed' : 'rightCollapsed']);
+      root.querySelector(`.fe-panel-handle-${side}`)?.focus();
+      return;
+    }
     if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       applyLeftOpen(true);
@@ -22512,6 +22638,7 @@ export function createFarmEditor(mount, options = {}) {
           animals: state.animals,
           theme: state.theme,
           mapStyle: state.mapStyle,
+          view: { ...engine.getView() },
           areaUnit: state.areaUnit,
           distanceUnit: state.distanceUnit,
           preview: state.preview.map((points) => points.map((point) => [point[0], point[1]])),

@@ -630,6 +630,16 @@ if (frameMode) {
         `closed ${mobileClosed}, focus ${activeText(mdoc)}`,
       );
       if (mdoc.querySelector('.fe-app').classList.contains('show-left')) click(closeButton);
+      mwin.dispatchEvent(new mwin.KeyboardEvent('keydown', { key: '[', bubbles: true }));
+      await until(() => mdoc.querySelector('.fe-app').classList.contains('show-left'), 'mobile list opened by [');
+      const openedByKey = mdoc.querySelector('.fe-app').classList.contains('show-left') && mdoc.activeElement === leftToggle;
+      mwin.dispatchEvent(new mwin.KeyboardEvent('keydown', { key: '[', bubbles: true }));
+      await until(() => !mdoc.querySelector('.fe-app').classList.contains('show-left'), 'mobile list closed by [');
+      check(
+        'the [ key opens and closes the narrow-screen left list and focuses its toggle',
+        openedByKey && leftToggle.getAttribute('aria-expanded') === 'false',
+        `opened ${openedByKey}, expanded ${leftToggle.getAttribute('aria-expanded')}`,
+      );
 
       check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     } catch (error) {
