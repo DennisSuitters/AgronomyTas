@@ -67,8 +67,9 @@ def copy_app(root, app):
         "account.php", "forgot-password.php", "reset-password.php", "login-background.php",
         "admin-users.php", "admin-user.php", "admin-features.php", "router.php",
     ]
-    if (root / "docs.php").exists():
-        pages.append("docs.php")
+    for name in ["docs.php", "reports.php", "rainfall.php", "VERSION", "LICENSE"]:
+        if (root / name).exists():
+            pages.append(name)
     for name in pages:
         shutil.copy2(root / name, app / name)
     (app / "assets").mkdir()
@@ -292,6 +293,10 @@ async def run(root):
             await scan("users list", "/users")
             await scan("add user", "/users/add")
             await scan("features", "/features")
+            if (root / "reports.php").exists():
+                await scan("preferences", "/preferences")
+                await scan("reports", "/reports")
+                await scan("rainfall", "/rainfall")
             await scan("sign out confirmation", "/logout")
 
             # Demo account settings and sign-out confirmation.

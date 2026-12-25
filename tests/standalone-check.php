@@ -508,7 +508,7 @@ try {
         'standalone pages show the AgronomyTas name',
         str_contains($installBody, 'Install AgronomyTas')
             && str_contains($loginBody, '· AgronomyTas')
-            && str_contains($loginBody, 'AgronomyTas · standalone'),
+            && preg_match('/AgronomyTas(?: v\d+\.\d+\.\d+)? · standalone/', $loginBody) === 1,
     );
     $adminLoginCsrf = $csrfFrom($loginBody);
 
@@ -800,6 +800,157 @@ try {
             && $clearKeyPost['status'] === 303
             && !str_contains($editorAfter['body'], 'data-weather-box'),
         'pref ' . $prefPage['status'] . ' save ' . $saveKeyPost['status'] . ' clear ' . $clearKeyPost['status'],
+    );
+
+    /* Preferences weather form actions: source, location, key test and CSRF. */
+    $providerPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'provider',
+        'provider' => 'onecall',
+    ]);
+    $onecallPage = $http('admin', 'GET', '/preferences');
+    $badProviderPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'provider',
+        'provider' => 'hourly',
+    ]);
+    $badProviderPage = $http('admin', 'GET', '/preferences');
+    $forecastPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'provider',
+        'provider' => 'forecast',
+    ]);
+    $forecastPage = $http('admin', 'GET', '/preferences');
+    $check(
+        'preferences weather source switches and rejects an unknown source',
+        $providerPost['status'] === 303
+            && str_contains($onecallPage['body'], 'One Call 3.0')
+            && $badProviderPost['status'] === 303
+            && str_contains($badProviderPage['body'], 'Choose 5-day forecast or One Call 3.0.')
+            && str_contains($badProviderPage['body'], 'One Call 3.0')
+            && $forecastPost['status'] === 303
+            && str_contains($forecastPage['body'], '5-day forecast'),
+        'onecall ' . $providerPost['status'] . ' bad ' . $badProviderPost['status'] . ' back ' . $forecastPost['status'],
+    );
+    $saveLocationPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'save-location',
+        'location' => '-42.8821,147.3272',
+    ]);
+    $locationPage = $http('admin', 'GET', '/preferences');
+    $clearLocationPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'clear-location',
+    ]);
+    $centrePage = $http('admin', 'GET', '/preferences');
+    $emptyLocationPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'save-location',
+        'location' => '',
+    ]);
+    $emptyLocationPage = $http('admin', 'GET', '/preferences');
+    $badLocationPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'save-location',
+        'location' => '91,181',
+    ]);
+    $badLocationPage = $http('admin', 'GET', '/preferences');
+    $check(
+        'preferences weather location saves lat,lng, clears to farm centre and rejects bad input',
+        $saveLocationPost['status'] === 303
+            && str_contains($locationPage['body'], 'Location: -42.8821, 147.3272')
+            && $clearLocationPost['status'] === 303
+            && str_contains($centrePage['body'], 'Location: farm centre')
+            && $emptyLocationPost['status'] === 303
+            && str_contains($emptyLocationPage['body'], 'Enter a town, postcode or lat,lng coordinates.')
+            && str_contains($emptyLocationPage['body'], 'Location: farm centre')
+            && $badLocationPost['status'] === 303
+            && str_contains($badLocationPage['body'], 'Enter a valid latitude and longitude.')
+            && str_contains($badLocationPage['body'], 'Location: farm centre'),
+        'save ' . $saveLocationPost['status'] . ' clear ' . $clearLocationPost['status'] . ' empty ' . $emptyLocationPost['status'] . ' bad ' . $badLocationPost['status'],
+    );
+    $badKeyTest = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'test-key',
+        'api_key' => 'x',
+    ]);
+    $badKeyPage = $http('admin', 'GET', '/preferences');
+    $emptyKeyTest = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => $prefCsrf,
+        'preference_form' => 'weather',
+        'weather_action' => 'test-key',
+        'api_key' => '',
+    ]);
+    $emptyKeyPage = $http('admin', 'GET', '/preferences');
+    $check(
+        'preferences weather key test records the last result and rejects bad keys',
+        $badKeyTest['status'] === 303
+            && str_contains($badKeyPage['body'], 'Paste a valid OpenWeatherMap API key.')
+            && str_contains($badKeyPage['body'], 'data-weather-last-test')
+            && str_contains($badKeyPage['body'], 'Last key test:')
+            && str_contains($badKeyPage['body'], 'Failed')
+            && $emptyKeyTest['status'] === 303
+            && str_contains($emptyKeyPage['body'], 'Paste or save an OpenWeatherMap API key first.')
+            && str_contains($emptyKeyPage['body'], 'Failed'),
+        'bad ' . $badKeyTest['status'] . ' empty ' . $emptyKeyTest['status'],
+    );
+    $badCsrfPost = $http('admin', 'POST', '/preferences', [
+        'csrf_token' => 'bad',
+        'preference_form' => 'weather',
+        'weather_action' => 'save-key',
+        'api_key' => 'prefkey123456',
+    ]);
+    $check(
+        'preferences weather form rejects a bad CSRF token',
+        $badCsrfPost['status'] === 400 && str_contains($badCsrfPost['body'], 'The form expired.'),
+        'status ' . $badCsrfPost['status'],
+    );
+    $editorPrefs = $http('editor', 'GET', '/preferences');
+    $editorPrefsPost = $http('editor', 'POST', '/preferences', [
+        'csrf_token' => $editorPrefs['body'] !== '' ? $csrfFrom($editorPrefs['body']) : '',
+        'preference_form' => 'weather',
+        'weather_action' => 'clear-key',
+    ]);
+    $check(
+        'a non-manager cannot open or post to the preferences page',
+        $editorPrefs['status'] === 403
+            && str_contains($editorPrefs['body'], 'Only a manager can open the preferences page.')
+            && $editorPrefsPost['status'] === 403,
+        'get ' . $editorPrefs['status'] . ' post ' . $editorPrefsPost['status'],
+    );
+
+    /* App version and license are shown and reachable. */
+    $versionFile = @file_get_contents($root . '/VERSION');
+    $version = $versionFile === false ? '' : trim($versionFile);
+    $distVersionFile = @file_get_contents($root . '/dist/VERSION');
+    $distVersion = $distVersionFile === false ? null : trim($distVersionFile);
+    $licenseResponse = $http('admin', 'GET', '/LICENSE');
+    $check(
+        'VERSION is a valid version and matches dist/VERSION',
+        preg_match('/^\d+\.\d+\.\d+$/', $version) === 1
+            && ($distVersion === null || $distVersion === $version),
+        'version ' . $version . ' dist ' . (string) $distVersion,
+    );
+    $check(
+        'the editor shows data-version and the footer shows the version and license link',
+        $version !== ''
+            && str_contains($editorAfter['body'], 'data-version="' . $version . '"')
+            && $prefPage['status'] === 200
+            && str_contains($prefPage['body'], 'data-version="' . $version . '"')
+            && str_contains($prefPage['body'], 'v' . $version)
+            && str_contains($prefPage['body'], 'LICENSE')
+            && str_contains($prefPage['body'], 'MIT License')
+            && $licenseResponse['status'] === 200
+            && str_contains($licenseResponse['body'], 'MIT License'),
+        'version ' . $version . ' license ' . $licenseResponse['status'],
     );
 
     /* Reports, Rainfall and Preferences are mounted pages, and Layers holds only map content. */
@@ -1313,6 +1464,13 @@ try {
             && $demoWrite['status'] === 403
             && str_contains((string) ($demoWrite['json']['error'] ?? ''), 'demo account is read-only'),
         'start ' . $demoStart['status'] . ' auth ' . $demoAuth['status'] . ' write ' . $demoWrite['status'],
+    );
+    $demoPrefs = $http('demovis', 'GET', '/preferences');
+    $check(
+        'the demo role cannot open the preferences page',
+        $demoPrefs['status'] === 403
+            && str_contains($demoPrefs['body'], 'Only a manager can open the preferences page.'),
+        'get ' . $demoPrefs['status'],
     );
     $seedPhotoRows = $pdo->query(
         "SELECT entity_type, caption, data_url, thumb_url, file_path, taken_at FROM `{$prefix}photos` ORDER BY id"

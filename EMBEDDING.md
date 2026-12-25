@@ -291,6 +291,30 @@ await api('farms', {
 Valid values: `area_unit` is `acres`, `hectares` or `sqm`; `distance_unit` is
 `m` or `ft`; `timezone` is an IANA name such as `Australia/Melbourne` or `UTC`.
 
+### 4.5 Page views
+
+Set the `page` option to mount the editor in a full page view instead of the
+map. The three values are `preferences`, `reports` and `rainfall`. The mount
+must fill the page height.
+
+```html
+<style>html, body, #rainfall { height: 100%; margin: 0; }</style>
+<div id="rainfall" data-farm-editor data-page="rainfall"
+     data-api="api.php" data-icons="icons"></div>
+<script type="module">
+  import { createFarmEditor } from './assets/editor.js';
+  createFarmEditor(document.getElementById('rainfall'), { page: 'rainfall' });
+</script>
+```
+
+Use the same pattern for `preferences` and `reports`. Each page view has a
+**Back to map** link to `./`. The standalone app serves these views at
+`reports.php`, `rainfall.php` and `admin-features.php`, with clean URLs
+`/reports`, `/rainfall` and `/preferences`. The server Preferences page also
+holds the manager forms, such as the feature flags and the weather API key.
+A host page that wants the server weather key form must link
+`admin-features.php`.
+
 ## 5. Add data
 
 You can add data in three ways:

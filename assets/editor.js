@@ -20631,6 +20631,9 @@ export function createFarmEditor(mount, options = {}) {
     widget.classList.toggle('is-minimized', weatherMinimized);
     const forecast = state.weather;
     const retry = '<button type="button" class="fe-btn fe-small fe-ghost" data-action="weather-refresh">Try again</button>';
+    const prefsLink = standaloneLogin && serverRole === 'manager'
+      ? ' <a class="fe-mini" href="preferences">Open Preferences</a>' : '';
+    const noticeHtml = (message) => `${escapeHtml(message)}${/weather api key/i.test(message) ? prefsLink : ''}`;
     const widgetHead = (place) => `<div class="fe-weather-widget-head">
         <div class="fe-weather-drag" data-weather-drag role="button" tabindex="0" aria-label="Move weather widget. Use arrow keys." title="Move weather widget">
           <span class="fe-weather-place">${place}</span>
@@ -20644,7 +20647,7 @@ export function createFarmEditor(mount, options = {}) {
     const loadingHead = widgetHead('<strong>Weather</strong>');
     if (!forecast) {
       widget.innerHTML = `${loadingHead}<div class="fe-weather-widget-body">${state.weatherError
-        ? `<p class="fe-weather-notice" role="alert">${escapeHtml(state.weatherError)}</p>${retry}`
+        ? `<p class="fe-weather-notice" role="alert">${noticeHtml(state.weatherError)}</p>${retry}`
         : '<p class="fe-weather-loading">Loading weather…</p>'}</div>`;
       applyWeatherPosition();
       return;
@@ -20734,7 +20737,7 @@ export function createFarmEditor(mount, options = {}) {
     widget.innerHTML = `${widgetHead(place)}
       ${miniBar}
       <div class="fe-weather-widget-body" data-weather-widget-current>
-        ${notice ? `<p class="fe-weather-notice" role="${state.weatherError || forecast.stale ? 'alert' : 'status'}">${escapeHtml(notice)}</p>` : ''}
+        ${notice ? `<p class="fe-weather-notice" role="${state.weatherError || forecast.stale ? 'alert' : 'status'}">${noticeHtml(notice)}</p>` : ''}
         <div class="fe-weather-now">
           <span class="fe-weather-now-icon">${weatherGlyph(current.icon)}</span>
           <div class="fe-weather-now-main">

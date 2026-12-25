@@ -34,6 +34,16 @@ const finish = async (ok, detail) => {
   finished = true;
   result.className = ok ? 'is-pass' : 'is-fail';
   result.textContent = `${ok ? 'PASS' : 'FAIL'} ${page} — ${detail || ''}`;
+  if (!ok) {
+    let failed = '';
+    try {
+      const out = frame.contentDocument?.getElementById('check-output')?.textContent || '';
+      failed = out.split('\n').filter((line) => line.startsWith('FAIL')).join('\n');
+    } catch { /* ignore */ }
+    try {
+      await fetch('/__cross_report', { method: 'POST', cache: 'no-store', body: failed || detail });
+    } catch { /* diagnosis only */ }
+  }
   try { await fetch('/__cross_done', { cache: 'no-store' }); } catch { /* Firefox load waiter */ }
 };
 if (!/^[A-Za-z0-9._-]+\.html$/.test(page)) {

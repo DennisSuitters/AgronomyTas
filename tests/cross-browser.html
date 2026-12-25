@@ -412,6 +412,12 @@ out.id = 'check-output';
 out.hidden = true;
 out.textContent = log.join('\n');
 document.body.appendChild(out);
+const failedLines = log.filter((line) => line.startsWith('FAIL'));
+if (failedLines.length) {
+  try {
+    await fetch('/__cross_report', { method: 'POST', cache: 'no-store', body: failedLines.join('\n') });
+  } catch { /* diagnosis only */ }
+}
 try { await fetch('/__cross_done', { cache: 'no-store' }); } catch { /* Firefox load waiter */ }
 try { editor?.destroy(); } catch { /* ignore */ }
 try { reportsEditor?.destroy(); } catch { /* ignore */ }

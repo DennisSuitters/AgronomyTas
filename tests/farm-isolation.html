@@ -173,9 +173,13 @@ const oldNames = ['Old farm area', 'Old farm second', 'Old animal', 'Old farm re
       `farm ${blockedState.farmId}, queue ${blockedState.offlineQueue.length}, saved ${savedQueue?.farmId}`,
     );
     mockOffline = false;
+    const rowBeforeSyncReload = document.querySelector('.fe-feature-row');
     click(document.querySelector('[data-el="offline-banner"] [data-action="sync-offline"]'));
     await until(() => editor.getState().offlineQueue.length === 0
-      && data[1].features.find((item) => item.id === 11)?.notes === 'Queued old edit', 'old farm queue synced');
+      && data[1].features.find((item) => item.id === 11)?.notes === 'Queued old edit'
+      && calls.slice(switchStart).some((call) => call.resource === 'features' && call.method === 'GET')
+      && document.querySelector('.fe-feature-row')
+      && document.querySelector('.fe-feature-row') !== rowBeforeSyncReload, 'old farm queue synced');
     const syncCalls = calls.slice(switchStart);
     check(
       'the waiting edit synced to the old farm and made no change to the new farm',
@@ -218,7 +222,11 @@ const oldNames = ['Old farm area', 'Old farm second', 'Old animal', 'Old farm re
         && preSwitch.selectedFeatureId === 11 && preSwitch.selectedFeatureIds.includes(11)
         && document.querySelector('form[data-form="feature"] textarea[name="notes"]')?.value === 'Half typed old note'
         && Boolean(oldBinPanel.querySelector('[data-bin-row="feature:101"]')),
-      `label ${preSwitch.labelMode}, selected ${preSwitch.selectedFeatureId}/${preSwitch.selectedFeatureIds.join(',')}`,
+      `label ${preSwitch.labelMode}, selected ${preSwitch.selectedFeatureId}/${preSwitch.selectedFeatureIds.join(',')}`
+        + `, layers ${oldMapLayers.querySelector('[data-label-mode]')?.value}`
+        + `, pasture ${oldMapLayers.querySelector('[data-layer-labels="pasture"]')?.getAttribute('aria-pressed')}`
+        + `, notes ${document.querySelector('form[data-form="feature"] textarea[name="notes"]')?.value}`
+        + `, bin ${Boolean(oldBinPanel.querySelector('[data-bin-row="feature:101"]'))}`,
     );
 
     /* ------------------------------ switch farms ---------------------------- */

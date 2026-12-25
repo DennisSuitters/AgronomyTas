@@ -9166,7 +9166,32 @@ SQL);
             'provider' => 'OpenWeatherMap',
             'mode' => $this->weatherProvider(),
             'location' => $this->weatherLocation(),
+            'last_test' => $this->weatherKeyTest(),
         ];
+    }
+
+    /** Last key test result: ok, message and time in UTC. */
+    private function weatherKeyTest(): ?array
+    {
+        $raw = json_decode((string) ($this->metaGet('weather_key_test:' . $this->farmId) ?? ''), true);
+        if (!is_array($raw) || !isset($raw['at'])) {
+            return null;
+        }
+        return [
+            'ok' => !empty($raw['ok']),
+            'message' => (string) ($raw['message'] ?? ''),
+            'at' => (string) $raw['at'],
+        ];
+    }
+
+    /** Save the result of the last weather key test for the Preferences page. */
+    public function recordWeatherKeyTest(bool $ok, string $message): void
+    {
+        $this->metaSet('weather_key_test:' . $this->farmId, json_encode([
+            'ok' => $ok,
+            'message' => mb_substr(trim($message), 0, 240),
+            'at' => gmdate('c'),
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     private function weatherKey(): string

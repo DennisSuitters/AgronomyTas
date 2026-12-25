@@ -327,13 +327,30 @@ final class FarmRuntime
         return (string) ($_SERVER['REMOTE_ADDR'] ?? '');
     }
 
+    private static ?string $appVersion = null;
+
     /** App version from VERSION, without a leading v. Falls back to dist/VERSION. */
     public static function appVersion(): string
     {
+        if (self::$appVersion !== null) {
+            return self::$appVersion;
+        }
         $root = dirname(__DIR__);
         $file = is_file($root . '/VERSION') ? $root . '/VERSION'
             : (is_file($root . '/dist/VERSION') ? $root . '/dist/VERSION' : '');
-        return $file !== '' ? ltrim(trim((string) @file_get_contents($file)), 'vV') : '';
+        return self::$appVersion = $file !== '' ? ltrim(trim((string) @file_get_contents($file)), 'vV') : '';
+    }
+
+    /** Shared data-logo and data-version attributes for an editor mount. */
+    public static function editorMountAttributes(string $base = ''): string
+    {
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $attrs = ' data-logo="' . $escape($base . 'assets/logo.svg') . '"';
+        $version = self::appVersion();
+        if ($version !== '') {
+            $attrs .= ' data-version="' . $escape($version) . '"';
+        }
+        return $attrs;
     }
 
     public static function flash(string $type, string $message): void

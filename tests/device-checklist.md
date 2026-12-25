@@ -13,6 +13,18 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] If a WebKit build is installed, set `WEBKIT=/path/to/browser` and run
       `bash tests/cross-browser/run.sh`. Otherwise the check prints a clear SKIP.
 
+## Separate pages
+
+- [ ] Open the **Reports** page at `/reports`. No page errors show. Check the
+      report buttons open their reports. Press **Back to map** and check it
+      returns to the editor.
+- [ ] Open the **Rainfall log** page at `/rainfall`. Add a rain row, check it
+      shows in the list, delete it, and press **Back to map**.
+- [ ] Open the **Preferences** page at `/preferences` as a manager. Check the
+      feature flags and the **Weather API key** section are at the top. Check
+      the editor preferences tools show below, and **Back to map** returns to
+      the editor.
+
 ## iOS Safari and VoiceOver
 
 - [ ] Open the editor in Safari on a test farm. No page errors show.
@@ -163,8 +175,9 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       Sale-ready list** and check current weight, target, weight to go and
       status. Print the list.
 - [ ] Open **Preferences → Weather API key** (manager only). Paste a bad key
-      and press **Test key**; check the page shows the provider error. Test a
-      good key and press **Save API key**. Check the map widget shows today, an
+      and press **Test key**; check the page shows the provider error and the
+      **Last key test** line shows the time and result. Test a good key and
+      press **Save API key**. Check the map widget shows today, an
       **Updated** time and age, and the forecast. Switch to One Call 3.0 with a
       5-day key and save the key; check the warning says a 5-day key cannot call
       One Call 3.0. Switch back to 5-day forecast. Check that the **Layers**

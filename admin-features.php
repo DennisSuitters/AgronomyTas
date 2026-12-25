@@ -53,7 +53,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     );
                 } elseif ($action === 'test-key') {
                     $key = trim((string) ($_POST['api_key'] ?? ''));
-                    $result = $store->testWeatherKey($key);
+                    try {
+                        $result = $store->testWeatherKey($key);
+                    } catch (Throwable $failure) {
+                        $store->recordWeatherKeyTest(false, $failure->getMessage());
+                        throw $failure;
+                    }
+                    $store->recordWeatherKeyTest(true, (string) ($result['message'] ?? ''));
                     FarmRuntime::flash('ok', (string) ($result['message'] ?? 'OpenWeatherMap accepted the key.'));
                 } elseif ($action === 'clear-key') {
                     $settings = $store->setWeatherApiKey('');
@@ -116,6 +122,8 @@ $weatherState = $weather['configured']
     ? ($weather['source'] === 'config' ? 'Config key' : 'Saved key')
     : 'No key';
 $weatherMode = ($weather['mode'] ?? 'forecast') === 'onecall' ? 'onecall' : 'forecast';
+$weatherTest = $weather['last_test'] ?? null;
+$weatherTestTime = $weatherTest ? gmdate('Y-m-d H:i', (int) strtotime($weatherTest['at'])) . ' UTC' : '';
 
 FarmPage::begin('Preferences', $user, ['base' => $base]);
 if ($error !== '') {
@@ -153,6 +161,10 @@ if ($error !== '') {
     <p><strong>Status:</strong> <?= FarmPage::escape($weatherState) ?> ·
         OpenWeatherMap <?= $weatherMode === 'onecall' ? 'One Call 3.0' : '5-day forecast' ?> ·
         <?= FarmPage::escape($weather['location'] ? 'Location: ' . $weather['location']['label'] : 'Location: farm centre') ?></p>
+    <?php if ($weatherTest): ?>
+    <p data-weather-last-test><strong>Last key test:</strong> <?= $weatherTestTime ?> ·
+        <?= $weatherTest['ok'] ? 'Accepted' : 'Failed' ?><?= $weatherTest['message'] !== '' ? ' · ' . FarmPage::escape($weatherTest['message']) : '' ?></p>
+    <?php endif; ?>
     <form method="post" action="<?= $base ?>preferences" class="stack">
         <?= FarmPage::csrfField() ?>
         <input type="hidden" name="preference_form" value="weather">

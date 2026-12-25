@@ -34,6 +34,7 @@ except ImportError:
 
 
 CROSS_DONE = threading.Event()
+CROSS_REPORT = ""
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
     b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc````\x00"
@@ -73,6 +74,16 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
                 pass
             return
         super().do_GET()
+
+    def do_POST(self):
+        if not self.path.startswith("/__cross_report"):
+            self.send_error(404)
+            return
+        global CROSS_REPORT
+        length = int(self.headers.get("Content-Length") or 0)
+        CROSS_REPORT = self.rfile.read(length).decode("utf-8", "replace")
+        self.send_response(204)
+        self.end_headers()
 
 
 def http_json(url):
@@ -257,6 +268,7 @@ def read_png_pixel(path, x=None, y=None):
 
 
 def run_firefox_shot(url, label, large_text=False):
+    global CROSS_REPORT
     firefox = browser_path("firefox")
     if not firefox or not os.access(firefox, os.X_OK):
         print("SKIP Firefox: firefox was not found.")
@@ -265,6 +277,7 @@ def run_firefox_shot(url, label, large_text=False):
     profile = os.path.join(tmp, "profile")
     os.makedirs(profile, exist_ok=True)
     CROSS_DONE.clear()
+    CROSS_REPORT = ""
     prefs_lines = [
         'user_pref("browser.shell.checkDefaultBrowser", false);',
         'user_pref("browser.startup.homepage_override.mstone", "ignore");',
@@ -313,8 +326,13 @@ def run_firefox_shot(url, label, large_text=False):
             return True
         if red and not green:
             print(f"FAIL Firefox {label}: checks are red")
-            return False
-        print(f"FAIL Firefox {label}: result screenshot was not green or red (pixels {samples})")
+        else:
+            print(f"FAIL Firefox {label}: result screenshot was not green or red (pixels {samples})")
+        report = CROSS_REPORT.strip()
+        for line in report.splitlines():
+            print(f"  {line}")
+        if not report:
+            print("  the page did not report a failure line")
         return False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Page views check</title>
+<!--
+  Check the separate editor page views (Reports, Rainfall log, Preferences)
+  with a fake API: the report buttons and a report dialog, the rain list with
+  add and delete, the preferences sections, the back-to-map link, the
+  weather error link to Preferences, and the version label.
+  The page reads and writes no farm data.
+  Run: bin/check-all.sh browser:pages.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:900px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Page farm" data-storage-key="check-pages"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { until, click, json, installFetch, makeHost, clearKeys } from './mock-api.js';
+
+function square(lat, lng, acres) {
+  const side = Math.sqrt(acres * 4046.8564224);
+  const dLat = side / 110574;
+  const dLng = side / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+const points = square(-37.65, 144.75, 1);
+const farms = [{
+  id: 1, name: 'Page farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, saved_views: [], version: 1,
+  feature_count: 1, animal_count: 0, created_at: '',
+}];
+const features = [{
+  id: 1, farm_id: 1, name: 'Page paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: '', color: '#8a9a5b', notes: '', points, gates: [],
+  area_sqm: 4046.86, length_m: 0, svg: '', version: 1,
+}];
+let rainfallRows = [
+  { id: 11, farm_id: 1, rain_date: '2026-12-20', amount_mm: 12.5, area_id: null, note: 'Winter rain' },
+  { id: 12, farm_id: 1, rain_date: '2026-12-21', amount_mm: 3, area_id: 1, note: '' },
+];
+let nextRainId = 100;
+const rainPosts = [];
+const rainDeletes = [];
+let weatherConfigured = false;
+let weatherFailMessage = '';
+const authHeaders = {
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+};
+const ok = (data, status = 200) => json(data, status, authHeaders);
+
+installFetch(async ({ resource, method, params, body }) => {
+  if (resource === 'auth') {
+    if (method === 'DELETE') return new Response(null, { status: 204 });
+    return ok({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*' } });
+  }
+  if (resource === 'farms') return ok(farms);
+  if (resource === 'features') return ok(features);
+  if (resource === 'livestock' || resource === 'reminders' || resource === 'records'
+    || resource === 'animal-records' || resource === 'photos') return ok([]);
+  if (resource === 'treatment-rules') {
+    if (method === 'POST') return ok({ id: 1, ...body }, 201);
+    return ok([]);
+  }
+  if (resource === 'rainfall') {
+    if (method === 'POST') {
+      rainPosts.push(body);
+      const row = { id: nextRainId += 1, farm_id: 1, ...body };
+      rainfallRows = [row, ...rainfallRows];
+      return ok(row, 201);
+    }
+    if (method === 'DELETE') {
+      const id = Number(params.id);
+      rainDeletes.push(id);
+      rainfallRows = rainfallRows.filter((row) => Number(row.id) !== id);
+      return ok({ ok: true });
+    }
+    return ok(rainfallRows);
+  }
+  if (resource === 'medicine-report') {
+    return ok({
+      from: '', to: '', species: '', medicine: '',
+      total_treatments: 1,
+      groups: [{
+        medicine: 'Penicillin', species: 'Cattle', treatment_count: 1, animals_treated: 1,
+        first_date: '2026-12-18', last_date: '2026-12-18',
+        latest_meat_withdrawal: '2026-12-28', latest_milk_withdrawal: '2026-12-23',
+        treatments: [{
+          animal_id: 50, animal_name: 'Daisy', animal_eid: '982000012345699',
+          record_date: '2026-12-18', dose: '10 ml', withdrawal_until: '2026-12-28',
+          meat_withdrawal_until: '2026-12-28', milk_withdrawal_until: '2026-12-23', note: '',
+        }],
+      }],
+    });
+  }
+  if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
+  if (resource === 'history') return ok({ items: [], total: 0 });
+  if (resource === 'storage') return ok({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 }, tiles: {} });
+  if (resource === 'trash') return ok({ features: [], animals: [] });
+  if (resource === 'notifications') return ok({ configured: false, count: 0, channels: {} });
+  if (resource === 'backup') {
+    return ok({
+      snapshots: [], automatic: { available: true, last_verified_at: '2026-12-20T00:00:00Z' },
+      migration: { schema_version: 27, target_version: 27 },
+    });
+  }
+  if (resource === 'api-tokens' || resource === 'webhooks') return ok([]);
+  if (resource === 'weather-settings') {
+    return ok({
+      configured: weatherConfigured, source: weatherConfigured ? 'saved' : '',
+      provider: 'OpenWeatherMap', mode: 'forecast', location: null,
+    });
+  }
+  if (resource === 'weather') {
+    if (weatherFailMessage) return ok({ error: weatherFailMessage }, 502);
+    return ok({ current: { at: new Date().toISOString(), name: 'Hobart', temp_c: 18, description: 'clear sky' }, items: [], alerts: [] });
+  }
+  return ok({});
+});
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL ') + name + (okFlag || !detail ? '' : ' :: ' + detail));
+const backLinkOk = (panel) => {
+  const link = panel.querySelector('.fe-layer-head a[href="./"]');
+  return Boolean(link) && link.textContent.trim() === 'Back to map';
+};
+
+(async () => {
+  try {
+    /* Reports page view. */
+    const reportsHost = makeHost('data-page="reports"', { storageKey: 'check-pages-reports' });
+    const reportsEditor = createFarmEditor(reportsHost, { storageKey: 'check-pages-reports', page: 'reports' });
+    try {
+      const reportsPanel = await until(() => {
+        const panel = reportsHost.querySelector('[data-el="layers-panel"]');
+        return panel && panel.querySelector('[data-reports-box]') ? panel : null;
+      }, 'reports page');
+      const buttons = [...reportsPanel.querySelectorAll('.fe-layer-tools [data-action]')];
+      check('the reports page shows every report button',
+        buttons.length === 13 && buttons.every((button) => button.textContent.trim().length > 0),
+        `${buttons.length} buttons`);
+      check('the reports page has a back link to the map', backLinkOk(reportsPanel), reportsPanel.querySelector('.fe-layer-head')?.textContent || '');
+      check('the reports page does not show the map layers list',
+        !reportsPanel.querySelector('[data-layer]') && !reportsPanel.querySelector('[data-rainfall-box]'));
+      click(reportsPanel.querySelector('[data-action="medicine-report"]'));
+      const report = await until(() => {
+        const node = reportsHost.querySelector('[data-el="report"]');
+        return node && !node.hidden && node.querySelector('.fe-medicine-group') ? node : null;
+      }, 'medicine report dialog');
+      check('a report button on the reports page opens the report', Boolean(report));
+      const closeButton = reportsHost.querySelector('[data-report-close]');
+      if (closeButton) click(closeButton);
+    } finally {
+      reportsEditor.destroy();
+      reportsHost.remove();
+      clearKeys('check-pages-reports');
+    }
+
+    /* Rainfall log page view. */
+    const rainHost = makeHost('data-page="rainfall"', { storageKey: 'check-pages-rain' });
+    const rainEditor = createFarmEditor(rainHost, { storageKey: 'check-pages-rain', page: 'rainfall' });
+    try {
+      const rainBox = await until(() => {
+        const box = rainHost.querySelector('[data-rainfall-box]');
+        return box && box.querySelectorAll('.fe-rain-row').length === 2 ? box : null;
+      }, 'rainfall page rows');
+      check('the rainfall page lists saved rain records',
+        /12\.5 mm/.test(rainBox.textContent) && /Winter rain/.test(rainBox.textContent),
+        rainBox.textContent.slice(0, 120));
+      check('the rainfall page has a back link to the map', backLinkOk(rainBox.closest('[data-el="layers-panel"]') || rainHost));
+      const form = rainBox.querySelector('form[data-form="rainfall"]');
+      form.querySelector('input[name="rain_date"]').value = '2026-12-22';
+      form.querySelector('input[name="amount_mm"]').value = '7.5';
+      form.querySelector('select[name="area_id"]').value = '1';
+      form.querySelector('input[name="note"]').value = 'New rain';
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => rainBox.querySelectorAll('.fe-rain-row').length === 3 && rainPosts.length === 1, 'rain record added');
+      check('adding a rain record on the rainfall page posts its fields and shows the row',
+        rainPosts[0].amount_mm === 7.5 && rainPosts[0].area_id === 1 && rainPosts[0].note === 'New rain'
+          && rainPosts[0].rain_date === '2026-12-22' && /New rain/.test(rainBox.textContent),
+        JSON.stringify(rainPosts[0]));
+      const deleteButton = rainBox.querySelector('[data-delete-rain="101"]') || rainBox.querySelector('[data-delete-rain]');
+      click(deleteButton);
+      await until(() => rainBox.querySelectorAll('.fe-rain-row').length === 2 && rainDeletes.length === 1, 'rain record deleted');
+      check('deleting a rain record on the rainfall page removes its row',
+        rainDeletes.length === 1 && !/New rain/.test(rainBox.textContent),
+        JSON.stringify(rainDeletes));
+    } finally {
+      rainEditor.destroy();
+      rainHost.remove();
+      clearKeys('check-pages-rain');
+    }
+
+    /* Preferences page view. */
+    const prefsHost = makeHost('data-page="preferences"', { storageKey: 'check-pages-prefs' });
+    const prefsEditor = createFarmEditor(prefsHost, { storageKey: 'check-pages-prefs', page: 'preferences' });
+    try {
+      const prefsPanel = await until(() => {
+        const panel = prefsHost.querySelector('[data-el="layers-panel"]');
+        return panel && panel.querySelector('[data-queue-box]') && panel.querySelector('[data-bin-box]') ? panel : null;
+      }, 'preferences page');
+      const sections = ['[data-safety-box]', '[data-alerts-box]', '[data-rules-box]', '[data-access-box]',
+        '[data-map-data-box]', '[data-backup-box]', '[data-storage-box]', '[data-lock-box]',
+        '[data-queue-box]', '[data-bin-box]'];
+      const missing = sections.filter((selector) => !prefsPanel.querySelector(selector));
+      check('the preferences page shows the backup, rules, access, map data, storage, queue and bin sections',
+        missing.length === 0, `missing: ${missing.join(', ')}`);
+      check('the preferences page has a back link to the map', backLinkOk(prefsPanel));
+      check('the preferences page has no moved weather controls and no map layers list',
+        !prefsPanel.querySelector('[data-weather-box]') && !prefsPanel.querySelector('[data-layer]'));
+    } finally {
+      prefsEditor.destroy();
+      prefsHost.remove();
+      clearKeys('check-pages-prefs');
+    }
+
+    /* Weather key error on the map links to the server Preferences page. */
+    weatherConfigured = true;
+    weatherFailMessage = 'OpenWeatherMap rejected the API key. Check the key in Preferences > Weather API key.';
+    const weatherHost = makeHost('data-standalone-login="1" data-version="9.9.9"', { storageKey: 'check-pages-weather' });
+    const weatherEditor = createFarmEditor(weatherHost, { storageKey: 'check-pages-weather' });
+    try {
+      const widget = await until(() => {
+        const node = weatherHost.querySelector('[data-el="weather-widget"]');
+        return node && !node.hidden && /Weather API key/.test(node.textContent) ? node : null;
+      }, 'weather error widget');
+      const link = widget.querySelector('a[href="preferences"]');
+      check('the weather key error keeps the message and links managers to Preferences',
+        /Preferences > Weather API key/.test(widget.textContent)
+          && Boolean(link) && link.textContent.trim() === 'Open Preferences',
+        widget.textContent.trim().slice(0, 160));
+      const version = weatherHost.querySelector('[data-el="app-version"]');
+      check('the editor shows the app version from the mount data', Boolean(version) && version.textContent.trim() === 'v9.9.9',
+        version?.textContent || 'no version');
+    } finally {
+      weatherEditor.destroy();
+      weatherHost.remove();
+      clearKeys('check-pages-weather');
+      weatherConfigured = false;
+      weatherFailMessage = '';
+    }
+
+    check('no page errors happened during the checks', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    check('the check ran to the end', false, error?.message || String(error));
+  }
+  const failed = log.filter((line) => line.startsWith('FAIL ')).length;
+  const output = document.createElement('pre');
+  output.id = 'check-output';
+  output.textContent = log.join('\n') + `\nPAGE VIEWS CHECK ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.appendChild(output);
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  document.title = failed ? 'Page views check FAIL' : 'Page views check PASS';
+})();
+</script>
+</body>
+</html>

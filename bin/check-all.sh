@@ -9,7 +9,8 @@
 # FARM_DSN and the other FARM_ database settings, and starts one temporary PHP
 # server on a free local port that serves the copy. Then it runs the PHP checks,
 # the real-API browser check, the service worker check, the PDF check, the browser
-# smoke check, the dist check and every browser check page. Temporary files stay
+# smoke check, the dist check and every browser check page. Browser pages run in
+# parallel; set BROWSER_JOBS to change how many run at once (default 4). Temporary files stay
 # in the system temp folder and are removed, and the temporary database is dropped,
 # at the end. It never opens or changes the farm database. The API checks that
 # call the running site add their own rows and remove them again in the copy.
@@ -72,6 +73,7 @@ BROWSER_PAGES=(
   new-followups.html
   new-tools.html
   offline-persistence.html
+  pages.html
   performance.html
   photo-gallery.html
   races.html
@@ -233,12 +235,14 @@ run_command_check() {
   fi
 }
 
+BROWSER_JOBS="${BROWSER_JOBS:-4}"
+BROWSER_RESULTS="$TMP/browser-results"
+mkdir -p "$BROWSER_RESULTS"
+
 run_browser_page() {
   local page="$1"
   local name="browser:$page"
-  if ! selected "$name"; then
-    return 0
-  fi
+  local result="$BROWSER_RESULTS/$page"
   if [ "$page" = "dist-bundle.html" ] && ! selected "dist:check-dist"; then
     # dist-bundle needs dist/ to match the sources. Skip it when the user only asks for other checks.
     if [ "${#FILTERS[@]}" -gt 0 ]; then
@@ -260,10 +264,9 @@ run_browser_page() {
     local title
     title="$(grep -o '<title>[^<]*</title>' "$dom" | head -1 | sed 's/<\/\?title>//g')"
     if grep -q '<title>[^<]* PASS</title>' "$dom" && ! grep -q '<title>[^<]* FAIL</title>' "$dom"; then
-      echo "PASS $name ($title)"
-      PASSED=$((PASSED + 1))
+      echo "PASS $name ($title)" > "$result"
     else
-      echo "FAIL $name (${title:-no title})"
+      echo "FAIL $name (${title:-no title})" > "$result"
       {
         echo "Title: ${title:-no title}"
         if grep -q 'id="check-output"' "$dom"; then
@@ -277,14 +280,10 @@ run_browser_page() {
         cat "$log" | tail -5
       } >"$TMP/fail-$page.log" 2>&1
       show_failure "$name" "$TMP/fail-$page.log"
-      FAILED=$((FAILED + 1))
-      FAILED_NAMES+=("$name")
     fi
   else
-    echo "FAIL $name (browser command failed)"
+    echo "FAIL $name (browser command failed)" > "$result"
     show_failure "$name" "$log"
-    FAILED=$((FAILED + 1))
-    FAILED_NAMES+=("$name")
   fi
   rm -rf "$profile" "$dom"
 }
@@ -309,8 +308,34 @@ run_command_check "script:a11y-viewport" bash tests/a11y/run.sh
 run_command_check "script:cross-browser" bash tests/cross-browser/run.sh
 run_command_check "script:screen-reader" bash tests/screen-reader/run.sh
 run_command_check "dist:check-dist" bash bin/check-dist.sh
+BROWSER_RUNNING=()
 for page in "${BROWSER_PAGES[@]}"; do
-  run_browser_page "$page"
+  if ! selected "browser:$page"; then
+    continue
+  fi
+  run_browser_page "$page" &
+  BROWSER_RUNNING+=("$!")
+  while [ "${#BROWSER_RUNNING[@]}" -ge "$BROWSER_JOBS" ]; do
+    wait -n 2>/dev/null || true
+    STILL_RUNNING=()
+    for pid in "${BROWSER_RUNNING[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then STILL_RUNNING+=("$pid"); fi
+    done
+    BROWSER_RUNNING=("${STILL_RUNNING[@]}")
+  done
+done
+for pid in "${BROWSER_RUNNING[@]}"; do
+  wait "$pid" 2>/dev/null || true
+done
+for page in "${BROWSER_PAGES[@]}"; do
+  if [ -f "$BROWSER_RESULTS/$page" ]; then
+    line="$(cat "$BROWSER_RESULTS/$page")"
+    echo "$line"
+    case "$line" in
+      PASS*) PASSED=$((PASSED + 1)) ;;
+      *) FAILED=$((FAILED + 1)); FAILED_NAMES+=("browser:$page") ;;
+    esac
+  fi
 done
 
 ELAPSED=$(( $(date +%s) - STARTED_AT ))

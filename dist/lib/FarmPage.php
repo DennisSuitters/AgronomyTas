@@ -133,14 +133,13 @@ final class FarmPage
         $root = dirname(__DIR__);
         $assetCss = is_file($root . '/farm-editor.css') ? 'farm-editor.css' : 'assets/style.css';
         $assetJs = is_file($root . '/farm-editor.js') ? 'farm-editor.js' : 'assets/editor.js';
-        $appVersion = FarmRuntime::appVersion();
         $base = self::$base;
         ?>
 <section class="page-card" aria-labelledby="editor-page-title">
     <h1 id="editor-page-title"><?= self::escape($title) ?></h1>
     <?php if ($hint !== ''): ?><p class="hint"><?= self::escape($hint) ?></p><?php endif; ?>
     <link rel="stylesheet" href="<?= self::escape($base . $assetCss) ?>">
-    <div id="farm-page-mount" class="fe-page-mount" data-farm-editor data-page="<?= self::escape($page) ?>" data-api="<?= self::escape($base) ?>api.php"<?= $appVersion !== '' ? ' data-version="' . self::escape($appVersion) . '"' : '' ?> data-standalone-login="1" data-storage-key="farm-editor-theme" data-icons="<?= self::escape($base) ?>icons" data-logo="<?= self::escape($base) ?>assets/logo.svg"></div>
+    <div id="farm-page-mount" class="fe-page-mount" data-farm-editor data-page="<?= self::escape($page) ?>" data-api="<?= self::escape($base) ?>api.php" data-standalone-login="1" data-storage-key="farm-editor-theme" data-icons="<?= self::escape($base) ?>icons"<?= FarmRuntime::editorMountAttributes($base) ?>></div>
 </section>
 <script src="<?= self::escape($base) ?>vendor/aurorabox.min.js"></script>
 <script type="module">
@@ -155,7 +154,8 @@ final class FarmPage
         $base = self::$base;
         ?>
     </main>
-    <footer class="site-foot">AgronomyTas · standalone · <a href="<?= $base ?>docs">Documentation</a> · <a href="<?= $base ?>LICENSE">MIT License</a></footer>
+    <?php $version = FarmRuntime::appVersion(); ?>
+    <footer class="site-foot">AgronomyTas<?= $version !== '' ? ' v' . self::escape($version) : '' ?> · standalone · <a href="<?= $base ?>docs">Documentation</a> · <a href="<?= $base ?>LICENSE">MIT License</a></footer>
 </div>
 <script>
 (function () {

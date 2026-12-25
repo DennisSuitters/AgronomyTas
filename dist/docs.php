@@ -195,7 +195,8 @@ HTML,
         'title' => 'Map editor basics',
         'summary' => 'Areas, fences, gates, labels, saved views, map styles and offline maps.',
         'body' => <<<'HTML'
-<p>The map is the main workspace. The left panel lists the farm, worklist, search and layers. The map toolbar has quick actions such as location, offline save, reports, share and print.</p>
+<p>The map is the main workspace. The left panel lists the farm, worklist, search and layers for map content. The map toolbar has quick actions such as location, offline save, reports, share and print.</p>
+<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. The editor preferences, backup and offline tools open on the <strong>Preferences</strong> page at <code>/preferences</code>. Manager tools, including feature flags and the weather API key, are at the top of that server Preferences page. The report buttons on the map toolbar still open reports.</p>
 
 <h2>Areas, fences and assets</h2>
 <p>Every shape is an area or a fence line. Categories are pasture, crop, garden, building, road, fence, other, water, structure and irrigator.</p>
@@ -418,6 +419,12 @@ HTML,
     <li>Offline map areas</li>
 </ul>
 <p>When a feature is off, the API refuses its requests and the editor hides its controls.</p>
+
+<h2>Weather API key</h2>
+<p>A manager sets or clears the OpenWeatherMap API key on the server Preferences page at <code>/preferences</code>. On the same page a manager chooses the 5-day forecast or One Call 3.0 source, tests the key, and sets a weather location. The key is never shown again. The map widget shows the forecast. The page shows the time and result of the last key test.</p>
+
+<h2>App version and license</h2>
+<p>The app version comes from the <code>VERSION</code> file. It shows in the editor panel and in the page footers. AgronomyTas is free and open source under the MIT License. The page footers and the docs link to the <code>LICENSE</code> file.</p>
 
 <h2>Login page background</h2>
 <p>A manager can upload or remove a background image in <strong>Settings</strong>. JPEG, PNG, WebP and GIF files up to 8 MB are allowed. The app stores the image outside the public file paths and serves it to the sign-in page through the login background endpoint. The stored file is not served directly.</p>

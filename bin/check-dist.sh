@@ -16,8 +16,15 @@ if [ ! -f vendor/aurora-toasts/auroratoasts.mjs ]; then
   exit 1
 fi
 
+PHP="${PHP:-$(command -v php || true)}"
+if [ -z "$PHP" ] || [ ! -x "$PHP" ]; then
+  echo "php is needed for this check." >&2
+  exit 1
+fi
+
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+ROUTE_PID=""
+trap 'if [ -n "$ROUTE_PID" ]; then kill "$ROUTE_PID" 2>/dev/null || true; fi; rm -rf "$TMP"' EXIT
 
 "$BUN" build assets/editor.js --minify --format=esm --outfile "$TMP/farm-editor.js" >/dev/null
 "$BUN" build assets/style.css --minify --outfile "$TMP/farm-editor.css" >/dev/null
@@ -72,6 +79,43 @@ if ! grep -q 'data-role="gate"' lib/geometry.php; then
   echo "The stored SVG has no gate. Add it to lib/geometry.php."
   status=1
 fi
+
+# The built-in router must serve the pages and redirect old .php addresses.
+ROUTE_PORT="$("$PHP" -r '$s = stream_socket_server("tcp://127.0.0.1:0", $errno, $errstr); echo substr(strrchr(stream_socket_get_name($s, false), ":"), 1); fclose($s);')"
+"$PHP" -S "127.0.0.1:$ROUTE_PORT" -t dist dist/router.php >/dev/null 2>&1 &
+ROUTE_PID=$!
+"$PHP" -r '
+  $base = "http://127.0.0.1:" . $argv[1];
+  $opts = ["http" => ["ignore_errors" => true, "follow_location" => 0]];
+  $fetchStatus = static function (string $path) use ($base, $opts): int {
+    @file_get_contents($base . $path, false, stream_context_create($opts));
+    $code = 0;
+    foreach ($http_response_header ?? [] as $line) {
+      if (preg_match("#^HTTP/\\S+ (\\d+)#", $line, $m)) $code = (int) $m[1];
+    }
+    return $code;
+  };
+  for ($i = 0; $i < 100 && $fetchStatus("/login") === 0; $i++) usleep(100000);
+  $fail = false;
+  foreach (["/reports", "/rainfall", "/preferences"] as $path) {
+    $code = $fetchStatus($path);
+    if (!in_array($code, [200, 301, 302, 303], true)) {
+      echo "dist route $path returned $code. Check dist/router.php.\n";
+      $fail = true;
+    }
+  }
+  foreach (["/reports.php", "/rainfall.php", "/admin-features.php"] as $path) {
+    $code = $fetchStatus($path);
+    if ($code !== 301) {
+      echo "dist old address $path returned $code, expected 301.\n";
+      $fail = true;
+    }
+  }
+  exit($fail ? 1 : 0);
+' "$ROUTE_PORT" || status=1
+kill "$ROUTE_PID" 2>/dev/null || true
+wait "$ROUTE_PID" 2>/dev/null || true
+ROUTE_PID=""
 
 if [ "$status" -eq 0 ]; then
   echo "dist/ matches the sources."

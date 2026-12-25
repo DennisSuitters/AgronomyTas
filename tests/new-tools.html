@@ -921,9 +921,16 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
     check('the weather widget reload loads the forecast again',
       /Melbourne/.test(textOf('[data-el="weather-widget"]')) && /Today/.test(textOf('[data-el="weather-widget"]')),
       textOf('[data-el="weather-widget"]').slice(0, 180));
+    const reloadWeather = async () => {
+      const button = weatherWidget.querySelector('[data-action="weather-reload"]');
+      click(button);
+      await until(() => {
+        const next = weatherWidget.querySelector('[data-action="weather-reload"]');
+        return next && next !== button ? next : null;
+      }, 'weather reload');
+    };
     const weatherCallsBeforeReload = calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length;
-    click(weatherWidget.querySelector('[data-action="weather-reload"]'));
-    await until(() => calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length > weatherCallsBeforeReload, 'weather reload');
+    await reloadWeather();
     const reloadCall = calls.filter((call) => call.resource === 'weather' && call.method === 'GET').at(-1);
     check('the weather widget refresh button fetches a new forecast',
       calls.filter((call) => call.resource === 'weather' && call.method === 'GET').length > weatherCallsBeforeReload
@@ -934,7 +941,7 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
 
     /* Real 5-day data has only 5 future days. */
     forecast = { ...baseForecast, items: baseForecast.items.slice(0, 24) };
-    click(weatherWidget.querySelector('[data-action="weather-reload"]'));
+    await reloadWeather();
     await until(() => weatherWidget.querySelectorAll('[data-weather-day]').length === 5, 'five-day forecast');
     check('the day list label matches the number of future days',
       weatherWidget.querySelectorAll('[data-weather-day]').length === 5
