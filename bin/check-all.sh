@@ -257,9 +257,10 @@ run_browser_page() {
   local log="$TMP/chrome-$page.log"
   mkdir -p "$profile"
   echo "RUN  $name"
+  # Virtual time runs ahead of slow real work when several browsers run at once.
   if timeout 150 "$CHROME" --headless=new --no-sandbox --disable-gpu \
       --user-data-dir="$profile" --window-size=1440,1000 \
-      --virtual-time-budget=30000 --dump-dom \
+      --virtual-time-budget=60000 --dump-dom \
       "http://127.0.0.1:$PORT/tests/$page" >"$dom" 2>"$log"; then
     local title
     title="$(grep -o '<title>[^<]*</title>' "$dom" | head -1 | sed 's/<\/\?title>//g')"
