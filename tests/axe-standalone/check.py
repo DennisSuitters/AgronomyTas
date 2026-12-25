@@ -289,12 +289,10 @@ async def run(root):
             await cdp.call("Network.clearBrowserCookies")
             await cdp.call("Network.setCookies", {"cookies": set_jar_cookies(jar)})
 
-            await scan("account settings", "/account")
+            await scan("settings", "/account")
             await scan("users list", "/users")
             await scan("add user", "/users/add")
-            await scan("features", "/features")
             if (root / "reports.php").exists():
-                await scan("preferences", "/preferences")
                 await scan("reports", "/reports")
                 await scan("rainfall", "/rainfall")
             await scan("sign out confirmation", "/logout")
@@ -309,7 +307,7 @@ async def run(root):
             check("temporary demo signs in", demo_status in (200, 303), f"demo login {demo_status}")
             await cdp.call("Network.clearBrowserCookies")
             await cdp.call("Network.setCookies", {"cookies": set_jar_cookies(jar_demo)})
-            await scan("demo account settings", "/account")
+            await scan("demo settings", "/account")
             await scan("demo sign out confirmation", "/logout")
 
             # Demo editor keeps Sign out visible and enabled, and it signs out.

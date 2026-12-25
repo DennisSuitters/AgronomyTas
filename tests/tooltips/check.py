@@ -57,6 +57,10 @@ TIP_STATE = r"""
     rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
     hovered: el.matches(':hover'),
     tipOpen: el.classList.contains('is-tip-open'),
+    pending: el.classList.contains('is-tip-pending'),
+    dismissed: el.classList.contains('is-tip-dismissed'),
+    outlineStyle: es.outlineStyle,
+    outlineWidth: es.outlineWidth,
     focused: document.activeElement === el,
     focusVisible: el.matches(':focus-visible'),
     visibility: s.visibility,
@@ -120,6 +124,25 @@ async def press_tab(cdp, shift=False):
             "modifiers": modifiers,
         })
     await asyncio.sleep(0.02)
+
+
+async def press_escape(cdp):
+    for kind in ("rawKeyDown", "keyUp"):
+        await cdp.call("Input.dispatchKeyEvent", {
+            "type": kind,
+            "key": "Escape",
+            "code": "Escape",
+            "windowsVirtualKeyCode": 27,
+            "nativeVirtualKeyCode": 27,
+        })
+    await asyncio.sleep(0.2)
+
+
+async def touch(cdp, kind, x=0, y=0, ident=1):
+    points = [] if kind == "touchEnd" else [
+        {"x": x, "y": y, "id": ident, "radiusX": 2, "radiusY": 2, "force": 1},
+    ]
+    await cdp.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
 
 
 async def tab_until(cdp, selector, limit=180):
@@ -208,7 +231,9 @@ def visible_style_ok(state, expected_label):
 
 
 def detail(state):
-    return (f"{state.get('label')} side {state.get('side')} description {state.get('description')!r} content {state.get('content')!r} "
+    if state.get("missing"):
+        return "missing"
+    return (f"{state.get('label')} side {state.get('side')} dismissed {state.get('dismissed')} description {state.get('description')!r} content {state.get('content')!r} "
             f"rect {tuple(round(state['rect'][k]) for k in ('left', 'top', 'right', 'bottom'))} "
             f"box {[round(v) for v in state.get('box', [])]} vp {state.get('vw')}x{state.get('vh')} "
             f"{state.get('background')}/{state.get('color')} {state.get('position')} z {state.get('zIndex')} "
@@ -359,6 +384,53 @@ async def run(root):
                   and inside_viewport(focus_still),
                   f"hover off {hover_off.get('visibility')} | focus {detail(focus_still)}")
 
+            # Escape dismisses a focused tooltip; moving tab focus away and back shows it again.
+            focus_selector = ".fe-sidebar.fe-left [data-action='rename-farm']"
+            await tab_until(cdp, focus_selector)
+            await asyncio.sleep(0.1)
+            await press_escape(cdp)
+            escaped_focus = await tip_state(cdp, focus_selector)
+            await press_tab(cdp)
+            await press_tab(cdp, shift=True)
+            refocused = await wait_tip(cdp, focus_selector, 1.0)
+            check("Escape closes the focused tooltip, and tabbing away and back shows it again",
+                  escaped_focus.get("focused") and escaped_focus.get("dismissed")
+                  and escaped_focus.get("visibility") == "hidden"
+                  and refocused.get("focused") and refocused.get("focusVisible")
+                  and not refocused.get("dismissed") and refocused.get("visibility") == "visible",
+                  f"escaped {detail(escaped_focus)} | back {detail(refocused)}")
+            await cdp.evaluate("document.activeElement?.blur()")
+
+            # Escape also dismisses a hovered tooltip until the pointer leaves and returns.
+            hover_escape_selector = ".fe-sidebar.fe-left [data-action='rename-farm']"
+            center = await center_of(cdp, hover_escape_selector)
+            await move_mouse(cdp, center["x"], center["y"])
+            await wait_tip(cdp, hover_escape_selector)
+            await press_escape(cdp)
+            escaped_hover = await tip_state(cdp, hover_escape_selector)
+            await move_mouse(cdp, 720, 300)
+            await move_mouse(cdp, center["x"], center["y"])
+            rehover = await wait_tip(cdp, hover_escape_selector)
+            check("Escape closes the hovered tooltip, and moving the pointer away and back shows it again",
+                  escaped_hover.get("hovered") and escaped_hover.get("visibility") == "hidden"
+                  and rehover.get("hovered") and not rehover.get("dismissed")
+                  and rehover.get("visibility") == "visible",
+                  f"escaped {detail(escaped_hover)} | back {detail(rehover)}")
+            await move_mouse(cdp, 720, 300)
+
+            # Any tooltip control adds an aria-description after its label.
+            desc_selector = ".fe-map-toolbar [data-action='toggle-map-only']"
+            await cdp.evaluate("document.querySelector('.fe-map-toolbar [data-action=\"toggle-map-only\"]').setAttribute('aria-description', 'Shows only the map')")
+            center = await center_of(cdp, desc_selector)
+            await move_mouse(cdp, center["x"], center["y"])
+            desc_tip = await wait_tip(cdp, desc_selector)
+            check("a tooltip on any control shows its aria-description after the label",
+                  desc_tip.get("hovered") and visible_style_ok(desc_tip, desc_tip.get("label") or "")
+                  and side_ok(desc_tip) and inside_viewport(desc_tip),
+                  detail(desc_tip))
+            await cdp.evaluate("document.querySelector('.fe-map-toolbar [data-action=\"toggle-map-only\"]').removeAttribute('aria-description')")
+            await move_mouse(cdp, 720, 300)
+
             # Tooltips in each theme: default (light), dark and high contrast.
             theme_selector = ".fe-sidebar.fe-left [data-action='rename-farm']"
             for theme, theme_name in [("light", "default"), ("dark", "dark"), ("hc", "high contrast")]:
@@ -475,7 +547,13 @@ async def run(root):
                     "type": "touchStart",
                     "touchPoints": [{"x": center["x"], "y": center["y"], "id": 2, "radiusX": 2, "radiusY": 2, "force": 1}],
                 })
-                await asyncio.sleep(0.85)
+                await asyncio.sleep(0.15)
+                touch_pending = await tip_state(cdp, touch_selector)
+                check("a touch press shows a pending outline before the long press opens the tooltip",
+                      touch_pending.get("pending") and not touch_pending.get("tipOpen")
+                      and touch_pending.get("outlineStyle") == "solid" and touch_pending.get("outlineWidth") == "2px",
+                      detail(touch_pending))
+                await asyncio.sleep(0.7)
                 touch_state = await tip_state(cdp, touch_selector)
                 touch_image = await screenshot(cdp)
                 touch_pixels, touch_pixels_detail = pixel_check(touch_image, touch_state)
@@ -491,11 +569,61 @@ async def run(root):
                   };
                 })()""")
                 check("a real touch long press shows the tooltip and blocks the tap action",
-                      touch_state.get("tipOpen") and visible_style_ok(touch_state, touch_state.get("label") or "")
+                      touch_state.get("tipOpen") and not touch_state.get("pending")
+                      and touch_state.get("outlineStyle") == "none"
+                      and visible_style_ok(touch_state, touch_state.get("label") or "")
                       and side_ok(touch_state) and inside_viewport(touch_state) and touch_pixels
                       and touch_end.get("open") and touch_end.get("rawClicks") == 1
                       and not touch_end.get("collapsed"),
                       f"end {touch_end} | {detail(touch_state)} | {touch_pixels_detail}")
+                await cdp.evaluate("document.querySelector('[data-tooltip].is-tip-open')?.classList.remove('is-tip-open')")
+
+                # A quick touch tap toggles the panel and leaves no tooltip from sticky hover.
+                drag_selector = ".fe-panel-handle-left"
+                center = await center_of(cdp, drag_selector)
+                await touch(cdp, "touchStart", center["x"], center["y"], 4)
+                await asyncio.sleep(0.05)
+                await touch(cdp, "touchEnd")
+                await asyncio.sleep(0.45)
+                tap_state = await tip_state(cdp, drag_selector)
+                collapsed_after_tap = await cdp.evaluate("document.querySelector('.fe-app').classList.contains('is-left-collapsed')")
+                check("a quick touch tap on a handle toggles the panel and leaves no tooltip open",
+                      collapsed_after_tap and not tap_state.get("tipOpen") and not tap_state.get("pending")
+                      and tap_state.get("visibility") == "hidden",
+                      f"collapsed {collapsed_after_tap} | {detail(tap_state)}")
+                center = await center_of(cdp, drag_selector)
+                await touch(cdp, "touchStart", center["x"], center["y"], 5)
+                await asyncio.sleep(0.05)
+                await touch(cdp, "touchEnd")
+                await asyncio.sleep(0.35)
+
+                # Long press the panel handle itself: its tip shows and the panel stays open.
+                handle_width = await cdp.evaluate("Math.round(document.querySelector('#fe-left-panel').getBoundingClientRect().width)")
+                center = await center_of(cdp, drag_selector)
+                await touch(cdp, "touchStart", center["x"], center["y"], 6)
+                await asyncio.sleep(0.15)
+                handle_pending = await tip_state(cdp, drag_selector)
+                await asyncio.sleep(0.7)
+                handle_tip = await tip_state(cdp, drag_selector)
+                handle_image = await screenshot(cdp)
+                handle_pixels, handle_pixels_detail = pixel_check(handle_image, handle_tip)
+                await touch(cdp, "touchEnd")
+                await asyncio.sleep(0.3)
+                handle_after = await cdp.evaluate("""(() => {
+                  const handle = document.querySelector('.fe-panel-handle-left');
+                  return {
+                    width: Math.round(document.querySelector('#fe-left-panel').getBoundingClientRect().width),
+                    collapsed: document.querySelector('.fe-app').classList.contains('is-left-collapsed'),
+                    open: handle.classList.contains('is-tip-open'),
+                  };
+                })()""")
+                check("a real touch long press on a panel handle shows its name, width and shortcut without dragging or toggling the panel",
+                      handle_pending.get("pending") and handle_tip.get("tipOpen") and not handle_tip.get("pending")
+                      and visible_style_ok(handle_tip, handle_tip.get("label") or "")
+                      and side_ok(handle_tip) and inside_viewport(handle_tip) and handle_pixels
+                      and handle_after.get("width") == handle_width and not handle_after.get("collapsed")
+                      and handle_after.get("open"),
+                      f"after {handle_after} width before {handle_width} | {detail(handle_tip)} | {handle_pixels_detail}")
                 await cdp.evaluate("document.querySelector('[data-tooltip].is-tip-open')?.classList.remove('is-tip-open')")
             finally:
                 await cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": False})

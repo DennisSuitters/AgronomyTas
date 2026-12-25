@@ -400,7 +400,7 @@ window.fetch = async (input, init = {}) => {
       }
       const settingsResponse = { ...weatherSettings };
       if (Object.hasOwn(body, 'api_key') && weatherSettings.mode === 'onecall' && String(body.api_key || '').startsWith('badcall')) {
-        settingsResponse.warning = 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Preferences > Weather API key, or switch the forecast source to 5-day forecast.';
+        settingsResponse.warning = 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Settings > Weather API key, or switch the forecast source to 5-day forecast.';
       }
       return json(settingsResponse);
     }
@@ -418,7 +418,7 @@ window.fetch = async (input, init = {}) => {
       return json({ error: 'Paste or save an OpenWeatherMap API key first.' }, 400);
     }
     if (key.startsWith('bad')) {
-      return json({ error: 'OpenWeatherMap rejected the API key. Check the key in Preferences > Weather API key.' }, 502);
+      return json({ error: 'OpenWeatherMap rejected the API key. Check the key in Settings > Weather API key.' }, 502);
     }
     return json({ ok: true, place: 'Melbourne', message: 'OpenWeatherMap accepted the key for Melbourne.' });
   }

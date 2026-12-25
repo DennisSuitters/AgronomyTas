@@ -364,40 +364,19 @@ final class FarmAccounts
         return $this->publicRow($updated);
     }
 
-    public function updateProfile(int $id, string $name, string $email): array
+    public static function normalizeTheme(mixed $theme): string
     {
-        return $this->updateUser($id, ['name' => $name, 'email' => $email]);
+        $value = strtolower(trim((string) $theme));
+        return in_array($value, ['light', 'dark', 'hc'], true) ? $value : 'light';
     }
 
-    public function changePassword(int $id, string $currentPassword, string $newPassword): void
+    /** Save the signed-in user's theme choice. */
+    public function setTheme(int $id, string $theme): void
     {
-        $user = $this->userById($id);
-        if ($user === null) {
-            throw new InvalidArgumentException('That user was not found.');
-        }
-        if (!farm_password_verify($currentPassword, $user['password_hash'])) {
-            throw new InvalidArgumentException('The current password is not right.');
-        }
-        $this->setPassword($id, $newPassword);
-    }
-
-    public function setPassword(int $id, string $newPassword): void
-    {
-        $this->validatePassword($newPassword);
         $stmt = $this->pdo->prepare(
-            "UPDATE `{$this->users}` SET `password_hash` = ?, `updated_at` = CURRENT_TIMESTAMP WHERE `id` = ?"
+            "UPDATE `{$this->users}` SET `theme` = ? WHERE `id` = ?"
         );
-        $stmt->execute([farm_password_hash($newPassword), $id]);
-    }
-
-    public function setActive(int $id, bool $active): array
-    {
-        return $this->updateUser($id, ['active' => $active]);
-    }
-
-    public function setTwoFactor(int $id, bool $enabled): array
-    {
-        return $this->updateUser($id, ['two_factor' => $enabled]);
+        $stmt->execute([self::normalizeTheme($theme), $id]);
     }
 
     public function recordLogin(int $id): void
@@ -652,6 +631,7 @@ final class FarmAccounts
             'farms' => $farms,
             'active' => (bool) (int) ($row['active'] ?? 1),
             'two_factor' => (bool) (int) ($row['two_factor'] ?? 0),
+            'theme' => self::normalizeTheme($row['theme'] ?? 'light'),
             'last_login_at' => $row['last_login_at'] !== null && $row['last_login_at'] !== '' ? (string) $row['last_login_at'] : '',
             'created_at' => (string) ($row['created_at'] ?? ''),
             'updated_at' => (string) ($row['updated_at'] ?? ''),

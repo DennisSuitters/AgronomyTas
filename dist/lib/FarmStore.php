@@ -5,7 +5,7 @@ require_once __DIR__ . '/geometry.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 27;
+    public const SCHEMA_VERSION = 28;
     public const CATEGORIES = ['pasture', 'crop', 'garden', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
     public const ASSET_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Shed', 'Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
     public const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
@@ -803,6 +803,7 @@ CREATE TABLE IF NOT EXISTS `$this->users` (
     `farms` VARCHAR(500) NOT NULL DEFAULT '[]',
     `active` TINYINT(1) NOT NULL DEFAULT 1,
     `two_factor` TINYINT(1) NOT NULL DEFAULT 0,
+    `theme` VARCHAR(8) NOT NULL DEFAULT 'light',
     `last_login_at` DATETIME NULL DEFAULT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -812,6 +813,9 @@ CREATE TABLE IF NOT EXISTS `$this->users` (
     KEY `active_idx` (`active`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
+        if (!$this->columnExists($this->users, 'theme')) {
+            $this->pdo->exec("ALTER TABLE `{$this->users}` ADD COLUMN `theme` VARCHAR(8) NOT NULL DEFAULT 'light' AFTER `two_factor`");
+        }
 
         $this->pdo->exec(<<<SQL
 CREATE TABLE IF NOT EXISTS `$this->passwordResets` (
@@ -9184,7 +9188,7 @@ SQL);
         ];
     }
 
-    /** Save the result of the last weather key test for the Preferences page. */
+    /** Save the result of the last weather key test for the Settings page. */
     public function recordWeatherKeyTest(bool $ok, string $message): void
     {
         $this->metaSet('weather_key_test:' . $this->farmId, json_encode([
@@ -9315,7 +9319,7 @@ SQL);
     {
         $key = $this->weatherKey();
         if ($key === '') {
-            throw new FarmStoreError(400, 'Add an OpenWeatherMap API key in Preferences > Weather API key first.');
+            throw new FarmStoreError(400, 'Add an OpenWeatherMap API key in Settings > Weather API key first.');
         }
         if ($lat === null || $lng === null) {
             [$lat, $lng] = $this->weatherCoordinates();
@@ -9375,9 +9379,9 @@ SQL);
         }
         if ($status === 401 || $status === 403) {
             if ($oneCall) {
-                throw new FarmStoreError(502, 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Preferences > Weather API key, or switch the forecast source to 5-day forecast.');
+                throw new FarmStoreError(502, 'OpenWeatherMap rejected the API key for One Call 3.0. A 5-day key cannot call One Call 3.0. Check the key in Settings > Weather API key, or switch the forecast source to 5-day forecast.');
             }
-            throw new FarmStoreError(502, 'OpenWeatherMap rejected the API key. Check the key in Preferences > Weather API key.');
+            throw new FarmStoreError(502, 'OpenWeatherMap rejected the API key. Check the key in Settings > Weather API key.');
         }
         if ($status === 429) {
             throw new FarmStoreError(502, 'OpenWeatherMap rate limit reached. Try again in a few minutes.');

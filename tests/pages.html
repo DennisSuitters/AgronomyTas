@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <title>Page views check</title>
 <!--
-  Check the separate editor page views (Reports, Rainfall log, Preferences)
+  Check the separate editor page views (Reports, Rainfall log)
   with a fake API: the report buttons and a report dialog, the rain list with
   add and delete, the preferences sections, the back-to-map link, the
-  weather error link to Preferences, and the version label.
+  weather error link to Settings, and the version label.
   The page reads and writes no farm data.
   Run: bin/check-all.sh browser:pages.html
 -->
@@ -49,16 +49,26 @@ const rainPosts = [];
 const rainDeletes = [];
 let weatherConfigured = false;
 let weatherFailMessage = '';
-const authHeaders = {
+let userTheme = 'light';
+let themeFail = false;
+const themePatches = [];
+const authHeaders = () => ({
   'X-Farm-User-Role': 'manager',
   'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
-};
-const ok = (data, status = 200) => json(data, status, authHeaders);
+  'X-Farm-User-Theme': userTheme,
+});
+const ok = (data, status = 200) => json(data, status, authHeaders());
 
 installFetch(async ({ resource, method, params, body }) => {
   if (resource === 'auth') {
     if (method === 'DELETE') return new Response(null, { status: 204 });
-    return ok({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*' } });
+    if (method === 'PATCH') {
+      themePatches.push(body);
+      if (themeFail) return json({ error: 'The theme could not be saved.' }, 500);
+      userTheme = ['light', 'dark', 'hc'].includes(body?.theme) ? body.theme : 'light';
+      return ok({ theme: userTheme, user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*', theme: userTheme } });
+    }
+    return ok({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*', theme: userTheme } });
   }
   if (resource === 'farms') return ok(farms);
   if (resource === 'features') return ok(features);
@@ -223,9 +233,9 @@ const backLinkOk = (panel) => {
       clearKeys('check-pages-prefs');
     }
 
-    /* Weather key error on the map links to the server Preferences page. */
+    /* Weather key error on the map links to Site settings on the Settings page. */
     weatherConfigured = true;
-    weatherFailMessage = 'OpenWeatherMap rejected the API key. Check the key in Preferences > Weather API key.';
+    weatherFailMessage = 'OpenWeatherMap rejected the API key. Check the key in Settings > Weather API key.';
     const weatherHost = makeHost('data-standalone-login="1" data-version="9.9.9"', { storageKey: 'check-pages-weather' });
     const weatherEditor = createFarmEditor(weatherHost, { storageKey: 'check-pages-weather' });
     try {
@@ -233,41 +243,99 @@ const backLinkOk = (panel) => {
         const node = weatherHost.querySelector('[data-el="weather-widget"]');
         return node && !node.hidden && /Weather API key/.test(node.textContent) ? node : null;
       }, 'weather error widget');
-      const link = widget.querySelector('a[href="preferences"]');
-      check('the weather key error keeps the message and links managers to Preferences',
-        /Preferences > Weather API key/.test(widget.textContent)
-          && Boolean(link) && link.textContent.trim() === 'Open Preferences',
+      const link = widget.querySelector('a[href="account#site-settings"]');
+      check('the weather key error keeps the message and links managers to Settings',
+        /Settings > Weather API key/.test(widget.textContent)
+          && Boolean(link) && link.textContent.trim() === 'Open Settings',
         widget.textContent.trim().slice(0, 160));
       const version = weatherHost.querySelector('[data-el="app-version"]');
       check('the editor shows the app version from the mount data', Boolean(version) && version.textContent.trim() === 'v9.9.9',
         version?.textContent || 'no version');
       const userRow = weatherHost.querySelector('.fe-sidebar.fe-right > .fe-user-row');
-      const userName = userRow?.querySelector('.fe-user-name');
+      const themeRow = weatherHost.querySelector('.fe-sidebar.fe-right > .fe-theme-row');
+      const userName = themeRow?.querySelector('.fe-user-name');
+      const themeSelect = themeRow?.querySelector('[data-el="theme-select"]');
       const userButtons = userRow
         ? [...userRow.querySelectorAll('.fe-user-links .fe-mini:not([hidden]), [data-action="sign-out"]')]
         : [];
       const rowBox = userRow?.getBoundingClientRect();
-      const nameBox = userName?.getBoundingClientRect();
-      const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
       const buttonBoxes = userButtons.map((button) => button.getBoundingClientRect());
-      const wrapped = Boolean(rowBox && nameBox) && buttonBoxes.some((box) => box.top >= nameBox.bottom - 1);
       const inside = Boolean(rowBox) && buttonBoxes.every((box) => box.left >= rowBox.left - 1 && box.right <= rowBox.right + 1
         && box.top >= rowBox.top - 1 && box.bottom <= rowBox.bottom + 1);
-      check('the account bar wraps its buttons below the user name at the default panel width without overlap or overflow',
-        Boolean(rowBox && nameBox) && userButtons.length >= 6 && rowBox.width <= 360
-          && rowBox.height > 40 && wrapped && inside
-          && buttonBoxes.every((box) => !overlaps(box, nameBox))
+      check('the account bar keeps its buttons inside the default panel width without overflow',
+        Boolean(rowBox) && userButtons.length >= 5 && rowBox.width <= 360 && inside
+          && !userRow.querySelector('a[href="preferences"]')
           && userRow.scrollWidth <= userRow.clientWidth + 1,
         `row ${Math.round(rowBox?.width || 0)}x${Math.round(rowBox?.height || 0)}, buttons ${userButtons.length}, `
-          + `name ${Math.round(nameBox?.width || 0)}x${Math.round(nameBox?.height || 0)}, `
-          + `scroll ${userRow?.scrollWidth}/${userRow?.clientWidth}, wrapped ${wrapped}, inside ${inside}, `
+          + `scroll ${userRow?.scrollWidth}/${userRow?.clientWidth}, inside ${inside}, `
           + buttonBoxes.map((box) => `${Math.round(box.left)}..${Math.round(box.right)} y${Math.round(box.top)}`).join(' '));
+      const themeRowBox = themeRow?.getBoundingClientRect();
+      const nameBox = userName?.getBoundingClientRect();
+      const selectBox = themeSelect?.getBoundingClientRect();
+      check('the user name and role sit at the left of the theme row, level with the theme dropdown',
+        Boolean(themeRowBox && nameBox && selectBox) && userName.textContent.includes('Morgan Lee')
+          && userName.textContent.includes('manager')
+          && nameBox.left >= themeRowBox.left - 1 && nameBox.right <= selectBox.left + 1
+          && selectBox.right <= themeRowBox.right + 1
+          && Math.abs((nameBox.top + nameBox.bottom) / 2 - (selectBox.top + selectBox.bottom) / 2) <= 4
+          && themeRowBox.height <= 40,
+        `row ${Math.round(themeRowBox?.left || 0)}..${Math.round(themeRowBox?.right || 0)} h${Math.round(themeRowBox?.height || 0)}, `
+          + `name ${Math.round(nameBox?.left || 0)}..${Math.round(nameBox?.right || 0)} y${Math.round(nameBox?.top || 0)}..${Math.round(nameBox?.bottom || 0)}, `
+          + `select ${Math.round(selectBox?.left || 0)}..${Math.round(selectBox?.right || 0)} y${Math.round(selectBox?.top || 0)}..${Math.round(selectBox?.bottom || 0)}, `
+          + `text "${userName?.textContent?.trim() || ''}"`);
+      const themeValues = themeSelect ? [...themeSelect.options].map((option) => option.value) : [];
+      check('the right pane top bar has a theme dropdown with light, dark and high contrast options',
+        Boolean(themeSelect) && themeValues.join(',') === 'light,dark,hc' && themeSelect.value === 'light',
+        `select ${Boolean(themeSelect)}, values ${themeValues.join(',')}, value ${themeSelect?.value}`);
+      if (themeSelect) {
+        themeSelect.value = 'dark';
+        themeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      await until(() => userTheme === 'dark' && document.body.dataset.theme === 'dark', 'saved theme');
+      check('choosing a theme updates the page, saves it to the user account and keeps the dropdown in step',
+        document.body.dataset.theme === 'dark' && themeSelect?.value === 'dark'
+          && themePatches.length === 1 && themePatches[0]?.theme === 'dark',
+        `theme ${document.body.dataset.theme}, value ${themeSelect?.value}, patches ${JSON.stringify(themePatches)}`);
+      themeFail = true;
+      if (themeSelect) {
+        themeSelect.value = 'hc';
+        themeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const themeFailToast = await until(() => [...document.querySelectorAll('.aurora-toast')]
+        .find((node) => /could not be saved to your account/.test(node.textContent || '')), 'theme save failure toast');
+      const themeFailText = themeFailToast?.textContent || '';
+      check('a failed account theme save shows a clear message and writes no local fallback',
+        /It applies until you reload\./.test(themeFailText)
+          && !/saved on this device/.test(themeFailText)
+          && document.body.dataset.theme === 'hc' && themeSelect?.value === 'hc'
+          && userTheme === 'dark' && themePatches.length === 2
+          && !localStorage.getItem('check-pages-weather-theme'),
+        `toast "${themeFailText}", page theme ${document.body.dataset.theme}, server theme ${userTheme}, patches ${JSON.stringify(themePatches)}, local ${localStorage.getItem('check-pages-weather-theme')}`);
+      themeFail = false;
     } finally {
       weatherEditor.destroy();
       weatherHost.remove();
       clearKeys('check-pages-weather');
       weatherConfigured = false;
       weatherFailMessage = '';
+    }
+
+    /* The account theme comes back in a new editor for the same user. */
+    document.body.dataset.theme = 'light';
+    const themeHost = makeHost('data-standalone-login="1"', { storageKey: 'check-pages-theme-reload' });
+    const themeEditor = createFarmEditor(themeHost, { storageKey: 'check-pages-theme-reload' });
+    try {
+      await until(() => document.body.dataset.theme === 'dark'
+        && themeHost.querySelector('[data-el="theme-select"]')?.value === 'dark', 'saved user theme');
+      check('the saved user theme comes back in a new editor',
+        document.body.dataset.theme === 'dark' && themeHost.querySelector('[data-el="theme-select"]')?.value === 'dark',
+        `theme ${document.body.dataset.theme}, value ${themeHost.querySelector('[data-el="theme-select"]')?.value}`);
+    } finally {
+      themeEditor.destroy();
+      themeHost.remove();
+      clearKeys('check-pages-theme-reload');
+      userTheme = 'light';
+      document.body.dataset.theme = 'light';
     }
 
     check('no page errors happened during the checks', errors.length === 0, errors.join(' | '));

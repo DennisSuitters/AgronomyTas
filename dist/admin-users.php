@@ -36,7 +36,7 @@ FarmPage::begin('Users', $user, ['base' => $base]);
         <p>No users found.</p>
     <?php else: ?>
         <div class="table-wrap" role="region" aria-label="Users table, scroll sideways for more columns" tabindex="0">
-            <table class="data">
+            <table class="data users-table">
                 <thead>
                     <tr>
                         <th scope="col">Username</th>
@@ -73,6 +73,6 @@ FarmPage::begin('Users', $user, ['base' => $base]);
             </table>
         </div>
     <?php endif; ?>
-    <p class="hint" style="margin-top: 12px;">To change which features are on, open <a href="<?= $base ?>preferences">Preferences</a>.</p>
+    <p class="hint" style="margin-top: 12px;">To change which features are on, open <a href="<?= $base ?>account#site-settings">Settings → Site settings</a>.</p>
 </section>
 <?php FarmPage::end(); ?>

@@ -187,7 +187,7 @@ FarmPage::begin('Sign in', null, [
     'loginBackgroundOverlay' => $backgroundOverlay,
 ]);
 ?>
-<section class="page-card login-card" aria-labelledby="login-title">
+<section class="page-card login-card is-narrow" aria-labelledby="login-title">
     <img class="login-logo" src="<?= $base ?>assets/logo.svg" alt="AgronomyTas" width="64" height="64">
     <?php if ($info !== ''): ?>
         <?php FarmPage::alert('info', $info); ?>

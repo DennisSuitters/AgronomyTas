@@ -95,11 +95,11 @@ $pages = [
 
 <h2>Example farm and demo account</h2>
 <p>A new database gets an example farm with areas, fences, gates, animals, records, reminders and rainfall. It also has example photos, share links, a backup snapshot, an API token, a webhook and alert history. It shows the main features without any setup.</p>
-<p>The demo account opens this farm in read-only mode. You can look at maps, records, reports and account details. The app blocks changes to the demo data and account settings. Use a normal account to edit data.</p>
+<p>The demo account opens this farm in read-only mode. You can look at maps, records, reports and account details. The app blocks changes to the demo data. Use a normal account to edit data.</p>
 
 <h2>Server routing</h2>
 <p>Serve the folder with <code>router.php</code>, Apache with the included <code>.htaccess</code>, or Nginx. The router and the rewrite rules keep editor files behind sign-in. The sign-in page, install page and documentation stay public.</p>
-<p>Clean URLs use mod_rewrite rules in <code>.htaccess</code> or the same routes in <code>router.php</code>: <code>/login</code>, <code>/install</code>, <code>/account</code>, <code>/users</code>, <code>/users/5</code>, <code>/preferences</code>, <code>/reports</code>, <code>/rainfall</code>, <code>/docs</code> and <code>/docs/map</code>. Old <code>.php</code> addresses such as <code>/login.php</code>, <code>/account.php</code> and <code>/docs.php?page=map</code> redirect to the clean URL.</p>
+<p>Clean URLs use mod_rewrite rules in <code>.htaccess</code> or the same routes in <code>router.php</code>: <code>/login</code>, <code>/install</code>, <code>/account</code>, <code>/users</code>, <code>/users/5</code>, <code>/reports</code>, <code>/rainfall</code>, <code>/docs</code> and <code>/docs/map</code>. Old <code>.php</code> addresses such as <code>/login.php</code>, <code>/account.php</code> and <code>/docs.php?page=map</code> redirect to the clean URL. The old <code>/preferences</code> and <code>/features</code> pages now open the <strong>Site settings</strong> group on the Settings page.</p>
 <p>Unknown addresses and missing pages show a short page-not-found screen with links to the map, sign in and docs.</p>
 <h2>Nginx example</h2>
 <p>Use this <code>server</code> block as a starting point. Set the folder, server name and PHP-FPM socket for your server. The first location blocks hide private files. Static files go through <code>router.php</code> so the sign-in gate still runs. Clean URLs and missing paths also go to <code>router.php</code> with the <code>file</code> query used by the Apache rules.</p>
@@ -168,7 +168,7 @@ HTML,
 <p>The link list shows expiry, creator, layer scope, hidden notes, passcode state and use count. It hides visitor IP addresses for the demo account.</p>
 
 <h2>Backup snapshot</h2>
-<p><strong>Preferences → Backup → Snapshots</strong> lists one snapshot: “Example snapshot after setup”, made by “Demo data”. It holds the example farm with both photos. The demo account can view the list; restore and delete need a manager.</p>
+<p><strong>Settings → Farm tools → Backup → Snapshots</strong> lists one snapshot: “Example snapshot after setup”, made by “Demo data”. It holds the example farm with both photos. The demo account can view the list; restore and delete need a manager.</p>
 
 <h2>API token and webhook</h2>
 <p>These are manager-only items. The demo account cannot open them.</p>
@@ -178,13 +178,13 @@ HTML,
 </ul>
 
 <h2>Alert history</h2>
-<p>Two alert delivery rows are seeded: one email and one webhook, both with status “sent” and two items. The example farm shows a last-sent time in <strong>Preferences → Outside-editor alerts</strong>. The demo account can read this status.</p>
+<p>Two alert delivery rows are seeded: one email and one webhook, both with status “sent” and two items. The example farm shows a last-sent time in <strong>Settings → Farm tools → Outside-editor alerts</strong>. The demo account can read this status.</p>
 
 <h2>Demo account limits</h2>
 <ul>
     <li>The demo account can open only the example farm. Other farms are refused.</li>
-    <li>Changes to farm data, account settings and login background are refused.</li>
-    <li>It cannot open the users page, preferences page, sign-in log, active sessions, API tokens or webhooks.</li>
+    <li>Changes to farm data, user details and the login background are refused. The theme choice is allowed.</li>
+    <li>It cannot open the users page, site settings, sign-in log, active sessions, API tokens or webhooks. Its Settings page shows only the read-only notice and the theme choice.</li>
     <li>It does not publish presence or show visitor IP addresses.</li>
     <li>Use <strong>Sign out</strong> in the map panel or the page menu to end the demo session. Sign out returns to the sign-in page.</li>
 </ul>
@@ -199,11 +199,12 @@ HTML,
 
 <h2>Panels and the map</h2>
 <p>Each side panel has a handle on the map edge. Click the handle to hide or show the panel. Drag the handle to change the panel width. The arrow on the handle shows the direction it moves.</p>
-<p>With a handle in focus, press the left or right arrow key to change the panel width by 16 px, or hold Shift for 64 px. Press Home, or double-click the handle, to go back to the default width. On a window at least 1101 px wide, the <strong>Reset layout</strong> button in the map toolbar shows both panels at their default widths. Hover or focus a handle to see its name and shortcut, and its width while the panel is open. On a touch screen, press and hold the handle to see its tip.</p>
+<p>With a handle in focus, press the left or right arrow key to change the panel width by 16 px, or hold Shift for 64 px. Press Home, or double-click the handle, to go back to the default width. On a window at least 1101 px wide, the <strong>Reset layout</strong> button in the map toolbar shows both panels at their default widths. Hover or focus a handle to see its name and shortcut, and its width while the panel is open. Press <strong>Esc</strong> to close a tip. On a touch screen, press and hold the handle to see its tip; a quick tap does not leave a tip open.</p>
 <p>Press <strong>[</strong> to hide or show the left panel, or <strong>]</strong> to hide or show the right panel. The <strong>Map only</strong> button in the map toolbar hides both panels, and a second click shows them again.</p>
+<p>Your user name and role sit at the top left of the right panel. The <strong>Theme</strong> dropdown on the same line switches between <strong>Light</strong>, <strong>Dark</strong> and <strong>High contrast</strong>. When you are signed in, the editor remembers your choice on your user account. Without an account, it remembers the choice in this browser.</p>
 <p>The editor remembers each panel's open or closed state and width in this browser. A wide screen and a smaller screen keep separate choices. When the window gets smaller, the editor shrinks a panel that would leave less than 240 px for the map. If a panel that holds the focus closes, focus moves to its handle. On a narrow screen the left list slides over the map, and the right handle is available from 701 px up.</p>
 
-<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. The editor preferences, backup and offline tools open on the <strong>Preferences</strong> page at <code>/preferences</code>. Manager tools, including feature flags and the weather API key, are at the top of that server Preferences page. The report buttons on the map toolbar still open reports.</p>
+<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. The backup and offline tools open in the <strong>Farm tools</strong> section of the <strong>Settings</strong> page at <code>/account</code>. Manager tools, including feature flags, the weather API key and the login page background, are in the <strong>Site settings</strong> group on that same page. The report buttons on the map toolbar still open reports.</p>
 
 <h2>Areas, fences and assets</h2>
 <p>Every shape is an area or a fence line. Categories are pasture, crop, garden, building, road, fence, other, water, structure and irrigator.</p>
@@ -391,14 +392,16 @@ HTML,
         <tr><td>Worker</td><td>Add and edit animals, area records, animal records, weights, photos and reminders. Cannot change farm structure, farm settings, saved views, imports, exports or backups. Cannot delete.</td></tr>
         <tr><td>Editor</td><td>Edit daily farm records and areas, fences and gates. Cannot delete, use bulk actions, import, export or restore backups.</td></tr>
         <tr><td>Manager</td><td>All actions: edits, deletes, bulk actions, imports, exports, backups, users, feature flags and login background.</td></tr>
-        <tr><td>Demo</td><td>Read-only showcase account for the example farm. Can view farm data, the share link list and the backup snapshot list. Cannot change data or account settings, or open account, session, sign-in log, token or webhook data. Can sign out.</td></tr>
+        <tr><td>Demo</td><td>Read-only showcase account for the example farm. Can view farm data, the share link list and the backup snapshot list. Cannot change data, user details or site settings, or open session, sign-in log, token or webhook data. Can sign out.</td></tr>
     </tbody>
 </table>
 </div>
 
 <h2>Accounts and sign-in</h2>
 <ul>
-    <li>A manager creates and edits accounts on the Users page. An account has a username, name, email, role, allowed farms, active flag and two-step sign-in flag.</li>
+    <li>A manager creates and edits accounts on the Users page. An account has a username, name, email, password, role, allowed farms, active flag and two-step sign-in flag.</li>
+    <li>Allowed farms use a tag field with a dropdown of all farms. Each farm tag has a small × button to remove it. Only a manager with access to all farms can change this list.</li>
+    <li>The Settings page holds your theme choice. A manager changes your name, email, password and two-step sign-in on your user edit page.</li>
     <li>Disabling an account blocks sign-in and ends its access. A manager cannot disable their own account or remove their own manager role.</li>
     <li>Sessions end after an idle timeout or a total time limit. Repeated wrong passwords lock sign-in for a short time for that user and address.</li>
     <li><strong>Active sessions</strong> lists signed-in devices. Sign out one device or every other device.</li>
@@ -409,12 +412,12 @@ HTML,
 <ul>
     <li><strong>Forgot your password?</strong> sends a one-time link by email. The link expires, works once and ends older sessions.</li>
     <li>Email two-step sign-in asks for a 6-digit code after the password check. The code expires after 10 minutes by default and allows a limited number of tries.</li>
-    <li>Turn two-step sign-in on or off for your own account in <strong>Settings</strong>. A manager can also set it for a user account.</li>
+    <li>Turn two-step sign-in on or off for a user account on the user edit page.</li>
     <li>The server must be able to send email. For local use, set <code>mail.log_file</code> and read the messages there.</li>
 </ul>
 
 <h2>Feature flags</h2>
-<p>A manager can turn these features on or off on the Preferences page:</p>
+<p>A manager can turn these features on or off in <strong>Settings → Site settings</strong>:</p>
 <ul>
     <li>Weather</li>
     <li>Share links</li>
@@ -428,7 +431,7 @@ HTML,
 <p>When a feature is off, the API refuses its requests and the editor hides its controls.</p>
 
 <h2>Weather API key</h2>
-<p>A manager sets or clears the OpenWeatherMap API key on the server Preferences page at <code>/preferences</code>. On the same page a manager chooses the 5-day forecast or One Call 3.0 source, tests the key, and sets a weather location. The key is never shown again. The map widget shows the forecast. The page shows the time and result of the last key test.</p>
+<p>A manager sets or clears the OpenWeatherMap API key in <strong>Settings → Site settings</strong> at <code>/account#site-settings</code>. On the same page a manager chooses the 5-day forecast or One Call 3.0 source, tests the key, and sets a weather location. The key is never shown again. The map widget shows the forecast. The page shows the time and result of the last key test.</p>
 
 <h2>App version and license</h2>
 <p>The app version comes from the <code>VERSION</code> file. It shows in the editor panel and in the page footers. AgronomyTas is free and open source under the MIT License. The page footers and the docs link to the <code>LICENSE</code> file.</p>
@@ -481,7 +484,7 @@ HTML,
     <li>Use the <strong>Read labels</strong> button to hear the label mode and the selected or hovered item, including gate widths.</li>
     <li>A screen reader hears the name and detail of the hovered or selected item, and the new label choice after the <strong>L</strong> key.</li>
     <li>On a touch screen, tap an item to select it and show its name. Press and hold to show the name under your finger.</li>
-    <li>Icon buttons and panel handles show a tip on hover or keyboard focus. On a touch screen, press and hold the control to show its tip.</li>
+    <li>Icon buttons and panel handles show a tip on hover or keyboard focus. Press <strong>Esc</strong> to close a tip without moving focus or the pointer. On a touch screen, press and hold the control to show its tip; an outline shows while the press is held. A touch tap does not leave a tip open.</li>
     <li>On narrow screens, wide tables show card rows but keep their real table headers for assistive technology.</li>
 </ul>
 

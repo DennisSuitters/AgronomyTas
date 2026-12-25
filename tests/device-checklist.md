@@ -20,10 +20,10 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       returns to the editor.
 - [ ] Open the **Rainfall log** page at `/rainfall`. Add a rain row, check it
       shows in the list, delete it, and press **Back to map**.
-- [ ] Open the **Preferences** page at `/preferences` as a manager. Check the
-      feature flags and the **Weather API key** section are at the top. Check
-      the editor preferences tools show below, and **Back to map** returns to
-      the editor.
+- [ ] Open the **Settings** page at `/account` as a manager. Check the
+      **Site settings** group shows the feature flags and the **Weather API key**
+      section. Check the **Farm tools** section shows below, and **Back to map**
+      returns to the editor.
 
 ## iOS Safari and VoiceOver
 
@@ -46,7 +46,7 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       camera opens, the photo uploads to that area, and the saved file is a
       smaller JPEG. Open **Quick entry**, choose an animal, tap **Take photo**,
       enter a weight, and save. Check the JPEG uploads to the chosen animal.
-- [ ] Open **Preferences → Offline storage → App lock**. Set a 4-digit passcode,
+- [ ] Open **Settings → Farm tools → Offline storage → App lock**. Set a 4-digit passcode,
       lock with **Lock now**, check a wrong passcode keeps the lock screen, then
       unlock with the right passcode. Check the app locks after 15 minutes
       without use. Check the hint says unlock asks the server. On a test copy,
@@ -75,7 +75,7 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] Add rain records for whole farm and one area. Open **Reports →
       Rainfall chart**, check the monthly bars, switch **Area** and a date, check
       the table updates, and tap **Export CSV** and open it.
-- [ ] Put more than 1 MB of queued photos in **Preferences → Waiting changes** while
+- [ ] Put more than 1 MB of queued photos in **Settings → Farm tools → Waiting changes** while
       offline. Check the photo size warning and each row size show, then remove
       one photo and check the warning updates.
 - [ ] Open a water area, add maintenance with a **Service reminder** repeat.
@@ -85,14 +85,14 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] Choose a JPEG photo with EXIF time and place in **Quick entry → Add
       photo**. Check the photo time and place fields fill. Add a photo to an
       area and check the map shows a photo marker.
-- [ ] Open **Preferences → Offline map area**, save a named map box and zoom range,
+- [ ] Open **Settings → Farm tools → Offline map area**, save a named map box and zoom range,
       check progress and **Show**. Check the row shows **Expires in** days and
       **Refresh** updates the saved time. Check **Share** copies a read-only link
       to the area view. Start a larger save and check **Cancel save** removes
       partial tiles. Check **Remove** clears the map and its tiles.
-- [ ] Open **Preferences → Offline storage** and check usage, quota, the low-space
+- [ ] Open **Settings → Farm tools → Offline storage** and check usage, quota, the low-space
       warning and **Ask browser to keep data**.
-- [ ] Open **Preferences → Waiting changes**. Check the background sync status,
+- [ ] Open **Settings → Farm tools → Waiting changes**. Check the background sync status,
       last sync time and **Sync now** button. Make a change while offline, tap
       **Sync now**, and check the change saves once. On a test copy, close all
       app windows, let a background sync run, and reopen the app. Check the
@@ -109,13 +109,13 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 
 - [ ] Open the editor in Chrome on a test farm. No page errors show.
 - [ ] Turn TalkBack on. Swipe through the map toolbar, lists and the inspector.
-- [ ] Open **Preferences → Backup → Restore drill**. TalkBack reads the result message.
+- [ ] Open **Settings → Farm tools → Backup → Restore drill**. TalkBack reads the result message.
       A failed or old backup warning is announced.
-- [ ] In a test copy with remote backup settings, open **Preferences → Backup
+- [ ] In a test copy with remote backup settings, open **Settings → Farm tools → Backup
       safety**. Check **Check remote backup** shows the check time, result and
       checksum. Check **Restore remote backup** asks first and keeps a safety
       snapshot.
-- [ ] Open **Preferences → Outside-editor alerts**. The last alert job run time and
+- [ ] Open **Settings → Farm tools → Outside-editor alerts**. The last alert job run time and
       any job warning are announced.
 - [ ] Sign in as a worker test user. The worker banner shows. Structure
       controls and exports are hidden or blocked. A record and a weight still
@@ -128,7 +128,7 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] With two or more conflicts of the same resource and method (for example
       two livestock edits), open **Review**. Check **Keep mine for all** and
       **Use server for all** resolve the group.
-- [ ] Open **Preferences → Offline storage**. Check tile count, size and the 50 MB
+- [ ] Open **Settings → Farm tools → Offline storage**. Check tile count, size and the 50 MB
       limit text. On a test copy, check saved offline data older than 7 days is
       removed after a reload.
 - [ ] Add a reminder. The due date defaults to the farm's local date, not UTC.
@@ -137,10 +137,10 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] Tap **Camera** in an area photo block and **Take photo** in Quick
       entry. Check the phone camera opens and both photos upload as smaller
       JPEGs to the selected area and chosen animal.
-- [ ] Open **Preferences → Waiting changes**. The last sync time, background sync
+- [ ] Open **Settings → Farm tools → Waiting changes**. The last sync time, background sync
       status, **Sync now** button and conflict guide are readable. Make an
       offline change, tap **Sync now**, and check it saves once.
-- [ ] Open **Preferences → Offline map area**. Save a named map box and zoom range,
+- [ ] Open **Settings → Farm tools → Offline map area**. Save a named map box and zoom range,
       check progress and **Show**. Check the expiry text and **Refresh**. Check
       **Share** copies a read-only link. Start a larger save and check
       **Cancel save** removes partial tiles. Check **Remove** clears the map and
@@ -174,7 +174,7 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
 - [ ] Set a target sale weight on an animal. Open **Reports →
       Sale-ready list** and check current weight, target, weight to go and
       status. Print the list.
-- [ ] Open **Preferences → Weather API key** (manager only). Paste a bad key
+- [ ] Open **Settings → Site settings → Weather API key** (manager only). Paste a bad key
       and press **Test key**; check the page shows the provider error and the
       **Last key test** line shows the time and result. Test a good key and
       press **Save API key**. Check the map widget shows today, an
@@ -208,9 +208,9 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       check the widget shows the last forecast saved on the device with its age.
       Turn the app lock on and check the saved weather copy leaves browser
       storage and does not come back while the lock is on.
-      Open **Preferences → Outside-editor alerts** with a weather key and check high
+      Open **Settings → Farm tools → Outside-editor alerts** with a weather key and check high
       weather alerts or advice show in the due list and in a sent alert.
-- [ ] Open **Preferences → Map data → Import GeoJSON** and choose a KML, KMZ, GPX,
+- [ ] Open **Settings → Farm tools → Map data → Import GeoJSON** and choose a KML, KMZ, GPX,
       GeoJSON or shapefile ZIP file. Check the preview draws the shapes on a map
       and lists skipped points or duplicate names before import. Tap **Export
       KML** and open the file in a map app.
@@ -218,7 +218,7 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       numbered list, pasture cover and open issues print.
 - [ ] On a test copy, check saved offline data older than 7 days is removed
       after a reload.
-- [ ] Open **Preferences → Offline storage** and check it says saved offline data
+- [ ] Open **Settings → Farm tools → Offline storage** and check it says saved offline data
       in the browser database is encrypted, the small localStorage copy is not
       encrypted, and with the app lock on it keeps no farm notes or waiting
       changes. With the app lock on, check browser developer tools show no

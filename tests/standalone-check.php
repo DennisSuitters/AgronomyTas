@@ -9,7 +9,7 @@ declare(strict_types=1);
  * - install fallback, server checks and the JavaScript warning
  * - first administrator install and SQL password hash
  * - login page, logout and protected editor page and files
- * - settings page (profile, password, email 2FA, login background image)
+ * - settings page (theme, login background image)
  * - manager users pages (list, create, disable, enable)
  * - manager feature switches and API/editor blocking
  * - email two-factor sign-in
@@ -323,7 +323,6 @@ try {
 
     $adminEmail = 'admin@example.test';
     $adminPassword = 'AdminPass123';
-    $newAdminPassword = 'AdminPass456';
     $install = $http('guest', 'POST', '/install', [
         'csrf_token' => $installCsrf,
         'db_host' => '127.0.0.1',
@@ -585,45 +584,49 @@ try {
         'status ' . $auth['status'],
     );
 
-    /* Settings page: profile, password and 2FA toggle. */
+    /* Settings page: theme only. Profile, password and 2FA stay on the user edit page. */
     $r = $http('admin', 'GET', '/account');
     $accountCsrf = $csrfFrom($r['body']);
     $check(
-        'settings page opens for the signed-in user',
-        $r['status'] === 200 && str_contains($r['body'], 'Account settings') && strlen($accountCsrf) === 64
-            && str_contains($r['body'], 'data-show-password')
-            && str_contains($r['body'], 'aria-controls="account-current-password account-new-password account-confirm-password"'),
+        'settings page opens with theme only and without profile, password or 2FA forms',
+        $r['status'] === 200 && str_contains($r['body'], '<h1 id="settings-title">Settings</h1>')
+            && !str_contains($r['body'], 'Account settings') && strlen($accountCsrf) === 64
+            && str_contains($r['body'], 'id="theme-title"')
+            && !str_contains($r['body'], 'id="profile-title"')
+            && !str_contains($r['body'], 'id="password-title"')
+            && !str_contains($r['body'], 'id="two-factor-title"')
+            && !str_contains($r['body'], 'Email two-step sign-in')
+            && !str_contains($r['body'], 'Change password'),
         'status ' . $r['status'],
     );
-    $profile = $http('admin', 'POST', '/account', [
+    $themePost = $http('admin', 'POST', '/account', [
         'csrf_token' => $accountCsrf,
-        'action' => 'profile',
-        'name' => 'Farm Admin Two',
-        'email' => 'admin2@example.test',
+        'action' => 'theme',
+        'theme' => 'dark',
     ]);
-    $adminEmail = 'admin2@example.test';
+    $themeRow = (string) $pdo->query("SELECT theme FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn();
+    $themePage = $http('admin', 'GET', '/account');
     $check(
-        'settings page saves the profile',
-        $profile['status'] === 303
-            && (string) $pdo->query("SELECT email FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn() === $adminEmail,
-        'status ' . $profile['status'],
+        'settings page saves the user theme',
+        $themePost['status'] === 303 && $themeRow === 'dark'
+            && str_contains($themePage['body'], '<option value="dark" selected>Dark</option>'),
+        'post ' . $themePost['status'] . ' theme ' . $themeRow,
     );
-    $r = $http('admin', 'GET', '/account');
-    $accountCsrf = $csrfFrom($r['body']);
-    $passwordChange = $http('admin', 'POST', '/account', [
+    $http('admin', 'POST', '/account', [
         'csrf_token' => $accountCsrf,
-        'action' => 'password',
-        'current_password' => $adminPassword,
-        'new_password' => $newAdminPassword,
-        'confirm_password' => $newAdminPassword,
+        'action' => 'theme',
+        'theme' => 'light',
     ]);
-    $newHash = (string) $pdo->query("SELECT password_hash FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn();
+    $settingsTwoFactor = $http('admin', 'POST', '/account', [
+        'csrf_token' => $accountCsrf,
+        'action' => 'two_factor',
+        'two_factor' => '1',
+    ]);
+    $settingsTwoFactorRow = (int) $pdo->query("SELECT two_factor FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn();
     $check(
-        'settings page changes the password with a new SQL hash',
-        $passwordChange['status'] === 303
-            && farm_password_verify($newAdminPassword, $newHash)
-            && !farm_password_verify($adminPassword, $newHash),
-        'status ' . $passwordChange['status'],
+        'settings page cannot change email two-step sign-in',
+        $settingsTwoFactor['status'] === 400 && $settingsTwoFactorRow === 0,
+        'post ' . $settingsTwoFactor['status'] . ' value ' . $settingsTwoFactorRow,
     );
 
     /* Manager users page: create, view, disable and enable. */
@@ -672,6 +675,65 @@ try {
 
     $r = $http('admin', 'GET', '/users/' . $editorId);
     $editCsrf = $csrfFrom($r['body']);
+    $check(
+        'manager user edit page holds profile, password and farm access options',
+        $r['status'] === 200
+            && str_contains($r['body'], 'Edit user')
+            && str_contains($r['body'], 'Display name')
+            && str_contains($r['body'], 'Email address')
+            && str_contains($r['body'], 'name="role"')
+            && str_contains($r['body'], 'Account is active')
+            && str_contains($r['body'], 'New password (optional)')
+            && str_contains($r['body'], 'data-show-password')
+            && str_contains($r['body'], 'data-farms-input')
+            && str_contains($r['body'], 'data-can-edit="1"')
+            && str_contains($r['body'], 'data-tag-select')
+            && str_contains($r['body'], 'data-tag-remove="1"')
+            && str_contains($r['body'], '>Briar Ridge Farm</option>'),
+        'status ' . $r['status'],
+    );
+    $emptyFarms = $http('admin', 'POST', '/users/' . $editorId, [
+        'csrf_token' => $editCsrf,
+        'id' => (string) $editorId,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '',
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => '',
+        'password_confirm' => '',
+    ]);
+    $farmsAfterEmpty = (string) $pdo->query("SELECT farms FROM `{$prefix}users` WHERE id = " . $editorId)->fetchColumn();
+    $check(
+        'the user edit page refuses an empty farm list',
+        $emptyFarms['status'] === 400
+            && str_contains($emptyFarms['body'], 'Choose at least one allowed farm.')
+            && $farmsAfterEmpty === '[1]',
+        'status ' . $emptyFarms['status'] . ' farms ' . $farmsAfterEmpty,
+    );
+    $unknownFarms = $http('admin', 'POST', '/users/' . $editorId, [
+        'csrf_token' => $editCsrf,
+        'id' => (string) $editorId,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '999',
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => '',
+        'password_confirm' => '',
+    ]);
+    $farmsAfterUnknown = (string) $pdo->query("SELECT farms FROM `{$prefix}users` WHERE id = " . $editorId)->fetchColumn();
+    $check(
+        'the user edit page refuses unknown farm IDs',
+        $unknownFarms['status'] === 400
+            && str_contains($unknownFarms['body'], 'Choose farms from the list.')
+            && $farmsAfterUnknown === '[1]',
+        'status ' . $unknownFarms['status'] . ' farms ' . $farmsAfterUnknown,
+    );
     $disable = $http('admin', 'POST', '/users/' . $editorId, [
         'csrf_token' => $editCsrf,
         'id' => (string) $editorId,
@@ -726,12 +788,61 @@ try {
         'enable ' . $enable['status'] . ' login ' . $editorLogin['status'],
     );
 
+    /* A manager without all farms cannot change farm access. */
+    $r = $http('admin', 'GET', '/users/add');
+    $restrictedAddCssrf = $csrfFrom($r['body']);
+    $restrictedAdd = $http('admin', 'POST', '/users/add', [
+        'csrf_token' => $restrictedAddCssrf,
+        'username' => 'farmmanager',
+        'name' => 'Farm Manager',
+        'email' => 'farmmanager@example.test',
+        'role' => 'manager',
+        'farms' => '1',
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => 'ManagerPass123',
+        'password_confirm' => 'ManagerPass123',
+    ]);
+    $restrictedLoginPage = $http('farmmgr', 'GET', '/login');
+    $restrictedLogin = $http('farmmgr', 'POST', '/login', [
+        'csrf_token' => $csrfFrom($restrictedLoginPage['body']),
+        'username' => 'farmmanager',
+        'password' => 'ManagerPass123',
+    ]);
+    $restrictedEdit = $http('farmmgr', 'GET', '/users/' . $editorId);
+    $restrictedSave = $http('farmmgr', 'POST', '/users/' . $editorId, [
+        'csrf_token' => $csrfFrom($restrictedEdit['body']),
+        'id' => (string) $editorId,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '*',
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => '',
+        'password_confirm' => '',
+    ]);
+    $farmsAfterRestricted = (string) $pdo->query("SELECT farms FROM `{$prefix}users` WHERE id = " . $editorId)->fetchColumn();
+    $check(
+        'only a manager with all farms can change farm access',
+        $restrictedAdd['status'] === 303 && $restrictedLogin['status'] === 303
+            && $restrictedEdit['status'] === 200
+            && str_contains($restrictedEdit['body'], 'data-can-edit="0"')
+            && !str_contains($restrictedEdit['body'], 'data-tag-select')
+            && !str_contains($restrictedEdit['body'], 'data-tag-remove')
+            && $restrictedSave['status'] === 303
+            && $farmsAfterRestricted === '[1]',
+        'add ' . $restrictedAdd['status'] . ' login ' . $restrictedLogin['status'] . ' edit ' . $restrictedEdit['status'] . ' save ' . $restrictedSave['status'] . ' farms ' . $farmsAfterRestricted,
+    );
+
     /* Manager feature switches. */
-    $featuresPage = $http('admin', 'GET', '/features');
+    $featuresPage = $http('admin', 'GET', '/account');
     $featuresCsrf = $csrfFrom($featuresPage['body']);
     $check(
-        'manager features page lists feature switches',
+        'manager settings page lists feature switches',
         $featuresPage['status'] === 200
+            && str_contains($featuresPage['body'], 'Site settings')
             && str_contains($featuresPage['body'], 'Weather')
             && str_contains($featuresPage['body'], 'Offline map areas')
             && strlen($featuresCsrf) === 64,
@@ -742,7 +853,7 @@ try {
     foreach ($featureKeys as $key) {
         $postData['features[' . $key . ']'] = '1';
     }
-    $disableWeather = $http('admin', 'POST', '/features', $postData);
+    $disableWeather = $http('admin', 'POST', '/account', $postData);
     $weatherRow = $pdo->query("SELECT enabled FROM `{$prefix}feature_flags` WHERE `key` = 'weather'")->fetchColumn();
     $weatherApi = $http('admin', 'GET', '/api.php?resource=weather&farm=1');
     $authOff = $http('admin', 'GET', '/api.php?resource=auth');
@@ -757,13 +868,13 @@ try {
         'post ' . $disableWeather['status'] . ' weather api ' . $weatherApi['status'] . ' flag ' . $weatherRow,
     );
 
-    $featuresPage = $http('admin', 'GET', '/features');
+    $featuresPage = $http('admin', 'GET', '/account');
     $featuresCsrf = $csrfFrom($featuresPage['body']);
     $postData = ['csrf_token' => $featuresCsrf];
     foreach (array_merge(['weather'], $featureKeys) as $key) {
         $postData['features[' . $key . ']'] = '1';
     }
-    $enableWeather = $http('admin', 'POST', '/features', $postData);
+    $enableWeather = $http('admin', 'POST', '/account', $postData);
     $weatherBack = $http('admin', 'GET', '/api.php?resource=weather&farm=1');
     $check(
         'a manager can enable a feature again',
@@ -773,26 +884,26 @@ try {
         'post ' . $enableWeather['status'] . ' weather api ' . $weatherBack['status'],
     );
 
-    /* Preferences page: weather key editor lives here, not in the Layers panel. */
-    $prefPage = $http('admin', 'GET', '/preferences');
+    /* Settings page: weather key editor lives here, not in the Layers panel. */
+    $prefPage = $http('admin', 'GET', '/account');
     $prefCsrf = $csrfFrom($prefPage['body']);
-    $saveKeyPost = $http('admin', 'POST', '/preferences', [
+    $saveKeyPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'save-key',
         'api_key' => 'prefkey123456',
     ]);
-    $prefAfter = $http('admin', 'GET', '/preferences');
-    $clearKeyPost = $http('admin', 'POST', '/preferences', [
+    $prefAfter = $http('admin', 'GET', '/account');
+    $clearKeyPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'clear-key',
     ]);
     $editorAfter = $http('admin', 'GET', '/');
     $check(
-        'preferences page holds the weather API key editor',
+        'settings page holds the weather API key editor',
         $prefPage['status'] === 200
-            && str_contains($prefPage['body'], 'Preferences')
+            && str_contains($prefPage['body'], 'Site settings')
             && str_contains($prefPage['body'], 'Weather API key')
             && str_contains($prefPage['body'], 'Save API key')
             && $saveKeyPost['status'] === 303
@@ -803,27 +914,27 @@ try {
     );
 
     /* Preferences weather form actions: source, location, key test and CSRF. */
-    $providerPost = $http('admin', 'POST', '/preferences', [
+    $providerPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'provider',
         'provider' => 'onecall',
     ]);
-    $onecallPage = $http('admin', 'GET', '/preferences');
-    $badProviderPost = $http('admin', 'POST', '/preferences', [
+    $onecallPage = $http('admin', 'GET', '/account');
+    $badProviderPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'provider',
         'provider' => 'hourly',
     ]);
-    $badProviderPage = $http('admin', 'GET', '/preferences');
-    $forecastPost = $http('admin', 'POST', '/preferences', [
+    $badProviderPage = $http('admin', 'GET', '/account');
+    $forecastPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'provider',
         'provider' => 'forecast',
     ]);
-    $forecastPage = $http('admin', 'GET', '/preferences');
+    $forecastPage = $http('admin', 'GET', '/account');
     $check(
         'preferences weather source switches and rejects an unknown source',
         $providerPost['status'] === 303
@@ -835,33 +946,33 @@ try {
             && str_contains($forecastPage['body'], '5-day forecast'),
         'onecall ' . $providerPost['status'] . ' bad ' . $badProviderPost['status'] . ' back ' . $forecastPost['status'],
     );
-    $saveLocationPost = $http('admin', 'POST', '/preferences', [
+    $saveLocationPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'save-location',
         'location' => '-42.8821,147.3272',
     ]);
-    $locationPage = $http('admin', 'GET', '/preferences');
-    $clearLocationPost = $http('admin', 'POST', '/preferences', [
+    $locationPage = $http('admin', 'GET', '/account');
+    $clearLocationPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'clear-location',
     ]);
-    $centrePage = $http('admin', 'GET', '/preferences');
-    $emptyLocationPost = $http('admin', 'POST', '/preferences', [
+    $centrePage = $http('admin', 'GET', '/account');
+    $emptyLocationPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'save-location',
         'location' => '',
     ]);
-    $emptyLocationPage = $http('admin', 'GET', '/preferences');
-    $badLocationPost = $http('admin', 'POST', '/preferences', [
+    $emptyLocationPage = $http('admin', 'GET', '/account');
+    $badLocationPost = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'save-location',
         'location' => '91,181',
     ]);
-    $badLocationPage = $http('admin', 'GET', '/preferences');
+    $badLocationPage = $http('admin', 'GET', '/account');
     $check(
         'preferences weather location saves lat,lng, clears to farm centre and rejects bad input',
         $saveLocationPost['status'] === 303
@@ -876,20 +987,20 @@ try {
             && str_contains($badLocationPage['body'], 'Location: farm centre'),
         'save ' . $saveLocationPost['status'] . ' clear ' . $clearLocationPost['status'] . ' empty ' . $emptyLocationPost['status'] . ' bad ' . $badLocationPost['status'],
     );
-    $badKeyTest = $http('admin', 'POST', '/preferences', [
+    $badKeyTest = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'test-key',
         'api_key' => 'x',
     ]);
-    $badKeyPage = $http('admin', 'GET', '/preferences');
-    $emptyKeyTest = $http('admin', 'POST', '/preferences', [
+    $badKeyPage = $http('admin', 'GET', '/account');
+    $emptyKeyTest = $http('admin', 'POST', '/account', [
         'csrf_token' => $prefCsrf,
         'preference_form' => 'weather',
         'weather_action' => 'test-key',
         'api_key' => '',
     ]);
-    $emptyKeyPage = $http('admin', 'GET', '/preferences');
+    $emptyKeyPage = $http('admin', 'GET', '/account');
     $check(
         'preferences weather key test records the last result and rejects bad keys',
         $badKeyTest['status'] === 303
@@ -902,7 +1013,7 @@ try {
             && str_contains($emptyKeyPage['body'], 'Failed'),
         'bad ' . $badKeyTest['status'] . ' empty ' . $emptyKeyTest['status'],
     );
-    $badCsrfPost = $http('admin', 'POST', '/preferences', [
+    $badCsrfPost = $http('admin', 'POST', '/account', [
         'csrf_token' => 'bad',
         'preference_form' => 'weather',
         'weather_action' => 'save-key',
@@ -920,10 +1031,11 @@ try {
         'weather_action' => 'clear-key',
     ]);
     $check(
-        'a non-manager cannot open or post to the preferences page',
-        $editorPrefs['status'] === 403
-            && str_contains($editorPrefs['body'], 'Only a manager can open the preferences page.')
-            && $editorPrefsPost['status'] === 403,
+        'the old preferences route redirects to settings and a non-manager cannot post to it',
+        $editorPrefs['status'] === 302
+            && parse_url($headerValue($editorPrefs['headers'], 'Location'), PHP_URL_PATH) === '/account'
+            && $editorPrefsPost['status'] === 403
+            && str_contains($editorPrefsPost['body'], 'Only a manager can change site settings.'),
         'get ' . $editorPrefs['status'] . ' post ' . $editorPrefsPost['status'],
     );
 
@@ -971,16 +1083,25 @@ try {
         'editor body still has a moved section',
     );
 
-    /* Email two-factor sign-in. */
-    $r = $http('admin', 'GET', '/account');
-    $accountCsrf = $csrfFrom($r['body']);
-    $enableTwoFactor = $http('admin', 'POST', '/account', [
-        'csrf_token' => $accountCsrf,
-        'action' => 'two_factor',
+    /* Email two-factor sign-in, set by a manager on the user edit page. */
+    $adminUserId = (int) $pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn();
+    $r = $http('admin', 'GET', '/users/' . $adminUserId);
+    $adminEditCsrf = $csrfFrom($r['body']);
+    $enableTwoFactor = $http('admin', 'POST', '/users/' . $adminUserId, [
+        'csrf_token' => $adminEditCsrf,
+        'id' => (string) $adminUserId,
+        'username' => 'admin',
+        'name' => 'Farm Admin',
+        'email' => 'admin@example.test',
+        'role' => 'manager',
+        'farms' => '*',
+        'active' => '1',
         'two_factor' => '1',
+        'password' => '',
+        'password_confirm' => '',
     ]);
     $check(
-        'a user can turn on email two-step sign-in',
+        'a manager can turn on email two-step sign-in on the user edit page',
         $enableTwoFactor['status'] === 303
             && (int) $pdo->query("SELECT two_factor FROM `{$prefix}users` WHERE username = 'admin'")->fetchColumn() === 1,
         'status ' . $enableTwoFactor['status'],
@@ -998,7 +1119,7 @@ try {
     $check(
         'clean mod_rewrite style routes open the standalone pages',
         $cleanPages['/login'] === 200 && $cleanPages['/account'] === 200
-            && $cleanPages['/users'] === 200 && $cleanPages['/features'] === 200
+            && $cleanPages['/users'] === 200 && $cleanPages['/features'] === 302
             && $cleanPages['/logout'] === 200 && $cleanPages['/forgot-password'] === 200
             && $usersRoute['status'] === 200
             && str_contains($usersRoute['body'], 'Edit user')
@@ -1106,7 +1227,7 @@ try {
     $twoFactorStart = $http('admin2', 'POST', '/login', [
         'csrf_token' => $loginCsrf,
         'username' => 'admin',
-        'password' => $newAdminPassword,
+        'password' => $adminPassword,
     ]);
     $pendingAuth = $http('admin2', 'GET', '/api.php?resource=auth');
     $mailText = is_file($mailLog) ? (string) file_get_contents($mailLog) : '';
@@ -1413,7 +1534,9 @@ try {
     $check(
         'a non-manager can open settings but not admin pages',
         $editorAccount['status'] === 200
-            && str_contains($editorAccount['body'], 'Account settings')
+            && str_contains($editorAccount['body'], '<h1 id="settings-title">Settings</h1>')
+            && !str_contains($editorAccount['body'], 'id="site-settings-title"')
+            && !str_contains($editorAccount['body'], 'id="login-bg-stage"')
             && $editorAdmin['status'] === 403
             && str_contains($editorAdmin['body'], 'Only a manager'),
         'account ' . $editorAccount['status'] . ' admin ' . $editorAdmin['status'],
@@ -1466,11 +1589,16 @@ try {
         'start ' . $demoStart['status'] . ' auth ' . $demoAuth['status'] . ' write ' . $demoWrite['status'],
     );
     $demoPrefs = $http('demovis', 'GET', '/preferences');
+    $demoAccount = $http('demovis', 'GET', '/account');
     $check(
-        'the demo role cannot open the preferences page',
-        $demoPrefs['status'] === 403
-            && str_contains($demoPrefs['body'], 'Only a manager can open the preferences page.'),
-        'get ' . $demoPrefs['status'],
+        'the demo role gets no site settings on the settings page',
+        $demoPrefs['status'] === 302
+            && parse_url($headerValue($demoPrefs['headers'], 'Location'), PHP_URL_PATH) === '/account'
+            && $demoAccount['status'] === 200
+            && str_contains($demoAccount['body'], '<h1 id="settings-title">Settings</h1>')
+            && !str_contains($demoAccount['body'], 'id="site-settings-title"')
+            && !str_contains($demoAccount['body'], 'id="login-bg-stage"'),
+        'prefs ' . $demoPrefs['status'] . ' account ' . $demoAccount['status'],
     );
     $seedPhotoRows = $pdo->query(
         "SELECT entity_type, caption, data_url, thumb_url, file_path, taken_at FROM `{$prefix}photos` ORDER BY id"
@@ -1641,7 +1769,7 @@ try {
     $demoAdminPages = [
         'users' => $http('demovis', 'GET', '/users'),
         'add user' => $http('demovis', 'GET', '/users/add'),
-        'features' => $http('demovis', 'GET', '/features'),
+        'features' => $http('demovis', 'POST', '/features'),
     ];
     $demoAdminBlocked = true;
     foreach ($demoAdminPages as $demoAdminPage) {

@@ -202,6 +202,7 @@ final class FarmAccess
                 $raw['name'] = $account['name'] !== '' ? $account['name'] : $account['username'];
                 $raw['role'] = $account['role'];
                 $raw['farms'] = $account['farms'];
+                $raw['theme'] = $account['theme'];
             }
         }
         if ($authAt === 0) {
@@ -216,7 +217,24 @@ final class FarmAccess
             'name' => $name !== '' ? $name : $username,
             'role' => in_array($role, self::ROLES, true) ? $role : 'viewer',
             'farms' => self::normalizeFarms($raw['farms'] ?? []),
+            'theme' => FarmAccounts::normalizeTheme($raw['theme'] ?? 'light'),
         ];
+    }
+
+    /** Save a theme choice for the signed-in user. */
+    public function setUserTheme(string $username, string $theme): string
+    {
+        $theme = FarmAccounts::normalizeTheme($theme);
+        if ($this->accounts !== null) {
+            $account = $this->accounts->userByUsername($username);
+            if ($account !== null) {
+                $this->accounts->setTheme((int) $account['id'], $theme);
+            }
+        }
+        if (isset($_SESSION['farm_user']) && is_array($_SESSION['farm_user'])) {
+            $_SESSION['farm_user']['theme'] = $theme;
+        }
+        return $theme;
     }
 
     /** Check a username and password. Does not start a session yet. */
@@ -271,6 +289,7 @@ final class FarmAccess
             'name' => $name !== '' ? $name : $username,
             'role' => in_array($role, self::ROLES, true) ? $role : 'viewer',
             'farms' => self::normalizeFarms($record['farms'] ?? []),
+            'theme' => FarmAccounts::normalizeTheme($record['theme'] ?? 'light'),
             'auth_at' => $now,
             'seen_at' => $now,
         ];
@@ -449,6 +468,7 @@ final class FarmAccess
             'name' => $user['name'],
             'role' => $user['role'],
             'farms' => $user['farms'],
+            'theme' => FarmAccounts::normalizeTheme($user['theme'] ?? 'light'),
         ];
     }
 
@@ -497,6 +517,7 @@ final class FarmAccess
             'farms' => self::normalizeFarms($account['farms'] ?? []),
             'email' => trim((string) ($account['email'] ?? '')),
             'two_factor' => !empty($account['two_factor']),
+            'theme' => FarmAccounts::normalizeTheme($account['theme'] ?? 'light'),
         ];
     }
 

@@ -6,6 +6,7 @@ require_once __DIR__ . '/lib/FarmRuntime.php';
 $config = FarmRuntime::loadConfig();
 $mode = strtolower(trim((string) ($config['auth']['mode'] ?? 'open')));
 $standaloneLogin = false;
+$theme = 'light';
 
 /**
  * The built-in server needs router.php for clean routes. Without it, PHP sends
@@ -29,6 +30,7 @@ if ($mode === 'login' || $mode === 'cms') {
         exit;
     }
     $standaloneLogin = $mode === 'login';
+    $theme = in_array($user['theme'] ?? '', ['light', 'dark', 'hc'], true) ? $user['theme'] : 'light';
 }
 
 $assetCss = is_file(__DIR__ . '/farm-editor.css') ? 'farm-editor.css' : 'assets/style.css';
@@ -71,7 +73,7 @@ $assetJs = is_file(__DIR__ . '/farm-editor.js') ? 'farm-editor.js' : 'assets/edi
         }
     </style>
 </head>
-<body data-theme="light">
+<body data-theme="<?= htmlspecialchars($theme, ENT_QUOTES) ?>">
 <div class="demo-page">
     <div
         id="farm-editor"

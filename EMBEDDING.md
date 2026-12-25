@@ -308,12 +308,14 @@ must fill the page height.
 ```
 
 Use the same pattern for `preferences` and `reports`. Each page view has a
-**Back to map** link to `./`. The standalone app serves these views at
-`reports.php`, `rainfall.php` and `admin-features.php`, with clean URLs
-`/reports`, `/rainfall` and `/preferences`. The server Preferences page also
-holds the manager forms, such as the feature flags and the weather API key.
-A host page that wants the server weather key form must link
-`admin-features.php`.
+**Back to map** link to `./`. The standalone app serves `preferences` as the
+**Farm tools** section of the Settings page at `account.php` (`/account`), and
+serves reports and rainfall at `reports.php` and `rainfall.php` (`/reports` and
+`/rainfall`). The **Site settings** group on `/account` holds the manager forms,
+including the feature flags and the weather API key; `account.php` handles
+their posts. `admin-features.php` is the old route and redirects to
+`/account#site-settings`. A host page that wants those manager forms must link
+`account.php`.
 
 ## 5. Add data
 
@@ -968,7 +970,7 @@ response has `features`, `skipped`, `errors`, `feature_ids`, `import_id` and
 
 ### 5.11 Restore a full backup
 
-For a test farm, add all data at once from the editor with **Preferences → Backup**
+For a test farm, add all data at once from the editor with **Settings → Farm tools → Backup**
 or from the API:
 
 1. `GET ?resource=backup&farm=FARM_ID` returns the full farm JSON.

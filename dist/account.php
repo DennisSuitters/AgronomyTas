@@ -13,26 +13,122 @@ $account = $accounts->userByUsername((string) $user['username']);
 $isManager = ($user['role'] ?? '') === 'manager';
 $isDemo = ($user['role'] ?? '') === 'demo';
 $error = '';
-$badProfileName = false;
-$badProfileEmail = false;
-$badCurrentPassword = false;
-$badNewPassword = false;
-$badConfirmPassword = false;
-$badTwoFactor = false;
 $badBackground = false;
 $ip = FarmRuntime::clientIp();
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
-    if ($isDemo) {
-        $error = 'The demo account is read-only.';
-        http_response_code(403);
-    } elseif (!FarmPage::verifyCsrf()) {
+    $action = (string) ($_POST['action'] ?? '');
+    $preferenceForm = (string) ($_POST['preference_form'] ?? '');
+    if (!FarmPage::verifyCsrf()) {
         $error = 'The form expired. Reload the page and try again.';
         http_response_code(400);
+    } elseif ($isDemo && $action !== 'theme') {
+        $error = 'The demo account is read-only.';
+        http_response_code(403);
     } else {
-        $action = (string) ($_POST['action'] ?? '');
         $errorStatus = 400;
         try {
+            if ($preferenceForm !== '' || ($action === '' && isset($_POST['features']))) {
+                if (!$isManager) {
+                    $errorStatus = 403;
+                    throw new RuntimeException('Only a manager can change site settings.');
+                }
+                if ($preferenceForm === 'weather') {
+                    $weatherAction = (string) ($_POST['weather_action'] ?? '');
+                    $audit = static function (string $message) use ($store, $user, $ip): void {
+                        $store->audit((string) $user['username'], 'preference_update', $message, 0, $ip);
+                    };
+                    try {
+                        if ($weatherAction === 'provider') {
+                            $provider = (string) ($_POST['provider'] ?? 'forecast');
+                            $store->setWeatherProvider($provider);
+                            $audit('Weather source: ' . ($provider === 'onecall' ? 'One Call 3.0' : '5-day forecast'));
+                            FarmRuntime::flash('ok', $provider === 'onecall'
+                                ? 'Forecast source set to One Call 3.0.'
+                                : 'Forecast source set to 5-day forecast.');
+                        } elseif ($weatherAction === 'save-key') {
+                            $key = trim((string) ($_POST['api_key'] ?? ''));
+                            if ($key === '') {
+                                throw new FarmStoreError(400, 'Paste an OpenWeatherMap API key.');
+                            }
+                            $settings = $store->setWeatherApiKey($key);
+                            $warning = trim((string) ($settings['warning'] ?? ''));
+                            $audit('Weather API key saved');
+                            FarmRuntime::flash(
+                                $warning !== '' ? 'error' : 'ok',
+                                $warning !== '' ? $warning : 'Weather API key saved.'
+                            );
+                        } elseif ($weatherAction === 'test-key') {
+                            $key = trim((string) ($_POST['api_key'] ?? ''));
+                            try {
+                                $result = $store->testWeatherKey($key);
+                            } catch (Throwable $failure) {
+                                $store->recordWeatherKeyTest(false, $failure->getMessage());
+                                throw $failure;
+                            }
+                            $store->recordWeatherKeyTest(true, (string) ($result['message'] ?? ''));
+                            FarmRuntime::flash('ok', (string) ($result['message'] ?? 'OpenWeatherMap accepted the key.'));
+                        } elseif ($weatherAction === 'clear-key') {
+                            $settings = $store->setWeatherApiKey('');
+                            $audit('Weather API key cleared');
+                            FarmRuntime::flash('ok', !empty($settings['configured'])
+                                ? 'Saved key cleared. The config key is still in use.'
+                                : 'Weather key cleared.');
+                        } elseif ($weatherAction === 'save-location') {
+                            $location = trim((string) ($_POST['location'] ?? ''));
+                            if ($location === '') {
+                                throw new FarmStoreError(400, 'Enter a town, postcode or lat,lng coordinates.');
+                            }
+                            $store->setWeatherLocation($location);
+                            $audit('Weather location saved');
+                            FarmRuntime::flash('ok', 'Weather location saved.');
+                        } elseif ($weatherAction === 'clear-location') {
+                            $store->setWeatherLocation('');
+                            $audit('Weather location cleared');
+                            FarmRuntime::flash('ok', 'Weather now uses the farm centre.');
+                        } else {
+                            throw new FarmStoreError(400, 'Choose a weather action.');
+                        }
+                    } catch (Throwable $failure) {
+                        FarmRuntime::flash('error', $failure->getMessage());
+                    }
+                } else {
+                    $before = $accounts->featureMap();
+                    $changes = [];
+                    foreach (array_keys(FarmAccounts::FEATURES) as $key) {
+                        $enabled = isset($_POST['features'][$key]) && (string) $_POST['features'][$key] === '1';
+                        if (($before[$key] ?? true) !== $enabled) {
+                            $accounts->setFeatureEnabled($key, $enabled);
+                            $changes[] = FarmAccounts::featureLabel($key) . ($enabled ? ' on' : ' off');
+                        }
+                    }
+                    if ($changes !== []) {
+                        $store->audit(
+                            (string) $user['username'],
+                            'feature_update',
+                            'Feature flags: ' . implode(', ', $changes),
+                            0,
+                            $ip
+                        );
+                        FarmRuntime::flash('ok', 'Settings saved: ' . implode(', ', $changes) . '.');
+                    } else {
+                        FarmRuntime::flash('ok', 'No settings changed.');
+                    }
+                }
+                header('Location: ' . $base . 'account#site-settings', true, 303);
+                exit;
+            }
+            if ($action === 'theme') {
+                $theme = strtolower(trim((string) ($_POST['theme'] ?? '')));
+                if (!in_array($theme, ['light', 'dark', 'hc'], true)) {
+                    throw new InvalidArgumentException('Choose Light, Dark or High contrast.');
+                }
+                $access->setUserTheme((string) $user['username'], $theme);
+                $store->audit((string) $user['username'], 'theme_changed', 'Changed theme: ' . $theme, 0, $ip);
+                FarmRuntime::flash('ok', 'Theme saved.');
+                header('Location: ' . $base . 'account', true, 303);
+                exit;
+            }
             if ($action === 'login_background' || $action === 'login_background_remove') {
                 if (!$isManager) {
                     $errorStatus = 403;
@@ -77,53 +173,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 header('Location: ' . $base . 'account', true, 303);
                 exit;
             }
-            if ($account === null) {
-                throw new RuntimeException('This account is set in config.php, not in the users table. Add it in the database to change these settings.');
-            }
-            if ($action === 'profile') {
-                $accounts->updateProfile(
-                    (int) $account['id'],
-                    (string) ($_POST['name'] ?? ''),
-                    (string) ($_POST['email'] ?? '')
-                );
-                $store->audit((string) $user['username'], 'profile_changed', 'Changed own profile', 0, $ip);
-                FarmRuntime::flash('ok', 'Your profile was saved.');
-                header('Location: ' . $base . 'account', true, 303);
-                exit;
-            }
-            if ($action === 'password') {
-                $currentPassword = (string) ($_POST['current_password'] ?? '');
-                $newPassword = (string) ($_POST['new_password'] ?? '');
-                $confirmPassword = (string) ($_POST['confirm_password'] ?? '');
-                if ($newPassword !== $confirmPassword) {
-                    throw new InvalidArgumentException('The two new passwords do not match.');
-                }
-                $accounts->changePassword((int) $account['id'], $currentPassword, $newPassword);
-                $store->revokeSession((string) $user['username'], 0, $access->sessionKey());
-                $store->audit((string) $user['username'], 'password_changed', 'Changed own password', 0, $ip);
-                FarmRuntime::flash('ok', 'Your password was changed. Other sessions were signed out.');
-                header('Location: ' . $base . 'account', true, 303);
-                exit;
-            }
-            if ($action === 'two_factor') {
-                $enabled = isset($_POST['two_factor']) && (string) $_POST['two_factor'] === '1';
-                if ($enabled && trim((string) $account['email']) === '') {
-                    throw new InvalidArgumentException('Add an email address before you turn on email two-step sign-in.');
-                }
-                $accounts->setTwoFactor((int) $account['id'], $enabled);
-                $store->audit(
-                    (string) $user['username'],
-                    'two_factor_changed',
-                    $enabled ? 'Turned on email two-step sign-in' : 'Turned off email two-step sign-in',
-                    0,
-                    $ip
-                );
-                FarmRuntime::flash('ok', $enabled
-                    ? 'Email two-step sign-in is on. We will email you a 6-digit code when you sign in.'
-                    : 'Email two-step sign-in is off.');
-                header('Location: ' . $base . 'account', true, 303);
-                exit;
-            }
             throw new RuntimeException('Unknown settings action.');
         } catch (Throwable $exception) {
             $error = $exception->getMessage();
@@ -131,22 +180,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $action = (string) ($_POST['action'] ?? '');
             if ($action === 'login_background' || $action === 'login_background_remove') {
                 $badBackground = $isManager;
-            } elseif ($action === 'two_factor') {
-                $badTwoFactor = true;
-            } elseif ($action === 'password') {
-                if (str_contains($error, 'do not match')) {
-                    $badConfirmPassword = true;
-                } elseif (str_contains(strtolower($error), 'current password')) {
-                    $badCurrentPassword = true;
-                } else {
-                    $badNewPassword = true;
-                }
-            } elseif ($action === 'profile') {
-                if (str_contains(strtolower($error), 'email')) {
-                    $badProfileEmail = true;
-                } else {
-                    $badProfileName = true;
-                }
             }
         }
     }
@@ -160,6 +193,15 @@ $bgUrl = (string) ($background['url'] ?? '');
 $bgPosition = (string) ($background['position'] ?? 'center');
 $bgOverlay = (string) ($background['overlay'] ?? 'normal');
 $overlayAlpha = match ($bgOverlay) { 'light' => '.25', 'strong' => '.70', default => '.48' };
+$themeValue = FarmAccounts::normalizeTheme($user['theme'] ?? 'light');
+$flags = $isManager ? $accounts->featureFlags() : [];
+$weather = $isManager ? $store->weatherSettings() : null;
+$weatherState = $weather === null ? '' : ($weather['configured']
+    ? ($weather['source'] === 'config' ? 'Config key' : 'Saved key')
+    : 'No key');
+$weatherMode = ($weather['mode'] ?? 'forecast') === 'onecall' ? 'onecall' : 'forecast';
+$weatherTest = $weather['last_test'] ?? null;
+$weatherTestTime = $weatherTest ? gmdate('Y-m-d H:i', (int) strtotime($weatherTest['at'])) . ' UTC' : '';
 
 FarmPage::begin('Settings', $user, ['base' => $base]);
 if ($error !== '') {
@@ -167,27 +209,126 @@ if ($error !== '') {
 }
 ?>
 <section class="page-card" aria-labelledby="settings-title">
-    <h1 id="settings-title">Account settings</h1>
-    <p class="hint">Signed in as <strong><?= FarmPage::escape($user['name']) ?></strong>
+    <h1 id="settings-title">Settings</h1>
+    <p class="hint">Choose the app theme. A manager can change your account details on the Users page. Signed in as
+        <strong><?= FarmPage::escape($user['name']) ?></strong>
         (<?= FarmPage::escape($user['username']) ?>) · <?= FarmPage::escape($user['role']) ?> ·
         <?= FarmPage::escape(FarmAccounts::farmsLabel($account['farms'] ?? $user['farms'])) ?></p>
 </section>
 
 <?php if ($account === null): ?>
     <section class="page-card">
-        <?php FarmPage::alert('warn', 'This account is set in config.php. Add the account to the users table to change these settings.'); ?>
+        <?php FarmPage::alert('warn', 'This account is set in config.php. Ask the site owner to change its name, email or password.'); ?>
         <p><a href="<?= $base ?>">Back to the map</a></p>
     </section>
 <?php endif; ?>
 
 <?php if ($isDemo): ?>
     <section class="page-card">
-        <?php FarmPage::alert('info', 'The demo account is read-only. You can view the map and data, but you cannot change account settings.'); ?>
+        <?php FarmPage::alert('info', 'The demo account is read-only. You can view the map and data and change the theme. Other changes are blocked.'); ?>
         <p><a href="<?= $base ?>">Back to the map</a></p>
     </section>
 <?php endif; ?>
 
-<?php if (!$isDemo && $isManager): ?>
+<section class="page-card" aria-labelledby="theme-title">
+    <h2 id="theme-title">Theme</h2>
+    <p class="hint">Choose how the app looks. Your choice is saved on your user account.</p>
+    <form method="post" action="<?= $base ?>account" class="stack">
+        <?= FarmPage::csrfField() ?>
+        <input type="hidden" name="action" value="theme">
+        <label class="field">Theme
+            <select name="theme">
+                <option value="light"<?= $themeValue === 'light' ? ' selected' : '' ?>>Light</option>
+                <option value="dark"<?= $themeValue === 'dark' ? ' selected' : '' ?>>Dark</option>
+                <option value="hc"<?= $themeValue === 'hc' ? ' selected' : '' ?>>High contrast</option>
+            </select>
+        </label>
+        <div class="actions">
+            <button type="submit" class="btn">Save theme</button>
+        </div>
+    </form>
+</section>
+
+<?php if ($isManager): ?>
+<div class="settings-group" id="site-settings" aria-labelledby="site-settings-title">
+    <h2 id="site-settings-title">Site settings</h2>
+    <p class="hint">Manager controls for features, weather, the sign-in page and farm tools.</p>
+    <section class="page-card" aria-labelledby="features-title">
+        <h2 id="features-title">Features</h2>
+        <p class="hint">Turn features on or off for every user. A disabled feature is hidden in the editor
+            and its API routes return a “feature disabled” error.</p>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="features">
+            <?php foreach ($flags as $flag): ?>
+                <div class="feature-row">
+                    <label class="checkbox-field">
+                        <input type="checkbox" name="features[<?= FarmPage::escape($flag['key']) ?>]" value="1"<?= $flag['enabled'] ? ' checked' : '' ?>>
+                        <span><?= FarmPage::escape($flag['label']) ?>
+                            <span class="badge <?= $flag['enabled'] ? 'on' : 'off' ?>"><?= $flag['enabled'] ? 'On' : 'Off' ?></span>
+                        </span>
+                        <small><?= FarmPage::escape($flag['description']) ?></small>
+                    </label>
+                </div>
+            <?php endforeach; ?>
+            <div class="actions">
+                <button type="submit" class="btn">Save features</button>
+                <a href="<?= $base ?>users">Manage users</a>
+            </div>
+        </form>
+    </section>
+
+    <section class="page-card" aria-labelledby="weather-title">
+        <h2 id="weather-title">Weather API key</h2>
+        <p class="hint">The forecast shows in the widget on the map. The key is saved on the server and is
+            never shown again. You can also set the key in config.php or the environment.</p>
+        <p><strong>Status:</strong> <?= FarmPage::escape($weatherState) ?> ·
+            OpenWeatherMap <?= $weatherMode === 'onecall' ? 'One Call 3.0' : '5-day forecast' ?> ·
+            <?= FarmPage::escape($weather['location'] ? 'Location: ' . $weather['location']['label'] : 'Location: farm centre') ?></p>
+        <?php if ($weatherTest): ?>
+        <p data-weather-last-test><strong>Last key test:</strong> <?= $weatherTestTime ?> ·
+            <?= $weatherTest['ok'] ? 'Accepted' : 'Failed' ?><?= $weatherTest['message'] !== '' ? ' · ' . FarmPage::escape($weatherTest['message']) : '' ?></p>
+        <?php endif; ?>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="weather">
+            <input type="hidden" name="weather_action" value="provider">
+            <label class="field">Forecast source
+                <select name="provider">
+                    <option value="forecast"<?= $weatherMode === 'forecast' ? ' selected' : '' ?>>5-day forecast (5-day key)</option>
+                    <option value="onecall"<?= $weatherMode === 'onecall' ? ' selected' : '' ?>>One Call 3.0 (One Call key, 8 days)</option>
+                </select>
+            </label>
+            <p class="hint">A 5-day key fails One Call 3.0. Use a One Call key for One Call 3.0.</p>
+            <div class="actions">
+                <button type="submit" class="btn">Save source</button>
+            </div>
+        </form>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="weather">
+            <label class="field">OpenWeatherMap API key
+                <input name="api_key" type="password" maxlength="100" autocomplete="off" placeholder="Paste your API key">
+            </label>
+            <div class="actions">
+                <button type="submit" class="btn" name="weather_action" value="save-key">Save API key</button>
+                <button type="submit" class="btn" name="weather_action" value="test-key">Test key</button>
+                <button type="submit" class="btn" name="weather_action" value="clear-key">Clear saved key</button>
+            </div>
+        </form>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="weather">
+            <label class="field">Weather location
+                <input name="location" maxlength="120" autocomplete="off" placeholder="Town, postcode or lat,lng" value="<?= FarmPage::escape($weather['location']['label'] ?? '') ?>">
+            </label>
+            <div class="actions">
+                <button type="submit" class="btn" name="weather_action" value="save-location">Save location</button>
+                <button type="submit" class="btn" name="weather_action" value="clear-location" formnovalidate>Use farm centre</button>
+            </div>
+        </form>
+    </section>
+
     <section class="page-card" aria-labelledby="login-background-title">
         <h2 id="login-background-title">Login page background</h2>
         <p>Add a photo or image behind the sign-in form. Visitors see it on the login page before they sign in.</p>
@@ -262,78 +403,12 @@ if ($error !== '') {
             })();
         </script>
     </section>
-<?php endif; ?>
 
-<?php if (!$isDemo && $account !== null): ?>
-    <section class="page-card" aria-labelledby="profile-title">
-        <h2 id="profile-title">Profile</h2>
-        <form method="post" action="<?= $base ?>account" class="stack">
-            <?= FarmPage::csrfField() ?>
-            <input type="hidden" name="action" value="profile">
-            <label class="field">Username
-                <input value="<?= FarmPage::escape($account['username']) ?>" readonly>
-                <small>A manager can create a new account if you need a new username.</small>
-            </label>
-            <label class="field">Display name
-                <input name="name" value="<?= FarmPage::escape($account['name']) ?>" required maxlength="120" autocomplete="name"<?= FarmPage::invalid($badProfileName, true) ?>>
-            </label>
-            <label class="field">Email address
-                <input name="email" type="email" value="<?= FarmPage::escape($account['email']) ?>" required maxlength="190" autocomplete="email"<?= FarmPage::invalid($badProfileEmail, $badProfileEmail) ?>>
-                <small>Used for password reset links and email sign-in codes.</small>
-            </label>
-            <div class="actions">
-                <button type="submit" class="btn">Save profile</button>
-            </div>
-        </form>
-    </section>
-
-    <section class="page-card" aria-labelledby="password-title">
-        <h2 id="password-title">Change password</h2>
-        <form method="post" action="<?= $base ?>account" class="stack">
-            <?= FarmPage::csrfField() ?>
-            <input type="hidden" name="action" value="password">
-            <label class="field">Current password
-                <input id="account-current-password" name="current_password" type="password" autocomplete="current-password" required maxlength="200"<?= FarmPage::invalid($badCurrentPassword, true) ?>>
-            </label>
-            <div class="form-row">
-                <label class="field">New password
-                    <input id="account-new-password" name="new_password" type="password" autocomplete="new-password" required minlength="8" maxlength="200"<?= FarmPage::invalid($badNewPassword, true) ?>>
-                </label>
-                <label class="field">Confirm new password
-                    <input id="account-confirm-password" name="confirm_password" type="password" autocomplete="new-password" required minlength="8" maxlength="200"<?= FarmPage::invalid($badConfirmPassword, $badConfirmPassword) ?>>
-                </label>
-            </div>
-            <label class="checkbox-field show-password">
-                <input type="checkbox" data-show-password aria-controls="account-current-password account-new-password account-confirm-password">
-                <span>Show passwords</span>
-            </label>
-            <p class="hint">Use at least 8 characters. Changing your password signs out your other sessions.</p>
-            <div class="actions">
-                <button type="submit" class="btn">Change password</button>
-            </div>
-        </form>
-    </section>
-
-    <section class="page-card" aria-labelledby="two-factor-title">
-        <h2 id="two-factor-title">Email two-step sign-in</h2>
-        <p>When this is on, you enter your password first. Then we email a 6-digit code to
-            <strong><?= FarmPage::escape($account['email']) ?></strong> and you enter the code to finish signing in.</p>
-        <?php if ($account['email'] === ''): ?>
-            <?php FarmPage::alert('warn', 'Add an email address in your profile first.'); ?>
-        <?php endif; ?>
-        <form method="post" action="<?= $base ?>account" class="stack">
-            <?= FarmPage::csrfField() ?>
-            <input type="hidden" name="action" value="two_factor">
-            <input type="hidden" name="two_factor" value="0">
-            <label class="checkbox-field">
-                <input type="checkbox" name="two_factor" value="1"<?= $account['two_factor'] ? ' checked' : '' ?><?= $account['email'] === '' ? ' disabled' : '' ?><?= FarmPage::invalid($badTwoFactor, true) ?>>
-                <span>Require an email code when I sign in</span>
-                <small>The server must be able to send email for the code to arrive.</small>
-            </label>
-            <div class="actions">
-                <button type="submit" class="btn">Save two-step sign-in</button>
-            </div>
-        </form>
-    </section>
+    <?php FarmPage::editorMount(
+        'preferences',
+        'Farm tools',
+        'Backup safety, outside-editor alerts, treatment withdrawal rules, API access, security, map data, backup, offline storage, app lock, waiting changes and bin.'
+    ); ?>
+</div>
 <?php endif; ?>
 <?php FarmPage::end(); ?>

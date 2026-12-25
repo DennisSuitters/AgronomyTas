@@ -129,7 +129,7 @@ try {
     $env['FARM_AUTH_LOCKOUT_SECONDS'] = '2';
     $env['FARM_AUTH_IP_MAX_FAILED'] = '5';
     $env['FARM_AUTH_IP_LOCKOUT_SECONDS'] = '2';
-    $env['FARM_AUTH_IDLE_TIMEOUT'] = '3';
+    $env['FARM_AUTH_IDLE_TIMEOUT'] = '8';
     $env['FARM_AUTH_ABSOLUTE_TIMEOUT'] = '3600';
     $env['FARM_PHOTO_QUOTA_BYTES'] = '800';
     unset($env['FARM_SHARE_SECRET']);
@@ -487,7 +487,7 @@ try {
         "photo {$photoStatus}, over {$overStatus}, storage " . json_encode($storage),
     );
 
-    sleep(4);
+    sleep(9);
     [$status, $data] = $http('manager', 'GET', '/api.php?resource=features&farm=1');
     $check('an idle session expires', $status === 401 && ($data['code'] ?? '') === 'auth_required', "status {$status}, body " . json_encode($data));
     $status = $login('manager', 'manager', 'manager-pass')[0];

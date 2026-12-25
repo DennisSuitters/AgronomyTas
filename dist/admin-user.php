@@ -39,15 +39,29 @@ $badUsername = false;
 $badEmail = false;
 $badPassword = false;
 $badConfirmPassword = false;
+$canManageFarms = FarmAccess::allFarms($user);
+$fallbackFarms = $editing !== null
+    ? FarmAccounts::farmsInput($editing['farms'])
+    : ($canManageFarms ? '*' : FarmAccounts::farmsInput($user['farms']));
 $values = [
     'username' => $editing['username'] ?? '',
     'name' => $editing['name'] ?? '',
     'email' => $editing['email'] ?? '',
     'role' => $editing['role'] ?? 'viewer',
-    'farms' => $editing !== null ? FarmAccounts::farmsInput($editing['farms']) : '*',
+    'farms' => $fallbackFarms,
     'active' => $editing['active'] ?? true,
     'two_factor' => $editing['two_factor'] ?? false,
 ];
+$farms = [];
+try {
+    $farms = $store->farms();
+} catch (Throwable) {
+    $farms = [];
+}
+$farmNames = [];
+foreach ($farms as $farm) {
+    $farmNames[(int) $farm['id']] = (string) ($farm['name'] ?? ('Farm ' . (int) $farm['id']));
+}
 
 if ($isPost) {
     $values = [
@@ -55,12 +69,19 @@ if ($isPost) {
         'name' => trim((string) ($_POST['name'] ?? '')),
         'email' => trim((string) ($_POST['email'] ?? '')),
         'role' => (string) ($_POST['role'] ?? 'viewer'),
-        'farms' => trim((string) ($_POST['farms'] ?? '*')),
+        'farms' => $canManageFarms ? trim((string) ($_POST['farms'] ?? '')) : $fallbackFarms,
         'active' => isset($_POST['active']) && (string) $_POST['active'] === '1',
         'two_factor' => isset($_POST['two_factor']) && (string) $_POST['two_factor'] === '1',
     ];
+    $postedFarms = $canManageFarms ? FarmAccounts::normalizeFarms($values['farms']) : [];
     if (!FarmPage::verifyCsrf()) {
         $error = 'The form expired. Reload the page and try again.';
+        http_response_code(400);
+    } elseif ($canManageFarms && $postedFarms === []) {
+        $error = 'Choose at least one allowed farm.';
+        http_response_code(400);
+    } elseif ($canManageFarms && $postedFarms !== '*' && array_diff($postedFarms, array_keys($farmNames)) !== []) {
+        $error = 'Choose farms from the list.';
         http_response_code(400);
     } elseif ($editing === null) {
         $password = (string) ($_POST['password'] ?? '');
@@ -158,11 +179,14 @@ if ($isPost) {
     }
 }
 
-$farms = [];
-try {
-    $farms = $store->farms();
-} catch (Throwable) {
-    $farms = [];
+$selectedFarms = FarmAccounts::normalizeFarms($values['farms']);
+$farmTags = [];
+if ($selectedFarms === '*') {
+    $farmTags[] = ['value' => '*', 'label' => 'All farms'];
+} else {
+    foreach ($selectedFarms as $farmId) {
+        $farmTags[] = ['value' => (string) $farmId, 'label' => $farmNames[$farmId] ?? ('Farm ' . $farmId)];
+    }
 }
 
 FarmPage::begin($editing === null ? 'Add user' : 'Edit ' . $editing['username'], $user, ['base' => $base]);
@@ -208,17 +232,34 @@ if ($error !== '') {
                 <small>Demo accounts can view every feature but cannot change farm data.</small>
             </label>
         </div>
-        <label class="field">Farms allowed
-            <input name="farms" value="<?= FarmPage::escape($values['farms']) ?>" required maxlength="400" autocomplete="off">
-            <small>Use <code>*</code> for every farm, or comma-separated farm numbers such as <code>1,2</code>.
-                <?php if ($farms !== []): ?>
-                    Current farms:
-                    <?php foreach ($farms as $index => $farm): ?>
-                        <?= $index > 0 ? ', ' : '' ?><?= (int) $farm['id'] ?> = <?= FarmPage::escape($farm['name'] ?? '') ?>
+        <div class="field" data-farms-input data-can-edit="<?= $canManageFarms ? '1' : '0' ?>">
+            <span id="farms-label">Farms allowed</span>
+            <div class="tag-input">
+                <div class="tag-list" data-tag-list aria-labelledby="farms-label">
+                    <?php foreach ($farmTags as $tag): ?>
+                        <span class="tag" data-tag="<?= FarmPage::escape($tag['value']) ?>">
+                            <span><?= FarmPage::escape($tag['label']) ?></span>
+                            <?php if ($canManageFarms): ?>
+                                <button type="button" class="tag-remove" data-tag-remove="<?= FarmPage::escape($tag['value']) ?>" aria-label="Remove <?= FarmPage::escape($tag['label']) ?>">&times;</button>
+                            <?php endif; ?>
+                        </span>
                     <?php endforeach; ?>
+                </div>
+                <?php if ($canManageFarms): ?>
+                    <select class="tag-select" data-tag-select aria-label="Add an allowed farm">
+                        <option value="">Add farm…</option>
+                        <option value="*">All farms</option>
+                        <?php foreach ($farms as $farm): ?>
+                            <option value="<?= (int) $farm['id'] ?>"><?= FarmPage::escape($farmNames[(int) $farm['id']]) ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 <?php endif; ?>
-            </small>
-        </label>
+            </div>
+            <input type="hidden" name="farms" value="<?= FarmPage::escape($values['farms']) ?>" data-tag-value>
+            <small><?= $canManageFarms
+                ? 'Choose farms from the list. Use All farms to allow every farm.'
+                : 'Only a manager with access to all farms can change this list.' ?></small>
+        </div>
         <div class="form-row">
             <label class="field"><?= $editing === null ? 'Password' : 'New password (optional)' ?>
                 <input id="user-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200"<?= $editing === null ? ' required' : '' ?><?= FarmPage::invalid($badPassword, true) ?>>
@@ -242,7 +283,7 @@ if ($error !== '') {
         <label class="checkbox-field">
             <input type="checkbox" name="two_factor" value="1"<?= $values['two_factor'] ? ' checked' : '' ?>>
             <span>Require an email code when this user signs in</span>
-            <small>The user can also change this on their settings page.</small>
+            <small>The server must be able to send email for the code to arrive.</small>
         </label>
         <div class="actions">
             <button type="submit" class="btn"><?= $editing === null ? 'Create user' : 'Save user' ?></button>
@@ -250,4 +291,70 @@ if ($error !== '') {
         </div>
     </form>
 </section>
+<?php if ($canManageFarms): ?>
+<script>
+    (function () {
+        var root = document.querySelector('[data-farms-input]');
+        if (!root || root.dataset.canEdit !== '1') return;
+        var list = root.querySelector('[data-tag-list]');
+        var select = root.querySelector('[data-tag-select]');
+        var hidden = root.querySelector('[data-tag-value]');
+        if (!list || !select || !hidden) return;
+        function sync() {
+            var chosen = Array.from(list.querySelectorAll('.tag'), function (tag) {
+                return tag.dataset.tag;
+            });
+            hidden.value = chosen.join(',');
+            Array.from(select.options).forEach(function (option) {
+                if (!option.value) return;
+                var used = chosen.indexOf(option.value) !== -1;
+                option.hidden = used;
+                option.disabled = used;
+            });
+            select.value = '';
+        }
+        function addTag(value, label) {
+            if (!label || Array.from(list.querySelectorAll('.tag')).some(function (tag) {
+                return tag.dataset.tag === value;
+            })) return;
+            if (value === '*') {
+                list.innerHTML = '';
+            } else {
+                var all = Array.from(list.querySelectorAll('.tag')).find(function (tag) {
+                    return tag.dataset.tag === '*';
+                });
+                if (all) all.remove();
+            }
+            var tag = document.createElement('span');
+            tag.className = 'tag';
+            tag.dataset.tag = value;
+            var text = document.createElement('span');
+            text.textContent = label;
+            var remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'tag-remove';
+            remove.dataset.tagRemove = value;
+            remove.setAttribute('aria-label', 'Remove ' + label);
+            remove.textContent = '×';
+            tag.appendChild(text);
+            tag.appendChild(remove);
+            list.appendChild(tag);
+            sync();
+        }
+        select.addEventListener('change', function () {
+            var option = select.options[select.selectedIndex];
+            if (select.value && option) addTag(select.value, option.textContent);
+        });
+        list.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-tag-remove]');
+            if (!button) return;
+            var tag = button.closest('.tag');
+            if (tag) tag.remove();
+            sync();
+            select.focus();
+        });
+        sync();
+    })();
+</script>
+<?php endif; ?>
 <?php FarmPage::end(); ?>

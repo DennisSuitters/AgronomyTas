@@ -167,10 +167,10 @@ Files
   install.php           Installation page and server check
   forgot-password.php   Request a password reset link
   reset-password.php    Set a new password from the reset link
-  account.php           Your settings page (profile, password, 2FA, login background)
+  account.php           Your settings page (theme and manager site settings)
   admin-users.php       Manager: list users
   admin-user.php        Manager: create or edit one user
-  admin-features.php    Preferences page: feature flags, weather key and farm tools
+  admin-features.php    Redirect old settings paths to /account#site-settings
   reports.php           Reports page
   rainfall.php          Rainfall log page
   logout.php            Sign out
@@ -207,7 +207,7 @@ To run it
      the database login. install.php then asks only for the first account.
   4. Sign in at /login. Use the read-only demo account with the demo button to
      view all features without changing the example farm. Managers can open
-     Users and Preferences from the navigation bar or the editor side panel.
+     Users and Settings from the navigation bar or the editor side panel.
   5. Managers can open Settings to add, replace or remove a login page
      background image, and choose its focal point. The app resizes the image,
      converts it to JPEG and removes photo metadata. Files are stored in

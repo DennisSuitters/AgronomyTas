@@ -223,16 +223,41 @@ try {
     };
 
     $suffix = bin2hex(random_bytes(4));
-    $today = gmdate('Y-m-d');
-    $future = gmdate('Y-m-d', time() + 10 * 86400);
-    $oldDate = gmdate('Y-m-d', time() - 20 * 86400);
-    $newDate = gmdate('Y-m-d', time() - 5 * 86400);
+    // Farm 1 uses the seeded Melbourne time zone. Use its calendar day so the
+    // check agrees with the server near midnight UTC.
+    $farmNow = new DateTimeImmutable('now', new DateTimeZone('Australia/Melbourne'));
+    $today = $farmNow->format('Y-m-d');
+    $future = $farmNow->modify('+10 days')->format('Y-m-d');
+    $oldDate = $farmNow->modify('-20 days')->format('Y-m-d');
+    $newDate = $farmNow->modify('-5 days')->format('Y-m-d');
     $pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
     [$status] = $login('manager', 'manager', 'manager-pass');
     if ($status !== 200) {
         throw new RuntimeException('The manager could not sign in: ' . $status);
     }
+
+    /* ------------------------- per-user theme choice ------------------------ */
+    [, $authBefore] = $http('manager', 'GET', '/api.php?resource=auth');
+    [$themeStatus, $themeData, , $themeHeaders] = $http('manager', 'PATCH', '/api.php?resource=auth', ['theme' => 'hc'], $write);
+    [, $authAfter, , $authHeadersAfter] = $http('manager', 'GET', '/api.php?resource=auth');
+    [$badThemeStatus] = $http('manager', 'PATCH', '/api.php?resource=auth', ['theme' => 'neon'], $write);
+    [$badCsrfThemeStatus] = $http('manager', 'PATCH', '/api.php?resource=auth', ['theme' => 'dark'], [
+        'X-Farm-Request' => '1', 'X-Farm-CSRF' => str_repeat('0', 64),
+    ]);
+    $check(
+        'a signed-in user theme choice saves on the account, returns in the auth reply and needs a valid CSRF token',
+        ($authBefore['user']['theme'] ?? '') === 'light'
+            && $themeStatus === 200 && ($themeData['theme'] ?? '') === 'hc'
+            && ($themeData['user']['theme'] ?? '') === 'hc'
+            && preg_match('/^X-Farm-User-Theme:\s*hc\s*$/mi', $themeHeaders) === 1
+            && ($authAfter['user']['theme'] ?? '') === 'hc'
+            && preg_match('/^X-Farm-User-Theme:\s*hc\s*$/mi', $authHeadersAfter) === 1
+            && $badThemeStatus === 400 && $badCsrfThemeStatus === 403,
+        "before " . json_encode($authBefore['user']['theme'] ?? null) . ", patch {$themeStatus} " . json_encode($themeData)
+            . ", after " . json_encode($authAfter['user']['theme'] ?? null)
+            . ", bad theme {$badThemeStatus}, bad csrf {$badCsrfThemeStatus}",
+    );
 
     /* ---------------------- automatic backup and download ------------------- */
     $backupFiles = glob($backupDir . '/farm-1-*.json') ?: [];
@@ -488,7 +513,7 @@ try {
             $animalVersion = (int) ($row['version'] ?? 1);
         }
     }
-    $started = gmdate('Y-m-d', time() - 5 * 86400);
+    $started = $farmNow->modify('-5 days')->format('Y-m-d');
     [$moveInStatus, $movedIn] = $http('manager', 'PATCH', '/api.php?resource=livestock&farm=1&id=' . $animalId, [
         'area_id' => $rotFeatureId,
         'area_since' => $started,

@@ -628,9 +628,12 @@ export function createFarmEditor(mount, options = {}) {
   });
   const basemaps = { ...DEFAULT_BASEMAPS, ...(options.basemaps || {}) };
   /** The page sets the theme with data-theme on the body. The editor reads it. */
+  const THEME_NAMES = { light: 'Light', dark: 'Dark', hc: 'High contrast' };
   const readTheme = () =>
-    ['light', 'dark', 'hc'].includes(document.body.dataset.theme) ? document.body.dataset.theme : 'light';
-  const theme = readTheme();
+    Object.hasOwn(THEME_NAMES, document.body.dataset.theme) ? document.body.dataset.theme : 'light';
+  const bodyTheme = readTheme();
+  const localTheme = readStore(`${storageKey}-theme`);
+  const theme = bodyTheme === 'light' && Object.hasOwn(THEME_NAMES, localTheme) ? localTheme : bodyTheme;
   const mapStyle =
     (options.mapStyle || readStore(`${storageKey}-map`) || data.mapStyle) === 'streets'
       ? 'streets'
@@ -1037,12 +1040,21 @@ export function createFarmEditor(mount, options = {}) {
         </section>
 
         <aside class="fe-sidebar fe-right" id="fe-right-panel" aria-label="Editor">
+          <div class="fe-theme-row" data-el="theme-row">
+            <span class="fe-user-name" data-el="user-name-wrap" hidden><strong data-el="user-name"></strong><small data-el="user-role"></small></span>
+            <label class="fe-theme-picker">
+              <span>Theme</span>
+              <select class="fe-theme-select" data-el="theme-select" data-action="theme-select">
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+                <option value="hc">High contrast</option>
+              </select>
+            </label>
+          </div>
           <div class="fe-user-row" data-el="user-row" hidden>
-            <span class="fe-user-name"><strong data-el="user-name"></strong><small data-el="user-role"></small></span>
             <span class="fe-user-links">
               <a class="fe-mini" data-el="settings-link" href="account" hidden>Settings</a>
               <a class="fe-mini" data-el="users-link" href="users" hidden>Users</a>
-              <a class="fe-mini" data-el="features-link" href="preferences" hidden>Preferences</a>
               <a class="fe-mini" data-el="reports-link" href="reports" hidden>Reports</a>
               <a class="fe-mini" data-el="rainfall-link" href="rainfall" hidden>Rainfall</a>
             </span>
@@ -1525,7 +1537,7 @@ export function createFarmEditor(mount, options = {}) {
     if (pagePanel) {
       pagePanel.hidden = false;
       pagePanel.setAttribute('aria-label', {
-        preferences: 'Preferences tools', reports: 'Report tools', rainfall: 'Rainfall entries',
+        preferences: 'Farm tools panel', reports: 'Report tools', rainfall: 'Rainfall entries',
       }[pageView]);
       pageWrap.appendChild(pagePanel);
     }
@@ -1559,8 +1571,11 @@ export function createFarmEditor(mount, options = {}) {
     const width = px(style.width);
     const height = px(style.height);
     if (!width || !height) return;
-    const vw = document.documentElement.clientWidth || window.innerWidth;
-    const vh = document.documentElement.clientHeight || window.innerHeight;
+    const viewport = window.visualViewport;
+    const vw = viewport?.width || document.documentElement.clientWidth || window.innerWidth;
+    const vh = viewport?.height || document.documentElement.clientHeight || window.innerHeight;
+    const vLeft = viewport?.offsetLeft || 0;
+    const vTop = viewport?.offsetTop || 0;
     const transform = style.transform && style.transform !== 'none'
       ? new DOMMatrixReadOnly(style.transform)
       : { m41: 0, m42: 0 };
@@ -1572,10 +1587,10 @@ export function createFarmEditor(mount, options = {}) {
       : vw - px(style.right) - px(style.marginRight) - width) + (transform.m41 || 0);
     let dx = 0;
     let dy = 0;
-    if (left < TIP_EDGE) dx = TIP_EDGE - left;
-    else if (left + width > vw - TIP_EDGE) dx = vw - TIP_EDGE - (left + width);
-    if (top < TIP_EDGE) dy = TIP_EDGE - top;
-    else if (top + height > vh - TIP_EDGE) dy = vh - TIP_EDGE - (top + height);
+    if (left < vLeft + TIP_EDGE) dx = vLeft + TIP_EDGE - left;
+    else if (left + width > vLeft + vw - TIP_EDGE) dx = vLeft + vw - TIP_EDGE - (left + width);
+    if (top < vTop + TIP_EDGE) dy = vTop + TIP_EDGE - top;
+    else if (top + height > vTop + vh - TIP_EDGE) dy = vTop + vh - TIP_EDGE - (top + height);
     if (dx) node.style.setProperty('--fe-tip-shift-x', `${Math.round(dx)}px`);
     if (dy) node.style.setProperty('--fe-tip-shift-y', `${Math.round(dy)}px`);
   };
@@ -1598,6 +1613,7 @@ export function createFarmEditor(mount, options = {}) {
   const clearTouchTipPress = () => {
     if (touchTipTimer) window.clearTimeout(touchTipTimer);
     touchTipTimer = 0;
+    touchTipStart?.node.classList.remove('is-tip-pending');
     touchTipStart = null;
   };
   const closeTouchTip = () => {
@@ -1605,9 +1621,11 @@ export function createFarmEditor(mount, options = {}) {
     if (touchTipHide) window.clearTimeout(touchTipHide);
     touchTipHide = 0;
     suppressTouchTipClick = null;
-    document.querySelectorAll('[data-tooltip].is-tip-open').forEach((node) => node.classList.remove('is-tip-open'));
+    document.querySelectorAll('[data-tooltip].is-tip-open, [data-tooltip].is-tip-pending')
+      .forEach((node) => node.classList.remove('is-tip-open', 'is-tip-pending'));
   };
   listen(root, 'pointerdown', (event) => {
+    root.classList.toggle('is-touch-input', event.pointerType === 'touch');
     if (event.pointerType !== 'touch') {
       if (document.querySelector('[data-tooltip].is-tip-open')) closeTouchTip();
       return;
@@ -1616,12 +1634,14 @@ export function createFarmEditor(mount, options = {}) {
     const node = event.target.closest?.('[data-tooltip]');
     if (!node) return;
     touchTipStart = { node, x: event.clientX, y: event.clientY };
+    node.classList.add('is-tip-pending');
     touchTipTimer = window.setTimeout(() => {
       touchTipTimer = 0;
       if (!touchTipStart) return;
       const tip = touchTipStart.node;
       touchTipStart = null;
       suppressTouchTipClick = tip;
+      tip.classList.remove('is-tip-pending');
       tip.classList.add('is-tip-open');
       scheduleTooltipClamp();
       touchTipHide = window.setTimeout(closeTouchTip, TIP_TOUCH_HIDE);
@@ -1648,11 +1668,46 @@ export function createFarmEditor(mount, options = {}) {
   listen(document, 'focusin', scheduleTooltipClamp);
   listen(document, 'scroll', scheduleTooltipClamp, { capture: true });
   listen(window, 'resize', scheduleTooltipClamp);
+  if (window.visualViewport) {
+    listen(window.visualViewport, 'resize', scheduleTooltipClamp);
+    listen(window.visualViewport, 'scroll', scheduleTooltipClamp);
+  }
+  // Escape closes a tooltip that covers content, without moving focus or the mouse.
+  listen(document, 'keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('[data-tooltip]:hover, [data-tooltip]:focus-visible').forEach((node) => {
+      node.classList.add('is-tip-dismissed');
+    });
+    if (document.querySelector('[data-tooltip].is-tip-open')) closeTouchTip();
+  }, { capture: true });
+  listen(root, 'pointermove', (event) => {
+    if (event.pointerType === 'mouse') root.classList.remove('is-touch-input');
+  }, { capture: true, passive: true });
+  listen(root, 'pointerout', (event) => {
+    const node = event.target.closest?.('[data-tooltip].is-tip-dismissed');
+    if (node && !node.contains(event.relatedTarget) && !node.matches(':focus-visible')) {
+      node.classList.remove('is-tip-dismissed');
+    }
+  });
+  listen(root, 'focusout', (event) => {
+    const node = event.target.closest?.('[data-tooltip].is-tip-dismissed');
+    if (node && !node.matches(':hover')) node.classList.remove('is-tip-dismissed');
+  });
   const tooltipObserver = new MutationObserver(scheduleTooltipClamp);
-  tooltipObserver.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-label', 'aria-description'] });
+  tooltipObserver.observe(root, {
+    subtree: true, attributes: true, attributeFilter: ['aria-label', 'aria-description'],
+    childList: true, characterData: true,
+  });
+  const tooltipResizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(scheduleTooltipClamp) : null;
+  if (tooltipResizeObserver) {
+    [root, root.querySelector('.fe-workspace'), root.querySelector('#fe-left-panel'), root.querySelector('#fe-right-panel')]
+      .filter(Boolean).forEach((node) => tooltipResizeObserver.observe(node));
+  }
   controller.signal.addEventListener('abort', () => {
     if (tooltipFrame) cancelAnimationFrame(tooltipFrame);
     tooltipObserver.disconnect();
+    tooltipResizeObserver?.disconnect();
     closeTouchTip();
   });
 
@@ -1667,6 +1722,7 @@ export function createFarmEditor(mount, options = {}) {
     panelDrag = {
       side, pointerId: event.pointerId, startX: event.clientX,
       startWidth, startMapWidth: mapPaneWidth(), width: startWidth, moved: false,
+      startMax: panelMaxWidth(), layout: panelLayout(),
     };
     try { handle.setPointerCapture?.(event.pointerId); } catch {}
   });
@@ -1682,21 +1738,26 @@ export function createFarmEditor(mount, options = {}) {
   });
   const endPanelDrag = (event) => {
     if (!panelDrag || event.pointerId !== panelDrag.pointerId) return;
-    const handle = root.querySelector(`.fe-panel-handle-${panelDrag.side}`);
+    const drag = panelDrag;
+    panelDrag = null;
+    const handle = root.querySelector(`.fe-panel-handle-${drag.side}`);
     try {
-      if (handle?.hasPointerCapture?.(panelDrag.pointerId)) handle.releasePointerCapture(panelDrag.pointerId);
+      if (handle?.hasPointerCapture?.(drag.pointerId)) handle.releasePointerCapture(drag.pointerId);
     } catch {}
-    if (panelDrag.moved) {
-      applyPanelWidth(panelDrag.side, panelDrag.width, true, false);
-      panMapByWidthChange(panelDrag.side, mapPaneWidth() - panelDrag.startMapWidth);
-      announcePanelWidth(panelDrag.side, panelDrag.width);
+    if (drag.moved) {
+      applyPanelWidth(drag.side, drag.width, true, false);
+      panMapByWidthChange(drag.side, mapPaneWidth() - drag.startMapWidth);
+      announcePanelWidth(drag.side, drag.width);
       suppressPanelClick = true;
       window.setTimeout(() => { suppressPanelClick = false; }, 0);
+      if (panelMaxWidth() !== drag.startMax || panelLayout() !== drag.layout) syncPanelLayout();
     }
-    panelDrag = null;
   };
   listen(window, 'pointerup', endPanelDrag);
   listen(window, 'pointercancel', endPanelDrag);
+  listen(window, 'lostpointercapture', (event) => {
+    if (panelDrag && event.pointerId === panelDrag.pointerId) endPanelDrag(event);
+  }, { capture: true });
   listen(window, 'resize', syncPanelLayout);
   listen(root, 'keydown', (event) => {
     const handle = event.target.closest?.('.fe-panel-handle');
@@ -1711,7 +1772,7 @@ export function createFarmEditor(mount, options = {}) {
       ? 0
       : panelWidth(side) + direction * step * (side === 'left' ? 1 : -1);
     applyPanelWidth(side, width);
-    announcePanelWidth(side, panelWidth(side));
+    announcePanelWidth(side, panelWidth(side), event.repeat ? 250 : 0);
   });
   listen(root, 'dblclick', (event) => {
     const handle = event.target.closest?.('.fe-panel-handle');
@@ -2010,11 +2071,11 @@ export function createFarmEditor(mount, options = {}) {
 
   function updateUserUi() {
     if (el['user-row']) el['user-row'].hidden = !serverUserName;
+    if (el['user-name-wrap']) el['user-name-wrap'].hidden = !serverUserName;
     if (el['user-name']) el['user-name'].textContent = serverUserName;
     if (el['user-role']) el['user-role'].textContent = serverRole ? ` · ${serverRole}` : '';
     if (el['settings-link']) el['settings-link'].hidden = !standaloneLogin || serverRole === 'demo';
     if (el['users-link']) el['users-link'].hidden = !standaloneLogin || serverRole !== 'manager';
-    if (el['features-link']) el['features-link'].hidden = !standaloneLogin || serverRole !== 'manager';
     if (el['reports-link']) el['reports-link'].hidden = !standaloneLogin;
     if (el['rainfall-link']) el['rainfall-link'].hidden = !standaloneLogin;
     if (serverRole === 'demo' && el['readonly-banner']) {
@@ -2050,6 +2111,7 @@ export function createFarmEditor(mount, options = {}) {
     const changed = nextRole !== serverRole || nextName !== serverUserName;
     serverRole = nextRole;
     serverUserName = nextName;
+    if (changed) serverThemeValue = '';
     if (changed && nextRole === 'demo') clearBrowserFarmData();
     if (changed) applyAccess();
     else updateUserUi();
@@ -2086,7 +2148,10 @@ export function createFarmEditor(mount, options = {}) {
     try {
       const result = await fetchJson('auth', { method: 'POST', body: { username, password } });
       const user = result?.user;
-      if (user) applyServerIdentity(user.role, user.name || user.username);
+      if (user) {
+        applyServerIdentity(user.role, user.name || user.username);
+        if (user.theme) applyServerTheme(user.theme);
+      }
       form.reset();
       closeModal('login-dialog');
       await loadAll();
@@ -2444,6 +2509,7 @@ export function createFarmEditor(mount, options = {}) {
     clearOfflineRetry();
     serverRole = '';
     serverUserName = '';
+    serverThemeValue = '';
     csrfToken = '';
     applyAccess();
     renderAll();
@@ -2451,6 +2517,8 @@ export function createFarmEditor(mount, options = {}) {
     void clearAllTileCaches();
     serverFeatures = null;
     applyFeatureFlags({});
+    const fallbackTheme = readStore(`${storageKey}-theme`);
+    applyThemeState(Object.hasOwn(THEME_NAMES, fallbackTheme) ? fallbackTheme : 'light');
     if (standaloneLogin) {
       window.location.href = 'login?logged_out=1';
       return;
@@ -2536,6 +2604,7 @@ export function createFarmEditor(mount, options = {}) {
       let name = rawName;
       try { name = decodeURIComponent(rawName); } catch { /* keep the raw name */ }
       applyServerIdentity(roleHeader, name);
+      if (!themeSavePending) applyServerTheme(response.headers.get('X-Farm-User-Theme'));
     }
     const featureHeader = response.headers.get('X-Farm-Features');
     if (featureHeader) applyFeatureFlags(parseFeatureHeader(featureHeader));
@@ -12788,9 +12857,25 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   /** Tell a screen reader the new panel width while the handle keeps the focus. */
-  function announcePanelWidth(side, width) {
-    announce(`${side === 'left' ? 'Left' : 'Right'} panel ${Math.round(width || panelWidth(side))} px wide`);
+  let panelAnnounceTimer = 0;
+  function announcePanelWidth(side, width, delay = 0) {
+    const text = `${side === 'left' ? 'Left' : 'Right'} panel ${Math.round(width || panelWidth(side))} px wide`;
+    if (panelAnnounceTimer) {
+      window.clearTimeout(panelAnnounceTimer);
+      panelAnnounceTimer = 0;
+    }
+    if (!delay) {
+      announce(text);
+      return;
+    }
+    panelAnnounceTimer = window.setTimeout(() => {
+      panelAnnounceTimer = 0;
+      announce(text);
+    }, delay);
   }
+  controller.signal.addEventListener('abort', () => {
+    if (panelAnnounceTimer) window.clearTimeout(panelAnnounceTimer);
+  });
 
   /** Hide or show a side panel, so the map can fill the width. */
   function applyPanelCollapsed(side, value, save = true) {
@@ -20963,7 +21048,7 @@ export function createFarmEditor(mount, options = {}) {
     const forecast = state.weather;
     const retry = '<button type="button" class="fe-btn fe-small fe-ghost" data-action="weather-refresh">Try again</button>';
     const prefsLink = standaloneLogin && serverRole === 'manager'
-      ? ' <a class="fe-mini" href="preferences">Open Preferences</a>' : '';
+      ? ' <a class="fe-mini" href="account#site-settings">Open Settings</a>' : '';
     const noticeHtml = (message) => `${escapeHtml(message)}${/weather api key/i.test(message) ? prefsLink : ''}`;
     const widgetHead = (place) => `<div class="fe-weather-widget-head">
         <div class="fe-weather-drag" data-weather-drag role="button" tabindex="0" aria-label="Move weather widget. Use arrow keys." title="Move weather widget">
@@ -22619,9 +22704,65 @@ export function createFarmEditor(mount, options = {}) {
     }
   });
 
+  /** Apply a theme choice and keep the canvas, toasts and dropdown in step. */
+  function applyThemeState(next) {
+    const value = Object.hasOwn(THEME_NAMES, next) ? next : 'light';
+    if (el['theme-select']) el['theme-select'].value = value;
+    if (document.body.dataset.theme !== value) document.body.dataset.theme = value;
+    if (state.theme === value) return;
+    state.theme = value;
+    engine.setTheme(value);
+    toastManager.configure({ theme: toastTheme(value) });
+  }
+
+  /** Apply the theme saved with the signed-in user's account. */
+  let serverThemeValue = '';
+  function applyServerTheme(next) {
+    if (!Object.hasOwn(THEME_NAMES, next) || next === serverThemeValue) return;
+    serverThemeValue = next;
+    applyThemeState(next);
+  }
+
+  /** Save the theme on this device and, when signed in, on the user account. */
+  let themeSaveSequence = 0;
+  let themeSavePending = 0;
+  async function chooseTheme(value) {
+    const next = Object.hasOwn(THEME_NAMES, value) ? value : 'light';
+    applyThemeState(next);
+    announce(`Theme: ${THEME_NAMES[next]}`);
+    if (!serverUserName) {
+      writeStore(`${storageKey}-theme`, next);
+      return;
+    }
+    const sequence = ++themeSaveSequence;
+    themeSavePending += 1;
+    try {
+      await fetchJson('auth', { method: 'PATCH', body: { theme: next } });
+    } catch (error) {
+      if (sequence === themeSaveSequence) {
+        applyThemeState(next);
+        if (error?.code !== 'auth_required') {
+          showToast('The theme could not be saved to your account. It applies until you reload.', 'error');
+        }
+      }
+      return;
+    } finally {
+      themeSavePending -= 1;
+    }
+    serverThemeValue = next;
+    if (sequence === themeSaveSequence) applyThemeState(next);
+  }
+
+  if (el['theme-select']) el['theme-select'].value = state.theme;
+  listen(root, 'change', (event) => {
+    const picker = event.target.closest?.('[data-el="theme-select"]');
+    if (picker) void chooseTheme(picker.value);
+  });
+
   // The page switches the theme with data-theme. Keep the canvas colours in step.
   const themeObserver = new MutationObserver(() => {
     const next = readTheme();
+    if (el['theme-select']) el['theme-select'].value = next;
     if (next === state.theme) return;
     state.theme = next;
     engine.setTheme(next);

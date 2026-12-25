@@ -144,6 +144,7 @@ final class FarmApi
                     }
                     header('X-Farm-User-Role: ' . $user['role']);
                     header('X-Farm-User-Name: ' . rawurlencode($user['name']));
+                    header('X-Farm-User-Theme: ' . FarmAccounts::normalizeTheme($user['theme'] ?? 'light'));
                     header('X-Farm-CSRF: ' . $this->access->csrfToken());
                     $this->sendFeatureHeader();
                     $display = $user['name'] !== '' ? $user['name'] : $user['username'];
@@ -719,6 +720,7 @@ final class FarmApi
             $this->checkAndTouchSession($user, $ip);
             header('X-Farm-User-Role: ' . $user['role']);
             header('X-Farm-User-Name: ' . rawurlencode($user['name']));
+            header('X-Farm-User-Theme: ' . FarmAccounts::normalizeTheme($user['theme'] ?? 'light'));
             header('X-Farm-CSRF: ' . $this->access->csrfToken());
             $this->sendFeatureHeader();
             $this->respond([
@@ -786,6 +788,26 @@ final class FarmApi
             }
             $this->finishLogin($record, $ip);
         }
+        if ($method === 'PATCH') {
+            $user = $this->access->user();
+            if (!$user) {
+                $this->fail(401, 'Sign in is required.', 'auth_required');
+            }
+            $this->checkAndTouchSession($user, $ip);
+            if ($mode !== 'open' && !$this->hasCsrfToken()) {
+                $this->auditAccess($user['username'] ?? '', 'csrf_failed', 'auth PATCH', 0, $ip);
+                $this->fail(403, 'Send requests from AgronomyTas.', 'csrf_failed');
+            }
+            $body = $this->body();
+            $rawTheme = strtolower(trim((string) ($body['theme'] ?? '')));
+            if (!in_array($rawTheme, ['light', 'dark', 'hc'], true)) {
+                $this->fail(400, 'Choose Light, Dark or High contrast.', 'invalid_theme');
+            }
+            $theme = $this->access->setUserTheme((string) $user['username'], $rawTheme);
+            $user['theme'] = $theme;
+            header('X-Farm-User-Theme: ' . $theme);
+            $this->respond(['theme' => $theme, 'user' => $this->access->publicUser($user)]);
+        }
         if ($method === 'DELETE') {
             $current = $this->access->user();
             $key = $this->access->sessionKey();
@@ -810,6 +832,7 @@ final class FarmApi
         $this->auditAccess($user['username'], 'login', 'Signed in', 0, $ip);
         header('X-Farm-User-Role: ' . $user['role']);
         header('X-Farm-User-Name: ' . rawurlencode($user['name']));
+        header('X-Farm-User-Theme: ' . FarmAccounts::normalizeTheme($user['theme'] ?? 'light'));
         header('X-Farm-CSRF: ' . $this->access->csrfToken());
         $this->sendFeatureHeader();
         $this->respond(['user' => $this->access->publicUser($user)]);
