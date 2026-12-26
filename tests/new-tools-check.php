@@ -1974,8 +1974,19 @@ PHP);
     $lowFeed = $store->createFeedStock([
         'name' => 'Low hay ' . $suffix, 'feed_type' => 'Hay', 'quantity' => 1, 'unit' => 'bales', 'low_level' => 2,
     ]);
+    $expiredFeed = $store->createFeedStock([
+        'name' => 'Old pellets ' . $suffix, 'feed_type' => 'Pellets', 'quantity' => 3, 'unit' => 'kg', 'expiry_on' => '2020-01-01',
+    ]);
     $feedDigestItems = $store->notificationDigest();
     $feedDigest = array_filter($feedDigestItems, static fn (array $item): bool => ($item['kind'] ?? '') === 'feed');
+    $feedExpiredWording = false;
+    foreach ($feedDigest as $item) {
+        if (str_ends_with((string) ($item['title'] ?? ''), ' is past its best before date')
+            && str_contains((string) ($item['detail'] ?? ''), 'best before 2020-01-01')) {
+            $feedExpiredWording = true;
+        }
+    }
+    $store->deleteFeedStock((int) $expiredFeed['id']);
     $backupFeedPayload = $store->backup();
     $store->deleteFeedStock((int) $lowFeed['id']);
     $check(
@@ -1983,6 +1994,7 @@ PHP);
         (float) ($feed['quantity'] ?? 0) === 2.0 && (float) ($updatedFeed['quantity'] ?? 0) === 12.0
             && ($updatedFeed['unit'] ?? '') === 't' && ($updatedFeed['feed_type'] ?? '') === 'Pellets'
             && ($updatedFeed['expiry_on'] ?? '') === '2030-01-01' && count($feedDigest) >= 1
+            && $feedExpiredWording
             && count(is_array($backupFeedPayload['feed_stock'] ?? null) ? $backupFeedPayload['feed_stock'] : []) === 2
             && count($store->feedStock()) === 1,
         json_encode([$feed, $updatedFeed, array_values($feedDigest), $backupFeedPayload['feed_stock'] ?? null]),

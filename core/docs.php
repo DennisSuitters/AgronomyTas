@@ -284,7 +284,6 @@ HTML,
 <ul>
     <li>Treatment records keep the medicine, dose and meat and milk withdrawal end dates.</li>
     <li>Store medicine rules by species in <strong>Treatment withdrawal rules</strong>. A new treatment fills withdrawal dates from a matching rule.</li>
-    <li><strong>Chemical stock</strong> stores product name, active ingredient, batch, quantity, unit, low stock level and expiry date. Rows show low and expired stock warnings.</li>
     <li>A treatment with a matching rule adds a <strong>Second dose</strong> reminder and a <strong>Check after withdrawal</strong> reminder.</li>
     <li>Animals in withdrawal show a <strong>Withdrawal until</strong> badge. A sale, death or transfer asks for confirmation before it saves.</li>
 </ul>

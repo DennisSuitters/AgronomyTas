@@ -1548,6 +1548,10 @@ export function createFarmEditor(mount, options = {}) {
         </div>
       </dialog>
 
+      ${stockDialogHtml('chemical')}
+      ${stockDialogHtml('feed')}
+      ${rainfallDialogHtml()}
+
       <dialog class="fe-dialog fe-login-dialog" data-el="login-dialog" aria-label="Sign in">
         <div class="fe-dialog-card">
           <span class="fe-eyebrow">Farm access</span>
@@ -5727,7 +5731,8 @@ export function createFarmEditor(mount, options = {}) {
       [/custom fence/i, 'fence_type_custom'],
       [/crop or garden/i, 'crop_type_custom'],
       [/eid/i, 'eid'],
-      [/feature a name|area a name|give the feature/i, 'name'],
+      [/feature a name|area a name|give the feature|add a (?:chemical|feed) name/i, 'name'],
+      [/best before|expiry/i, 'expiry_on'],
       [/rain amount/i, 'amount'],
       [/weight/i, 'weight_kg'],
       [/medicine|note/i, 'medicine'],
@@ -8235,24 +8240,68 @@ export function createFarmEditor(mount, options = {}) {
     return `${head}${body}`;
   }
 
-  function rainfallLogHtml() {
-    const areaOptions = state.features.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
+  function rainfallAreaOptionsHtml() {
+    return state.features.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
       .map((feature) => `<option value="${feature.id}">${escapeHtml(feature.name)}</option>`).join('');
+  }
+
+  function rainfallLogHtml() {
     return `<section class="fe-layer-box" data-rainfall-box>
-      <div class="fe-block-head"><h2>Rainfall log</h2><small data-rain-total></small></div>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Rainfall log</h2><small data-rain-total></small></div>
+        <button type="button" class="fe-btn fe-small fe-primary" data-open-rain-form aria-label="Add rain record">Add</button>
+      </div>
       <div data-rain-list class="fe-rain-list"></div>
-      <form class="fe-mini-form" data-form="rainfall">
-        <div class="fe-form-row">
-          <label class="fe-field">Date <input type="date" name="rain_date" value="${todayIso()}"></label>
-          <label class="fe-field">Rain (mm) <input name="amount_mm" type="number" min="0" max="2000" step="0.1" inputmode="decimal" placeholder="0.0" required></label>
-        </div>
-        <div class="fe-form-row">
-          <label class="fe-field">Area <select name="area_id"><option value="">Whole farm</option>${areaOptions}</select></label>
-          <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
-        </div>
-        <button type="submit" class="fe-btn fe-small fe-primary">Add rain</button>
-      </form>
     </section>`;
+  }
+
+  function rainfallDialogHtml() {
+    return `<dialog class="fe-dialog" data-el="rainfall-dialog" aria-labelledby="rainfall-form-title">
+        <div class="fe-dialog-card">
+          <h2 id="rainfall-form-title">Add rain</h2>
+          <form class="fe-mini-form" data-form="rainfall">
+            <div class="fe-form-row">
+              <label class="fe-field">Date <input type="date" name="rain_date"></label>
+              <label class="fe-field">Rain (mm) <input name="amount_mm" type="number" min="0" max="2000" step="0.1" inputmode="decimal" placeholder="0.0" required></label>
+            </div>
+            <div class="fe-form-row">
+              <label class="fe-field">Area <select name="area_id"><option value="">Whole farm</option></select></label>
+              <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
+            </div>
+            <p class="fe-form-error" data-rain-error role="alert" hidden></p>
+            <div class="fe-dialog-actions">
+              <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-rain>Cancel</button>
+              <button type="submit" class="fe-btn fe-small fe-primary">Add rain</button>
+            </div>
+          </form>
+        </div>
+      </dialog>`;
+  }
+
+  function prepareRainfallDialog() {
+    if (!state.permissions.edit || state.readOnly) return;
+    const dialog = el['rainfall-dialog'];
+    const form = dialog?.querySelector('form[data-form="rainfall"]');
+    if (!form) return;
+    const select = form.querySelector('select[name="area_id"]');
+    if (select) select.innerHTML = `<option value="">Whole farm</option>${rainfallAreaOptionsHtml()}`;
+    form.reset();
+    const areaSelect = form.querySelector('select[name="area_id"]');
+    if (areaSelect) areaSelect.value = '';
+    const dateInput = form.querySelector('input[name="rain_date"]');
+    if (dateInput) dateInput.value = todayIso();
+    clearFormError(form, form.querySelector('.fe-form-error'));
+    openModal('rainfall-dialog');
+    window.setTimeout(() => form.querySelector('input[name="amount_mm"]')?.focus(), 0);
+  }
+
+  function handleRainfallDialogClose(dialog) {
+    const form = dialog?.querySelector('form[data-form="rainfall"]');
+    if (!form) return;
+    form.reset();
+    const dateInput = form.querySelector('input[name="rain_date"]');
+    if (dateInput) dateInput.value = todayIso();
+    clearFormError(form, form.querySelector('.fe-form-error'));
   }
 
   function reportsButtonsHtml() {
@@ -8481,6 +8530,49 @@ export function createFarmEditor(mount, options = {}) {
     });
   }
 
+  function stockDialogHtml(kind) {
+    const chemical = kind === 'chemical';
+    const titleId = chemical ? 'chemical-stock-form-title' : 'feed-stock-form-title';
+    const elName = chemical ? 'chemical-stock-dialog' : 'feed-stock-dialog';
+    const formName = chemical ? 'chemical' : 'feed-stock';
+    const altField = chemical ? 'active_ingredient' : 'feed_type';
+    const altLabel = chemical ? 'Active ingredient' : 'Feed type';
+    const altHint = chemical ? 'Optional' : 'e.g. Pellets, hay, silage';
+    const altMax = chemical ? '120' : '80';
+    const nameHint = chemical ? 'e.g. Glyphosate 450' : 'e.g. Dairy pellets';
+    const expiryLabel = chemical ? 'Expiry date' : 'Best before';
+    const addLabel = chemical ? 'Add chemical' : 'Add feed';
+    const cancelAttr = chemical ? 'data-cancel-edit-chemical' : 'data-cancel-edit-feed';
+    const units = chemical ? ['L', 'mL', 'kg', 'g', 'units'] : ['kg', 't', 'bags', 'bales', 'L'];
+    return `<dialog class="fe-dialog fe-stock-dialog" data-el="${elName}" data-stock-dialog="${kind}" aria-labelledby="${titleId}">
+        <div class="fe-dialog-card">
+          <h2 id="${titleId}" data-stock-dialog-title>${addLabel}</h2>
+          <form class="fe-mini-form" data-form="${formName}">
+            <input type="hidden" name="id" value="">
+            <div class="fe-form-row">
+              <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="${nameHint}"></label>
+              <label class="fe-field">${altLabel} <input name="${altField}" maxlength="${altMax}" placeholder="${altHint}"></label>
+            </div>
+            <div class="fe-form-row">
+              <label class="fe-field">Batch <input name="batch" maxlength="80" placeholder="Optional"></label>
+              <label class="fe-field">Quantity <input name="quantity" type="number" min="0" step="0.01" inputmode="decimal" required placeholder="0"></label>
+              <label class="fe-field">Unit <select name="unit">${units.map((unit) => `<option value="${unit}">${unit}</option>`).join('')}</select></label>
+            </div>
+            <div class="fe-form-row">
+              <label class="fe-field">Low stock level <input name="low_level" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0 = off"></label>
+              <label class="fe-field">${expiryLabel} <input name="expiry_on" type="date"></label>
+            </div>
+            <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
+            <p class="fe-form-error" data-stock-error role="alert" hidden></p>
+            <div class="fe-dialog-actions">
+              <button type="button" class="fe-btn fe-small fe-ghost" ${cancelAttr}>Cancel</button>
+              <button type="submit" class="fe-btn fe-small fe-primary">${addLabel}</button>
+            </div>
+          </form>
+        </div>
+      </dialog>`;
+  }
+
   function chemicalStockPageHtml() {
     return `<section class="fe-layer-box" data-chemicals-box>
       <div class="fe-block-head">
@@ -8488,32 +8580,6 @@ export function createFarmEditor(mount, options = {}) {
         <button type="button" class="fe-btn fe-small fe-primary" data-open-stock-form="chemical" aria-label="Add chemical">Add</button>
       </div>
       <div data-chemicals-list class="fe-rules-list"></div>
-      <dialog class="fe-dialog fe-stock-dialog" data-stock-dialog="chemical" aria-labelledby="chemical-stock-form-title">
-        <div class="fe-dialog-card">
-          <h2 id="chemical-stock-form-title" data-stock-dialog-title>Add chemical</h2>
-          <form class="fe-mini-form" data-form="chemical">
-            <input type="hidden" name="id" value="">
-            <div class="fe-form-row">
-              <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Glyphosate 450"></label>
-              <label class="fe-field">Active ingredient <input name="active_ingredient" maxlength="120" placeholder="Optional"></label>
-            </div>
-            <div class="fe-form-row">
-              <label class="fe-field">Batch <input name="batch" maxlength="80" placeholder="Optional"></label>
-              <label class="fe-field">Quantity <input name="quantity" type="number" min="0" step="0.01" inputmode="decimal" required placeholder="0"></label>
-              <label class="fe-field">Unit <select name="unit"><option value="L">L</option><option value="mL">mL</option><option value="kg">kg</option><option value="g">g</option><option value="units">units</option></select></label>
-            </div>
-            <div class="fe-form-row">
-              <label class="fe-field">Low stock level <input name="low_level" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0 = off"></label>
-              <label class="fe-field">Expiry date <input name="expiry_on" type="date"></label>
-            </div>
-            <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
-            <div class="fe-dialog-actions">
-              <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-edit-chemical>Cancel</button>
-              <button type="submit" class="fe-btn fe-small fe-primary">Add chemical</button>
-            </div>
-          </form>
-        </div>
-      </dialog>
     </section>`;
   }
 
@@ -8524,32 +8590,6 @@ export function createFarmEditor(mount, options = {}) {
         <button type="button" class="fe-btn fe-small fe-primary" data-open-stock-form="feed" aria-label="Add feed">Add</button>
       </div>
       <div data-feed-list class="fe-rules-list"></div>
-      <dialog class="fe-dialog fe-stock-dialog" data-stock-dialog="feed" aria-labelledby="feed-stock-form-title">
-        <div class="fe-dialog-card">
-          <h2 id="feed-stock-form-title" data-stock-dialog-title>Add feed</h2>
-          <form class="fe-mini-form" data-form="feed-stock">
-            <input type="hidden" name="id" value="">
-            <div class="fe-form-row">
-              <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Dairy pellets"></label>
-              <label class="fe-field">Feed type <input name="feed_type" maxlength="80" placeholder="e.g. Pellets, hay, silage"></label>
-            </div>
-            <div class="fe-form-row">
-              <label class="fe-field">Batch <input name="batch" maxlength="80" placeholder="Optional"></label>
-              <label class="fe-field">Quantity <input name="quantity" type="number" min="0" step="0.01" inputmode="decimal" required placeholder="0"></label>
-              <label class="fe-field">Unit <select name="unit"><option value="kg">kg</option><option value="t">t</option><option value="bags">bags</option><option value="bales">bales</option><option value="L">L</option></select></label>
-            </div>
-            <div class="fe-form-row">
-              <label class="fe-field">Low stock level <input name="low_level" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0 = off"></label>
-              <label class="fe-field">Best before <input name="expiry_on" type="date"></label>
-            </div>
-            <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
-            <div class="fe-dialog-actions">
-              <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-edit-feed>Cancel</button>
-              <button type="submit" class="fe-btn fe-small fe-primary">Add feed</button>
-            </div>
-          </form>
-        </div>
-      </dialog>
     </section>`;
   }
 
@@ -8757,15 +8797,11 @@ export function createFarmEditor(mount, options = {}) {
     }
     if (pageView === 'chemical-stock') {
       panel.innerHTML = pageShellHtml(chemicalStockPageHtml(), false);
-      const stockDialog = panel.querySelector('dialog[data-stock-dialog]');
-      if (stockDialog) listen(stockDialog, 'close', () => handleStockDialogClose(stockDialog));
       renderLayersExtras();
       return;
     }
     if (pageView === 'feed-stock') {
       panel.innerHTML = pageShellHtml(feedStockPageHtml(), false);
-      const stockDialog = panel.querySelector('dialog[data-stock-dialog]');
-      if (stockDialog) listen(stockDialog, 'close', () => handleStockDialogClose(stockDialog));
       renderLayersExtras();
       return;
     }
@@ -18513,6 +18549,8 @@ export function createFarmEditor(mount, options = {}) {
   function finishSession(session) {
     if (session.name === 'divide-dialog') clearDividePreview();
     restoreModalCard(session);
+    if (session.dialog?.dataset.stockDialog) handleStockDialogClose(session.dialog);
+    if (session.name === 'rainfall-dialog') handleRainfallDialogClose(session.dialog);
     if (activeSession === session) activeSession = null;
     if (closingSession === session) closingSession = null;
     if (session.name === 'entity-conflict-dialog' && state.entityConflict) {
@@ -18564,7 +18602,8 @@ export function createFarmEditor(mount, options = {}) {
 
     if (activeSession) {
       closeAuroraSession(activeSession);
-      if (closingSession) pendingModalOpen = name;
+      if (!activeSession && !closingSession) openModal(name);
+      else pendingModalOpen = name;
       return;
     }
 
@@ -18745,7 +18784,15 @@ export function createFarmEditor(mount, options = {}) {
     }
     const openStockButton = event.target.closest('[data-open-stock-form]');
     if (openStockButton) {
-      openStockForm(openStockButton.dataset.openStockForm);
+      prepareStockDialog(openStockButton.dataset.openStockForm);
+      return;
+    }
+    if (event.target.closest('[data-open-rain-form]')) {
+      prepareRainfallDialog();
+      return;
+    }
+    if (event.target.closest('[data-cancel-rain]')) {
+      closeModal('rainfall-dialog');
       return;
     }
     const editChemicalButton = event.target.closest('[data-edit-chemical]');
@@ -23384,6 +23431,8 @@ export function createFarmEditor(mount, options = {}) {
     }
     const rainBox = panel.querySelector('[data-rain-list]');
     if (rainBox) {
+      const rainAdd = panel.querySelector('[data-open-rain-form]');
+      if (rainAdd) rainAdd.hidden = !canEditStock;
       const rows = (state.rainfall || []).slice().sort((a, b) => String(b.rain_date || '').localeCompare(String(a.rain_date || '')) || Number(b.id) - Number(a.id));
       const total = rows.reduce((sum, row) => sum + (Number(row.amount_mm) || 0), 0);
       const totalNode = panel.querySelector('[data-rain-total]');
@@ -23452,9 +23501,9 @@ export function createFarmEditor(mount, options = {}) {
           : focusSelector.startsWith('[data-revoke-token') ? 'form[data-form="api-token"] input[name="label"]'
             : focusSelector.startsWith('[data-delete-webhook') ? 'form[data-form="webhook"] input[name="label"]'
               : focusSelector.startsWith('[data-delete-rule') ? 'form[data-form="treatment-rule"] input[name="species"]'
-                : focusSelector.startsWith('[data-delete-rain') ? 'form[data-form="rainfall"] input[name="rain_date"]'
-                  : focusSelector.startsWith('[data-delete-chemical') ? 'form[data-form="chemical"] input[name="name"]'
-                    : focusSelector.startsWith('[data-delete-feed') ? 'form[data-form="feed-stock"] input[name="name"]'
+                : focusSelector.startsWith('[data-delete-rain') ? '[data-open-rain-form]'
+                  : focusSelector.startsWith('[data-delete-chemical') ? '[data-open-stock-form="chemical"]'
+                    : focusSelector.startsWith('[data-delete-feed') ? '[data-open-stock-form="feed"]'
                       : '';
       restoreFocusTarget(panel, focusSelector, -1, fallback);
     }
@@ -23613,29 +23662,35 @@ export function createFarmEditor(mount, options = {}) {
   const STOCK_KINDS = {
     chemical: {
       resource: 'chemicals', listKey: 'chemicals', editKey: 'chemicalEditId', altField: 'active_ingredient', defaultUnit: 'L',
-      formSelector: 'form[data-form="chemical"]', dialogSelector: 'dialog[data-stock-dialog="chemical"]',
+      modalName: 'chemical-stock-dialog', formSelector: 'form[data-form="chemical"]',
       openSelector: '[data-open-stock-form="chemical"]', titleSelector: '[data-stock-dialog-title]',
-      cancelSelector: '[data-cancel-edit-chemical]', editAttr: 'data-edit-chemical',
       addTitle: 'Add chemical', editTitle: 'Edit chemical', addLabel: 'Add chemical', saveLabel: 'Save chemical',
       addedToast: 'Chemical added to stock.', updatedToast: 'Chemical updated.', deletedToast: 'Chemical removed from stock.',
     },
     feed: {
       resource: 'feed-stock', listKey: 'feedStock', editKey: 'feedEditId', altField: 'feed_type', defaultUnit: 'kg',
-      formSelector: 'form[data-form="feed-stock"]', dialogSelector: 'dialog[data-stock-dialog="feed"]',
+      modalName: 'feed-stock-dialog', formSelector: 'form[data-form="feed-stock"]',
       openSelector: '[data-open-stock-form="feed"]', titleSelector: '[data-stock-dialog-title]',
-      cancelSelector: '[data-cancel-edit-feed]', editAttr: 'data-edit-feed',
       addTitle: 'Add feed', editTitle: 'Edit feed', addLabel: 'Add feed', saveLabel: 'Save feed',
       addedToast: 'Feed added to stock.', updatedToast: 'Feed updated.', deletedToast: 'Feed removed from stock.',
     },
   };
 
+  function stockDialogFor(config) {
+    const dialog = el[config.modalName];
+    if (!dialog) return null;
+    const root = activeSession?.dialog === dialog && activeSession.card ? activeSession.card : dialog;
+    return { dialog, root };
+  }
+
   function syncStockEditForms(panel) {
     const canEdit = Boolean(state.permissions.edit) && !state.readOnly;
     for (const config of Object.values(STOCK_KINDS)) {
-      const form = panel.querySelector(config.formSelector);
-      if (!form) continue;
       const openButton = panel.querySelector(config.openSelector);
       if (openButton) openButton.hidden = !canEdit;
+      const nodes = stockDialogFor(config);
+      const form = nodes?.root.querySelector(config.formSelector);
+      if (!form) continue;
       const rows = state[config.listKey] || [];
       const row = canEdit ? rows.find((item) => Number(item.id) === Number(state[config.editKey])) : null;
       const editing = Boolean(row);
@@ -23644,7 +23699,7 @@ export function createFarmEditor(mount, options = {}) {
       if (idInput) idInput.value = editing ? String(row.id) : '';
       const submit = form.querySelector('button[type="submit"]');
       if (submit) submit.textContent = editing ? config.saveLabel : config.addLabel;
-      const title = panel.querySelector(config.titleSelector);
+      const title = nodes.root.querySelector(config.titleSelector);
       if (title) title.textContent = editing ? config.editTitle : config.addTitle;
     }
   }
@@ -23654,57 +23709,49 @@ export function createFarmEditor(mount, options = {}) {
     if (!config) return;
     state[config.editKey] = 0;
     const form = dialog.querySelector(config.formSelector);
-    if (form) form.reset();
+    if (form) {
+      form.reset();
+      clearFormError(form, form.querySelector('.fe-form-error'));
+    }
     const idInput = dialog.querySelector('input[name="id"]');
     if (idInput) idInput.value = '';
     renderLayersExtras();
   }
 
   function closeStockDialog(config) {
-    const dialog = el['layers-panel']?.querySelector(config.dialogSelector);
-    if (dialog?.open) dialog.close();
+    closeModal(config.modalName);
   }
 
-  function openStockForm(kind) {
+  function prepareStockDialog(kind, row = null) {
     const config = STOCK_KINDS[kind];
     if (!config || !state.permissions.edit || state.readOnly) return;
-    const panel = el['layers-panel'];
-    const form = panel?.querySelector(config.formSelector);
-    const dialog = panel?.querySelector(config.dialogSelector);
-    if (!form || !dialog) return;
-    state[config.editKey] = 0;
-    form.reset();
-    const idInput = form.querySelector('input[name="id"]');
-    if (idInput) idInput.value = '';
+    const nodes = stockDialogFor(config);
+    const form = nodes?.root.querySelector(config.formSelector);
+    if (!form) return;
+    state[config.editKey] = row ? Number(row.id) : 0;
+    if (row) {
+      const fields = ['name', config.altField, 'batch', 'quantity', 'unit', 'low_level', 'expiry_on', 'note'];
+      for (const field of fields) setStockField(form, field, row[field]);
+    } else {
+      form.reset();
+      const idInput = form.querySelector('input[name="id"]');
+      if (idInput) idInput.value = '';
+    }
+    clearFormError(form, form.querySelector('.fe-form-error'));
     renderLayersExtras();
-    if (!dialog.open) dialog.showModal();
-    form.querySelector('input[name="name"]')?.focus();
+    openModal(config.modalName);
+    window.setTimeout(() => form.querySelector('input[name="name"]')?.focus(), 0);
   }
 
   function startStockEdit(kind, id) {
     const config = STOCK_KINDS[kind];
-    const row = (state[config.listKey] || []).find((item) => Number(item.id) === Number(id));
-    const panel = el['layers-panel'];
-    const form = panel?.querySelector(config.formSelector);
-    const dialog = panel?.querySelector(config.dialogSelector);
-    if (!row || !panel || !form || !dialog) return;
-    state[config.editKey] = Number(row.id);
-    const fields = ['name', config.altField, 'batch', 'quantity', 'unit', 'low_level', 'expiry_on', 'note'];
-    for (const field of fields) setStockField(form, field, row[field]);
-    renderLayersExtras();
-    if (!dialog.open) dialog.showModal();
-    form.querySelector('input[name="name"]')?.focus();
+    const row = config ? (state[config.listKey] || []).find((item) => Number(item.id) === Number(id)) : null;
+    if (row) prepareStockDialog(kind, row);
   }
 
   function cancelStockEdit(kind) {
     const config = STOCK_KINDS[kind];
-    state[config.editKey] = 0;
-    const panel = el['layers-panel'];
-    const form = panel?.querySelector(config.formSelector);
-    if (form) form.reset();
-    const dialog = panel?.querySelector(config.dialogSelector);
-    if (dialog?.open) dialog.close();
-    renderLayersExtras();
+    if (config) closeStockDialog(config);
   }
 
   async function saveStock(kind, form) {
@@ -23725,12 +23772,20 @@ export function createFarmEditor(mount, options = {}) {
     if (id > 0) {
       const existing = rows.find((row) => Number(row.id) === id);
       if (existing) body.base_version = Number(existing.version || 0);
-      const updated = await request(config.resource, { method: 'PATCH', id, body });
+      let updated;
+      try {
+        updated = await request(config.resource, { method: 'PATCH', id, body });
+      } catch (error) {
+        if (error?.status === 409 && error.code === 'stale_version' && error.current) {
+          state[config.listKey] = rows.map((row) => Number(row.id) === id ? { ...row, ...error.current } : row);
+          renderLayersExtras();
+        }
+        throw error;
+      }
       state[config.listKey] = rows
         .map((row) => Number(row.id) === id ? (updated || { ...row, ...body }) : row)
         .sort((a, b) => String(a.name).localeCompare(String(b.name)));
       state[config.editKey] = 0;
-      form.reset();
       closeStockDialog(config);
       renderLayersExtras();
       showToast(config.updatedToast);
@@ -23738,7 +23793,6 @@ export function createFarmEditor(mount, options = {}) {
     }
     const created = await request(config.resource, { method: 'POST', body });
     if (created) state[config.listKey] = [...rows, created].sort((a, b) => String(a.name).localeCompare(String(b.name)));
-    form.reset();
     closeStockDialog(config);
     renderLayersExtras();
     showToast(config.addedToast);
@@ -23751,7 +23805,6 @@ export function createFarmEditor(mount, options = {}) {
       state[config.listKey] = (state[config.listKey] || []).filter((row) => Number(row.id) !== Number(id));
       if (Number(state[config.editKey]) === Number(id)) {
         state[config.editKey] = 0;
-        el['layers-panel']?.querySelector(config.formSelector)?.reset();
         closeStockDialog(config);
       }
       renderLayersExtras();
@@ -23774,11 +23827,9 @@ export function createFarmEditor(mount, options = {}) {
       },
     });
     if (created) state.rainfall = [created, ...(state.rainfall || [])];
-    form.reset();
-    const dateInput = form.querySelector('input[name="rain_date"]');
-    if (dateInput) dateInput.value = todayIso();
     renderLayersExtras();
     renderFeatureRainHints();
+    closeModal('rainfall-dialog');
     showToast('Rainfall saved.');
   }
 
@@ -23922,7 +23973,37 @@ export function createFarmEditor(mount, options = {}) {
     }
   }
 
+  async function submitModalForm(form, action) {
+    const errorEl = form.querySelector('.fe-form-error');
+    const submit = form.querySelector('button[type="submit"]');
+    clearFormError(form, errorEl);
+    if (submit) submit.disabled = true;
+    try {
+      await action();
+    } catch (error) {
+      markFormError(form, errorEl, error.message);
+    } finally {
+      if (submit) submit.disabled = false;
+    }
+  }
+
+  async function submitStockForm(form) {
+    await submitModalForm(form, () => saveStock(form.dataset.form === 'chemical' ? 'chemical' : 'feed', form));
+  }
+
   async function handleModalSubmit(event) {
+    const stockForm = event.target.closest('form[data-form="chemical"], form[data-form="feed-stock"]');
+    if (stockForm) {
+      event.preventDefault();
+      await submitStockForm(stockForm);
+      return;
+    }
+    const rainForm = event.target.closest('form[data-form="rainfall"]');
+    if (rainForm) {
+      event.preventDefault();
+      await submitModalForm(rainForm, () => addRainfall(rainForm));
+      return;
+    }
     const loginForm = event.target.closest('form[data-form="login"]');
     if (loginForm) {
       event.preventDefault();
@@ -24034,6 +24115,8 @@ export function createFarmEditor(mount, options = {}) {
   listen(el['share-passcode-dialog'], 'submit', handleModalSubmit);
   listen(el['share-passcode-dialog'], 'cancel', (event) => event.preventDefault());
   listen(el['quick-dialog'], 'submit', handleModalSubmit);
+  listen(el['rainfall-dialog'], 'submit', handleModalSubmit);
+  listen(el['rainfall-dialog'], 'close', () => handleRainfallDialogClose(el['rainfall-dialog']));
   listen(el['lock-screen'], 'submit', async (event) => {
     const form = event.target.closest('form[data-form="unlock-app"]');
     if (!form) return;
@@ -24111,6 +24194,13 @@ export function createFarmEditor(mount, options = {}) {
     state.quickPhotoFile = null;
   });
 
+  for (const config of Object.values(STOCK_KINDS)) {
+    const dialog = el[config.modalName];
+    if (!dialog) continue;
+    listen(dialog, 'submit', handleModalSubmit);
+    listen(dialog, 'close', () => handleStockDialogClose(dialog));
+  }
+
   listen(window, 'beforeinstallprompt', (event) => {
     event.preventDefault();
     state.deferredInstallPrompt = event;
@@ -24140,9 +24230,6 @@ export function createFarmEditor(mount, options = {}) {
     if (submit) submit.disabled = true;
     try {
       if (form.dataset.form === 'treatment-rule') await addTreatmentRule(form);
-      else if (form.dataset.form === 'chemical') await saveStock('chemical', form);
-      else if (form.dataset.form === 'feed-stock') await saveStock('feed', form);
-      else if (form.dataset.form === 'rainfall') await addRainfall(form);
       else if (form.dataset.form === 'api-token') await createApiToken(form);
       else if (form.dataset.form === 'webhook') await addWebhook(form);
       else if (form.dataset.form === 'app-lock') await setAppLock(form);
