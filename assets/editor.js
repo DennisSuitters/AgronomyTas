@@ -68,6 +68,14 @@ import { mergePolygons } from './merge.js';
 import { qrSvg } from './qr.js';
 import { parseMapFile } from './map-import.js';
 import { buildQrLabels, buildSaleRows } from './reports.js';
+import {
+  SerialEidReader,
+  eidReportAnimals,
+  eidReportRows,
+  findAnimalByEid,
+  normaliseEid,
+  serialSupported,
+} from './eid.js';
 
 const POLYGON_CATEGORIES = Object.keys(CATEGORIES).filter((key) => key !== 'fence');
 const RECORD_KINDS = [
@@ -778,6 +786,7 @@ export function createFarmEditor(mount, options = {}) {
     rotatedWebhook: null,
     paging: emptyPagingState(),
     medicineReport: emptyMedicineReport(),
+    eidReport: { loading: false, error: '', movements: [], records: [], message: '', exit: { kind: 'sale', move_date: '', note: '' } },
     harvestReport: { from: '', to: '', crop: '', season: '', compare: '', loading: false, error: '', data: null },
     rainReport: { from: '', to: '', area: '', loading: false, error: '', data: null },
     issueReport: { from: '', to: '', type: '', severity: '', status: '', area: '', loading: false, error: '', data: null },
@@ -987,6 +996,18 @@ export function createFarmEditor(mount, options = {}) {
                 </label>
                 <select data-el="animal-area-filter" aria-label="Filter livestock by area"></select>
               </div>
+              <div class="fe-eid-scan" role="group" aria-label="eID reader">
+                <label class="fe-search">
+                  ${icon('target')}
+                  <input type="search" data-el="eid-scan" placeholder="Scan eID or type it" autocomplete="off" aria-label="Scan animal eID" maxlength="40">
+                </label>
+                <select data-el="eid-baud" aria-label="USB reader speed">
+                  <option value="9600">9600 baud</option>
+                  <option value="115200">115200 baud</option>
+                </select>
+                <button type="button" class="fe-mini" data-action="eid-serial" aria-pressed="false" data-el="eid-serial-button">USB reader</button>
+              </div>
+              <p class="fe-block-hint fe-eid-status" data-eid-status role="status">Scan with a USB or Bluetooth keyboard reader here. Or connect a USB serial reader.</p>
               <div class="fe-list fe-animal-list" data-el="animal-list" role="group" aria-label="Livestock. Press Enter to open an animal. Press Shift and Space to add the animal to the selection or take it out."></div>
             </div>
           </section>
@@ -3485,6 +3506,7 @@ export function createFarmEditor(mount, options = {}) {
     taken_at: 'Photo time',
     points: 'Shape points', gates: 'Gates', area_unit: 'Area unit', distance_unit: 'Distance unit',
     label_mode: 'Label choice', label_names_only: 'Names only', layer_labels: 'Layer labels',
+    movement_destinations: 'Destinations',
     entity_type: 'Linked item type', entity_id: 'Linked item', note: 'Note', category: 'Type',
     crop_type: 'Crop or garden type', fence_type: 'Fence type', asset_type: 'Asset type',
     irrigation_type: 'Irrigation type', water_supply_type: 'Water supply type', color: 'Color',
@@ -3742,6 +3764,11 @@ export function createFarmEditor(mount, options = {}) {
     if (box) {
       const keys = Object.keys(body).filter((key) => key !== 'base_version');
       const shapeConflict = Object.hasOwn(body, 'points') || Object.hasOwn(body, 'gates');
+      const conflictText = (key, value) => {
+        if (key === 'saved_views') return `${Array.isArray(value) ? value.length : 0} saved views`;
+        if (key === 'movement_destinations') return `${Array.isArray(value) ? value.length : 0} saved destinations`;
+        return escapeHtml(conflictValue(value));
+      };
       const rows = keys.length
         ? keys.map((key) => {
             const whole = shapeConflict || key === 'points' || key === 'gates';
@@ -3753,8 +3780,8 @@ export function createFarmEditor(mount, options = {}) {
                 </select>`;
             return `<tr>
             <th>${escapeHtml(CONFLICT_FIELD_LABELS[key] || key.replace(/_/g, ' '))}</th>
-            <td data-label="Your change">${key === 'saved_views' ? `${Array.isArray(body[key]) ? body[key].length : 0} saved views` : escapeHtml(conflictValue(body[key]))}</td>
-            <td data-label="Server version"><span class="fe-conflict-server">${key === 'saved_views' ? `${Array.isArray(current[key]) ? current[key].length : 0} saved views` : escapeHtml(conflictValue(current[key]))}</span><span class="fe-conflict-keep">${keep}</span></td>
+            <td data-label="Your change">${conflictText(key, body[key])}</td>
+            <td data-label="Server version"><span class="fe-conflict-server">${conflictText(key, current[key])}</span><span class="fe-conflict-keep">${keep}</span></td>
           </tr>`;
           }).join('')
         : '<tr><td colspan="3">No field details.</td></tr>';
@@ -8206,6 +8233,7 @@ export function createFarmEditor(mount, options = {}) {
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="grazing-plan">Grazing plan</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="weights-report">Weight &amp; withdrawal</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="sale-report">Sale-ready list</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-report">eID movement &amp; clearance</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="qr-labels">QR labels</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="map-pack">Farm map pack</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="issue-report">Scouting issues</button>
@@ -11253,6 +11281,11 @@ export function createFarmEditor(mount, options = {}) {
       restoreControlFocus();
       return;
     }
+    if (state.reportKind === 'eid') {
+      renderEidReport(printDate);
+      restoreControlFocus();
+      return;
+    }
     if (state.reportKind === 'qr') {
       renderQrLabels(printDate);
       restoreControlFocus();
@@ -12363,8 +12396,12 @@ export function createFarmEditor(mount, options = {}) {
       </div>
       <form class="fe-form" data-form="animal" data-id="${isNew ? '' : animal.id}">
         <label class="fe-field">eID (electronic tag)
-          <input name="eid" value="${escapeHtml(value.eid)}" required maxlength="40" placeholder="982000012345671" inputmode="numeric" autocomplete="off">
+          <span class="fe-eid-field">
+            <input name="eid" value="${escapeHtml(value.eid)}" required maxlength="40" placeholder="982000012345671" inputmode="numeric" autocomplete="off" aria-describedby="fe-eid-field-hint">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-focus">Scan eID</button>
+          </span>
         </label>
+        <p class="fe-block-hint" id="fe-eid-field-hint">Keep this field focused when you scan with a USB or Bluetooth keyboard reader.</p>
         <div class="fe-form-row">
           <label class="fe-field">Name
             <input name="name" value="${escapeHtml(value.name)}" maxlength="80" placeholder="Animal name">
@@ -13354,6 +13391,259 @@ export function createFarmEditor(mount, options = {}) {
     } else {
       showToast(`Updated ${saved} ${saved === 1 ? 'animal' : 'animals'}.`);
     }
+  }
+
+  const serialEidReader = new SerialEidReader(
+    (tag) => handleScannedEid(tag),
+    (message) => setEidStatus(message),
+  );
+  let usbReaderBusy = false;
+
+  function setEidStatus(message) {
+    root.querySelectorAll('[data-eid-status], [data-eid-report-status]').forEach((node) => {
+      node.textContent = message;
+    });
+  }
+
+  function syncEidReaderUi() {
+    const running = serialEidReader.running;
+    root.querySelectorAll('[data-action="eid-serial"]').forEach((button) => {
+      button.textContent = running ? 'Stop USB reader' : 'USB reader';
+      button.setAttribute('aria-pressed', String(running));
+    });
+    if (el['eid-baud']) el['eid-baud'].disabled = running;
+  }
+
+  async function toggleUsbReader() {
+    if (serialEidReader.running) {
+      await serialEidReader.stop();
+      syncEidReaderUi();
+      return;
+    }
+    if (!serialSupported()) {
+      const message = 'This browser cannot use a USB serial reader. Use a keyboard reader or type the eID.';
+      setEidStatus(message);
+      showToast(message, 'error');
+      return;
+    }
+    if (usbReaderBusy) return;
+    usbReaderBusy = true;
+    try {
+      const baud = Number(el['eid-baud']?.value) || 9600;
+      await serialEidReader.start(baud);
+    } catch (error) {
+      if (error?.name === 'NotFoundError') {
+        setEidStatus('No USB reader was chosen.');
+      } else {
+        const message = error?.message || 'Could not open the USB reader.';
+        setEidStatus(message);
+        showToast(message, 'error');
+      }
+    } finally {
+      usbReaderBusy = false;
+      syncEidReaderUi();
+    }
+  }
+
+  function focusEidField() {
+    const input = el.inspector?.querySelector('form[data-form="animal"] [name="eid"]');
+    if (input) {
+      input.focus();
+      input.select();
+      setEidStatus('Ready. Scan the tag now.');
+      return;
+    }
+    el['eid-scan']?.focus();
+  }
+
+  function handleScannedEid(raw) {
+    const tag = normaliseEid(raw);
+    if (!tag) return;
+    const form = el.inspector?.querySelector('form[data-form="animal"]');
+    const field = form?.querySelector('[name="eid"]');
+    if (field && state.newAnimal) {
+      field.value = tag;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      const duplicate = findAnimalByEid(state.animals, tag);
+      const message = duplicate
+        ? `eID ${tag} belongs to ${duplicate.name || duplicate.eid}.`
+        : `eID ${tag} entered.`;
+      setEidStatus(message);
+      showToast(message, duplicate ? 'error' : undefined);
+      form.querySelector('[name="name"]')?.focus();
+      return;
+    }
+    const animal = findAnimalByEid(state.animals, tag);
+    if (animal) {
+      state.newGeometry = null;
+      state.newAnimal = false;
+      state.selectedFeatureId = null;
+      state.selectedAnimalIds = [Number(animal.id)];
+      state.tool = 'edit';
+      renderAll();
+      showToast(`Opened ${animal.name || animal.eid || tag}.`);
+      setEidStatus(`Found ${animal.name || tag} (${animal.eid}).`);
+      return;
+    }
+    if (!state.permissions.edit) {
+      setEidStatus(`No animal has eID ${tag}.`);
+      showToast(`No animal has eID ${tag}.`, 'error');
+      return;
+    }
+    state.newGeometry = null;
+    state.newAnimal = true;
+    state.shapeEditing = false;
+    state.selectedAnimalIds = [];
+    state.selectedFeatureId = null;
+    state.tool = 'edit';
+    engine.cancelDraft();
+    renderAll();
+    const newForm = el.inspector?.querySelector('form[data-form="animal"]');
+    const newField = newForm?.querySelector('[name="eid"]');
+    if (newField) {
+      newField.value = tag;
+      newField.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    newForm?.querySelector('[name="name"]')?.focus();
+    setEidStatus(`No animal has eID ${tag}. Add a new record.`);
+    showToast(`No animal has eID ${tag}. Add a new record.`);
+  }
+
+  function submitEidReportScan(input = el.report?.querySelector('[data-eid-report-scan]')) {
+    if (!input) return;
+    const raw = input.value;
+    input.value = '';
+    toggleEidReportScan(raw);
+  }
+
+  function toggleEidReportScan(raw) {
+    if (!state.reportOpen || state.reportKind !== 'eid') return;
+    const tag = normaliseEid(raw);
+    if (!tag) return;
+    const info = state.eidReport;
+    const animal = findAnimalByEid(state.animals, tag);
+    if (!animal) {
+      info.message = `No animal has eID ${tag}.`;
+      renderReport();
+      return;
+    }
+    const id = Number(animal.id);
+    const selected = state.selectedAnimalIds.includes(id);
+    if (selected) {
+      state.selectedAnimalIds = state.selectedAnimalIds.filter((value) => value !== id);
+      info.message = `Removed ${animal.name || animal.eid} from the report.`;
+    } else {
+      state.selectedAnimalIds = [...state.selectedAnimalIds, id];
+      info.message = `Added ${animal.name || animal.eid} to the report.`;
+    }
+    if (!state.selectedAnimalIds.length) {
+      info.message = 'No animals are selected. The report shows all active animals.';
+    }
+    renderAll();
+  }
+
+  function syncEidExitField(event) {
+    const field = event.target.closest?.('[data-eid-exit-field]');
+    if (!field || !state.eidReport.exit) return;
+    if (!['kind', 'move_date', 'note'].includes(field.name)) return;
+    state.eidReport.exit[field.name] = field.value;
+    if (field.name === 'kind' && el.report) {
+      const button = el.report.querySelector('form[data-form="eid-exit"] button[type="submit"]');
+      if (button) {
+        const kind = field.value === 'transfer' ? 'transfer' : 'sale';
+        button.textContent = `Record ${kind} for selected animals (${state.selectedAnimalIds.length})`;
+      }
+    }
+  }
+
+  async function addEidDestination() {
+    const input = el.report?.querySelector('[data-eid-destination-new]');
+    if (!input) return;
+    const value = String(input.value || '').trim();
+    if (!value) {
+      showToast('Type a destination name first.', 'error');
+      return;
+    }
+    if (value.length > 80) {
+      showToast('Keep each destination name to 80 characters or fewer.', 'error');
+      return;
+    }
+    const list = movementDestinations();
+    if (list.some((item) => item.toLowerCase() === value.toLowerCase())) {
+      showToast('That destination is already in the list.', 'info');
+      return;
+    }
+    if (await saveMovementDestinations([...list, value])) {
+      showToast('Destination added.');
+      el.report?.querySelector('[data-eid-destination-new]')?.focus();
+    }
+  }
+
+  async function removeEidDestination(index) {
+    const list = movementDestinations();
+    if (!Number.isInteger(index) || index < 0 || index >= list.length) return;
+    if (await saveMovementDestinations(list.filter((_, itemIndex) => itemIndex !== index))) {
+      showToast('Destination removed.');
+    }
+  }
+
+  async function recordEidExit(form) {
+    const info = state.eidReport;
+    const data = new FormData(form);
+    const kind = String(data.get('kind') || 'sale') === 'transfer' ? 'transfer' : 'sale';
+    const moveDate = String(data.get('move_date') || todayIso());
+    const note = String(data.get('note') || '').trim();
+    info.exit = { kind, move_date: moveDate, note };
+    const animals = state.selectedAnimalIds.map(animalById).filter(Boolean);
+    if (!animals.length) {
+      showToast('Scan or tick at least one animal first.', 'error');
+      return;
+    }
+    if (animals.some((animal) => !confirmsWithdrawal(animal, kind))) {
+      showToast('Movement cancelled. Some animals are still in withdrawal.', 'info');
+      return;
+    }
+    const created = [];
+    const failed = [];
+    for (const animal of animals) {
+      const body = { animal_id: Number(animal.id), move_date: moveDate, kind, note };
+      if (animal.withdrawal?.active && WITHDRAWAL_KINDS.includes(kind)) body.confirm_withdrawal = true;
+      try {
+        const row = await requestMovement('POST', body);
+        if (row) created.push({ animal, row });
+      } catch (error) {
+        failed.push({ animal, error });
+      }
+    }
+    if (created.length) {
+      info.movements = [...created.map((entry) => entry.row), ...info.movements];
+      for (const animalId of new Set(created.map((entry) => Number(entry.animal.id)))) {
+        rebuildAnimalFromMovements(animalId, info.movements.filter((row) => Number(row.animal_id) === animalId));
+      }
+      if (note && note.length <= 80) {
+        const destinations = movementDestinations();
+        if (!destinations.some((item) => item.toLowerCase() === note.toLowerCase())) {
+          await saveMovementDestinations([...destinations, note]);
+        }
+      }
+    }
+    const offline = created.some((entry) => Number(entry.row.id) < 0);
+    const count = animals.length;
+    const noun = count === 1 ? 'animal' : 'animals';
+    if (!failed.length) {
+      info.message = offline
+        ? `Recorded ${kind} for ${created.length} ${noun}. It will sync when the connection returns.`
+        : `Recorded ${kind} for ${created.length} ${noun}.`;
+      showToast(offline
+        ? `Recorded ${kind} offline. It will sync when the connection returns.`
+        : `Recorded ${kind} for ${created.length} ${noun}.`);
+    } else {
+      state.selectedAnimalIds = failed.map((entry) => Number(entry.animal.id));
+      info.message = `${created.length} recorded. ${failed.length} could not be saved: ${failed[0].error?.message || 'Unknown error.'}`;
+      showToast(info.message, 'error');
+    }
+    renderAll();
+    setEidStatus(info.message);
   }
 
   function openNewAnimal() {
@@ -16982,7 +17272,7 @@ export function createFarmEditor(mount, options = {}) {
     // A saved file has lists; server summaries have counts.
     const count = (value) => (Array.isArray(value) ? value.length : Number(value) || 0);
     const settings = payload?.farm && typeof payload.farm === 'object'
-      ? Object.keys(payload.farm).filter((key) => ['name', 'timezone', 'area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views'].includes(key)).length
+      ? Object.keys(payload.farm).filter((key) => ['name', 'timezone', 'area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'movement_destinations'].includes(key)).length
       : payload?.has_farm_settings ? 1 : 0;
     return `${count(payload?.features)} areas, ${count(payload?.animals)} animals, ${count(payload?.records)} records, ${count(payload?.photos)} photos, ${count(payload?.reminders)} reminders, ${count(payload?.animal_records)} animal records and ${count(payload?.history)} history changes${settings ? `, with ${settings} farm settings` : ''}`;
   }
@@ -19254,6 +19544,34 @@ export function createFarmEditor(mount, options = {}) {
         openSaleReport();
         return;
       }
+      if (action === 'eid-report') {
+        openEidReport();
+        return;
+      }
+      if (action === 'eid-export') {
+        exportEidCsv();
+        return;
+      }
+      if (action === 'eid-scan-submit') {
+        submitEidReportScan();
+        return;
+      }
+      if (action === 'eid-destination-add') {
+        await addEidDestination();
+        return;
+      }
+      if (action === 'eid-destination-remove') {
+        await removeEidDestination(Number(actionEl.dataset.eidDestinationIndex));
+        return;
+      }
+      if (action === 'eid-serial') {
+        await toggleUsbReader();
+        return;
+      }
+      if (action === 'eid-focus') {
+        focusEidField();
+        return;
+      }
       if (action === 'qr-labels') {
         openQrLabels();
         return;
@@ -19526,6 +19844,7 @@ export function createFarmEditor(mount, options = {}) {
   };
 
   listen(root, 'click', handleAppClick);
+  syncEidReaderUi();
   listen(el['global-search'], 'input', renderGlobalSearch);
   listen(el['global-search'], 'keydown', (event) => {
     if (event.key !== 'Escape') return;
@@ -19661,6 +19980,43 @@ export function createFarmEditor(mount, options = {}) {
   listen(el['animal-area-filter'], 'change', () => {
     state.filters.areaId = el['animal-area-filter'].value;
     renderAnimalList();
+  });
+
+  listen(el['eid-scan'], 'keydown', (event) => {
+    if (event.key === 'Escape') {
+      el['eid-scan'].value = '';
+      return;
+    }
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const raw = el['eid-scan'].value;
+    el['eid-scan'].value = '';
+    handleScannedEid(raw);
+  });
+
+  listen(el.report, 'keydown', (event) => {
+    const scan = event.target.closest?.('[data-eid-report-scan]');
+    if (!scan || event.key !== 'Enter') return;
+    event.preventDefault();
+    event.stopPropagation();
+    submitEidReportScan(scan);
+  });
+
+  listen(el.report, 'input', syncEidExitField);
+  listen(el.report, 'change', syncEidExitField);
+  listen(el.report, 'submit', async (event) => {
+    const form = event.target.closest('form[data-form="eid-exit"]');
+    if (!form) return;
+    event.preventDefault();
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      await recordEidExit(form);
+    } catch (error) {
+      showToast(error.message, 'error');
+      if (submit) submit.disabled = false;
+    }
   });
 
   listen(el['layers-panel'], 'input', (event) => {
@@ -19999,7 +20355,46 @@ export function createFarmEditor(mount, options = {}) {
     return MOVEMENT_KIND_OPTIONS.map(([value, label]) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
   }
 
-  function animalMovementEditRow(animal, row) {
+  function movementDestinations() {
+    const list = currentFarm()?.movement_destinations;
+    return Array.isArray(list) ? list.filter((item) => typeof item === 'string' && item.trim() !== '') : [];
+  }
+
+  function movementDestinationDatalist(id) {
+    const options = movementDestinations()
+      .map((name) => `<option value="${escapeHtml(name)}"></option>`).join('');
+    return `<datalist id="${escapeHtml(id)}">${options}</datalist>`;
+  }
+
+  async function saveMovementDestinations(next) {
+    const farm = currentFarm();
+    if (!farm || !state.permissions.edit || state.readOnly) return false;
+    const cleaned = [];
+    const seen = new Set();
+    for (const item of next) {
+      const value = String(item || '').trim();
+      if (!value || seen.has(value.toLowerCase())) continue;
+      seen.add(value.toLowerCase());
+      cleaned.push(value);
+    }
+    try {
+      const updated = await request('farms', {
+        method: 'PATCH',
+        id: farm.id,
+        body: { movement_destinations: cleaned, base_version: farm.version },
+      });
+      if (updated && typeof updated === 'object' && updated.id) {
+        state.farms = state.farms.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
+      }
+      if (state.reportOpen && state.reportKind === 'eid') renderReport();
+      return true;
+    } catch (error) {
+      showToast(error.message, 'error');
+      return false;
+    }
+  }
+
+  function animalMovementEditRow(animal, row, destinationListId) {
     return `<li class="fe-movement-row fe-movement-editing">
       <form class="fe-movement-form" data-form="animal-movement-edit" data-animal-id="${animal.id}" data-movement-id="${row.id}">
         <div class="fe-form-row">
@@ -20018,8 +20413,8 @@ export function createFarmEditor(mount, options = {}) {
             <select name="to_area_id">${movementAreaOptions(row.to_area_id)}</select>
           </label>
         </div>
-        <label class="fe-field">Note
-          <input name="note" maxlength="240" value="${escapeHtml(row.note || '')}" placeholder="Movement note">
+        <label class="fe-field">Note or destination
+          <input name="note" maxlength="240" value="${escapeHtml(row.note || '')}" placeholder="Movement note" list="${escapeHtml(destinationListId)}">
         </label>
         <div class="fe-form-actions">
           <button class="fe-btn fe-small fe-primary" type="submit">Save movement</button>
@@ -20030,10 +20425,11 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function animalMovementsBlock(animal, extras) {
+    const destinationListId = `fe-movement-destinations-${animal.id}`;
     const rows = (extras.movements || []).map((row) => {
       if (state.editingMovement && Number(state.editingMovement.id) === Number(row.id)
         && Number(state.editingMovement.animalId) === Number(animal.id)) {
-        return animalMovementEditRow(animal, row);
+        return animalMovementEditRow(animal, row, destinationListId);
       }
       const label = `${String(row.kind || 'move')} movement on ${row.move_date || ''}`.trim();
       return `<li class="fe-movement-row">
@@ -20060,12 +20456,13 @@ export function createFarmEditor(mount, options = {}) {
           <label class="fe-field">To area
             <select name="to_area_id">${movementAreaOptions('')}</select>
           </label>
-          <label class="fe-field">Note
-            <input name="note" maxlength="240" placeholder="Move, birth, purchase, sale, death or transfer note">
+          <label class="fe-field">Note or destination
+            <input name="note" maxlength="240" placeholder="Move, birth, purchase, sale, death or transfer note" list="${escapeHtml(destinationListId)}">
           </label>
         </div>
         <button type="submit" class="fe-btn fe-small fe-ghost">Add movement</button>
       </form>` : ''}
+      ${movementDestinationDatalist(destinationListId)}
       ${extras.movementsPage && extras.movementsPage.pages > extras.movementsPage.page
         ? `<button type="button" class="fe-btn fe-small fe-ghost" data-more-movements="${animal.id}">Load more movements (${(extras.movements || []).length} of ${extras.movementsPage.total})</button>`
         : ''}
@@ -20895,6 +21292,240 @@ export function createFarmEditor(mount, options = {}) {
             <tbody>${bodyRows}</tbody></table></div></section>`
         : '<p class="fe-block-hint" data-sale-empty>Set a target sale weight on an animal to build this list.</p>'}
     </div>`;
+  }
+
+  let eidReportSequence = 0;
+
+  function openEidReport() {
+    noteReportOpener();
+    state.reportKind = 'eid';
+    state.reportId = null;
+    state.reportOpen = true;
+    state.reportSnapshot = '';
+    state.reportData = { key: 'eid', records: [], animalRecords: [], photos: [], loading: false };
+    state.eidReport = {
+      loading: true, error: '', movements: [], records: [], message: '',
+      exit: { kind: 'sale', move_date: todayIso(), note: '' },
+    };
+    renderAll();
+    if (el.report) el.report.scrollTop = 0;
+    el.report?.querySelector('[data-report-print]')?.focus();
+    void loadEidReport();
+  }
+
+  async function loadEidReport() {
+    const sequence = ++eidReportSequence;
+    const info = state.eidReport;
+    info.loading = true;
+    info.error = '';
+    renderReport();
+    try {
+      const [movements, records] = await Promise.all([
+        request('animal-movements'),
+        request('animal-records'),
+      ]);
+      if (sequence !== eidReportSequence) return;
+      info.movements = Array.isArray(movements) ? movements : [];
+      info.records = Array.isArray(records) ? records : [];
+    } catch (error) {
+      if (sequence !== eidReportSequence) return;
+      info.error = error.message || 'Could not load the eID report.';
+    }
+    info.loading = false;
+    if (state.reportOpen && state.reportKind === 'eid') renderReport();
+  }
+
+  function eidSexLabel(value) {
+    return (SEXES.find(([key]) => key === value) || [value, value || ''])[1];
+  }
+
+  function eidStatusLabel(value) {
+    const text = String(value || 'active');
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function movementKindLabel(kind) {
+    return (MOVEMENT_KIND_OPTIONS.find(([value]) => value === kind) || [kind, kind || 'Move'])[1];
+  }
+
+  function renderEidReport(printDate) {
+    if (!el.report) return;
+    document.documentElement.style.setProperty('--fe-print-head',
+      JSON.stringify(`${currentFarmName()} — eID movement and clearance report · ${printDate}`));
+    document.documentElement.style.setProperty('--fe-print-foot', JSON.stringify(`Generated ${printDate} · `));
+    const info = state.eidReport;
+    const animals = eidReportAnimals(state.animals, state.selectedAnimalIds);
+    const entries = eidReportRows(animals, info.movements, info.records);
+    const selectedCount = state.selectedAnimalIds.length;
+    const selectedOnly = selectedCount > 0;
+    const statusText = info.message || (selectedOnly
+      ? `Showing ${animals.length} selected ${animals.length === 1 ? 'animal' : 'animals'}.`
+      : 'Showing all active animals. Select animals in the Livestock list or scan a tag here to narrow the report.');
+    const scanControls = `<section class="fe-report-section fe-eid-report-scan" data-eid-report-scan-section>
+      <h3>Add or remove an animal</h3>
+      <div class="fe-eid-scan">
+        <label class="fe-search">
+          ${icon('target')}
+          <input type="search" data-eid-report-scan data-report-focus="eid-scan" placeholder="Scan eID or type it" autocomplete="off" aria-label="Scan eID to add or remove an animal in this report" maxlength="40">
+        </label>
+        <button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-scan-submit">Add or remove</button>
+      </div>
+      <p class="fe-block-hint" data-eid-report-status role="status">${escapeHtml(statusText)}</p>
+    </section>`;
+    const exit = info.exit || { kind: 'sale', move_date: '', note: '' };
+    const exitKind = exit.kind === 'transfer' ? 'transfer' : 'sale';
+    const destinations = movementDestinations();
+    const destinationList = destinations.length
+      ? `<ul class="fe-eid-destination-list">${destinations.map((name, index) => `<li><span>${escapeHtml(name)}</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-destination-remove" data-eid-destination-index="${index}" aria-label="Remove ${escapeHtml(name)}">Remove</button></li>`).join('')}</ul>`
+      : '<p class="fe-block-hint" data-eid-destinations-empty>No saved destinations yet. Add one here, or type a destination in the note and it will be saved.</p>';
+    const exitForm = state.permissions.edit && !state.readOnly ? `<section class="fe-report-section fe-eid-exit" data-eid-exit-section>
+      <h3>Record sale or transfer</h3>
+      <form class="fe-form fe-eid-exit-form" data-form="eid-exit">
+        <div class="fe-form-row">
+          <label class="fe-field">Type
+            <select name="kind" data-eid-exit-field data-report-focus="eid-exit-kind">
+              <option value="sale"${exitKind === 'sale' ? ' selected' : ''}>Sale</option>
+              <option value="transfer"${exitKind === 'transfer' ? ' selected' : ''}>Transfer</option>
+            </select>
+          </label>
+          <label class="fe-field">Date
+            <input type="date" name="move_date" data-eid-exit-field data-report-focus="eid-exit-date" value="${escapeHtml(exit.move_date || todayIso())}">
+          </label>
+        </div>
+        <label class="fe-field">Destination or note (sale yard, abattoir or property)
+          <input name="note" data-eid-exit-field data-report-focus="eid-exit-note" list="fe-eid-destination-options" maxlength="240" value="${escapeHtml(exit.note || '')}" placeholder="Sale yard, abattoir or property">
+        </label>
+        <button type="submit" class="fe-btn fe-primary fe-eid-exit-submit" data-report-focus="eid-exit-submit"${selectedCount ? '' : ' disabled'}>Record ${exitKind} for selected animals (${selectedCount})</button>
+        <p class="fe-block-hint">${selectedCount ? `This adds one movement to each of the ${selectedCount} selected ${selectedCount === 1 ? 'animal' : 'animals'} and updates status.` : 'Scan or tick animals to select them first.'}</p>
+      </form>
+      <div class="fe-eid-destinations" data-eid-destinations>
+        <h4>Saved destinations</h4>
+        <div class="fe-eid-destination-add">
+          <label class="fe-field">Add a property, sale yard or abattoir
+            <input data-eid-destination-new data-report-focus="eid-destination-new" maxlength="80" placeholder="Bendigo sale yard">
+          </label>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-destination-add">Add</button>
+        </div>
+        ${destinationList}
+        <p class="fe-block-hint">Saved destinations show as choices in movement note fields.</p>
+      </div>
+      ${movementDestinationDatalist('fe-eid-destination-options')}
+    </section>` : '';
+    let body;
+    if (info.loading && !entries.length) {
+      body = '<p class="fe-block-hint">Loading animal movements and records…</p>';
+    } else if (info.error) {
+      body = `<p class="fe-form-error" role="alert">${escapeHtml(info.error)}</p>`;
+    } else if (entries.length) {
+      const summary = entries.map((entry) => {
+        const a = entry.animal;
+        const last = entry.movements[0];
+        return `<tr data-eid-row="${a.id}">
+          <td data-label="eID">${escapeHtml(a.eid || '—')}</td>
+          <td data-label="Name">${escapeHtml(a.name || '—')}</td>
+          <td data-label="Species">${escapeHtml(a.species || '—')}</td>
+          <td data-label="Sex">${escapeHtml(eidSexLabel(a.sex) || '—')}</td>
+          <td data-label="Status">${escapeHtml(eidStatusLabel(a.status))}</td>
+          <td data-label="Area">${escapeHtml(areaName(a.area_id))}</td>
+          <td data-label="Health">${escapeHtml(healthLabel(a.health))}</td>
+          <td data-label="Withdrawal">${escapeHtml(a.withdrawal?.active ? withdrawalText(a.withdrawal) : '—')}</td>
+          <td data-label="Last movement">${last ? `${escapeHtml(last.move_date || '')} · ${escapeHtml(movementKindLabel(last.kind))}` : '—'}</td>
+        </tr>`;
+      }).join('');
+      const details = entries.map((entry, index) => {
+        const a = entry.animal;
+        const movementRows = entry.movements.map((row) => `<tr>
+          <td data-label="Date">${escapeHtml(row.move_date || '')}</td>
+          <td data-label="Type">${escapeHtml(movementKindLabel(row.kind))}</td>
+          <td data-label="From">${escapeHtml(row.from_area_name || '—')}</td>
+          <td data-label="To">${escapeHtml(row.to_area_name || '—')}</td>
+          <td data-label="Note">${escapeHtml(row.note || '')}</td>
+        </tr>`).join('');
+        const recordRows = entry.records.map((row) => {
+          const detail = row.kind === 'weight'
+            ? `${row.weight_kg ?? ''} kg`
+            : [row.medicine, row.dose].filter(Boolean).join(' · ');
+          const withdrawal = row.kind === 'treatment'
+            ? [
+              row.withdrawal_until ? `Withdrawal until ${row.withdrawal_until}` : '',
+              row.meat_withdrawal_until ? `Meat until ${row.meat_withdrawal_until}` : '',
+              row.milk_withdrawal_until ? `Milk until ${row.milk_withdrawal_until}` : '',
+            ].filter(Boolean).join(' · ')
+            : '';
+          return `<tr>
+            <td data-label="Date">${escapeHtml(row.record_date || '')}</td>
+            <td data-label="Type">${escapeHtml(animalRecordKindLabel(row.kind))}</td>
+            <td data-label="Detail">${escapeHtml(detail || '—')}</td>
+            <td data-label="Withdrawal">${escapeHtml(withdrawal || '—')}</td>
+            <td data-label="Note">${escapeHtml(row.note || '')}</td>
+          </tr>`;
+        }).join('');
+        const healthNotes = a.health_notes ? ` · Health notes: ${escapeHtml(a.health_notes)}` : '';
+        return `<details class="fe-eid-animal" open>
+          <summary data-report-focus="eid-animal-${index}">${escapeHtml(a.name || 'Unnamed')} · eID ${escapeHtml(a.eid || '—')} · ${escapeHtml(healthLabel(a.health))}${healthNotes}</summary>
+          <h4>Movements</h4>
+          ${movementRows
+            ? `<div class="fe-report-table-wrap"><table class="fe-report-table"><caption class="fe-sr">Movements for ${escapeHtml(a.name || a.eid || 'animal')}</caption><thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">From area</th><th scope="col">To area</th><th scope="col">Note (property or destination)</th></tr></thead><tbody>${movementRows}</tbody></table></div>`
+            : '<p class="fe-block-hint">No movements recorded.</p>'}
+          <h4>Treatments and weights</h4>
+          ${recordRows
+            ? `<div class="fe-report-table-wrap"><table class="fe-report-table"><caption class="fe-sr">Treatments and weights for ${escapeHtml(a.name || a.eid || 'animal')}</caption><thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">Detail</th><th scope="col">Withdrawal</th><th scope="col">Note</th></tr></thead><tbody>${recordRows}</tbody></table></div>`
+            : '<p class="fe-block-hint">No treatments or weights recorded.</p>'}
+        </details>`;
+      }).join('');
+      body = `<section class="fe-report-section" data-eid-summary-section>
+          <h3>Animals (${entries.length})</h3>
+          <div class="fe-report-table-wrap"><table class="fe-report-table" data-eid-table><caption class="fe-sr">eID summary for clearance</caption><thead><tr><th scope="col">eID</th><th scope="col">Name</th><th scope="col">Species</th><th scope="col">Sex</th><th scope="col">Status</th><th scope="col">Area</th><th scope="col">Health</th><th scope="col">Withdrawal</th><th scope="col">Last movement</th></tr></thead><tbody>${summary}</tbody></table></div>
+        </section>
+        <section class="fe-report-section" data-eid-details-section><h3>Movements, health and treatments</h3>${details}</section>`;
+    } else {
+      body = '<p class="fe-block-hint" data-eid-empty>No animals match this report. Select animals in the Livestock list or scan an eID above.</p>';
+    }
+    el.report.innerHTML = `<div class="fe-report-card fe-report-sheet" data-report-kind="eid">
+      <div class="fe-report-head">
+        <div><span class="fe-eyebrow">Livestock movement and health</span><h2 id="fe-report-title">eID movement and clearance report</h2>
+        <p class="fe-block-hint">${escapeHtml(currentFarmName())} · ${animals.length} ${animals.length === 1 ? 'animal' : 'animals'} · Generated ${escapeHtml(printDate)}.</p></div>
+        <div class="fe-report-actions">
+          <button type="button" class="fe-btn fe-primary" data-report-print data-report-focus="print">Print report</button>
+          <button type="button" class="fe-btn fe-ghost" data-action="eid-export" data-report-focus="eid-export">Export CSV</button>
+          <button type="button" class="fe-btn fe-ghost" data-report-close data-report-focus="close">Close</button>
+        </div>
+      </div>
+      ${scanControls}
+      ${exitForm}
+      ${info.loading && entries.length ? '<p class="fe-block-hint">Loading latest movements and records…</p>' : ''}
+      ${body}
+    </div>`;
+  }
+
+  function exportEidCsv() {
+    const info = state.eidReport;
+    const animals = eidReportAnimals(state.animals, state.selectedAnimalIds);
+    const entries = eidReportRows(animals, info.movements, info.records);
+    const lines = [[
+      'eid', 'name', 'species', 'sex', 'status', 'area', 'health', 'health_notes',
+      'meat_withdrawal_until', 'milk_withdrawal_until', 'movement_count',
+      'last_movement_date', 'last_movement_kind', 'last_movement_from', 'last_movement_to', 'last_movement_note',
+      'treatment_count', 'last_treatment_date',
+    ].join(',')];
+    for (const entry of entries) {
+      const a = entry.animal;
+      const last = entry.movements[0] || {};
+      const lastTreatment = entry.records.find((row) => row.kind === 'treatment') || {};
+      const treatmentCount = entry.records.filter((row) => row.kind === 'treatment').length;
+      lines.push([
+        a.eid, a.name, a.species, eidSexLabel(a.sex), a.status || 'active', areaName(a.area_id),
+        healthLabel(a.health), a.health_notes,
+        a.withdrawal?.meat_until || (a.withdrawal?.active ? a.withdrawal.until : '') || '',
+        a.withdrawal?.milk_until || '',
+        entry.movements.length, last.move_date, last.kind ? movementKindLabel(last.kind) : '',
+        last.from_area_name, last.to_area_name, last.note,
+        treatmentCount, lastTreatment.record_date || '',
+      ].map(csvCell).join(','));
+    }
+    const filename = `eid-movement-report-${todayIso()}.csv`;
+    downloadBlobFile(new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), filename);
+    showToast(`eID report downloaded: ${filename}.`);
   }
 
   function openQrLabels() {
@@ -23785,6 +24416,7 @@ export function createFarmEditor(mount, options = {}) {
 
   return {
     destroy() {
+      void serialEidReader.stop(false);
       themeObserver.disconnect();
       if (viewEventTimer) { clearTimeout(viewEventTimer); viewEventTimer = 0; }
       clearChangePolling();

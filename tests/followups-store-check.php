@@ -807,6 +807,45 @@ try {
         json_encode(['count' => count($unicodeViews), 'name' => mb_substr((string) ($unicodeViews[19]['name'] ?? ''), 0, 4)]),
     );
 
+    $checkDestinations = static function () use ($store): array {
+        foreach ($store->farms() as $farmRow) {
+            if ($farmRow['id'] === $store->farmId()) {
+                return is_array($farmRow['movement_destinations'] ?? null) ? $farmRow['movement_destinations'] : [];
+            }
+        }
+        return [];
+    };
+    $store->updateFarm($store->farmId(), [
+        'movement_destinations' => [' Bendigo sale yard ', 'Bendigo Sale Yard', '', 'Shepparton abattoir'],
+    ]);
+    $destinationNames = $checkDestinations();
+    $badDestinationLong = false;
+    try {
+        $store->updateFarm($store->farmId(), ['movement_destinations' => [str_repeat('a', 81)]]);
+    } catch (FarmStoreError $error) {
+        $badDestinationLong = $error->status === 400;
+    }
+    $badDestinationType = false;
+    try {
+        $store->updateFarm($store->farmId(), ['movement_destinations' => 'Bendigo sale yard']);
+    } catch (FarmStoreError $error) {
+        $badDestinationType = $error->status === 400;
+    }
+    $badDestinationCount = false;
+    try {
+        $store->updateFarm($store->farmId(), ['movement_destinations' => array_map(static fn (int $i): string => 'Place ' . $i, range(1, 41))]);
+    } catch (FarmStoreError $error) {
+        $badDestinationCount = $error->status === 400;
+    }
+    $store->updateFarm($store->farmId(), ['name' => 'Follow-up farm']);
+    $check(
+        'movement destinations save trimmed, de-duplicated names and stay through other farm updates',
+        $destinationNames === ['Bendigo sale yard', 'Shepparton abattoir']
+            && $checkDestinations() === $destinationNames
+            && $badDestinationLong && $badDestinationType && $badDestinationCount,
+        json_encode([$destinationNames, $checkDestinations(), $badDestinationLong, $badDestinationType, $badDestinationCount]),
+    );
+
     $store->createFeature([
         'name' => 'Geo export fence', 'category' => 'fence',
         'points' => [[-37.64, 144.74], [-37.64, 144.75]],

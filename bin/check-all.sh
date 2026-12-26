@@ -58,6 +58,7 @@ BROWSER_PAGES=(
   cms-bridge.html
   dist-bundle.html
   device-profiles.html
+  eid.html
   errors.html
   all-followups.html
   extras.html

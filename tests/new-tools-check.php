@@ -1029,7 +1029,7 @@ PHP);
     );
     $firstFarmId = $store->farmId();
     $keyStmt = $pdo->prepare("SELECT value FROM `{$prefix}meta` WHERE name = ?");
-    $keyStmt->execute(['openweather_api_key:' . $firstFarmId]);
+    $keyStmt->execute(['openweather_api_key']);
     $storedWeatherKey = (string) $keyStmt->fetchColumn();
     $backupWithWeatherKey = json_encode($store->backup());
     $check(
@@ -1047,8 +1047,8 @@ PHP);
     $store->setFarm($firstFarmId);
     $firstSettings = $store->weatherSettings();
     $check(
-        'a saved weather key belongs to one farm only',
-        !$emptyOtherSettings['configured']
+        'a saved weather key applies to every farm',
+        $emptyOtherSettings['configured'] === true && $emptyOtherSettings['source'] === 'saved'
             && $secondSettings['configured'] === true && $secondSettings['source'] === 'saved'
             && $firstSettings['configured'] === true && $firstSettings['source'] === 'saved',
         json_encode([$emptyOtherSettings, $secondSettings, $firstSettings]),
@@ -1505,6 +1505,7 @@ PHP);
 
     /* High weather alerts and advice join the reminder digest. */
     $store->setFarm($firstFarmId);
+    $store->setWeatherProvider('forecast');
     $store->setWeatherApiKey('testkey123456');
     $highForecast = $forecast;
     $highForecast['list'][0]['rain']['3h'] = 30.0;

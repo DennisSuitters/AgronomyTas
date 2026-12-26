@@ -164,6 +164,11 @@ try {
     ], JSON_UNESCAPED_SLASHES);
     $pdo->prepare("UPDATE `{$prefix}features` SET gates = ? WHERE id = ?")
         ->execute([$legacyGates, $migrationFeatureId]);
+    $legacyWeatherTest = json_encode(['ok' => true, 'message' => 'OpenWeatherMap accepted the key.', 'at' => '2026-12-20T00:00:00Z']);
+    $legacyWeather = $pdo->prepare("INSERT INTO `{$prefix}meta` (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)");
+    $legacyWeather->execute(['openweather_api_key:1', 'legacyweatherkey123456']);
+    $legacyWeather->execute(['weather_provider:1', 'onecall']);
+    $legacyWeather->execute(['weather_key_test:1', $legacyWeatherTest]);
     $pdo->exec("UPDATE `{$prefix}meta` SET value = '{$oldVersion}' WHERE name = 'schema_version'");
     $check(
         'the temporary database starts one schema version behind with old data',
@@ -258,6 +263,21 @@ try {
             && ($migratedGates[0]['width'] ?? null) == 2.4
             && ($migratedGates[1]['at'] ?? null) == 0.6,
         json_encode($migratedIds),
+    );
+    $weatherAfter = $goodStore->weatherSettings();
+    $legacyWeatherRows = (int) $pdo->query(
+        "SELECT COUNT(*) FROM `{$prefix}meta` WHERE name IN ('openweather_api_key:1', 'weather_provider:1', 'weather_key_test:1')"
+    )->fetchColumn();
+    $check(
+        'the upgrade moves saved farm weather settings to the site',
+        $metaValue($pdo, $prefix . 'meta', 'openweather_api_key') === 'legacyweatherkey123456'
+            && $metaValue($pdo, $prefix . 'meta', 'weather_provider') === 'onecall'
+            && $metaValue($pdo, $prefix . 'meta', 'weather_key_test') === $legacyWeatherTest
+            && $legacyWeatherRows === 0
+            && ($weatherAfter['configured'] ?? false) === true
+            && ($weatherAfter['source'] ?? '') === 'saved'
+            && ($weatherAfter['mode'] ?? '') === 'onecall',
+        json_encode(['configured' => $weatherAfter['configured'] ?? null, 'mode' => $weatherAfter['mode'] ?? null, 'old_rows' => $legacyWeatherRows]),
     );
     $goodStatus = $goodStore->migrationStatus();
     $check(

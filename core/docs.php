@@ -261,9 +261,12 @@ HTML,
 <h2>Animals</h2>
 <ul>
     <li>Each animal has an eID, name, species, sex, date of birth, weight, target weight and health state (healthy, watch, sick or treatment).</li>
+    <li>The Livestock panel has an eID scan box. Scan with a USB or Bluetooth reader that acts as a keyboard, or type the eID. A known eID opens that animal. A new eID starts a new animal record with the eID filled in. In the animal form, keep the eID field focused to scan directly into it.</li>
+    <li><strong>USB reader</strong> connects a USB serial reader in Chrome or Edge. Choose 9600 or 115200 baud, then select the reader in the browser dialog. Bluetooth readers that use a serial or HID keyboard profile type into the scan box. Other Bluetooth tag readers need their own app.</li>
     <li>Assign an animal to an area. Animals show on the map at their saved position.</li>
     <li>Animals keep a status (active, sold, dead or transferred), a status date, a note, and dam and sire links.</li>
     <li>Animal movements record birth, purchase, sale, death, transfer and area moves. Editing a movement rebuilds the animal's area, position and status from the remaining movements.</li>
+    <li>Use <strong>Saved destinations</strong> in the eID report to store sale yards, abattoirs and properties. Saved destinations show as choices in movement note fields. A new destination in the eID report exit form is added to the list.</li>
     <li>Bulk edit changes the selected animals. Bulk treatment adds one record to each selected animal.</li>
 </ul>
 
@@ -275,6 +278,7 @@ HTML,
     <li>Animals in withdrawal show a <strong>Withdrawal until</strong> badge. A sale, death or transfer asks for confirmation before it saves.</li>
 </ul>
 <p>Reports include the herd report, weight and withdrawal report, medicine report and treatment register. Each can be filtered, printed or exported as CSV.</p>
+<p><strong>eID movement &amp; clearance</strong> opens from the reports panel. It works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It prints and exports CSV for sale yards, abattoirs and slaughter houses. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date and a destination note, such as the sale yard, abattoir or property. The report updates the animal status to sold or transferred. Saved destinations show as choices in movement note fields.</p>
 
 <h2>Area records</h2>
 <p>Areas keep grazing, crop, spray, fertiliser, harvest, maintenance, water, irrigation, issue and other records.</p>
@@ -375,7 +379,7 @@ HTML,
 <p>Create a farm, restore a backup and import files need a network connection.</p>
 
 <h2>Reports and printing</h2>
-<p>The farm summary, area sheet, animal sheet, herd report, harvest and rainfall reports, treatment register and history can print or save as CSV where offered. Print keeps headings and table rows together and adds a farm and date header. On a narrow screen, wide report tables show cards but keep their real table headers for screen readers.</p>
+<p>The farm summary, area sheet, animal sheet, herd report, harvest and rainfall reports, treatment register, eID movement and clearance report and history can print or save as CSV where offered. Print keeps headings and table rows together and adds a farm and date header. On a narrow screen, wide report tables show cards but keep their real table headers for screen readers.</p>
 
 <h2>Archived farms</h2>
 <p>A manager can archive a farm after typing its name. The app keeps at least one active farm. Archived farms can be restored, exported or deleted. Deleting an archived farm removes the farm and its photos.</p>
@@ -439,7 +443,7 @@ HTML,
 <p>When a feature is off, the API refuses its requests and the editor hides its controls.</p>
 
 <h2>Weather API key</h2>
-<p>A manager sets or clears the OpenWeatherMap API key in <strong>Settings → Site settings</strong> at <code>/account#site-settings</code>. On the same page a manager chooses the 5-day forecast or One Call 3.0 source, tests the key, and sets a weather location. The key is never shown again. The map widget shows the forecast. The page shows the time and result of the last key test.</p>
+<p>A manager sets or clears the OpenWeatherMap API key in <strong>Settings → Site settings</strong> at <code>/account#site-settings</code>. The saved key and forecast source apply to every farm, so the weather widget shows on all farm locations. On the same page a manager chooses the 5-day forecast or One Call 3.0 source, tests the key, and sets a weather location for the current farm. The key is never shown again. The map widget shows the forecast. The page shows the time and result of the last key test.</p>
 
 <h2>App version and license</h2>
 <p>The app version comes from the <code>VERSION</code> file. It shows in the editor panel and in the page footers. AgronomyTas is free and open source under the MIT License. The page footers and the docs link to the <code>LICENSE</code> file.</p>

@@ -532,6 +532,8 @@ default: **On hover**, full labels, and every layer on.
 - **Outside-editor alerts**: `bin/send-reminders.php` builds a digest of due reminders, worklist items and active withdrawals. Set `FARM_NOTIFY_EMAIL` (uses PHP `mail()`), `FARM_NOTIFY_WEBHOOK` and optionally `FARM_NOTIFY_TOKEN` in config or the environment. `Settings → Farm tools → Outside-editor alerts` shows the channel state, due count, last send and last alert job run time. It shows a warning when the reminder job has not run for 36 hours or its last run failed. **Send alerts now** sends a test digest when nothing is due. Each channel attempt is logged in `farm_notification_deliveries`, and `GET notifications` shows the last status for each channel and recent deliveries. `POST notifications` accepts `channels` and `retry_failed: true`, so a failed channel can retry without sending again to a channel that worked. When a farm has a weather key, high weather alerts and farm advice join the digest. The alerts status list reads only a fresh saved forecast and never calls the provider. Sending alerts can fetch a new forecast. Run the script from cron each morning.
 - **Treatment rules and register**: `Settings → Farm tools → Treatment withdrawal rules` stores medicine rules by species with meat, milk and second dose days. New treatment records fill meat and milk end dates from a matching rule. The treatment form also has separate meat and milk end dates. A treatment record with a matching rule adds a **Second dose** reminder and a **Check after withdrawal** reminder to the reminder list, due alert, browser notices and worklist. **Treatment register** on the farm report lists all treatments with withdrawal dates, prints, exports CSV and filters by date range.
 - **Livestock lifecycle and movements**: animals keep a status (`active`, `sold`, `dead`, `transferred`), status date, status note, dam and sire. The animal sheet lists movements and lets you add, edit or delete a move, sale, death, transfer, birth or purchase (`PATCH` and `DELETE ?resource=animal-movements&id=ID`). Moving to another area updates the area; sale, death and transfer update the status. When you edit or delete a movement, the server rebuilds the animal's area, position and status from the remaining movements. Movement create, edit and delete each run in one database transaction. The animal report shows status and parents.
+- **eID recording**: the Livestock panel has an eID scan box. Scan with a USB or Bluetooth reader that acts as a keyboard, or type the eID. A known eID opens that animal. A new eID starts a new animal record with the eID filled in. In the animal form, **Scan eID** focuses the eID field, so a keyboard reader types the tag into it. **USB reader** connects a USB serial reader in Chrome or Edge at 9600 or 115200 baud. Bluetooth readers that use a serial or HID keyboard profile type into the scan box. Other Bluetooth tag readers need their own app.
+- **eID movement and clearance report**: **Reports → eID movement & clearance** works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It prints and exports CSV for sale yards, abattoirs and slaughter houses. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date and a destination note, such as the sale yard, abattoir or property. The report updates the animal status to sold or transferred. Use **Saved destinations** in the report to store sale yards, abattoirs and properties. Saved destinations show as choices in movement note fields. A new destination in the eID report exit form is added to the list.
 - **Withdrawal safety**: animals show an active meat or milk withdrawal with a **Withdrawal until** badge in the list and animal form. A sale, death or transfer movement for an animal in withdrawal returns `409 withdrawal_active` with the withdrawal dates. The editor asks you to confirm, then sends `confirm_withdrawal: true`. Both dates also show in the animal record row.
 - **Medicine use report**: **Medicine report** in the farm reports filters by date range, species and medicine. It lists treatment counts, animals treated, first and last date and the latest meat and milk withdrawal dates for each medicine group, with the treatment rows below. `GET ?resource=medicine-report&from=&to=&species=&medicine=` returns the same grouped data.
 - **Offline map areas**: **Settings → Farm tools → Offline map area** saves a named map box and zoom range. Each row shows its expiry, and **Refresh** downloads its tiles again and restarts the 7-day expiry. **Remove** deletes the tiles of that map that no other saved area uses. **Cancel save** also removes the partial tiles it fetched. **Share** copies a read-only link to the map area view.
@@ -708,7 +710,7 @@ default: **On hover**, full labels, and every layer on.
 ### Setup and keys
 
 - A manager sets the key in **Settings → Site settings → Weather API key**. The key is stored on
-  the server for one farm and is never sent back to the browser. Backups do not
+  the server for the whole site, so every farm and location shows the weather widget. It is never sent back to the browser. Backups do not
   include the key.
 - Set `key_secret` in the `weather` block, or set `FARM_WEATHER_KEY_SECRET`, to
   encrypt a saved key. Without that it uses `auth.share_secret` or
@@ -719,7 +721,7 @@ default: **On hover**, full labels, and every layer on.
 - `provider` in `core/config.local.php` sets the default source: `forecast` (5-day
   key) or `onecall` (One Call 3.0 key, up to 8 days and official alerts). A
   manager can change the source in **Settings → Site settings → Weather API key** with **Save
-  source**. A saved source belongs to one farm and takes the place of the
+  source**. A saved source applies to every farm and takes the place of the
   config default. The panel shows the active mode.
 - A 5-day key fails One Call 3.0. OpenWeatherMap rejects the key. In One Call
   mode the app shows "OpenWeatherMap rejected the API key for One Call 3.0. A
@@ -734,7 +736,8 @@ default: **On hover**, full labels, and every layer on.
   `request_limit` defaults to 10 provider calls per farm and action each
   minute. Set it to 0 to turn the limit off.
 - The manager can save a town, postcode or `lat,lng` pin for the forecast, or
-  use the farm centre. Farm forecast details show only in the map widget.
+  use the farm centre. The weather location belongs to one farm, so each farm
+  can show its own forecast. Farm forecast details show only in the map widget.
 - Set the farm timezone to match the forecast location so daylight saving times
   stay correct with the fixed offset from the 5-day source.
 
@@ -919,6 +922,7 @@ guide and the code drift apart.
 
 Open these pages in a browser for the visual checks:
 
+- `tests/eid.html`
 - `tests/area-tools.html`
 - `tests/area-extras.html`
 - `tests/shape-followups.html`

@@ -15,7 +15,7 @@ final class SchemaTools
     public static function expectedFields(): array
     {
         return [
-            'farms' => ['id', 'name', 'area_unit', 'distance_unit', 'timezone', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'version', 'archived_at', 'created_at'],
+            'farms' => ['id', 'name', 'area_unit', 'distance_unit', 'timezone', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'movement_destinations', 'version', 'archived_at', 'created_at'],
             'meta' => ['name', 'value', 'updated_at'],
             'features' => [
                 'id', 'farm_id', 'name', 'category', 'geometry_type', 'crop_type', 'planted_on',
