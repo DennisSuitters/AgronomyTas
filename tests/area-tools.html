@@ -18,7 +18,7 @@ dialog.aurorabox,dialog.aurorabox .ab-panel{transition:none!important;animation:
 <script src="../vendor/aurorabox.min.js"></script>
 <script type="module">
 import { createFarmEditor } from '../assets/editor.js';
-import { polygonAreaSqm, polylineLengthM, shapeCheck, shapeProblem } from '../assets/geo.js';
+import { edgeLengthAndBearing, polygonAreaSqm, polylineLengthM, shapeCheck, shapeProblem } from '../assets/geo.js';
 import { DEFAULT_BASEMAPS, MapEngine, THEMES } from '../assets/map.js';
 
 const HALF_ACRE = 4046.8564224 / 2;
@@ -579,6 +579,71 @@ function chooseDivideStyle(dialog, style) {
       );
     }
 
+    const edgeBlockPoints = rotateShape(rectangle(-37.69, 144.79, 1, 2), 37);
+    const edgeBlock = makeFeature(770, 'Edge divide block', edgeBlockPoints);
+    features.push(edgeBlock);
+    await editor.refresh();
+    await until(() => document.querySelector('[data-feature-row="770"]'), 'edge divide feature');
+    const edgeDialog = await openDivide(770);
+    const edgeAxis = edgeDialog.querySelector('[name="divide_axis"][value="edge"]');
+    edgeAxis.checked = true;
+    edgeAxis.dispatchEvent(new Event('change', { bubbles: true }));
+    const edgeSelect = edgeDialog.querySelector('[name="cut_edge"]');
+    check(
+      'the divide dialog lists the boundary edges to follow',
+      Boolean(edgeSelect) && edgeSelect.options.length === edgeBlockPoints.length
+        && edgeSelect.options[0].textContent.includes('Edge 1')
+        && !edgeSelect.disabled,
+      edgeSelect ? `${edgeSelect.options.length} edges, disabled ${edgeSelect.disabled}` : 'no edge list',
+    );
+    const chosenEdge = 1;
+    change(edgeSelect, String(chosenEdge));
+    change(edgeDialog.querySelector('[name="parts"]'), '2');
+    const chosenBearing = edgeLengthAndBearing(
+      edgeBlockPoints[chosenEdge], edgeBlockPoints[(chosenEdge + 1) % edgeBlockPoints.length],
+    ).bearing;
+    await until(
+      () => (edgeDialog.querySelector('[data-el="divide-summary"]')?.textContent || '').includes('boundary edge 2'),
+      'edge divide summary',
+    );
+    const edgeSummary = edgeDialog.querySelector('[data-el="divide-summary"]')?.textContent || '';
+    check(
+      'the boundary edge option previews strips along that edge',
+      edgeSummary.includes('boundary edge 2')
+        && edgeSummary.includes(`${Math.round(chosenBearing)}°`)
+        && edgeDialog.querySelector('[name="cut_bearing"]').disabled
+        && edgeDialog.querySelector('[name="divide_style"][value="grid"]').disabled,
+      edgeSummary,
+    );
+    submitDivide(edgeDialog);
+    await until(() => !abOpen(), 'edge divide closed');
+    await until(
+      () => features.filter((feature) => feature.name.startsWith('Edge divide block ')).length === 2,
+      'edge divide parts created',
+    );
+    const edgePieces = features.filter((feature) => feature.name.startsWith('Edge divide block '));
+    const edgeAreas = edgePieces.map(acres);
+    const edgeAngle = (points, index) => {
+      const a = points[index];
+      const b = points[(index + 1) % points.length];
+      const mid = (a[0] + b[0]) / 2;
+      return Math.atan2((b[1] - a[1]) * Math.cos((mid * Math.PI) / 180), b[0] - a[0]) * 180 / Math.PI;
+    };
+    const boundaryAngle = edgeAngle(edgeBlockPoints, chosenEdge);
+    const parallelTo = (direction, boundary) => {
+      const diff = Math.abs(direction - boundary) % 180;
+      return Math.min(diff, 180 - diff) < 0.2;
+    };
+    check(
+      'a divide along a boundary edge makes two equal parts with cut lines along that edge',
+      edgePieces.length === 2
+        && edgePieces.every(isSimplePolygon)
+        && Math.max(...edgeAreas) - Math.min(...edgeAreas) < 0.02
+        && edgePieces.every((piece) => piece.points.filter((_, index) =>
+          parallelTo(edgeAngle(piece.points, index), boundaryAngle)).length >= 2),
+      `${edgePieces.length} parts, ${edgeAreas.map((value) => value.toFixed(2)).join(', ')}`,
+    );
+
     change(document.querySelector('[data-el="area-unit"]'), 'hectares');
     await until(() => editor.getState().areaUnit === 'hectares', 'hectares before reload');
     const storedUnit = window.localStorage.getItem('check-area-tools-area-unit');
@@ -831,6 +896,144 @@ function chooseDivideStyle(dialog, style) {
         && Math.abs(free[0] - neighbourFeature.points[2][0]) > 0
         && Math.abs(free[1] - neighbourFeature.points[2][1]) > 0,
       free ? `${free[0]}, ${free[1]}` : 'no point',
+    );
+
+    // With two areas selected, both sets of point handles show and drag a point.
+    bedFeature.points = startPoints();
+    bedEngine.setState({
+      features: [bedFeature, neighbourFeature],
+      selectedFeatureId: null,
+      selectedFeatureIds: [901, 902],
+      tool: 'edit',
+      shapeEditing: false,
+      snapCorners: false,
+      keepSquare: false,
+    });
+    bedEngine.fitPoints([...bedFeature.points, ...neighbourFeature.points]);
+    const handleArcs = [];
+    const handleCtx = bedEngine.ctx;
+    const realHandleArc = handleCtx.arc.bind(handleCtx);
+    handleCtx.arc = (x, y, radius, ...rest) => {
+      handleArcs.push({ x, y, radius });
+      return realHandleArc(x, y, radius, ...rest);
+    };
+    bedEngine.draw();
+    handleCtx.arc = realHandleArc;
+    const allPoints = [...bedFeature.points, ...neighbourFeature.points];
+    const handlesShown = allPoints.every((point) => {
+      const screen = bedEngine.toScreen(point);
+      return handleArcs.some((arc) => arc.radius === 6
+        && Math.hypot(arc.x - screen.x, arc.y - screen.y) < 1);
+    });
+    check(
+      'point handles show for every selected area',
+      handlesShown,
+      `${handleArcs.filter((arc) => arc.radius === 6).length} handles for ${allPoints.length} points`,
+    );
+    movedEvents.length = 0;
+    geometryEvents.length = 0;
+    const multiGrab = bedEngine.toScreen(bedFeature.points[0]);
+    bedPointer('pointerdown', multiGrab.x, multiGrab.y, { shiftKey: true });
+    check(
+      'a point handle is in hand with two areas selected',
+      bedEngine.editFeatureId === 901,
+      String(bedEngine.editFeatureId),
+    );
+    bedPointer('pointermove', multiGrab.x + 20, multiGrab.y + 15, { shiftKey: true });
+    bedPointer('pointerup', multiGrab.x + 20, multiGrab.y + 15, { shiftKey: true });
+    const multiDrag = geometryEvents[0];
+    check(
+      'dragging a point handle moves that point with two areas selected',
+      multiDrag?.id === 901
+        && multiDrag.points?.length === 4
+        && Math.abs(multiDrag.points[0][0] - bedPoints[0][0]) > 0
+        && movedEvents.length === 0
+        && bedEngine.editFeatureId === null,
+      multiDrag ? `${multiDrag.points.length} points, ${movedEvents.length} moves` : 'no geometry',
+    );
+
+    // A corner shared with another area shows a link mark, stronger when that area is selected.
+    const linkA = { ...bedFeature, id: 911, name: 'Link A', points: rectangle(-37.64, 144.75, 0.4, 2) };
+    const linkCorner = linkA.points[1];
+    const linkB = {
+      ...neighbourFeature,
+      id: 912,
+      name: 'Link B',
+      points: [
+        linkCorner,
+        [linkCorner[0], linkCorner[1] + 0.0004],
+        [linkCorner[0] + 0.0004, linkCorner[1] + 0.0004],
+        [linkCorner[0] + 0.0004, linkCorner[1]],
+      ],
+    };
+    bedEngine.setState({
+      features: [linkA, linkB],
+      selectedFeatureId: null,
+      selectedFeatureIds: [911, 912],
+      tool: 'edit',
+      shapeEditing: false,
+      snapCorners: true,
+    });
+    bedEngine.fitPoints([...linkA.points, ...linkB.points]);
+    const ownersA = bedEngine.sharedCornerOwners(linkA, linkA.points);
+    check(
+      'shared corners name the other area that holds the same corner',
+      ownersA[1].includes(912) && ownersA.filter((owners, index) => index !== 1 && owners.length).length === 0,
+      JSON.stringify(ownersA),
+    );
+    const linkSpot = bedEngine.toScreen(linkCorner);
+    const linkBadge = (arcs) => [10, 14.5].every((dx) => arcs.some((arc) => arc.radius === 2.6
+      && Math.hypot(arc.x - (linkSpot.x + dx), arc.y - (linkSpot.y + 11)) < 1));
+    const linkArcs = [];
+    const linkStrokes = [];
+    const linkCtx = bedEngine.ctx;
+    const realLinkArc = linkCtx.arc.bind(linkCtx);
+    const realLinkStroke = linkCtx.stroke.bind(linkCtx);
+    linkCtx.arc = (x, y, radius, ...rest) => {
+      linkArcs.push({ x, y, radius });
+      return realLinkArc(x, y, radius, ...rest);
+    };
+    linkCtx.stroke = (...args) => {
+      linkStrokes.push(String(linkCtx.strokeStyle || ''));
+      return realLinkStroke(...args);
+    };
+    bedEngine.draw();
+    linkCtx.arc = realLinkArc;
+    linkCtx.stroke = realLinkStroke;
+    const accentColour = THEMES[bedEngine.theme].accent;
+    check(
+      'a shared corner shows a link mark when the other area is selected',
+      linkBadge(linkArcs) && linkStrokes.some((colour) => colour.toLowerCase() === String(accentColour).toLowerCase()),
+      `${linkArcs.filter((arc) => arc.radius === 2.6).length} link arcs, ${linkStrokes.slice(-4).join(' ')}`,
+    );
+    linkArcs.length = 0;
+    linkStrokes.length = 0;
+    bedEngine.setState({ features: [linkA, linkB], selectedFeatureId: 912, selectedFeatureIds: [912] });
+    linkCtx.arc = (x, y, radius, ...rest) => {
+      linkArcs.push({ x, y, radius });
+      return realLinkArc(x, y, radius, ...rest);
+    };
+    linkCtx.stroke = (...args) => {
+      linkStrokes.push(String(linkCtx.strokeStyle || ''));
+      return realLinkStroke(...args);
+    };
+    bedEngine.draw();
+    linkCtx.arc = realLinkArc;
+    linkCtx.stroke = realLinkStroke;
+    const mutedColour = THEMES[bedEngine.theme].labelBorder;
+    check(
+      'a shared corner shows a muted link mark when the other area is not selected',
+      linkBadge(linkArcs) && linkStrokes.some((colour) => colour.toLowerCase() === String(mutedColour).toLowerCase()),
+      `${linkArcs.filter((arc) => arc.radius === 2.6).length} link arcs, ${linkStrokes.slice(-4).join(' ')}`,
+    );
+    bedEngine.zoomToPoint(linkCorner, 19);
+    const zoomedView = bedEngine.getView();
+    check(
+      'the map can zoom to one point',
+      Math.abs(zoomedView.lat - linkCorner[0]) < 1e-9
+        && Math.abs(zoomedView.lng - linkCorner[1]) < 1e-9
+        && zoomedView.zoom === 19,
+      `${zoomedView.lat}, ${zoomedView.lng}, ${zoomedView.zoom}`,
     );
 
     // A fence line: a drag moves the whole fence, a click adds a point.

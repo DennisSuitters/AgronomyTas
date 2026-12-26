@@ -193,6 +193,7 @@ export class MapEngine {
     this.longPressStart = null;
     this.longPressShown = false;
     this.liveGeometry = null;
+    this.editFeatureId = null;
     this.snapMark = null;
     this.guide = null;
     this.touchDrag = null;
@@ -330,6 +331,9 @@ export class MapEngine {
 
     const selectionChanged =
       'selectedFeatureId' in patch && patch.selectedFeatureId !== previous.selectedFeatureId;
+    if (selectionChanged || this.state.selectedFeatureIds.join(',') !== previous.selectedFeatureIds.join(',')) {
+      this.editFeatureId = null;
+    }
     const featuresChanged = 'features' in patch && !(this.drag && this.drag.type === 'vertex');
     const labelModeChanged = 'labelMode' in patch && patch.labelMode !== previous.labelMode;
     const pointEditingOff = selectionChanged || Boolean(patch.removingVertex)
@@ -441,8 +445,45 @@ export class MapEngine {
     return visible.includes(feature.category);
   }
 
+  /** The selected feature whose points are in hand. */
+  activeFeatureId() {
+    if (this.state.selectedFeatureId !== null) return this.state.selectedFeatureId;
+    const ids = this.state.selectedFeatureIds;
+    return this.editFeatureId !== null && ids.includes(this.editFeatureId) ? this.editFeatureId : null;
+  }
+
+  /** The selected features that show point handles in the edit tool. */
+  handleIds() {
+    if (this.state.tool !== 'edit') return [];
+    if (this.state.selectedFeatureId !== null) return [this.state.selectedFeatureId];
+    return this.state.selectedFeatureIds.length > 1 ? [...this.state.selectedFeatureIds] : [];
+  }
+
+  /** The points to draw for a feature's handles, including a live drag. */
+  handlePoints(feature) {
+    if (this.liveGeometry && feature.id === this.activeFeatureId()) return this.liveGeometry;
+    return feature.points;
+  }
+
+  /** Other visible shapes with a corner at each point, within 5 cm. */
+  sharedCornerOwners(feature, points = feature.points) {
+    if (!feature || !points?.length) return [];
+    const others = this.state.features.filter((item) => item.id !== feature.id
+      && item.points?.length && this.categoryVisible(item));
+    return points.map((point) => {
+      const cosLat = Math.max(Math.cos((point[0] * Math.PI) / 180), 0.01);
+      const dLat = 0.05 / 110574;
+      const dLng = 0.05 / (111320 * cosLat);
+      return others
+        .filter((other) => other.points.some((corner) => Math.abs(corner[0] - point[0]) <= dLat
+          && Math.abs(corner[1] - point[1]) <= dLng))
+        .map((other) => other.id);
+    });
+  }
+
   syncLiveGeometry() {
-    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    const id = this.activeFeatureId();
+    const feature = id === null ? null : this.state.features.find((item) => item.id === id);
     this.liveGeometry = feature ? feature.points.map((point) => [point[0], point[1]]) : null;
     this.screenCache.clear();
   }
@@ -653,7 +694,7 @@ export class MapEngine {
   /** The screen positions and box of a feature, kept for the current view. */
   screenGeometryFor(feature) {
     const viewKey = `${this.view.lat}|${this.view.lng}|${this.view.zoom}|${this.size.w}|${this.size.h}`;
-    const live = this.liveGeometry && feature.id === this.state.selectedFeatureId
+    const live = this.liveGeometry && feature.id === this.activeFeatureId()
       ? this.liveGeometry
       : null;
     let points = live || feature.points;
@@ -778,6 +819,26 @@ export class MapEngine {
     return found;
   }
 
+  /** The nearest point handle of a selected shape. */
+  handleAt(x, y, reach = 11) {
+    let found = null;
+    let best = reach;
+    for (const id of this.handleIds()) {
+      const feature = this.state.features.find((item) => item.id === id);
+      if (!feature?.points?.length) continue;
+      const points = this.handlePoints(feature);
+      for (let index = 0; index < points.length; index += 1) {
+        const point = this.toScreen(points[index]);
+        const distance = Math.hypot(point.x - x, point.y - y);
+        if (distance < best) {
+          best = distance;
+          found = { featureId: id, index, distance };
+        }
+      }
+    }
+    return found;
+  }
+
   hitVertex(x, y, reach = 11) {
     return this.vertexAt(x, y, reach)?.index ?? null;
   }
@@ -850,7 +911,7 @@ export class MapEngine {
     let best = 11;
     let found = null;
     for (const feature of this.state.features) {
-      if (feature.id === this.state.selectedFeatureId) continue;
+      if (feature.id === this.activeFeatureId()) continue;
       if (!feature.points?.length || !this.categoryVisible(feature)) continue;
       for (const corner of feature.points) {
         const point = this.toScreen(corner);
@@ -887,7 +948,7 @@ export class MapEngine {
     let best = 9;
     let found = null;
     for (const feature of this.state.features) {
-      if (feature.id === this.state.selectedFeatureId) continue;
+      if (feature.id === this.activeFeatureId()) continue;
       if (!feature.points?.length || !this.categoryVisible(feature)) continue;
       const screenPoints = feature.points.map((point) => this.toScreen(point));
       const closed = feature.geometry_type !== 'line';
@@ -936,7 +997,7 @@ export class MapEngine {
     let bestLinePoint = null;
     let bestLine = null;
     const count = drag.base.length;
-    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    const feature = this.state.features.find((item) => item.id === this.activeFeatureId());
     const ring = feature?.geometry_type !== 'line';
     const total = ring ? count : count - 1;
     for (let index = 0; index < total; index += 1) {
@@ -1208,9 +1269,9 @@ export class MapEngine {
 
   /** Show a shape problem and its crossing edges while a point is dragged. */
   drawShapeIssue(ctx) {
-    if (this.drag?.type !== 'vertex' || !this.state.shapeEditing
-      || this.state.selectedFeatureId === null || !this.liveGeometry) return;
-    const feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId);
+    if (this.drag?.type !== 'vertex' || (!this.state.shapeEditing && this.editFeatureId === null)
+      || this.activeFeatureId() === null || !this.liveGeometry) return;
+    const feature = this.state.features.find((item) => item.id === this.activeFeatureId());
     if (!feature) return;
     const ring = feature.geometry_type !== 'line';
     const check = shapeCheck(this.liveGeometry, ring);
@@ -1242,7 +1303,7 @@ export class MapEngine {
   /** Dashed guide lines while a point drag uses straight guides. */
   drawGuides(ctx) {
     if (!this.guide || !this.state.straightGuides || this.drag?.type !== 'vertex'
-      || !this.state.shapeEditing || this.state.tool !== 'edit') return;
+      || (!this.state.shapeEditing && this.editFeatureId === null) || this.state.tool !== 'edit') return;
     const { w, h } = this.size;
     ctx.save();
     ctx.strokeStyle = this.palette.accent;
@@ -1279,7 +1340,8 @@ export class MapEngine {
 
   /** Show the corner, edge or metre line that a dragged point will snap to. */
   drawSnapMark(ctx) {
-    if (!this.snapMark || this.drag?.type !== 'vertex' || !this.state.shapeEditing || this.state.tool !== 'edit') return;
+    if (!this.snapMark || this.drag?.type !== 'vertex' || (!this.state.shapeEditing && this.editFeatureId === null)
+      || this.state.tool !== 'edit') return;
     const point = this.toScreen(this.snapMark.point);
     ctx.save();
     ctx.beginPath();
@@ -1636,7 +1698,7 @@ export class MapEngine {
   }
 
   featureScreenPoints(feature) {
-    const base = this.liveGeometry && feature.id === this.state.selectedFeatureId
+    const base = this.liveGeometry && feature.id === this.activeFeatureId()
       ? this.liveGeometry
       : feature.points;
     const shift = this.featureMoveShift(feature);
@@ -1704,7 +1766,7 @@ export class MapEngine {
         if (showNames && (selected || isHovered
           || (labelMode === 'always' && maxX - minX >= 52 && maxY - minY >= 34))) {
           const shift = this.featureMoveShift(feature) || [0, 0];
-          const base = polygonCentroid(this.liveGeometry && selected ? this.liveGeometry : feature.points);
+          const base = polygonCentroid(this.handlePoints(feature));
           const centre = this.toScreen([base[0] + shift[0], base[1] + shift[1]]);
           labels.push({ kind: 'feature', item: feature, selected, hovered: isHovered, cx: centre.x, cy: centre.y, size: (maxX - minX) * (maxY - minY) });
         }
@@ -1801,12 +1863,20 @@ export class MapEngine {
     }
     this.flushGateLabels(ctx);
 
-    if (selectedId !== null && this.liveGeometry && this.state.tool === 'edit') {
-      const handleFeature = this.state.features.find((item) => item.id === selectedId);
-      const shift = (handleFeature && this.featureMoveShift(handleFeature)) || [0, 0];
-      const handlePoints = this.liveGeometry.map((item) => this.toScreen([item[0] + shift[0], item[1] + shift[1]]));
+    const handleIds = this.handleIds();
+    const selectedNow = new Set(this.state.selectedFeatureIds);
+    if (this.state.selectedFeatureId !== null) selectedNow.add(this.state.selectedFeatureId);
+    handleIds.forEach((id) => {
+      const handleFeature = this.state.features.find((item) => item.id === id);
+      if (!handleFeature?.points?.length) return;
+      const shift = this.featureMoveShift(handleFeature) || [0, 0];
+      const sourcePoints = this.handlePoints(handleFeature);
+      const owners = this.sharedCornerOwners(handleFeature, sourcePoints);
+      const handlePoints = sourcePoints
+        .map((item) => this.toScreen([item[0] + shift[0], item[1] + shift[1]]));
+      const single = handleIds.length === 1;
       handlePoints.forEach((point, index) => {
-        const chosen = this.state.selectedVertices.includes(index);
+        const chosen = single && this.state.selectedVertices.includes(index);
         ctx.beginPath();
         ctx.arc(point.x, point.y, chosen ? 7 : 6, 0, Math.PI * 2);
         ctx.fillStyle = this.palette.vertexFill;
@@ -1821,8 +1891,25 @@ export class MapEngine {
           ctx.strokeStyle = this.palette.accent;
           ctx.stroke();
         }
+        // A small link mark shows a corner that another area shares.
+        const sharedOwners = owners[index] || [];
+        if (sharedOwners.length) {
+          const linked = sharedOwners.some((owner) => selectedNow.has(owner));
+          ctx.save();
+          ctx.strokeStyle = linked ? this.palette.accent : this.palette.labelBorder;
+          ctx.lineWidth = 1.6;
+          ctx.fillStyle = this.palette.vertexFill;
+          [10, 14.5].forEach((dx) => {
+            ctx.beginPath();
+            ctx.arc(point.x + dx, point.y + 11, 2.6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
       });
-      const line = handleFeature?.geometry_type === 'line';
+      if (!single) return;
+      const line = handleFeature.geometry_type === 'line';
       const edgeCount = line ? handlePoints.length - 1 : handlePoints.length;
       for (let index = 0; !this.state.removingVertex && index < edgeCount; index += 1) {
         const a = handlePoints[index];
@@ -1849,7 +1936,7 @@ export class MapEngine {
         ctx.fillText(text, point.x + 7, point.y - 5);
       });
       ctx.restore();
-    }
+    });
   }
 
 
@@ -1952,7 +2039,7 @@ export class MapEngine {
     this.state.features.forEach((feature) => {
       if (!feature.gates?.length) return;
       const ring = feature.geometry_type !== 'line';
-      const points = this.liveGeometry && feature.id === this.state.selectedFeatureId
+      const points = this.liveGeometry && feature.id === this.activeFeatureId()
         ? this.liveGeometry
         : feature.points;
       feature.gates.forEach((gate, index) => {
@@ -1981,9 +2068,7 @@ export class MapEngine {
 
   /** The gates of one area or fence line, with the swing area of each leaf. */
   drawFeatureGates(ctx, feature, showWidths = true) {
-    const points = this.liveGeometry && feature.id === this.state.selectedFeatureId
-      ? this.liveGeometry
-      : feature.points;
+    const points = this.handlePoints(feature);
     const ring = feature.geometry_type !== 'line';
     const shift = this.featureMoveShift(feature) || [0, 0];
     const moved = shift[0] || shift[1]
@@ -3212,7 +3297,7 @@ export class MapEngine {
     }
 
     // A point or edge in work wins over a gate, so a point can sit at a gate.
-    const vertexHit = event.button === 0 ? this.vertexAt(x, y, touch ? 20 : 11) : null;
+    const vertexHit = event.button === 0 ? this.handleAt(x, y, touch ? 20 : 11) : null;
     let gateHit = event.button === 0 && this.tapVertex === null
       ? this.gateAt(x, y, touch ? 20 : 9)
       : null;
@@ -3254,7 +3339,7 @@ export class MapEngine {
         this.requestDraw();
         this.setSelectedVertex(index);
         this.cb.onFeatureGeometry?.(
-          this.state.selectedFeatureId,
+          this.activeFeatureId(),
           this.liveGeometry.map((point) => [point[0], point[1]]),
           'place',
         );
@@ -3295,6 +3380,11 @@ export class MapEngine {
     }
 
     if (vertex !== null) {
+      if (this.state.selectedFeatureId === null) {
+        this.editFeatureId = vertexHit.featureId;
+        const feature = this.state.features.find((item) => item.id === vertexHit.featureId);
+        this.liveGeometry = feature ? feature.points.map((point) => [point[0], point[1]]) : null;
+      }
       if (this.state.groupPick) {
         const current = [...this.state.selectedVertices];
         this.tapVertex = null;
@@ -3521,9 +3611,7 @@ export class MapEngine {
     if (this.drag?.type === 'gate') {
       const feature = this.state.features.find((item) => item.id === this.drag.featureId);
       if (feature) {
-        const points = this.liveGeometry && feature.id === this.state.selectedFeatureId
-          ? this.liveGeometry
-          : feature.points;
+        const points = this.handlePoints(feature);
         const at = perimeterFractionNear(points, this.latLngAt(x, y));
         this.gateDrag = { featureId: feature.id, index: this.drag.index, at };
         if (Math.abs(at - this.drag.at) > 0.0005) this.drag.moved = true;
@@ -3664,18 +3752,24 @@ export class MapEngine {
     if (drag.type === 'vertex') {
       this.snapMark = null;
       this.guide = null;
+      const editId = this.activeFeatureId();
       if (Number.isInteger(drag.toggleOff) && !drag.moved && !drag.inserted) {
         this.setSelectedVertices(this.state.selectedVertices.filter((index) => index !== drag.toggleOff));
       }
       if (drag.collapseOnClick && !drag.moved && !drag.inserted) {
         this.setSelectedVertices([drag.index]);
       }
-      if ((drag.moved || drag.inserted) && this.liveGeometry && this.state.selectedFeatureId !== null) {
-        this.cb.onFeatureGeometry?.(
-          this.state.selectedFeatureId,
-          this.liveGeometry.map((point) => [point[0], point[1]]),
-          drag.inserted ? 'add' : 'drag',
-        );
+      const movedPoints = (drag.moved || drag.inserted) && this.liveGeometry && editId !== null
+        ? this.liveGeometry.map((point) => [point[0], point[1]])
+        : null;
+      if (this.state.selectedFeatureId === null) {
+        this.editFeatureId = null;
+        this.liveGeometry = null;
+        this.state.selectedVertices = [];
+        this.state.selectedVertex = null;
+      }
+      if (movedPoints) {
+        this.cb.onFeatureGeometry?.(editId, movedPoints, drag.inserted ? 'add' : 'drag');
       }
       this.updateCursor();
       this.requestDraw();
@@ -3917,6 +4011,15 @@ export class MapEngine {
     if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) return;
     this.view.lat = clamp(point[0], -85, 85);
     this.view.lng = point[1];
+    this.clearHover();
+    this.requestDraw();
+  }
+
+  /** Move the map centre to a point and zoom in close for point work. */
+  zoomToPoint(point, zoom = 19) {
+    this.view.lat = clamp(point[0], -85, 85);
+    this.view.lng = point[1];
+    this.view.zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM);
     this.clearHover();
     this.requestDraw();
   }

@@ -1379,6 +1379,10 @@ export function createFarmEditor(mount, options = {}) {
                 <input type="number" name="cut_bearing" min="0" max="359" step="1" value="0" inputmode="numeric" aria-label="Cut line direction in degrees from north">
                 <span>degrees from north</span>
               </div>
+              <label class="fe-radio"><input type="radio" name="divide_axis" value="edge"> Follow a boundary edge</label>
+              <div class="fe-divide-row">
+                <select name="cut_edge" aria-label="Boundary edge to follow" data-divide-edge></select>
+              </div>
             </fieldset>
             <fieldset class="fe-divide-group">
               <legend>Part names</legend>
@@ -7252,7 +7256,7 @@ export function createFarmEditor(mount, options = {}) {
     return result;
   }
 
-  /** Move neighbour points that have the same coordinates as a moved point. */
+  /** Move matching points on other selected shapes when a point moves. */
   function coincidentPointChanges(feature, oldPoints, newPoints) {
     const map = alignedPointMap(oldPoints, newPoints);
     if (!map) return [];
@@ -7264,9 +7268,11 @@ export function createFarmEditor(mount, options = {}) {
       moved.push({ from: oldPoints[index], to: newPoints[next] });
     }
     if (!moved.length) return [];
+    const selected = new Set(state.selectedFeatureIds);
     const index = ensureShapeIndex();
     const changes = [];
     for (const id of shapeCandidates(feature.id, oldPoints, index)) {
+      if (!selected.has(id)) continue;
       const other = index.byId.get(id);
       if (!other || !Array.isArray(other.points) || other.points.length < 2) continue;
       let touched = false;
@@ -10060,7 +10066,7 @@ export function createFarmEditor(mount, options = {}) {
       : chosen.length > 1
         ? 'Drag any chosen point to move them together. Arrow keys move them together. Shift-click a point to add or remove it. Type a north and east offset to move them. Delete removes them. Esc clears the choice.'
         : point
-          ? 'Arrow keys nudge this point by 1 m. Shift and arrow keys nudge by 0.1 m. Shift-click other points to move several together. Type an edge length and direction to move the next point. Use the buttons to add or remove a point. Delete removes it. Esc clears the choice.'
+          ? 'Arrow keys nudge this point by 1 m. Shift and arrow keys nudge by 0.1 m. Shift-click other points to move several together. Type an edge length and direction to move the next point. Use the buttons to add or remove a point. Delete removes it. Esc clears the choice. Drag a point to a corner of another area, or use Link to neighbour corner, to link the two points again.'
           : 'Pick a point on the map, or use Previous point and Next point. Shift-click points to pick several. Esc clears a touch move.';
     return `<div class="fe-point-editor" data-point-editor>
       <div class="fe-form-row">
@@ -10081,6 +10087,10 @@ export function createFarmEditor(mount, options = {}) {
               <input type="number" step="any" inputmode="decimal" data-point-lng value="${point[1].toFixed(7)}">
             </label>
             <button type="button" class="fe-mini" data-apply-point>Move point</button>
+          </div>
+          <div class="fe-form-row fe-point-place-row">
+            <button type="button" class="fe-mini" data-zoom-point>${icon('target')}Zoom to point</button>
+            <button type="button" class="fe-mini" data-link-corner>${icon('geometry')}Link to neighbour corner</button>
           </div>`
         : ''}
       <details class="fe-points-each" data-point-each>
@@ -12934,6 +12944,204 @@ export function createFarmEditor(mount, options = {}) {
     );
   }
 
+  let selectionPointChoice = { featureId: null, index: 0 };
+
+  /** The area and point shown in the selection point form. */
+  function selectionPointTarget(features) {
+    const usable = features.filter((feature) => feature.points?.length >= 2);
+    if (!usable.length) return null;
+    const feature = usable.find((item) => item.id === selectionPointChoice.featureId) || usable[0];
+    const index = feature.id === selectionPointChoice.featureId
+      ? Math.min(Math.max(0, Math.trunc(Number(selectionPointChoice.index)) || 0), feature.points.length - 1)
+      : 0;
+    selectionPointChoice = { featureId: feature.id, index };
+    return { feature, index, usable };
+  }
+
+  /** Exact coordinate form for one point of one area while several areas are selected. */
+  function selectionPointBlock(features) {
+    const target = selectionPointTarget(features);
+    if (!target) return '';
+    const { feature, index, usable } = target;
+    const point = feature.points[index];
+    return `<section class="fe-block fe-selection-point" data-selection-point>
+      <div class="fe-block-head"><h3>Edit one point</h3><small>Exact place</small></div>
+      <p class="fe-block-hint">Type exact coordinates for a point of one selected area. A point shared with another selected area moves there too. Use Link to neighbour corner to join a point to a nearby corner of another area again.</p>
+      <div class="fe-form-row">
+        <label class="fe-field">Area
+          <select data-selection-point-feature aria-label="Area for the point">${usable.map((item) => `<option value="${item.id}"${item.id === feature.id ? ' selected' : ''}>${escapeHtml(item.name || `Area ${item.id}`)}</option>`).join('')}</select>
+        </label>
+        <label class="fe-field">Point
+          <select data-selection-point-index aria-label="Point number">${feature.points.map((_, at) => `<option value="${at}"${at === index ? ' selected' : ''}>Point ${at + 1}</option>`).join('')}</select>
+        </label>
+      </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Latitude
+          <input type="number" step="any" inputmode="decimal" data-selection-point-lat value="${point[0].toFixed(7)}">
+        </label>
+        <label class="fe-field">Longitude
+          <input type="number" step="any" inputmode="decimal" data-selection-point-lng value="${point[1].toFixed(7)}">
+        </label>
+      </div>
+      <div class="fe-form-row">
+        <button type="button" class="fe-mini" data-apply-selection-point>Move point</button>
+        <button type="button" class="fe-mini" data-zoom-point>${icon('target')}Zoom to point</button>
+        <button type="button" class="fe-mini" data-link-corner>${icon('geometry')}Link to neighbour corner</button>
+      </div>
+    </section>`;
+  }
+
+  /** Keep the selection point form in step when its area or point changes. */
+  function syncSelectionPointInputs(field) {
+    const block = field.closest('[data-selection-point]');
+    if (!block) return;
+    const featureSelect = block.querySelector('[data-selection-point-feature]');
+    const indexSelect = block.querySelector('[data-selection-point-index]');
+    const feature = featureById(Number(featureSelect?.value));
+    if (!feature?.points?.length) return;
+    if (field === featureSelect) {
+      indexSelect.innerHTML = feature.points.map((_, at) => `<option value="${at}">Point ${at + 1}</option>`).join('');
+      indexSelect.value = '0';
+    }
+    const index = Math.min(Math.max(0, Math.trunc(Number(indexSelect?.value)) || 0), feature.points.length - 1);
+    indexSelect.value = String(index);
+    selectionPointChoice = { featureId: feature.id, index };
+    const point = feature.points[index];
+    const lat = block.querySelector('[data-selection-point-lat]');
+    const lng = block.querySelector('[data-selection-point-lng]');
+    if (lat) lat.value = point[0].toFixed(7);
+    if (lng) lng.value = point[1].toFixed(7);
+  }
+
+  async function applySelectionPoint() {
+    if (state.readOnly) return;
+    const block = el.inspector.querySelector('[data-selection-point]');
+    if (!block) return;
+    const feature = featureById(Number(block.querySelector('[data-selection-point-feature]')?.value));
+    const index = Number(block.querySelector('[data-selection-point-index]')?.value);
+    if (!feature || !Number.isInteger(index) || index < 0 || index >= feature.points.length) {
+      showToast('Choose a point first.', 'error');
+      return;
+    }
+    selectionPointChoice = { featureId: feature.id, index };
+    await savePointCoordinates(
+      feature, index,
+      block.querySelector('[data-selection-point-lat]'), block.querySelector('[data-selection-point-lng]'),
+    );
+  }
+
+  /** Shared areas, shared corners and boundary warnings for the current selection. */
+  function selectionSharedBlock(features) {
+    const selectedIds = new Set(features.map((feature) => feature.id));
+    const nameOf = (feature) => feature.name || `Area ${feature.id}`;
+    const lines = [];
+    const warnings = [];
+    const seenWarnings = new Set();
+    for (const feature of features) {
+      if (!feature.points?.length) continue;
+      const neighbours = sharedNeighbours(feature);
+      for (const { feature: other, links } of neighbours) {
+        if (!selectedIds.has(other.id)) {
+          const key = `s-${Math.min(feature.id, other.id)}-${Math.max(feature.id, other.id)}`;
+          if (!seenWarnings.has(key)) {
+            seenWarnings.add(key);
+            warnings.push(`${nameOf(feature)} shares a ${links.length >= 2 ? 'boundary' : 'corner'} with ${nameOf(other)}, which is not selected. A move will leave its point in place.`);
+          }
+          continue;
+        }
+        if (feature.id > other.id) continue;
+        lines.push(`${nameOf(feature)} and ${nameOf(other)} ${links.length >= 2 ? `share a boundary (${links.length} points)` : 'share a corner'}.`);
+      }
+      for (const warning of featureCollisionWarnings(feature)) {
+        const key = `${Math.min(feature.id, warning.id)}-${Math.max(feature.id, warning.id)}`;
+        if (seenWarnings.has(key)) continue;
+        seenWarnings.add(key);
+        const other = featureById(warning.id);
+        const otherSelected = selectedIds.has(warning.id);
+        warnings.push(`${nameOf(feature)} ${warning.kind === 'cross' ? 'edges cross' : 'overlaps'} ${other?.name || warning.name}${otherSelected ? '' : ' (not selected)'}.`);
+      }
+    }
+    return `<section class="fe-block fe-selection-shared" data-selection-shared>
+      <div class="fe-block-head"><h3>Shared points and edges</h3><small>${lines.length + warnings.length}</small></div>
+      ${lines.length
+        ? `<ul class="fe-shared-list">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`
+        : '<p class="fe-block-hint">No shared corners or edges between the selected areas.</p>'}
+      ${warnings.length
+        ? `<div class="fe-shape-warning" data-selection-shared-warning><strong>Check the move.</strong>
+            <ul class="fe-warning-list">${warnings.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>
+          </div>`
+        : ''}
+    </section>`;
+  }
+
+  /** The one point that a zoom or link button works on. */
+  function pointScope(button) {
+    const single = button.closest('[data-point-editor]');
+    if (single) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedPointIndex(feature);
+      return feature && index !== null ? { feature, index } : null;
+    }
+    const multi = button.closest('[data-selection-point]');
+    if (multi) {
+      const feature = featureById(Number(multi.querySelector('[data-selection-point-feature]')?.value));
+      const index = Number(multi.querySelector('[data-selection-point-index]')?.value);
+      if (feature && Number.isInteger(index) && index >= 0 && index < feature.points.length) return { feature, index };
+    }
+    return null;
+  }
+
+  function zoomToChosenPoint(button) {
+    const scope = pointScope(button);
+    if (!scope) {
+      showToast('Pick a point first.', 'error');
+      return;
+    }
+    engine.zoomToPoint(scope.feature.points[scope.index], 19);
+    announce(`Map centred on point ${scope.index + 1}.`);
+  }
+
+  /** The nearest corner of another area, in metres, with its distance. */
+  function nearestNeighbourCorner(feature, point) {
+    const cosLat = Math.max(Math.cos((point[0] * Math.PI) / 180), 0.01);
+    let best = null;
+    for (const other of state.features) {
+      if (other.id === feature.id || !other.points?.length) continue;
+      for (const corner of other.points) {
+        const distance = Math.hypot((corner[0] - point[0]) * 110574, (corner[1] - point[1]) * 111320 * cosLat);
+        if (!best || distance < best.distance) best = { feature: other, point: [corner[0], corner[1]], distance };
+      }
+    }
+    return best;
+  }
+
+  /** Move the chosen point onto a nearby corner of another area, so the two points link again. */
+  async function linkChosenPointToCorner(button) {
+    if (state.readOnly) return;
+    const scope = pointScope(button);
+    if (!scope) {
+      showToast('Pick a point first.', 'error');
+      return;
+    }
+    const { feature, index } = scope;
+    const current = feature.points[index];
+    const nearest = nearestNeighbourCorner(feature, current);
+    if (!nearest || nearest.distance > 25) {
+      showToast('No corner of another area is within 25 m.', 'error');
+      return;
+    }
+    if (samePointCoords(nearest.point, current)) {
+      showToast(`This point is already linked with ${nearest.feature.name || `Area ${nearest.feature.id}`}.`);
+      return;
+    }
+    selectionPointChoice = { featureId: feature.id, index };
+    await updateFeatureGeometry(
+      feature.id,
+      feature.points.map((point, at) => (at === index ? nearest.point : [point[0], point[1]])),
+      'point',
+    );
+  }
+
   function selectionView() {
     const features = selectedFeatureList();
     const animals = state.selectedAnimalIds.map(animalById).filter(Boolean);
@@ -12949,7 +13157,7 @@ export function createFarmEditor(mount, options = {}) {
     return `<div class="fe-inspector">
       <span class="fe-eyebrow">Map selection</span>
       <h2>${total} ${total === 1 ? 'item' : 'items'} selected</h2>
-      <p class="fe-muted">Hold Shift and drag on the map to select the areas, fences and animals in a box. Hold Ctrl or Cmd and click an area to add or remove it. Then drag one of the selected areas to move them all.</p>
+      <p class="fe-muted">Hold Shift and drag on the map to select the areas, fences and animals in a box. Hold Ctrl or Cmd and click an area to add or remove it. Selected areas show their point handles. Drag a point to move it; a point shared with another area moves there too only when both areas are selected. Drag one of the selected areas to move them all.</p>
       <div class="fe-selection-list">
         ${features
           .map(
@@ -12963,9 +13171,13 @@ export function createFarmEditor(mount, options = {}) {
           .join('')}
         ${animalSelectionRows(animals)}
       </div>
+      ${features.length ? selectionSharedBlock(features) : ''}
       <section class="fe-block fe-move-block">
         <div class="fe-block-head"><h3>Move</h3><small>Drag</small></div>
         <p class="fe-block-hint">Drag any selected area on the map to move the whole selection. The areas keep their shape, and the animals on them move too.</p>
+        <div class="fe-form-row">
+          <button type="button" class="fe-mini" data-action="zoom-selection">${icon('target')}Fit selection</button>
+        </div>
         ${animals.length
           ? `<label class="fe-field">Send the animals to one area
               <select data-selection-area aria-label="Move the selected animals to an area">${areaOptions}</select>
@@ -12973,6 +13185,7 @@ export function createFarmEditor(mount, options = {}) {
             <button type="button" class="fe-btn fe-small fe-ghost" data-selection-move>Move animals only</button>`
           : ''}
       </section>
+      ${features.length ? selectionPointBlock(features) : ''}
       ${features.length
         ? `<section class="fe-block">
             <div class="fe-block-head"><h3>Merge areas</h3></div>
@@ -13767,7 +13980,7 @@ export function createFarmEditor(mount, options = {}) {
   /** The planned parts, for the map preview and for the API call. */
   function computeDivision(plan) {
     if (!plan || plan.error) return [];
-    return plan.axis === 'custom'
+    return plan.axis === 'custom' || plan.axis === 'edge'
       ? dividePolygonAlongBearing(plan.feature.points, { parts: plan.count, bearing: plan.bearing })
       : dividePolygon(plan.feature.points, { parts: plan.count, style: plan.style });
   }
@@ -13791,16 +14004,28 @@ export function createFarmEditor(mount, options = {}) {
     const feature = featureById(Number(form.dataset.id || state.divideFeatureId));
     if (!feature || feature.geometry_type === 'line') return { error: 'Choose an area first.' };
     const mode = form.querySelector('[name="divide_mode"]:checked')?.value || 'number';
-    const axis = form.querySelector('[name="divide_axis"]:checked')?.value === 'custom' ? 'custom' : 'auto';
-    const style = axis === 'custom' || form.querySelector('[name="divide_style"]:checked')?.value === 'strips'
+    const axisValue = form.querySelector('[name="divide_axis"]:checked')?.value;
+    const axis = axisValue === 'custom' || axisValue === 'edge' ? axisValue : 'auto';
+    const style = axis !== 'auto' || form.querySelector('[name="divide_style"]:checked')?.value === 'strips'
       ? 'strips'
       : 'grid';
     const total = feature.area_sqm;
     let bearing = 0;
+    let edge = null;
     if (axis === 'custom') {
       const raw = Number(form.querySelector('[name="cut_bearing"]')?.value);
       if (!Number.isFinite(raw)) return { error: 'Enter a cut direction between 0 and 359 degrees.' };
       bearing = ((Math.round(raw) % 360) + 360) % 360;
+    } else if (axis === 'edge') {
+      const points = feature.points;
+      const rawEdge = Number(form.querySelector('[name="cut_edge"]')?.value);
+      if (!Number.isInteger(rawEdge) || rawEdge < 0 || rawEdge >= points.length) {
+        return { error: 'Choose a boundary edge to follow.' };
+      }
+      const direction = edgeLengthAndBearing(points[rawEdge], points[(rawEdge + 1) % points.length]);
+      if (!(direction.length > 0.01)) return { error: 'That boundary edge is too short to follow.' };
+      edge = rawEdge;
+      bearing = ((direction.bearing % 360) + 360) % 360;
     }
     let count = 0;
 
@@ -13839,6 +14064,7 @@ export function createFarmEditor(mount, options = {}) {
       total,
       size: total / count,
       axis,
+      edge,
       bearing,
       prefix,
       start,
@@ -13856,12 +14082,16 @@ export function createFarmEditor(mount, options = {}) {
     const sizeInput = form.querySelector('[name="target_size"]');
     if (partsInput) partsInput.disabled = mode !== 'number';
     if (sizeInput) sizeInput.disabled = mode !== 'size';
-    const custom = form.querySelector('[name="divide_axis"]:checked')?.value === 'custom';
+    const axisValue = form.querySelector('[name="divide_axis"]:checked')?.value || 'auto';
+    const custom = axisValue === 'custom';
+    const followEdge = axisValue === 'edge';
     form.querySelectorAll('[name="divide_style"]').forEach((input) => {
-      input.disabled = custom;
+      input.disabled = custom || followEdge;
     });
     const bearingInput = form.querySelector('[name="cut_bearing"]');
     if (bearingInput) bearingInput.disabled = !custom;
+    const edgeInput = form.querySelector('[name="cut_edge"]');
+    if (edgeInput) edgeInput.disabled = !followEdge;
 
     const plan = dividePlan();
     summary.classList.toggle('is-error', Boolean(plan.error));
@@ -13880,11 +14110,13 @@ export function createFarmEditor(mount, options = {}) {
       syncMap();
     }
     const pieces = dividePreviewPieces;
-    const shape = plan.axis === 'custom'
-      ? `strips along ${plan.bearing}°`
-      : plan.style === 'strips'
-        ? 'strips'
-        : 'squares or rectangles';
+    const shape = plan.axis === 'edge'
+      ? `strips along boundary edge ${plan.edge + 1} (${Math.round(plan.bearing)}°)`
+      : plan.axis === 'custom'
+        ? `strips along ${plan.bearing}°`
+        : plan.style === 'strips'
+          ? 'strips'
+          : 'squares or rectangles';
     const lines = [`${plan.count} parts as ${shape}, about ${formatArea(plan.size)} each.`];
 
     if (plan.count > MAX_PREVIEW_PARTS) {
@@ -13948,6 +14180,15 @@ export function createFarmEditor(mount, options = {}) {
     if (startInput) startInput.value = '1';
     const bearingInput = form.querySelector('[name="cut_bearing"]');
     if (bearingInput) bearingInput.value = '0';
+    const edgeInput = form.querySelector('[name="cut_edge"]');
+    if (edgeInput) {
+      edgeInput.innerHTML = feature.points.map((start, index) => {
+        const end = feature.points[(index + 1) % feature.points.length];
+        const edge = edgeLengthAndBearing(start, end);
+        return `<option value="${index}">Edge ${index + 1} · ${escapeHtml(formatLength(edge.length))} · ${Math.round(edge.bearing)}°</option>`;
+      }).join('');
+      edgeInput.value = '0';
+    }
     el['divide-name'].textContent = `${feature.name} · ${formatArea(feature.area_sqm)}`;
     el['divide-unit'].textContent = areaUnitSymbol(state.areaUnit);
     el['divide-error'].hidden = true;
@@ -18393,6 +18634,20 @@ export function createFarmEditor(mount, options = {}) {
       await applySelectedPoint();
       return;
     }
+    if (event.target.closest('[data-apply-selection-point]')) {
+      await applySelectionPoint();
+      return;
+    }
+    const zoomPointButton = event.target.closest('[data-zoom-point]');
+    if (zoomPointButton) {
+      zoomToChosenPoint(zoomPointButton);
+      return;
+    }
+    const linkCornerButton = event.target.closest('[data-link-corner]');
+    if (linkCornerButton) {
+      await linkChosenPointToCorner(linkCornerButton);
+      return;
+    }
     const pointRowButton = event.target.closest('[data-apply-point-row]');
     if (pointRowButton) {
       await applyPointRow(Number(pointRowButton.dataset.applyPointRow));
@@ -19583,6 +19838,11 @@ export function createFarmEditor(mount, options = {}) {
   });
 
   listen(el.inspector, 'change', (event) => {
+    const selectionPointField = event.target.closest('[data-selection-point-feature], [data-selection-point-index]');
+    if (selectionPointField) {
+      syncSelectionPointInputs(selectionPointField);
+      return;
+    }
     const animalRecordKind = event.target.closest('[data-animal-record-kind]');
     if (animalRecordKind) {
       const form = animalRecordKind.closest('form');
@@ -19633,6 +19893,11 @@ export function createFarmEditor(mount, options = {}) {
         if (event.target.closest('[data-point-lat], [data-point-lng]')) {
       event.preventDefault();
       void applySelectedPoint();
+      return;
+    }
+    if (event.target.closest('[data-selection-point-lat], [data-selection-point-lng]')) {
+      event.preventDefault();
+      void applySelectionPoint();
       return;
     }
     const rowField = event.target.closest('[data-point-row-lat], [data-point-row-lng]');
