@@ -11876,13 +11876,16 @@ SQL);
     {
         $rows = $kind === 'chemical' ? $this->chemicals() : $this->feedStock();
         $items = [];
+        $feed = $kind === 'feed';
         foreach ($rows as $row) {
             $expiry = $row['expiry_on'];
             if ($expiry !== null && $expiry <= $soon) {
                 $items[] = [
                     'kind' => $kind,
-                    'title' => $row['name'] . ($expiry < $today ? ' is expired' : ' expires ' . $expiry),
-                    'detail' => 'Batch ' . ($row['batch'] !== '' ? $row['batch'] : 'not set') . ' · expiry ' . $expiry,
+                    'title' => $row['name'] . ($feed
+                        ? ($expiry < $today ? ' is past its best before date' : ' best before ' . $expiry)
+                        : ($expiry < $today ? ' is expired' : ' expires ' . $expiry)),
+                    'detail' => 'Batch ' . ($row['batch'] !== '' ? $row['batch'] : 'not set') . ' · ' . ($feed ? 'best before ' : 'expiry ') . $expiry,
                     'date' => max($expiry, $today),
                 ];
             }

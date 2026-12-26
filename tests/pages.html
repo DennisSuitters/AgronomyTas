@@ -169,6 +169,9 @@ installFetch(async ({ resource, method, params, body }) => {
       chemicalPatches.push({ id, body });
       const index = chemicalRows.findIndex((row) => Number(row.id) === id);
       if (index < 0) return ok({ error: 'Chemical not found.' }, 404);
+      if (Number(body.base_version) !== Number(chemicalRows[index].version || 1)) {
+        return ok({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...chemicalRows[index] } }, 409);
+      }
       chemicalRows[index] = { ...chemicalRows[index], ...body, version: Number(chemicalRows[index].version || 1) + 1 };
       return ok(chemicalRows[index]);
     }
@@ -193,6 +196,9 @@ installFetch(async ({ resource, method, params, body }) => {
       feedPatches.push({ id, body });
       const index = feedRows.findIndex((row) => Number(row.id) === id);
       if (index < 0) return ok({ error: 'Feed stock not found.' }, 404);
+      if (Number(body.base_version) !== Number(feedRows[index].version || 1)) {
+        return ok({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...feedRows[index] } }, 409);
+      }
       feedRows[index] = { ...feedRows[index], ...body, version: Number(feedRows[index].version || 1) + 1 };
       return ok(feedRows[index]);
     }
@@ -332,16 +338,31 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
         /12\.5 mm/.test(rainBox.textContent) && /Winter rain/.test(rainBox.textContent),
         rainBox.textContent.slice(0, 120));
       check('the rainfall page has no back link to the map', noBackLink(rainBox.closest('[data-el="layers-panel"]') || rainHost));
-      const form = rainBox.querySelector('form[data-form="rainfall"]');
-      form.querySelector('input[name="rain_date"]').value = '2026-12-22';
-      form.querySelector('input[name="amount_mm"]').value = '7.5';
-      form.querySelector('select[name="area_id"]').value = '1';
-      form.querySelector('input[name="note"]').value = 'New rain';
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      const rainForm = rainHost.querySelector('form[data-form="rainfall"]');
+      const rainDialog = rainHost.querySelector('dialog[data-el="rainfall-dialog"]');
+      const rainAdd = rainBox.querySelector('[data-open-rain-form]');
+      const rainAurora = () => document.querySelector('dialog.aurorabox[open][data-fe-modal="rainfall-dialog"]');
+      check('the rainfall page puts the form in a closed modal behind an Add button',
+        Boolean(rainDialog) && !rainDialog.open && Boolean(rainAdd) && rainAdd.textContent.trim() === 'Add',
+        rainBox.innerHTML.slice(0, 200));
+      click(rainAdd);
+      const rainAddAb = await until(() => rainAurora(), 'rainfall add modal open');
+      check('the rainfall Add button opens the form modal in AuroraBox',
+        Boolean(rainAddAb) && rainAddAb.contains(rainForm) && !rainDialog.open
+          && rainForm.querySelector('input[name="amount_mm"]').value === ''
+          && /^\d{4}-\d{2}-\d{2}$/.test(rainForm.querySelector('input[name="rain_date"]').value)
+          && rainForm.closest('.fe-dialog-card').querySelector('h2').textContent === 'Add rain');
+      rainForm.querySelector('input[name="rain_date"]').value = '2026-12-22';
+      rainForm.querySelector('input[name="amount_mm"]').value = '7.5';
+      rainForm.querySelector('select[name="area_id"]').value = '1';
+      rainForm.querySelector('input[name="note"]').value = 'New rain';
+      rainForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await until(() => rainBox.querySelectorAll('.fe-rain-row').length === 3 && rainPosts.length === 1, 'rain record added');
-      check('adding a rain record on the rainfall page posts its fields and shows the row',
+      await until(() => !rainAurora() && rainDialog.contains(rainForm), 'rainfall add modal closed');
+      check('adding a rain record on the rainfall page posts its fields, closes the modal and shows the row',
         rainPosts[0].amount_mm === 7.5 && rainPosts[0].area_id === 1 && rainPosts[0].note === 'New rain'
-          && rainPosts[0].rain_date === '2026-12-22' && /New rain/.test(rainBox.textContent),
+          && rainPosts[0].rain_date === '2026-12-22' && /New rain/.test(rainBox.textContent)
+          && !rainDialog.open && !rainAurora(),
         JSON.stringify(rainPosts[0]));
       const deleteButton = rainBox.querySelector('[data-delete-rain="101"]') || rainBox.querySelector('[data-delete-rain]');
       click(deleteButton);
@@ -374,63 +395,87 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
         chemBox.textContent.slice(0, 160));
       const chemPanel = chemBox.closest('[data-el="layers-panel"]') || chemHost;
       check('the chemical stock page has no back link to the map', noBackLink(chemPanel));
-      const chemForm = chemBox.querySelector('form[data-form="chemical"]');
-      const chemDialog = chemBox.querySelector('dialog[data-stock-dialog="chemical"]');
+      const chemForm = chemHost.querySelector('form[data-form="chemical"]');
+      const chemDialog = chemHost.querySelector('dialog[data-stock-dialog="chemical"]');
       const chemAdd = chemBox.querySelector('[data-open-stock-form="chemical"]');
+      const stockAurora = () => document.querySelector('dialog.aurorabox[open][data-fe-modal="chemical-stock-dialog"]');
       check('the chemical stock page puts the form in a closed modal behind an Add button',
         Boolean(chemDialog) && !chemDialog.open && Boolean(chemAdd) && chemAdd.textContent.trim() === 'Add',
         chemBox.innerHTML.slice(0, 200));
       click(chemAdd);
-      await until(() => chemDialog.open, 'chemical add modal open');
-      check('the chemical Add button opens the form modal in add mode',
-        chemDialog.open && chemForm.querySelector('input[name="name"]').value === ''
-          && chemDialog.querySelector('[data-stock-dialog-title]').textContent === 'Add chemical'
+      const chemAddAb = await until(() => stockAurora(), 'chemical add modal open');
+      check('the chemical Add button opens the form modal in AuroraBox add mode',
+        Boolean(chemAddAb) && chemAddAb.contains(chemForm) && !chemDialog.open
+          && chemForm.querySelector('input[name="name"]').value === ''
+          && chemForm.closest('.fe-dialog-card').querySelector('[data-stock-dialog-title]').textContent === 'Add chemical'
           && chemForm.querySelector('button[type="submit"]').textContent === 'Add chemical');
       click(chemForm.querySelector('[data-cancel-edit-chemical]'));
-      await until(() => !chemDialog.open, 'chemical add modal closed');
+      await until(() => !stockAurora() && chemDialog.contains(chemForm), 'chemical add modal closed');
       check('cancelling the chemical add modal saves nothing',
-        !chemDialog.open && chemicalPosts.length === 0 && chemicalPatches.length === 0);
+        !stockAurora() && !chemDialog.open && chemicalPosts.length === 0 && chemicalPatches.length === 0);
       click(chemBox.querySelector('[data-edit-chemical="1"]'));
-      await until(() => chemDialog.open, 'chemical edit modal open');
-      check('editing chemical stock opens the modal and fills the form for save',
-        chemDialog.open
+      const chemEditAb = await until(() => stockAurora(), 'chemical edit modal open');
+      check('editing chemical stock opens the modal in AuroraBox and fills the form for save',
+        Boolean(chemEditAb) && chemEditAb.contains(chemForm) && !chemDialog.open
           && chemForm.querySelector('input[name="id"]').value === '1'
           && chemForm.querySelector('input[name="name"]').value === 'Test spray'
           && chemForm.querySelector('input[name="quantity"]').value === '1'
-          && chemDialog.querySelector('[data-stock-dialog-title]').textContent === 'Edit chemical'
+          && chemForm.closest('.fe-dialog-card').querySelector('[data-stock-dialog-title]').textContent === 'Edit chemical'
           && chemForm.querySelector('button[type="submit"]').textContent === 'Save chemical'
           && chemBox.querySelector('[data-chemical-row="1"]').classList.contains('is-editing'),
         chemForm.outerHTML.slice(0, 200));
       chemForm.querySelector('input[name="quantity"]').value = '7';
       chemForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await until(() => chemicalPatches.length === 1 && /7\.00 L/.test(chemBox.querySelector('[data-chemical-row="1"]')?.textContent || ''), 'chemical stock edited');
+      await until(() => chemicalPatches.length === 1
+        && /7\.00 L/.test(chemBox.querySelector('[data-chemical-row="1"]')?.textContent || '')
+        && !stockAurora() && chemDialog.contains(chemForm)
+        && chemForm.querySelector('button[type="submit"]').textContent === 'Add chemical', 'chemical stock edited');
       check('saving a chemical edit sends PATCH and closes the modal',
         chemicalPatches[0].id === 1 && chemicalPatches[0].body.quantity === 7
           && chemicalPatches[0].body.base_version === 1
-          && !chemDialog.open
+          && !chemDialog.open && !stockAurora()
           && chemForm.querySelector('input[name="id"]').value === ''
           && chemForm.querySelector('button[type="submit"]').textContent === 'Add chemical',
         JSON.stringify(chemicalPatches));
       click(chemBox.querySelector('[data-edit-chemical="1"]'));
-      await until(() => chemDialog.open, 'chemical cancel edit modal open');
+      await until(() => stockAurora(), 'chemical cancel edit modal open');
       click(chemForm.querySelector('[data-cancel-edit-chemical]'));
-      await until(() => !chemDialog.open, 'chemical cancel edit modal closed');
+      await until(() => !stockAurora() && chemDialog.contains(chemForm), 'chemical cancel edit modal closed');
       check('cancelling a chemical edit closes the modal and clears the form without saving',
-        !chemDialog.open
+        !chemDialog.open && !stockAurora()
           && chemForm.querySelector('input[name="id"]').value === ''
           && chemForm.querySelector('input[name="name"]').value === ''
           && chemForm.querySelector('button[type="submit"]').textContent === 'Add chemical'
           && chemicalPatches.length === 1,
         chemForm.outerHTML.slice(0, 200));
       click(chemAdd);
-      await until(() => chemDialog.open, 'chemical add again modal open');
+      await until(() => stockAurora(), 'chemical add again modal open');
       chemForm.querySelector('input[name="name"]').value = 'New spray';
       chemForm.querySelector('input[name="quantity"]').value = '3';
       chemForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await until(() => chemBox.querySelectorAll('[data-chemical-row]').length === 2 && chemicalPosts.length === 1, 'chemical stock added');
+      await until(() => chemBox.querySelectorAll('[data-chemical-row]').length === 2 && chemicalPosts.length === 1
+        && !stockAurora() && chemDialog.contains(chemForm), 'chemical stock added');
       check('adding chemical stock in the modal posts its fields and closes the modal',
-        !chemDialog.open && chemicalPosts[0].name === 'New spray' && chemicalPosts[0].quantity === 3 && /New spray/.test(chemBox.textContent),
+        !chemDialog.open && !stockAurora() && chemicalPosts[0].name === 'New spray' && chemicalPosts[0].quantity === 3 && /New spray/.test(chemBox.textContent),
         JSON.stringify(chemicalPosts[0]));
+      click(chemBox.querySelector('[data-edit-chemical="1"]'));
+      await until(() => stockAurora(), 'chemical stale edit modal open');
+      chemicalRows[0].version = 3;
+      chemForm.querySelector('input[name="quantity"]').value = '8';
+      chemForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => chemicalPatches.length === 2 && !chemForm.querySelector('[data-stock-error]').hidden, 'chemical stale error shown');
+      check('a stale chemical edit shows an inline error and keeps the modal open',
+        chemicalPatches[1].id === 1 && chemicalPatches[1].body.base_version === 2
+          && stockAurora() && chemForm.querySelector('[data-stock-error]').textContent.includes('changed in another tab')
+          && chemForm.querySelector('input[name="id"]').value === '1',
+        `${JSON.stringify(chemicalPatches[1])} :: ${chemForm.querySelector('[data-stock-error]').textContent}`);
+      chemForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => chemicalPatches.length === 3 && !stockAurora() && chemDialog.contains(chemForm)
+        && /8\.00 L/.test(chemBox.querySelector('[data-chemical-row="1"]')?.textContent || ''), 'chemical stale edit retried');
+      check('retrying a stale chemical edit saves with the current base_version',
+        chemicalPatches[2].body.base_version === 3 && !chemDialog.open && !stockAurora()
+          && /8\.00 L/.test(chemBox.querySelector('[data-chemical-row="1"]')?.textContent || ''),
+        JSON.stringify(chemicalPatches[2]));
       click(chemBox.querySelector('[data-delete-chemical="1"]'));
       await until(() => chemBox.querySelectorAll('[data-chemical-row]').length === 1 && chemicalDeletes.length === 1, 'chemical stock deleted');
       check('deleting chemical stock on its page removes the row',
@@ -460,45 +505,50 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
         feedBox.textContent.slice(0, 160));
       const feedPanel = feedBox.closest('[data-el="layers-panel"]') || feedHost;
       check('the feed stock page has no back link to the map', noBackLink(feedPanel));
-      const feedForm = feedBox.querySelector('form[data-form="feed-stock"]');
-      const feedDialog = feedBox.querySelector('dialog[data-stock-dialog="feed"]');
+      const feedForm = feedHost.querySelector('form[data-form="feed-stock"]');
+      const feedDialog = feedHost.querySelector('dialog[data-stock-dialog="feed"]');
       const feedAdd = feedBox.querySelector('[data-open-stock-form="feed"]');
+      const stockAurora = () => document.querySelector('dialog.aurorabox[open][data-fe-modal="feed-stock-dialog"]');
       check('the feed stock page puts the form in a closed modal behind an Add button',
         Boolean(feedDialog) && !feedDialog.open && Boolean(feedAdd) && feedAdd.textContent.trim() === 'Add',
         feedBox.innerHTML.slice(0, 200));
       click(feedBox.querySelector('[data-edit-feed="21"]'));
-      await until(() => feedDialog.open, 'feed edit modal open');
-      check('editing feed stock opens the modal and fills the form for save',
-        feedDialog.open
+      const feedEditAb = await until(() => stockAurora(), 'feed edit modal open');
+      check('editing feed stock opens the modal in AuroraBox and fills the form for save',
+        Boolean(feedEditAb) && feedEditAb.contains(feedForm) && !feedDialog.open
           && feedForm.querySelector('input[name="id"]').value === '21'
           && feedForm.querySelector('input[name="name"]').value === 'Dairy pellets'
           && feedForm.querySelector('input[name="feed_type"]').value === 'Pellets'
           && feedForm.querySelector('input[name="quantity"]').value === '1'
           && feedForm.querySelector('select[name="unit"]').value === 't'
-          && feedDialog.querySelector('[data-stock-dialog-title]').textContent === 'Edit feed'
+          && feedForm.closest('.fe-dialog-card').querySelector('[data-stock-dialog-title]').textContent === 'Edit feed'
           && feedForm.querySelector('button[type="submit"]').textContent === 'Save feed',
         feedForm.outerHTML.slice(0, 200));
       feedForm.querySelector('input[name="quantity"]').value = '5';
       feedForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await until(() => feedPatches.length === 1 && /5\.00 t/.test(feedBox.querySelector('[data-feed-row="21"]')?.textContent || ''), 'feed stock edited');
+      await until(() => feedPatches.length === 1
+        && /5\.00 t/.test(feedBox.querySelector('[data-feed-row="21"]')?.textContent || '')
+        && !stockAurora() && feedDialog.contains(feedForm)
+        && feedForm.querySelector('button[type="submit"]').textContent === 'Add feed', 'feed stock edited');
       check('saving a feed edit sends PATCH and closes the modal',
         feedPatches[0].id === 21 && feedPatches[0].body.quantity === 5
           && feedPatches[0].body.base_version === 1
-          && !feedDialog.open
+          && !feedDialog.open && !stockAurora()
           && feedForm.querySelector('input[name="id"]').value === ''
           && feedForm.querySelector('button[type="submit"]').textContent === 'Add feed',
         JSON.stringify(feedPatches));
       click(feedAdd);
-      await until(() => feedDialog.open, 'feed add modal open');
+      await until(() => stockAurora(), 'feed add modal open');
       feedForm.querySelector('input[name="name"]').value = 'Lucerne hay';
       feedForm.querySelector('input[name="feed_type"]').value = 'Hay';
       feedForm.querySelector('input[name="quantity"]').value = '12';
       feedForm.querySelector('select[name="unit"]').value = 'bales';
       feedForm.querySelector('input[name="expiry_on"]').value = '2027-01-01';
       feedForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await until(() => feedBox.querySelectorAll('[data-feed-row]').length === 2 && feedPosts.length === 1, 'feed stock added');
+      await until(() => feedBox.querySelectorAll('[data-feed-row]').length === 2 && feedPosts.length === 1
+        && !stockAurora() && feedDialog.contains(feedForm), 'feed stock added');
       check('adding feed stock in the modal posts its fields and closes the modal',
-        !feedDialog.open && feedPosts[0].name === 'Lucerne hay' && feedPosts[0].feed_type === 'Hay'
+        !feedDialog.open && !stockAurora() && feedPosts[0].name === 'Lucerne hay' && feedPosts[0].feed_type === 'Hay'
           && feedPosts[0].quantity === 12 && feedPosts[0].unit === 'bales'
           && feedPosts[0].expiry_on === '2027-01-01' && /Lucerne hay/.test(feedBox.textContent),
         JSON.stringify(feedPosts[0]));
@@ -528,7 +578,8 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
       check('a read-only stock page shows rows and hides add and edit controls',
         /Test spray/.test(viewerStockBox.textContent)
           && Boolean(viewerStockBox.querySelector('[data-open-stock-form]')?.hidden)
-          && !viewerStockBox.querySelector('dialog[open]')
+          && !document.querySelector('dialog.aurorabox[open]')
+          && !viewerStockHost.querySelector('dialog[open]')
           && !viewerStockBox.querySelector('[data-edit-chemical]')
           && !viewerStockBox.querySelector('[data-delete-chemical]'),
         viewerStockBox.innerHTML.slice(0, 200));

@@ -989,9 +989,9 @@ try {
   await until(() => calls.some((call) => call.resource === 'rainfall' && call.method === 'DELETE' && call.id === 20), 'rain delete');
   await until(() => !rainPanel.querySelector('[data-delete-rain="20"]'), 'rain row removed');
   check(
-    'deleting a rain row moves focus to the rainfall form',
-    document.activeElement === rainPanel.querySelector('form[data-form="rainfall"] input'),
-    document.activeElement?.name || document.activeElement?.tagName,
+    'deleting a rain row moves focus to the rainfall Add button',
+    document.activeElement === rainPanel.querySelector('[data-open-rain-form]'),
+    document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName,
   );
 
   const alertBox = panel.querySelector('[data-alert-status]');

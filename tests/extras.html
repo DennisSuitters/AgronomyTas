@@ -600,7 +600,9 @@ try {
       && panel.querySelector('[data-rain-total]')?.textContent === '12.5 mm total',
     `${panel.querySelector('[data-rain-list]').textContent} / ${panel.querySelector('[data-rain-total]')?.textContent}`,
   );
-  const rainForm = panel.querySelector('form[data-form="rainfall"]');
+  click(panel.querySelector('[data-open-rain-form]'));
+  const rainAb = await openDialog('rainfall-dialog');
+  const rainForm = rainAb.querySelector('form[data-form="rainfall"]');
   change(rainForm.querySelector('[name="rain_date"]'), today);
   change(rainForm.querySelector('[name="amount_mm"]'), '8.5');
   change(rainForm.querySelector('[name="area_id"]'), '2');
@@ -608,8 +610,9 @@ try {
   submit(rainForm);
   const rainPost = await until(() => calls.find((call) => call.resource === 'rainfall' && call.method === 'POST'), 'rain post');
   await until(() => panel.querySelector('[data-rain-total]')?.textContent === '21.0 mm total', 'rain total updated');
+  await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="rainfall-dialog"]'), 'rain modal closed');
   check(
-    'Adding rainfall sends date, amount, area and note and updates the total',
+    'Adding rainfall in the modal sends date, amount, area and note, updates the total and closes the modal',
     rainPost.body.rain_date === today && rainPost.body.amount_mm === 8.5
       && rainPost.body.area_id === 2 && rainPost.body.note === 'Shower'
       && panel.querySelector('[data-rain-list]').textContent.includes('8.5 mm')
