@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/lib/FarmRuntime.php';
 
 $config = FarmRuntime::loadConfig();
-$mode = strtolower(trim((string) ($config['auth']['mode'] ?? 'open')));
+$mode = strtolower(trim((string) ($config['auth']['mode'] ?? 'login')));
 $standaloneLogin = false;
 $theme = 'light';
 
@@ -14,9 +14,8 @@ $theme = 'light';
  */
 $cleanRoutes = PHP_SAPI !== 'cli-server' || !empty($_SERVER['FARM_ROUTED']);
 $installed = FarmRuntime::isInstalled($config);
-// A fresh folder falls back to the installation page. An open-mode folder with
-// a local config stays usable for local development without SQL accounts.
-if (!$installed && !($mode === 'open' && FarmRuntime::hasLocalConfig())) {
+// A fresh folder falls back to the installation page.
+if (!$installed) {
     header('Location: ' . ($cleanRoutes ? 'install' : 'install.php'), true, 302);
     exit;
 }
@@ -54,8 +53,8 @@ $assetJs = is_file(__DIR__ . '/farm-editor.js') ? 'farm-editor.js' : 'assets/edi
             background: var(--fe-page, #edf1f5);
             transition: background-color 0.2s ease;
         }
-        .demo-page { display: flex; height: 100%; }
-        .demo-mount {
+        .app-page { display: flex; height: 100%; }
+        .app-mount {
             width: 100%;
             height: 100%;
             overflow: hidden;
@@ -63,21 +62,21 @@ $assetJs = is_file(__DIR__ . '/farm-editor.js') ? 'farm-editor.js' : 'assets/edi
         /* Under 700px the editor stacks, so the page must scroll to show it all. */
         @media (max-width: 700px) {
             html, body { height: auto; }
-            .demo-page { height: auto; min-height: 100vh; }
-            .demo-mount { height: auto; overflow: visible; }
+            .app-page { height: auto; min-height: 100vh; }
+            .app-mount { height: auto; overflow: visible; }
         }
         @media print {
             html, body { height: auto; }
-            .demo-page { display: block; height: auto; }
-            .demo-mount { height: auto; overflow: visible; }
+            .app-page { display: block; height: auto; }
+            .app-mount { height: auto; overflow: visible; }
         }
     </style>
 </head>
 <body data-theme="<?= htmlspecialchars($theme, ENT_QUOTES) ?>">
-<div class="demo-page">
+<div class="app-page">
     <div
         id="farm-editor"
-        class="demo-mount"
+        class="app-mount"
         data-farm-editor
         data-api="api.php"
         data-icons="icons"

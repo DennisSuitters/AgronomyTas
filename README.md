@@ -65,7 +65,7 @@ connection settings. Use `--database=` and `--prefix=` to choose others.
 
 `farm_meta` holds the schema version and a `demo_seeded` flag. The API updates
 an old database to the current `SCHEMA_VERSION` on its first request, so the
-demo data is seeded once and not again after an empty map is saved. Schema
+example data is seeded once and not again after an empty map is saved. Schema
 version 23 adds the record `yield_amount` and `yield_unit` fields for harvest
 yields. Version 24 adds the treatment rule `dose_days` field for the second
 dose reminder. Version 25 adds pasture cover and cover date fields on
@@ -93,8 +93,7 @@ return [
     'user' => 'pasture',
     'password' => 'change-me',
     'prefix' => 'farm_',
-    // Server login. Accounts are kept in the SQL users table. The default
-    // mode in config.php is open; install.php and config.example.php use login.
+    // Server login. Accounts are kept in the SQL users table.
     'auth' => [
         'mode' => 'login',
         'session_name' => 'farm_editor_session',
@@ -173,11 +172,9 @@ The page checks PHP 8 and the required PHP functions, shows a warning when
 JavaScript is off, and asks for the database details and the first
 administrator account. It creates the database when needed, writes
 `config.local.php` with `auth.mode = login`, makes the tables and seeds the
-example farm with showcase data for the main features, plus example photos, share links, a backup snapshot, an API token, a webhook and alert history. The seeded share links and API token never expire, so the examples stay valid. It also adds a read-only
-`demo` account. The login page has an **Open the demo farm** button that signs
-in to that account; the API, editor and account page block all changes from the demo role. The demo account is created only when the example farm was seeded, and it can open only that farm.
+example farm with showcase data for the main features, plus example photos, share links, a backup snapshot, an API token, a webhook and alert history. The seeded share links and API token never expire, so the examples stay valid. It does not create a demo account. A manager can create a read-only account on the Users page with the `demo` role and a normal password.
 
-Demo separation: the demo role can read only the example farm data plus the example share link list (without visitor IP addresses) and the backup snapshot list. It cannot open the users page, site settings, sign-in log, active sessions, API tokens or webhooks (`403 The demo account cannot open account data.`), cannot use full backup download or other farms, and does not publish presence. The editor clears saved farm data in the browser when a demo session starts. **Sign out** stays visible in the demo view and works like a normal account sign-out, returning to `/login?logged_out=1`.
+Demo role limits: a `demo` account can sign in with its password and read only the farms a manager allows, including the example share link list (without visitor IP addresses) and the backup snapshot list. It cannot open the users page, site settings, sign-in log, active sessions, API tokens or webhooks (`403 The demo account cannot open account data.`), cannot change farm data, cannot use full backup download, and does not publish presence. The editor clears saved farm data in the browser for a `demo` session. **Sign out** stays visible and works like a normal account sign-out, returning to `/login?logged_out=1`.
 
 Accounts live in the SQL `users` table. Passwords use `password_hash()` and
 `password_verify()` through `lib/password_compat.php`, so PHP versions without
@@ -232,9 +229,8 @@ path and messages are appended there instead.
 
 `auth.mode` chooses how the API checks access:
 
-- `open` (default in `config.php`): no login. This keeps the local editor working as before.
-- `login` (used by `install.php` and `config.example.php`): built-in PHP session
-  login with the SQL `users` table. The standalone pages use this mode. When
+- `login` (default in `config.php`, and used by `install.php` and `config.example.php`): built-in PHP session
+  login with the SQL `users` table. The standalone pages use this mode. Only signed-in users can change farm data. When
   the editor is embedded without the standalone page, it shows a sign-in dialog
   after a `401 auth_required` reply and a **Sign out** button when a user is
   signed in. Sign out warns when changes wait or shape edits are unsaved, clears
@@ -243,6 +239,7 @@ path and messages are appended there instead.
   units and map style stay. With the standalone page, sign out returns to
   `login?logged_out=1`.
 - `cms`: the CMS starts the session and sets `$_SESSION['farm_user']`.
+- `open`: read-only without sign-in. The API refuses `POST`, `PATCH` and `DELETE` with `401 auth_required`, and the editor opens with the `viewer` role. Use API tokens for server-side writes. Do not use open mode on a public site with real data.
 
 Any other mode falls back to `login`, so a bad setting does not open the API.
 Each user has a `role` (`viewer`, `worker`, `editor` or `manager`) and `farms`: a list of
@@ -372,7 +369,7 @@ All tables use the prefix from `prefix`. The default is `farm_`.
 | Table | Holds |
 | --- | --- |
 | `farm_farms` | One row per farm. `area_unit` (`acres`, `hectares`, `sqm`) and `distance_unit` (`m`, `ft`) are the farm's saved units. `label_mode` (`hover`, `always`, `off`) is the farm's saved label choice. `saved_views` is JSON for up to 20 saved map views. `archived_at` hides archived farms from the normal list. |
-| `farm_meta` | Settings as name and value rows: `schema_version`, `demo_seeded`, `demo_farm_id` and the share secret and revoke versions. |
+| `farm_meta` | Settings as name and value rows: `schema_version`, `demo_seeded` and the share secret and revoke versions. |
 | `farm_features` | Areas and fences. `points` is JSON text: `[[lat, lng], ...]`. `grazing_days`, `rest_days` and `rest_since` hold the grazing rotation plan. |
 | `farm_livestock` | Animals. `area_id` points at a feature, or is NULL. `area_since` and `move_on` hold the grazing rotation dates. `status` (`active`, `sold`, `dead`, `transferred`), `status_date`, `status_note`, `dam_id` and `sire_id` hold the lifecycle record. |
 | `farm_records` | Grazing, crop, spray, harvest, water and irrigation records for an area. `version` checks stale edits and `deleted_at` keeps rows in the bin. |

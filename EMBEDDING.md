@@ -21,8 +21,8 @@ Use the built files from `dist/` after you run `bin/build-dist.sh`.
 | `version.txt` | The build stamp for the copy. |
 
 The API creates its tables on the first request. A new database gets one example
-farm with demo areas and animals. To embed clean data, create a new farm with the
-API as shown in section 5.1, or replace the demo rows.
+farm with example areas and animals. To embed clean data, create a new farm with the
+API as shown in section 5.1, or replace the example rows.
 
 `VERSION` holds the app version, for example `1.0.0`. The editor shows it next
 to the title at the top of the left panel.
@@ -218,12 +218,13 @@ createFarmEditor(document.getElementById('farm'), {
   read-only. `structure` is not an option. It follows the role and edit access.
 - A bad permissions value, such as invalid JSON in `data-permissions`, locks the
   editor to read-only.
-- When the API sends an `X-Farm-User-Role` header (login or CMS mode), the editor
-  uses the role with fewer powers: the host role or the server role.
+- When the API sends an `X-Farm-User-Role` header, the editor uses the role with
+  fewer powers: the host role or the server role. Login and CMS mode send the
+  signed-in role. Open mode sends `viewer`, so the editor is read-only.
 - The host `role` and `permissions` control the editor UI and block editor
-  requests. They are not server security in open mode. The open API accepts
-  writes from any caller. For real access limits, use API `login` or `cms` mode,
-  or protect `api.php` in your web server.
+  requests. They are not server security. The API checks all writes. Use API
+  `login` or `cms` mode for farm data changes, and protect `api.php` in your web
+  server when needed.
 
 ### 4.2 Theme
 
@@ -344,8 +345,8 @@ Rules:
 - Send JSON for `POST` and `PATCH`: `Content-Type: application/json`.
 - Send the header `X-Farm-Request: 1` on writes. The editor always sends it.
   Login and CMS mode require it. They also require the session cookie and the
-  `X-Farm-CSRF` token. Open mode needs no session and no token, but sending the
-  header is safe.
+  `X-Farm-CSRF` token. Open mode has no session and accepts reads only; writes
+  return `401 auth_required`. API tokens with write scope can also change data.
 - To get the `X-Farm-CSRF` token in login or CMS mode, read the `X-Farm-CSRF`
   response header. The server sends it on a successful sign-in reply and on
   signed-in replies such as `GET ?resource=auth`. Send it back as the
@@ -362,8 +363,8 @@ Rules:
   `X-Farm-API-Token: TOKEN`). A token is limited to its farm and scope. This is
   useful for server-side data loading, not for the full editor.
 
-This helper adds the CSRF token to writes. It works in open mode and in login
-or CMS mode with an active session.
+This helper adds the CSRF token to writes. It works in login or CMS mode with
+an active session. Open mode is read-only and refuses writes.
 
 ```js
 const API = '/farm/api.php'; // change to your api.php path
@@ -439,7 +440,8 @@ async function api(resource, { method = 'GET', id, farm, body, params = {}, retr
 
 Sign-in by mode:
 
-- **Open mode:** no sign-in. Writes work with only `X-Farm-Request: 1`.
+- **Open mode:** no sign-in. The API accepts reads only and returns
+  `401 auth_required` on writes. Use login or CMS mode to add farm data.
 - **Login mode:** call `await signIn('username', 'password')` before the first
   write. The reply sets the session cookie and the `X-Farm-CSRF` header. You
   can also sign in in the editor and then call `GET ?resource=auth` to read the
@@ -458,7 +460,7 @@ To choose a farm for the editor, open the page with `?farm=ID`, or call
 
 ### 5.2 Create a clean farm
 
-A fresh database has one demo farm. Create a new farm for your data. In login
+A fresh database has one example farm. Create a new farm for your data. In login
 or CMS mode, this call needs a user who can access all farms.
 
 ```js
@@ -1112,7 +1114,8 @@ editor on that farm. Run it in a page that can reach the API.
 
 Mode notes:
 
-- **Open mode:** the script works with no sign-in.
+- **Open mode:** the script stops because the API is read-only. Use login or
+  CMS mode to create a farm and data.
 - **Login mode:** it works only after sign-in. Remove the `//` from the
   `await signIn(...)` line and set the user name and password. Sign-in needs a
   user who can access all farms, because the script creates a farm. The helper
@@ -1261,8 +1264,9 @@ const editor = createFarmEditor(document.getElementById('farm'), {
 - Use a new farm for your data. Keep real farms out of tests.
 - Set `apiUrl` and `iconsUrl` to the URL paths your web server serves.
 - Pick a unique `storageKey` if two editors share one origin.
-- Set the API auth mode (`open`, `login` or `cms`) in `config.local.php`, and
-  give each user the narrowest role they need.
+- Set the API auth mode (`login` or `cms`) in `config.local.php`, and give each
+  user the narrowest role they need. Open mode is read-only and is for local
+  viewing only.
 - Do not use open mode on a public site with real data.
 - Check the page at phone and desktop widths. The editor fits its mount element.
 - Call `editor.destroy()` when you remove the editor from the page.

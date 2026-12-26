@@ -2148,7 +2148,7 @@ SQL);
 
     public function seedIfEmpty(): void
     {
-        // The flag stops the demo data from coming back after a user clears the map.
+        // The flag stops the example data from coming back after a user clears the map.
         if ($this->metaGet('demo_seeded') !== null) {
             return;
         }
@@ -2466,10 +2466,9 @@ SQL);
         $this->seedDemoExtras($byName, $animalByName, $day);
 
         $this->metaSet('demo_seeded', '1');
-        $this->metaSet('demo_farm_id', (string) $this->farmId);
     }
 
-    /** Add photo, share, backup, API, webhook and alert examples to the demo farm. */
+    /** Add photo, share, backup, API, webhook and alert examples to the example farm. */
     private function seedDemoExtras(array $byName, array $animalByName, callable $day): void
     {
         $orchard = $byName['East Orchard'] ?? null;

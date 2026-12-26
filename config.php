@@ -23,7 +23,7 @@ $config = [
     // Public base URL used in password reset links. Empty uses the request host.
     'site_url' => getenv('FARM_SITE_URL') ?: '',
     'auth' => [
-        'mode' => getenv('FARM_AUTH_MODE') ?: 'open',
+        'mode' => getenv('FARM_AUTH_MODE') ?: 'login',
         'users' => json_decode(getenv('FARM_AUTH_USERS') ?: '[]', true) ?: [],
         'session_name' => getenv('FARM_SESSION_NAME') ?: 'farm_editor_session',
         'idle_timeout' => (int) (getenv('FARM_AUTH_IDLE_TIMEOUT') !== false ? getenv('FARM_AUTH_IDLE_TIMEOUT') : 1800),

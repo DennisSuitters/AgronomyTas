@@ -4202,6 +4202,7 @@ export function createFarmEditor(mount, options = {}) {
         };
       }
     }
+    syncMap();
     const active = document.activeElement;
     const typing = active && el.inspector.contains(active) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName);
     if (!typing) renderInspectorPreservingFocus();
@@ -5531,6 +5532,26 @@ export function createFarmEditor(mount, options = {}) {
     return items;
   }
 
+  /** Group the farm photos by item, so a map label can show the first one. */
+  function mapItemPhotos() {
+    const groups = {};
+    const add = (photo, type, id) => {
+      if (!photo || (type !== 'feature' && type !== 'animal')) return;
+      if (id === null || id === undefined || id === '') return;
+      const key = extrasKey(type, Number(id));
+      const list = groups[key] || (groups[key] = []);
+      if (list.some((row) => String(row.id) === String(photo.id))) return;
+      list.push(photo);
+    };
+    if (state.extras.key && Array.isArray(state.extras.photos)) {
+      const [type, id] = state.extras.key.split(':');
+      state.extras.photos.forEach((photo) => add(photo, type, id));
+    }
+    (Array.isArray(state.searchPhotos) ? state.searchPhotos : [])
+      .forEach((photo) => add(photo, photo?.entity_type, photo?.entity_id));
+    return groups;
+  }
+
   function syncMap() {
     const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     engine.setFontScale(rootFont / 16);
@@ -5566,6 +5587,7 @@ export function createFarmEditor(mount, options = {}) {
         .filter((photo) => photo && photo.lat !== null && photo.lat !== undefined
           && photo.lng !== null && photo.lng !== undefined
           && Number.isFinite(Number(photo.lat)) && Number.isFinite(Number(photo.lng))),
+      itemPhotos: mapItemPhotos(),
       mapIssues: allOpenIssues()
         .filter((record) => record.lat !== null && record.lat !== undefined && record.lng !== null && record.lng !== undefined
           && Number.isFinite(Number(record.lat)) && Number.isFinite(Number(record.lng))),
@@ -5690,6 +5712,9 @@ export function createFarmEditor(mount, options = {}) {
     {
       onContextMenu({ clientX = 0, clientY = 0, featureId = null } = {}) {
         openMapMenu({ clientX, clientY, featureId });
+      },
+      onOpenItemPhotos({ kind = 'feature', id, photos = [], trigger = null } = {}) {
+        openMapItemPhotos(kind, id, photos, trigger);
       },
       onHoverLabel(item) {
         hoverItem = item || null;
@@ -7945,6 +7970,7 @@ export function createFarmEditor(mount, options = {}) {
     const deleteSelectors = [
       '[data-delete-feature]', '[data-delete-animal]', '[data-delete-reminder]',
       '[data-delete-record]', '[data-delete-photo]', '[data-delete-animal-record]',
+      '[data-delete-selected-photos]', '[data-photo-select]',
       '[data-purge]', '[data-selection-delete]', '[data-divide-area]',
     ];
     const bulkSelectors = [
@@ -10579,6 +10605,7 @@ export function createFarmEditor(mount, options = {}) {
     if (!entityId) return '';
     const photos = extras.photos || [];
     const noun = entityType === 'feature' ? 'area' : 'animal';
+    const canDelete = Boolean(state.permissions.delete);
     const used = state.photoStorage?.photos;
     const storageLine = used
       ? `<p class="fe-block-hint fe-photo-storage" data-photo-storage>Photo storage: ${escapeHtml(formatBytes(used.bytes))} of ${escapeHtml(formatBytes(used.quota_bytes))} used (${Number(used.count) || 0} ${Number(used.count) === 1 ? 'photo' : 'photos'}).</p>`
@@ -10598,10 +10625,11 @@ export function createFarmEditor(mount, options = {}) {
               (photo) => {
                 const hasPlace = photo.lat !== null && photo.lat !== undefined && photo.lng !== null && photo.lng !== undefined;
                 return `<figure class="fe-photo">
-                <button type="button" class="fe-photo-open" data-open-photo="${photo.id}" data-photo-type="${entityType}" data-photo-id="${entityId}" aria-label="View this ${noun} photo full size" data-tooltip="top">
+                <button type="button" class="fe-photo-open" data-open-photo="${photo.id}" data-photo-type="${entityType}" data-photo-id="${entityId}" aria-label="View this ${noun} photo full size">
                   <img src="${escapeHtml(photo.thumb_url || photo.data_url)}" alt="${escapeHtml(photo.caption || `Photo of this ${noun}`)}" loading="lazy">
                 </button>
-                <button type="button" class="fe-photo-remove" data-delete-photo="${photo.id}" data-photo-type="${entityType}" data-photo-id="${entityId}" aria-label="Delete this photo" data-tooltip="top">${icon('close')}</button>
+                ${canDelete ? `<label class="fe-photo-check"><input type="checkbox" data-photo-select="${photo.id}" aria-label="Select this ${noun} photo for removal"></label>` : ''}
+                ${canDelete ? `<button type="button" class="fe-photo-remove" data-delete-photo="${photo.id}" data-photo-type="${entityType}" data-photo-id="${entityId}" aria-label="Delete this photo" data-tooltip="top">${icon('close')}</button>` : ''}
                 <input class="fe-photo-caption" data-caption-photo="${photo.id}" data-caption-type="${entityType}" data-caption-entity="${entityId}" data-caption-saved="${escapeHtml(photo.caption || '')}" value="${escapeHtml(photo.caption || '')}" maxlength="120" placeholder="Add a caption" aria-label="Caption for this ${noun} photo">
                 <details class="fe-photo-meta" data-photo-meta>
                   <summary>Time and place</summary>
@@ -10616,7 +10644,8 @@ export function createFarmEditor(mount, options = {}) {
               </figure>`;
               },
             )
-            .join('')}</div>`
+            .join('')}</div>
+          ${canDelete ? `<div class="fe-photo-bulk"><button type="button" class="fe-btn fe-small fe-ghost" data-delete-selected-photos disabled>Remove selected</button></div>` : ''}`
         : `<p class="fe-block-hint">No photos yet. Add a photo of this ${noun}.</p>`}
       ${extrasMoreButton(entityType, entityId, extras, 'photos', 'photos')}
     </section>`;
@@ -14327,20 +14356,16 @@ export function createFarmEditor(mount, options = {}) {
     });
   }
 
-  function openPhoto(photoId, entityType, entityId, trigger) {
-    const key = extrasKey(entityType, entityId);
-    if (state.extras.key !== key) return;
-    const photos = state.extras.photos || [];
-    const index = photos.findIndex((photo) => String(photo.id) === String(photoId));
-    if (index < 0) return;
-
+  /** Open a set of item photos in AuroraBox, with the viewer actions. */
+  function openPhotoGallery(photos, entityType, entityId, index, trigger) {
     const box = auroraBox();
     if (!box) {
+      const photo = photos[index] || photos[0];
+      if (!photo) return;
       const win = window.open('', '_blank');
       if (!win) return;
-      const photo = photos[index];
       const image = win.document.createElement('img');
-      image.src = photo.data_url;
+      image.src = photo.data_url || photo.thumb_url;
       image.alt = photo.caption || 'Photo';
       image.style.cssText = 'display:block;max-width:100%;height:auto;margin:0 auto';
       win.document.title = image.alt;
@@ -14351,13 +14376,28 @@ export function createFarmEditor(mount, options = {}) {
 
     const instance = box.open(
       photos.map((photo) => ({
-        src: photo.data_url,
+        src: photo.data_url || photo.thumb_url,
         alt: photo.caption || 'Photo',
         caption: photo.caption || '',
       })),
       { index, theme: state.theme, origin: trigger },
     );
     if (instance?.element) addPhotoViewerActions(instance.element, photos, entityType, entityId, index);
+  }
+
+  /** Open all photos of the item whose map label thumbnail was clicked. */
+  function openMapItemPhotos(entityType, entityId, photos, trigger) {
+    if (!Array.isArray(photos) || !photos.length) return;
+    openPhotoGallery(photos, entityType, entityId, 0, trigger);
+  }
+
+  function openPhoto(photoId, entityType, entityId, trigger) {
+    const key = extrasKey(entityType, entityId);
+    if (state.extras.key !== key) return;
+    const photos = state.extras.photos || [];
+    const index = photos.findIndex((photo) => String(photo.id) === String(photoId));
+    if (index < 0) return;
+    openPhotoGallery(photos, entityType, entityId, index, trigger);
   }
 
   function focusPhotoBlock() {
@@ -14485,13 +14525,53 @@ export function createFarmEditor(mount, options = {}) {
     };
   }
 
-  async function removePhoto(id, entityType, entityId, { quiet = false, focus = true } = {}) {
+  function updatePhotoSelection(section) {
+    if (!section) return;
+    const checked = section.querySelectorAll('[data-photo-select]:checked').length;
+    const button = section.querySelector('[data-delete-selected-photos]');
+    if (!button) return;
+    button.disabled = !state.permissions.delete || checked === 0;
+    button.textContent = checked > 0 ? `Remove selected (${checked})` : 'Remove selected';
+  }
+
+  async function removeSelectedPhotos(button) {
+    const section = button.closest('[data-photo-drop]');
+    if (!section) return;
     if (!state.permissions.delete) {
       showToast('You do not have permission to delete farm data.', 'error');
+      return;
+    }
+    const boxes = [...section.querySelectorAll('[data-photo-select]:checked')];
+    if (!boxes.length) return;
+    const count = boxes.length;
+    button.disabled = true;
+    const entityType = section.dataset.photoDrop;
+    const entityId = Number(section.dataset.photoId);
+    let removed = 0;
+    let lastError = '';
+    for (const box of boxes) {
+      const result = await removePhoto(Number(box.dataset.photoSelect), entityType, entityId, { quiet: true, focus: false });
+      if (result.ok) removed += 1;
+      else if (result.error) lastError = result.error;
+    }
+    const failed = count - removed;
+    if (removed) {
+      const done = `${removed} photo${removed === 1 ? '' : 's'} deleted.`;
+      const missed = failed ? ` ${failed} photo${failed === 1 ? '' : 's'} could not be deleted.` : '';
+      showToast(done + missed, failed ? 'error' : 'ok');
+      window.setTimeout(focusPhotoBlock, 0);
+    } else if (lastError) {
+      showToast(lastError, 'error');
+    }
+    updatePhotoSelection(el.inspector.querySelector(`[data-photo-drop="${CSS.escape(entityType)}"]`));
+  }
+
+  async function removePhoto(id, entityType, entityId, { quiet = false, focus = true } = {}) {
+    if (!state.permissions.delete) {
+      if (!quiet) showToast('You do not have permission to delete farm data.', 'error');
       return { ok: false, error: 'no_permission' };
     }
     const known = (state.extras.photos || []).find((photo) => photo.id === id) || null;
-    if (!window.confirm('Delete this photo?')) return { ok: false, cancelled: true };
     const undoBody = await photoUndoBody(known, entityType, entityId);
     try {
       await request('photos', { method: 'DELETE', id });
@@ -14506,6 +14586,8 @@ export function createFarmEditor(mount, options = {}) {
         await refreshPhotoStorage();
         await refreshExtras(targetType, targetId);
       }
+      state.searchPhotos = (state.searchPhotos || []).filter((photo) => Number(photo.id) !== Number(id));
+      syncMap();
       const undo = undoBody ? {
         kind: 'recreate',
         resource: 'photos',
@@ -18022,6 +18104,11 @@ export function createFarmEditor(mount, options = {}) {
       await savePhotoMeta(photoMetaSave);
       return;
     }
+    const photoBulkRemove = event.target.closest('[data-delete-selected-photos]');
+    if (photoBulkRemove) {
+      await removeSelectedPhotos(photoBulkRemove);
+      return;
+    }
     const photoRemove = event.target.closest('[data-delete-photo]');
     if (photoRemove) {
       await removePhoto(Number(photoRemove.dataset.deletePhoto), photoRemove.dataset.photoType, Number(photoRemove.dataset.photoId));
@@ -18976,6 +19063,11 @@ export function createFarmEditor(mount, options = {}) {
   });
 
   listen(el.inspector, 'change', (event) => {
+    const photoSelect = event.target.closest('[data-photo-select]');
+    if (photoSelect) {
+      updatePhotoSelection(photoSelect.closest('[data-photo-drop]'));
+      return;
+    }
     const caption = event.target.closest('[data-caption-photo]');
     if (caption) savePhotoCaption(caption);
   });

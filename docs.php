@@ -93,9 +93,9 @@ $pages = [
     <li>Choose <strong>Sign out</strong> to end your session and remove saved browser farm data.</li>
 </ul>
 
-<h2>Example farm and demo account</h2>
+<h2>Example farm</h2>
 <p>A new database gets an example farm with areas, fences, gates, animals, records, reminders and rainfall. It also has example photos, share links, a backup snapshot, an API token, a webhook and alert history. It shows the main features without any setup.</p>
-<p>The demo account opens this farm in read-only mode. You can look at maps, records, reports and account details. The app blocks changes to the demo data. Use a normal account to edit data.</p>
+<p>A manager can give you access to this farm. Use a normal account to edit data.</p>
 
 <h2>Server routing</h2>
 <p>Serve the folder with <code>router.php</code>, Apache with the included <code>.htaccess</code>, or Nginx. The router and the rewrite rules keep editor files behind sign-in. The sign-in page, install page and documentation stay public.</p>
@@ -132,8 +132,8 @@ $pages = [
     }
 }</code></pre>
 <p>Copy the same <code>server</code> block into a second <code>server</code> block with <code>root /var/www/AgronomyTas/dist;</code> to serve the built <code>dist/</code> folder.</p>
-<h2>Open the demo</h2>
-<p>Choose <strong>Open the demo farm</strong> on the <a href="{{base}}login#demo">sign-in page</a>. The demo account is read-only. It opens only the example farm and cannot read accounts, the sign-in log, active sessions, API tokens or webhooks. Use <strong>Sign out</strong> to leave the demo, as with a normal account. The seeded share links, API token and other examples do not expire, so the showcase stays valid.</p>
+<h2>Read-only access</h2>
+<p>Ask a manager for a Viewer account to look at the example farm without changes. A Viewer can read farm data, maps, records and reports, but cannot change data. Use <strong>Sign out</strong> to end your session. The seeded share links, API token and other examples do not expire, so the showcase stays valid.</p>
 HTML,
     ],
 
@@ -141,7 +141,7 @@ HTML,
         'title' => 'What is in the example farm',
         'summary' => 'The seeded farm, photos, share links, backup snapshot, API token, webhook and alert history.',
         'body' => <<<'HTML'
-<p>A new install seeds one example farm with the data and showcase items below. The <strong>Open the demo farm</strong> button on the <a href="{{base}}login#demo">sign-in page</a> opens it in read-only mode.</p>
+<p>A new install seeds one example farm with the data and showcase items below. A manager can give your account access to this farm.</p>
 
 <h2>Farm data</h2>
 <ul>
@@ -160,33 +160,33 @@ HTML,
 <p>Both show in the photo block and the main photo list.</p>
 
 <h2>Share links</h2>
-<p><strong>Layers → Saved views</strong> lists two example share links. Both never expire. The demo account sees the list in read-only mode.</p>
+<p><strong>Layers → Saved views</strong> lists two example share links for managers. Both never expire.</p>
 <ul>
     <li>“Whole farm view (example)” shows the pasture, crop and garden layers.</li>
     <li>“Crop and garden (example)” shows the crop and garden layers and hides notes.</li>
 </ul>
-<p>The link list shows expiry, creator, layer scope, hidden notes, passcode state and use count. It hides visitor IP addresses for the demo account.</p>
+<p>For each link, the list shows expiry, creator, layer scope, hidden notes, passcode state and use count. Manager accounts can also see visitor IP addresses.</p>
 
 <h2>Backup snapshot</h2>
-<p><strong>Settings → Farm tools → Backup → Snapshots</strong> lists one snapshot: “Example snapshot after setup”, made by “Demo data”. It holds the example farm with both photos. The demo account can view the list; restore and delete need a manager.</p>
+<p><strong>Settings → Farm tools → Backup → Snapshots</strong> lists one snapshot: “Example snapshot after setup”, made at setup. It holds the example farm with both photos. A manager can view this list, restore it or delete it.</p>
 
 <h2>API token and webhook</h2>
-<p>These are manager-only items. The demo account cannot open them.</p>
+<p>These are manager-only items. Other roles cannot open them.</p>
 <ul>
     <li>One read-only API token: “Weather app (example)”. It has no expiry date.</li>
     <li>One webhook: “Farm alerts (example)” with test URL <code>https://alerts.example.test/hooks/agronomy</code> and last status 200.</li>
 </ul>
 
 <h2>Alert history</h2>
-<p>Two alert delivery rows are seeded: one email and one webhook, both with status “sent” and two items. The example farm shows a last-sent time in <strong>Settings → Farm tools → Outside-editor alerts</strong>. The demo account can read this status.</p>
+<p>Two alert delivery rows are seeded: one email and one webhook, both with status “sent” and two items. The example farm shows a last-sent time in <strong>Settings → Farm tools → Outside-editor alerts</strong>. Managers can read this status.</p>
 
-<h2>Demo account limits</h2>
+<h2>Viewer account limits</h2>
 <ul>
-    <li>The demo account can open only the example farm. Other farms are refused.</li>
-    <li>Changes to farm data, user details and the login background are refused. The theme choice is allowed.</li>
-    <li>It cannot open the users page, site settings, sign-in log, active sessions, API tokens or webhooks. Its Settings page shows only the read-only notice and the theme choice.</li>
-    <li>It does not publish presence or show visitor IP addresses.</li>
-    <li>Use <strong>Sign out</strong> in the map panel or the page menu to end the demo session. Sign out returns to the sign-in page.</li>
+    <li>A Viewer account can open only the farms that a manager allows. Other farms are refused.</li>
+    <li>It can read farm data, maps, records and reports, but cannot add or change farm data.</li>
+    <li>It cannot open the users page, site settings, sign-in log, active sessions, API tokens, webhooks, share link list or backups.</li>
+    <li>It does not publish presence.</li>
+    <li>Use <strong>Sign out</strong> in the map panel or the page menu to end the session. Sign out returns to the sign-in page.</li>
 </ul>
 HTML,
     ],
@@ -378,7 +378,7 @@ HTML,
 
     'accounts' => [
         'title' => 'Roles, accounts and settings',
-        'summary' => 'Roles, demo account, users, password reset, two-step sign-in, feature flags and login background.',
+        'summary' => 'Roles, users, password reset, two-step sign-in, feature flags and login background.',
         'body' => <<<'HTML'
 <h2>Roles</h2>
 <p>Each account has a role and a list of allowed farm numbers, or <code>*</code> for every farm. The server checks the role and farm on every request.</p>
@@ -392,7 +392,6 @@ HTML,
         <tr><td>Worker</td><td>Add and edit animals, area records, animal records, weights, photos and reminders. Cannot change farm structure, farm settings, saved views, imports, exports or backups. Cannot delete.</td></tr>
         <tr><td>Editor</td><td>Edit daily farm records and areas, fences and gates. Cannot delete, use bulk actions, import, export or restore backups.</td></tr>
         <tr><td>Manager</td><td>All actions: edits, deletes, bulk actions, imports, exports, backups, users, feature flags and login background.</td></tr>
-        <tr><td>Demo</td><td>Read-only showcase account for the example farm. Can view farm data, the share link list and the backup snapshot list. Cannot change data, user details or site settings, or open session, sign-in log, token or webhook data. Can sign out.</td></tr>
     </tbody>
 </table>
 </div>
@@ -550,7 +549,7 @@ FarmPage::begin('Documentation', null, ['base' => $base]);
                 <p><a href="<?= FarmPage::escape($indexUrl) ?>">See all documentation topics</a>.</p>
             <?php elseif ($slug === 'index'): ?>
                 <p class="hint">Short guides for the standalone app. These pages work without sign-in and without JavaScript.</p>
-                <p>New here? Open the <a href="<?= FarmPage::escape($base) ?>login#demo">sign-in page</a> and choose <strong>Open the demo farm</strong> to look at the read-only example farm. Read <a href="<?= FarmPage::escape($navBase . 'example-farm') ?>">What is in the example farm</a> for a map of the seeded items.</p>
+                <p>New here? Read <a href="<?= FarmPage::escape($navBase . 'example-farm') ?>">What is in the example farm</a> for a map of the seeded items, or ask a manager for an account.</p>
                 <ul class="docs-cards">
                     <?php foreach ($pages as $key => $info): ?>
                         <li>

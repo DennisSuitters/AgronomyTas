@@ -112,7 +112,6 @@ final class FarmPage
         <?php endif; ?>
         <?php if (!$user): ?>
         <nav aria-label="Main">
-            <a href="<?= $base ?>login#demo">Try the demo</a>
             <a href="<?= $base ?>docs">Docs</a>
         </nav>
         <?php endif; ?>
@@ -380,8 +379,6 @@ form.stack { display: grid; gap: 12px; margin: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
 .actions > a { display: inline-flex; align-items: center; min-height: 44px; }
 .form-row { align-items: start; }
-.demo-box { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
-.demo-box h2 { margin: 0; font-size: 1.05rem; }
 .docs-link { margin-top: 12px; font-size: .92rem; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px;
@@ -413,7 +410,6 @@ form.stack { display: grid; gap: 12px; margin: 0; }
 .docs-anchor { margin-left: 4px; font-size: .8em; font-weight: 400; text-decoration: none; opacity: .55; }
 .docs-anchor:hover, .docs-anchor:focus-visible { opacity: 1; text-decoration: underline; }
 .docs-body h2, .docs-body h3 { scroll-margin-top: 12px; }
-#demo { scroll-margin-top: 12px; }
 table.data { border-collapse: collapse; width: 100%; min-width: 760px; background: #fff; }
 table.data th, table.data td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
 table.data th { background: #f1f5f9; font-size: .9rem; }

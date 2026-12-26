@@ -83,12 +83,6 @@ final class FarmAccounts
         foreach (self::FEATURES as $key => $info) {
             $stmt->execute([$key, $info['label'], $info['description']]);
         }
-        // During a fresh install no user exists yet. Create the demo account only
-        // after the first administrator exists, so install can still count users.
-        $userCount = (int) $this->pdo->query("SELECT COUNT(*) FROM `{$this->users}`")->fetchColumn();
-        if ($userCount > 0) {
-            $this->ensureDemoAccount();
-        }
     }
 
     public function featureFlags(): array
@@ -212,63 +206,6 @@ final class FarmAccounts
             }
         }
         return $this->userByUsername($value);
-    }
-
-    /** Farm that holds the seeded example data, or null when no demo farm exists. */
-    public function demoFarmId(): ?int
-    {
-        $stmt = $this->pdo->prepare("SELECT `value` FROM `{$this->meta}` WHERE `name` = 'demo_farm_id'");
-        $stmt->execute();
-        $value = $stmt->fetchColumn();
-        if ($value === false || !ctype_digit((string) $value) || (int) $value <= 0) {
-            return null;
-        }
-        return (int) $value;
-    }
-
-    /** Create the read-only demo account once. Never overwrite an existing demo user. */
-    public function ensureDemoAccount(): ?array
-    {
-        $demoFarmId = $this->demoFarmId();
-        if ($demoFarmId === null) {
-            return null;
-        }
-        $existing = $this->userByUsername('demo');
-        if ($existing !== null) {
-            return $existing['role'] === 'demo' ? $this->publicRow($existing) : null;
-        }
-        if ($this->userByEmail('demo@example.test') !== null) {
-            return null;
-        }
-        try {
-            $stmt = $this->pdo->prepare(
-                "INSERT INTO `{$this->users}`
-                    (`username`, `name`, `email`, `password_hash`, `role`, `farms`, `active`, `two_factor`)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-            );
-            $stmt->execute([
-                'demo', 'Demo account', 'demo@example.test',
-                farm_password_hash(bin2hex(random_bytes(32))),
-                'demo', (string) $demoFarmId, 1, 0,
-            ]);
-        } catch (PDOException) {
-            return null;
-        }
-        $user = $this->userById((int) $this->pdo->lastInsertId());
-        return $user === null ? null : $this->publicRow($user);
-    }
-
-    /** The active demo account, or null when it is missing, disabled or has no demo farm. */
-    public function demoUser(): ?array
-    {
-        if ($this->demoFarmId() === null) {
-            return null;
-        }
-        $user = $this->userByUsername('demo');
-        if ($user === null || $user['role'] !== 'demo' || !$user['active']) {
-            return null;
-        }
-        return $this->publicRow($user);
     }
 
     public function createUser(array $data): array

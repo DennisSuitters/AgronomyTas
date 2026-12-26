@@ -54,23 +54,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     } elseif (!FarmPage::verifyCsrf()) {
         $error = 'The form expired. Reload the page and try again.';
         $status = 400;
-    } elseif (isset($_POST['demo'])) {
-        $user = $access->loginDemo();
-        if ($user === null) {
-            $error = 'The demo account is not available.';
-            $status = 403;
-        } else {
-            $store->registerSession(
-                $access->sessionKey(),
-                (string) $user['username'],
-                (string) $user['name'],
-                $ip,
-                (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')
-            );
-            $store->audit((string) $user['username'], 'login', 'Signed in with the read-only demo account', 0, $ip);
-            header('Location: ' . $base, true, 303);
-            exit;
-        }
     } elseif (isset($_POST['resend'])) {
         if (!$access->hasPendingTwoFactor()) {
             $error = 'Your sign-in code expired. Enter your username and password again.';
@@ -179,7 +162,6 @@ $background = $store->loginBackground();
 $backgroundUrl = (string) ($background['url'] ?? '');
 $backgroundPosition = (string) ($background['position'] ?? 'center');
 $backgroundOverlay = (string) ($background['overlay'] ?? 'normal');
-$demoAvailable = $mode === 'login' && $criticalOk && $accounts->demoUser() !== null;
 FarmPage::begin('Sign in', null, [
     'base' => $base,
     'loginBackground' => $backgroundUrl,
@@ -238,16 +220,6 @@ FarmPage::begin('Sign in', null, [
                 <a href="<?= $base ?>forgot-password">Forgot your password?</a>
             </div>
         </form>
-        <?php if ($demoAvailable): ?>
-            <div class="demo-box" id="demo">
-                <h2>Explore the demo</h2>
-                <p class="hint">Open the example farm in read-only mode. You can view the features, but the app blocks changes.</p>
-                <form method="post" action="<?= $base ?>login" class="stack">
-                    <?= FarmPage::csrfField() ?>
-                    <button type="submit" name="demo" value="1" class="btn secondary">Open the demo farm</button>
-                </form>
-            </div>
-        <?php endif; ?>
         <p class="docs-link"><a href="<?= $base ?>docs">Read the documentation</a></p>
     <?php endif; ?>
 </section>

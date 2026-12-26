@@ -150,7 +150,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             } else {
                 $pdo = $checkPdo;
                 $prefix = (string) ($config['prefix'] ?? 'farm_');
-                $currentMode = strtolower(trim((string) ($config['auth']['mode'] ?? 'open')));
+                $currentMode = strtolower(trim((string) ($config['auth']['mode'] ?? 'login')));
                 if (!FarmRuntime::hasLocalConfig() || $currentMode !== 'login') {
                     $local = FarmRuntime::localConfigValues(
                         $config,
@@ -246,8 +246,6 @@ if ($error !== '') {
     <?php else: ?>
         This page uses HTTP. The installer does not add an HTTPS redirect to <code>.htaccess</code>.
     <?php endif; ?></p>
-    <p class="hint" id="demo-note">After setup, the sign-in page has an <strong>Open the demo farm</strong> button
-        for the read-only example farm. Read <a href="<?= $base ?>docs/example-farm">What is in the example farm</a>.</p>
     <form method="post" action="<?= $base ?>install" class="stack" autocomplete="off">
         <?= FarmPage::csrfField() ?>
         <?php if (!$dbReady): ?>

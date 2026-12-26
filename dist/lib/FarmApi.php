@@ -123,6 +123,10 @@ final class FarmApi
                 return;
             }
 
+            if (!$this->apiTokenMode && !$nonOpen && !in_array($method, ['GET', 'HEAD'], true)) {
+                $this->fail(401, 'Sign in is required to change farm data.', 'auth_required');
+            }
+
             if (!$this->apiTokenMode && $nonOpen) {
                 $user = $this->access->user();
                 if (!$user && $shareTokenRaw !== '' && $method !== 'GET' && $method !== 'HEAD') {
@@ -194,7 +198,7 @@ final class FarmApi
             }
 
             if ($this->access->mode() === 'open') {
-                $this->sendFeatureHeader();
+                $this->sendOpenReadOnlyHeaders();
             }
             $this->enforceFeature($resource);
 
@@ -687,6 +691,15 @@ final class FarmApi
         }
     }
 
+    /** Open mode is read-only, unless an API token sets its own role. */
+    private function sendOpenReadOnlyHeaders(): void
+    {
+        $this->sendFeatureHeader();
+        if (!$this->apiTokenMode && !headers_sent()) {
+            header('X-Farm-User-Role: viewer');
+        }
+    }
+
     private function enforceFeature(string $resource): void
     {
         $feature = self::FEATURE_RESOURCES[$resource] ?? '';
@@ -707,7 +720,7 @@ final class FarmApi
         $ip = $this->clientIp();
         if ($method === 'GET') {
             if ($mode === 'open') {
-                $this->sendFeatureHeader();
+                $this->sendOpenReadOnlyHeaders();
                 $this->respond(['mode' => 'open', 'features' => $this->featureMap()]);
             }
             $user = $this->access->user();
