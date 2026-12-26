@@ -139,6 +139,7 @@ final class FarmPage
     <h1 id="editor-page-title"><?= self::escape($title) ?></h1>
     <?php if ($hint !== ''): ?><p class="hint"><?= self::escape($hint) ?></p><?php endif; ?>
     <link rel="stylesheet" href="<?= self::escape($base . $assetCss) ?>">
+    <link rel="stylesheet" href="<?= self::escape($base) ?>vendor/aurorabox.min.css">
     <div id="farm-page-mount" class="fe-page-mount" data-farm-editor data-page="<?= self::escape($page) ?>" data-api="<?= self::escape($base) ?>api.php" data-standalone-login="1" data-storage-key="farm-editor-theme" data-icons="<?= self::escape($base) ?>icons"<?= FarmRuntime::editorMountAttributes($base) ?>></div>
 </section>
 <script src="<?= self::escape($base) ?>vendor/aurorabox.min.js"></script>

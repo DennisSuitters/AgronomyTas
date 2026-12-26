@@ -843,7 +843,9 @@ Endpoint: `POST ?resource=photos&farm=FARM_ID`.
 The server turns the full image into a smaller JPEG (about 1400 px on the
 longest side) and a thumbnail. Photo storage has a quota. The response gives the new photo `id`,
 `data_url` path and `thumb_url`. Change the caption with
-`PATCH ?resource=photos&id=ID&farm=FARM_ID`.
+`PATCH ?resource=photos&id=ID&farm=FARM_ID`. List thumbnails without full images with
+`GET ?resource=photos&all=1&thumbs=1&farm=FARM_ID`. Get one full photo with
+`GET ?resource=photos&id=PHOTO_ID&farm=FARM_ID`.
 
 ```js
 const photo = await api('photos', {

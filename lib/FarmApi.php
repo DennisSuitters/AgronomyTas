@@ -1522,10 +1522,15 @@ final class FarmApi
     private function handlePhotos(string $method, int $id): void
     {
         if ($method === 'GET') {
+            if ($id > 0) {
+                $this->respond($this->store->photo($id));
+                return;
+            }
             [$page, $perPage] = $this->pageArgs();
             if (($_GET['all'] ?? '') === '1') {
                 $withImages = ($_GET['images'] ?? '') === '1';
-                $this->respond($this->store->allPhotos($page, $perPage, $withImages));
+                $withThumbs = ($_GET['thumbs'] ?? '') === '1';
+                $this->respond($this->store->allPhotos($page, $perPage, $withImages, $withThumbs));
                 return;
             }
             $type = (string) ($_GET['entity_type'] ?? 'feature');
