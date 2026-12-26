@@ -186,6 +186,7 @@ if ($target === false || !is_file($target)
     $notFound();
 }
 if (str_starts_with($relative, 'uploads/login/')
+    || str_starts_with($relative, 'updates/')
     || str_starts_with($relative, 'lib/')
     || str_starts_with($relative, 'bin/')
     || str_starts_with($relative, 'tests/')

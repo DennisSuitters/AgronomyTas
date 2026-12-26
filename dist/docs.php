@@ -112,6 +112,7 @@ $pages = [
     location ^~ /lib/ { return 404; }
     location ^~ /bin/ { return 404; }
     location ^~ /tests/ { return 404; }
+    location ^~ /updates/ { return 404; }
     location ^~ /uploads/login/ { return 404; }
     location ~ ^/vendor/aurora-toasts/(?!(?:auroratoasts|aurora-toastr)\.(?:mjs|js|css)$) { return 404; }
     location ~ ^/(config(\.local|\.example)?\.php|schema\.(sql|php))$ { return 404; }
@@ -204,7 +205,7 @@ HTML,
 <p>Your user name and role sit at the top left of the right panel. The <strong>Theme</strong> dropdown on the same line switches between <strong>Light</strong>, <strong>Dark</strong> and <strong>High contrast</strong>. When you are signed in, the editor remembers your choice on your user account. Without an account, it remembers the choice in this browser.</p>
 <p>The editor remembers each panel's open or closed state and width in this browser. A wide screen and a smaller screen keep separate choices. When the window gets smaller, the editor shrinks a panel that would leave less than 240 px for the map. If a panel that holds the focus closes, focus moves to its handle. On a narrow screen the left list slides over the map, and the right handle is available from 701 px up.</p>
 
-<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. All farm photos have their own <strong>Photos</strong> page at <code>/photos</code>. The backup and offline tools open in the <strong>Farm tools</strong> section of the <strong>Settings</strong> page at <code>/account</code>. Manager tools, including feature flags, the weather API key and the login page background, are in the <strong>Site settings</strong> group on that same page. The report buttons on the map toolbar still open reports.</p>
+<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. All farm photos have their own <strong>Photos</strong> page at <code>/photos</code>. The backup and offline tools open in the <strong>Farm tools</strong> section of the <strong>Settings</strong> page at <code>/account</code>. Manager tools, including feature flags, app updates, the weather API key and the login page background, are in the <strong>Site settings</strong> group on that same page. The report buttons on the map toolbar still open reports.</p>
 
 <h2>Areas, fences and assets</h2>
 <p>Every shape is an area or a fence line. Categories are pasture, crop, garden, building, road, fence, other, water, structure and irrigator.</p>
@@ -435,6 +436,9 @@ HTML,
 
 <h2>App version and license</h2>
 <p>The app version comes from the <code>VERSION</code> file. It shows in the editor panel and in the page footers. AgronomyTas is free and open source under the MIT License. The page footers and the docs link to the <code>LICENSE</code> file.</p>
+
+<h2>App updates</h2>
+<p>A manager can check the GitHub repository for the latest release in <strong>Settings → Site settings → Updates</strong> at <code>/account#updates</code>. The page shows the installed version. To update, download the full release archive from GitHub and upload the ZIP there. The app saves the package in its own <code>updates/</code> folder, uses the built files in the archive <code>dist/</code> folder to replace the app files, and removes the uploaded archive when the update finishes. It keeps <code>config.local.php</code>, uploads and backups. The <code>updates/</code> folder is not served to the web.</p>
 
 <h2>Login page background</h2>
 <p>A manager can upload or remove a background image in <strong>Settings</strong>. JPEG, PNG, WebP and GIF files up to 8 MB are allowed. The app stores the image outside the public file paths and serves it to the sign-in page through the login background endpoint. The stored file is not served directly.</p>

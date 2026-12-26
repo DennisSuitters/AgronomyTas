@@ -26,6 +26,7 @@ if (PHP_SAPI !== 'cli') {
 require_once dirname(__DIR__) . '/lib/password_compat.php';
 require_once dirname(__DIR__) . '/lib/FarmAccounts.php';
 require_once dirname(__DIR__) . '/lib/FarmPage.php';
+require_once dirname(__DIR__) . '/lib/FarmUpdater.php';
 
 $config = require dirname(__DIR__) . '/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
@@ -139,12 +140,100 @@ try {
     }
     foreach ([
         'FarmStore.php', 'FarmApi.php', 'FarmAccess.php', 'FarmAccounts.php',
-        'FarmMail.php', 'FarmRuntime.php', 'FarmPage.php', 'geometry.php', 'password_compat.php',
+        'FarmMail.php', 'FarmRuntime.php', 'FarmPage.php', 'FarmUpdater.php', 'geometry.php', 'password_compat.php',
     ] as $file) {
         if (!copy($root . '/lib/' . $file, $tempRoot . '/lib/' . $file)) {
             throw new RuntimeException('Could not copy lib/' . $file);
         }
     }
+
+    /* GitHub release check and dist/ archive apply. */
+    $updateApp = $tempRoot . '/updater-app';
+    foreach (['lib', 'uploads', 'backups'] as $dir) {
+        if (!mkdir($updateApp . '/' . $dir, 0777, true) && !is_dir($updateApp . '/' . $dir)) {
+            throw new RuntimeException('Could not make the updater test folder.');
+        }
+    }
+    file_put_contents($updateApp . '/VERSION', "1.0.0\n");
+    file_put_contents($updateApp . '/index.php', "old index\n");
+    file_put_contents($updateApp . '/lib/FarmStore.php', "old store\n");
+    file_put_contents($updateApp . '/config.local.php', "local config\n");
+    file_put_contents($updateApp . '/uploads/keep.txt', "keep upload\n");
+    file_put_contents($updateApp . '/backups/keep.txt', "keep backup\n");
+    $updater = new FarmUpdater($updateApp);
+    $newerRelease = $updater->releaseStatus([
+        'tag_name' => 'v1.2.0',
+        'html_url' => 'https://github.com/DennisSuitters/AgronomyTas/releases/tag/v1.2.0',
+    ]);
+    $sameRelease = $updater->releaseStatus(['tag_name' => 'v1.0.0']);
+    $check(
+        'the update check compares the latest GitHub release with the installed version',
+        $newerRelease['current'] === '1.0.0' && $newerRelease['latest'] === '1.2.0'
+            && $newerRelease['update_available'] === true
+            && str_contains($newerRelease['url'], '/releases/tag/v1.2.0')
+            && $sameRelease['update_available'] === false
+            && $sameRelease['url'] === $updater->releasesUrl(),
+        json_encode([$newerRelease, $sameRelease]),
+    );
+    mkdir($updateApp . '/updates', 0777, true);
+    $package = $updateApp . '/updates/release.zip';
+    $zip = new ZipArchive();
+    $zip->open($package, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('AgronomyTas-1.2.0/dist/VERSION', "1.2.0\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/index.php', "new index\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/api.php', "new api\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/farm-editor.js', "new js\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/farm-editor.css', "new css\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/lib/FarmStore.php', "new store\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/config.local.php', "bad local\n");
+    $zip->close();
+    $upgrade = $updater->installArchive($package);
+    $leftover = array_values(array_filter(scandir($updateApp . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
+    $check(
+        'an update archive copies dist files over the app, keeps local data and removes the package',
+        $upgrade === ['from' => '1.0.0', 'to' => '1.2.0']
+            && file_get_contents($updateApp . '/VERSION') === "1.2.0\n"
+            && file_get_contents($updateApp . '/index.php') === "new index\n"
+            && file_get_contents($updateApp . '/lib/FarmStore.php') === "new store\n"
+            && file_get_contents($updateApp . '/config.local.php') === "local config\n"
+            && file_get_contents($updateApp . '/uploads/keep.txt') === "keep upload\n"
+            && file_get_contents($updateApp . '/backups/keep.txt') === "keep backup\n"
+            && !file_exists($package) && $leftover === []
+            && str_contains((string) file_get_contents($updateApp . '/updates/.htaccess'), 'Require all denied'),
+        json_encode([$upgrade, $leftover]),
+    );
+    $badPackage = $updateApp . '/updates/bad.zip';
+    $zip->open($badPackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('notes.txt', 'no dist folder');
+    $zip->close();
+    $badUpdateRefused = false;
+    try {
+        $updater->installArchive($badPackage);
+    } catch (RuntimeException $error) {
+        $badUpdateRefused = str_contains($error->getMessage(), 'dist folder');
+    }
+    $check(
+        'an update archive without dist/ is refused and removed',
+        $badUpdateRefused && !file_exists($badPackage)
+            && file_get_contents($updateApp . '/index.php') === "new index\n"
+            && file_get_contents($updateApp . '/VERSION') === "1.2.0\n",
+        'refused ' . (string) $badUpdateRefused,
+    );
+    $unsafePackage = $updateApp . '/updates/unsafe.zip';
+    $zip->open($unsafePackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('../escape.txt', 'bad path');
+    $zip->close();
+    $unsafeRefused = false;
+    try {
+        $updater->installArchive($unsafePackage);
+    } catch (RuntimeException $error) {
+        $unsafeRefused = str_contains($error->getMessage(), 'unsafe file path');
+    }
+    $check(
+        'an update archive with an unsafe path is refused and removed',
+        $unsafeRefused && !file_exists($unsafePackage) && !file_exists($updateApp . '/escape.txt'),
+        'refused ' . (string) $unsafeRefused,
+    );
 
     $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
     if (!$socket) {
@@ -365,6 +454,11 @@ try {
     $check('library PHP files are not served directly', $r['status'] === 404, 'status ' . $r['status']);
     $r = $http('guest', 'GET', '/config.local.php');
     $check('config PHP files are not served directly', $r['status'] === 404, 'status ' . $r['status']);
+    mkdir($tempRoot . '/updates', 0777, true);
+    file_put_contents($tempRoot . '/updates/release.zip', 'private update package');
+    $r = $http('guest', 'GET', '/updates/release.zip');
+    $check('uploaded update packages are not served directly', $r['status'] === 404, 'status ' . $r['status']);
+    unlink($tempRoot . '/updates/release.zip');
     $r = $http('guest', 'GET', '/');
     $check(
         'the site root sends an unsigned visitor to the login page',
@@ -903,9 +997,14 @@ try {
     ]);
     $editorAfter = $http('admin', 'GET', '/');
     $check(
-        'settings page holds the weather API key editor',
+        'settings page holds the manager updates form and the weather API key editor',
         $prefPage['status'] === 200
             && str_contains($prefPage['body'], 'Site settings')
+            && str_contains($prefPage['body'], 'id="updates"')
+            && str_contains($prefPage['body'], 'Check GitHub for updates')
+            && str_contains($prefPage['body'], 'name="package"')
+            && str_contains($prefPage['body'], 'Upload and update')
+            && str_contains($prefPage['body'], 'Installed version:')
             && str_contains($prefPage['body'], 'Weather API key')
             && str_contains($prefPage['body'], 'Save API key')
             && $saveKeyPost['status'] === 303
@@ -1039,6 +1138,35 @@ try {
             && $editorPrefsPost['status'] === 403
             && str_contains($editorPrefsPost['body'], 'Only a manager can change site settings.'),
         'get ' . $editorPrefs['status'] . ' post ' . $editorPrefsPost['status'],
+    );
+    $editorAccount = $http('editor', 'GET', '/account');
+    $editorUpdatePost = $http('editor', 'POST', '/account', [
+        'csrf_token' => $csrfFrom($editorAccount['body']),
+        'action' => 'update_check',
+    ]);
+    $check(
+        'a non-manager settings page hides the updates form and cannot start an update',
+        $editorAccount['status'] === 200
+            && !str_contains($editorAccount['body'], 'id="updates"')
+            && $editorUpdatePost['status'] === 403
+            && str_contains($editorUpdatePost['body'], 'Only a manager can update the app.'),
+        'get ' . $editorAccount['status'] . ' post ' . $editorUpdatePost['status'],
+    );
+    $badUploadFile = $tempRoot . '/bad-update.zip';
+    file_put_contents($badUploadFile, 'not a zip archive');
+    $badUpload = $http('admin', 'POST', '/account', [
+        'csrf_token' => $prefCsrf,
+        'action' => 'update_upload',
+        'package' => new CURLFile($badUploadFile, 'application/zip', 'release.zip'),
+    ]);
+    $uploadLeftover = array_values(array_filter(scandir($tempRoot . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
+    $check(
+        'a manager update upload refuses a bad archive and removes the uploaded package',
+        $badUpload['status'] === 400
+            && str_contains($badUpload['body'], 'not a valid ZIP archive')
+            && $uploadLeftover === []
+            && str_contains((string) file_get_contents($tempRoot . '/updates/.htaccess'), 'Require all denied'),
+        'status ' . $badUpload['status'] . ' leftover ' . json_encode($uploadLeftover),
     );
 
     /* App version and license are shown and reachable. */

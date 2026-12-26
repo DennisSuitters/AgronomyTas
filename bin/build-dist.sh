@@ -46,8 +46,8 @@ cp admin-users.php admin-user.php admin-features.php reports.php rainfall.php ph
 
 # These files are all the app needs at run time.
 cp lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \
-   lib/FarmMail.php lib/FarmRuntime.php lib/FarmPage.php lib/geometry.php \
-   lib/password_compat.php lib/schema.php dist/lib/
+   lib/FarmMail.php lib/FarmRuntime.php lib/FarmPage.php lib/FarmUpdater.php \
+   lib/geometry.php lib/password_compat.php lib/schema.php dist/lib/
 
 # Run-from-folder tools: database load/upgrade and outside-editor alerts.
 cp bin/load-schema.php bin/migrate.php bin/send-reminders.php dist/bin/
