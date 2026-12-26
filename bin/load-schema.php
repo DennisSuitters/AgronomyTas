@@ -7,7 +7,7 @@ declare(strict_types=1);
  * Run: php bin/load-schema.php
  *      php bin/load-schema.php --database=farm --prefix=farm_
  *
- * Without flags it reads config.php, so it uses the same database and prefix as
+ * Without flags it reads core/config.php, so it uses the same database and prefix as
  * the app. It creates the database when it is missing, then creates the tables.
  * It is safe to run more than once.
  */
@@ -19,7 +19,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once dirname(__DIR__) . '/lib/schema.php';
 
-$config = require dirname(__DIR__) . '/config.php';
+$config = require dirname(__DIR__) . '/core/config.php';
 $options = getopt('', ['database:', 'prefix:']);
 
 preg_match('/dbname=([^;]+)/', (string) $config['dsn'], $match);
@@ -27,7 +27,7 @@ $database = (string) ($options['database'] ?? ($match[1] ?? ''));
 $prefix = (string) ($options['prefix'] ?? ($config['prefix'] ?? 'farm_'));
 
 if ($database === '') {
-    fwrite(STDERR, "Give a database name with --database=NAME or in config.local.php.\n");
+    fwrite(STDERR, "Give a database name with --database=NAME or in core/config.local.php.\n");
     exit(1);
 }
 

@@ -24,7 +24,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once dirname(__DIR__) . '/lib/FarmStore.php';
 
-$config = require dirname(__DIR__) . '/config.php';
+$config = require dirname(__DIR__) . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 preg_match('/dbname=([^;]+)/', $dsn, $match);
@@ -106,12 +106,12 @@ $server = null;
 
 try {
     $goodBackupDir = $tempRoot . '/backups';
-    foreach ([$tempRoot . '/lib', $tempRoot . '/bin', $goodBackupDir] as $folder) {
+    foreach ([$tempRoot . '/core', $tempRoot . '/lib', $tempRoot . '/bin', $goodBackupDir] as $folder) {
         if (!mkdir($folder, 0777, true) && !is_dir($folder)) {
             throw new RuntimeException('Could not make the temporary folder ' . $folder);
         }
     }
-    foreach (['config.php' => $tempRoot . '/config.php', 'lib/FarmStore.php' => $tempRoot . '/lib/FarmStore.php', 'lib/geometry.php' => $tempRoot . '/lib/geometry.php', 'bin/migrate.php' => $tempRoot . '/bin/migrate.php'] as $from => $to) {
+    foreach (['core/config.php' => $tempRoot . '/core/config.php', 'lib/FarmStore.php' => $tempRoot . '/lib/FarmStore.php', 'lib/geometry.php' => $tempRoot . '/lib/geometry.php', 'bin/migrate.php' => $tempRoot . '/bin/migrate.php'] as $from => $to) {
         if (!copy($root . '/' . $from, $to)) {
             throw new RuntimeException('Could not copy ' . $from);
         }

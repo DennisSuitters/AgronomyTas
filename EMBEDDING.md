@@ -13,9 +13,9 @@ Use the built files from `dist/` after you run `bin/build-dist.sh`.
 | `farm-editor.css` | The editor styles and the AuroraBox styles. |
 | `icons/` | The SVG icons the editor loads by name. |
 | `vendor/aurorabox.min.js` | The dialog and menu script. Load it before the module. |
-| `api.php`, `lib/` | The PHP API, SQL accounts and feature flags. Keep the folder structure. |
-| `config.php`, `config.local.php` | The API settings. Copy `config.example.php` to `config.local.php` and set the database login, or open `install.php` to create both. |
-| `index.php`, `login.php`, `logout.php`, `account.php`, `admin-users.php`, `admin-user.php`, `admin-features.php`, `reports.php`, `rainfall.php`, `forgot-password.php`, `reset-password.php`, `install.php`, `login-background.php`, `router.php` | The optional standalone pages and the router that gates editor files until sign-in. Keep them when you want the app to run by itself. |
+| `core/api.php`, `lib/` | The PHP API, SQL accounts and feature flags. Keep the folder structure. |
+| `core/config.php`, `core/config.local.php` | The API settings. Copy `core/config.example.php` to `core/config.local.php` and set the database login, or open `/install` to create both. |
+| `index.php`, `core/` | `index.php` is the only PHP file in the app root. `core/` holds the optional standalone pages, the router, the API and the config files. Keep it when you want the app to run by itself. |
 | `LICENSE` | The MIT license for this copy. |
 | `VERSION` | The app version, shown next to the title in the left panel. |
 | `version.txt` | The build stamp for the copy. |
@@ -310,13 +310,13 @@ must fill the page height.
 
 Use the same pattern for `preferences` and `reports`. Each page view has a
 **Back to map** link to `./`. The standalone app serves `preferences` as the
-**Farm tools** section of the Settings page at `account.php` (`/account`), and
-serves reports and rainfall at `reports.php` and `rainfall.php` (`/reports` and
+**Farm tools** section of the Settings page at `core/account.php` (`/account`), and
+serves reports and rainfall at `core/reports.php` and `core/rainfall.php` (`/reports` and
 `/rainfall`). The **Site settings** group on `/account` holds the manager forms,
-including the feature flags and the weather API key; `account.php` handles
-their posts. `admin-features.php` is the old route and redirects to
+including the feature flags and the weather API key; `core/account.php` handles
+their posts. `core/admin-features.php` is the old route and redirects to
 `/account#site-settings`. A host page that wants those manager forms must link
-`account.php`.
+`core/account.php`.
 
 ## 5. Add data
 
@@ -446,8 +446,8 @@ Sign-in by mode:
   write. The reply sets the session cookie and the `X-Farm-CSRF` header. You
   can also sign in in the editor and then call `GET ?resource=auth` to read the
   token header. `signIn()` only works in login mode. Accounts live in the SQL
-  `users` table (see `install.php`, `admin-users.php` and `account.php`), and
-  `auth.users` in `config.local.php` still works as a fallback. If the account
+  `users` table (see `core/install.php`, `core/admin-users.php` and `core/account.php`), and
+  `auth.users` in `core/config.local.php` still works as a fallback. If the account
   has email two-step sign-in on, the first reply has `two_factor_required: true`;
   send a second `POST ?resource=auth` with `{ code: '123456' }` and the same
   session cookie to finish sign-in.
@@ -1266,7 +1266,7 @@ const editor = createFarmEditor(document.getElementById('farm'), {
 - Use a new farm for your data. Keep real farms out of tests.
 - Set `apiUrl` and `iconsUrl` to the URL paths your web server serves.
 - Pick a unique `storageKey` if two editors share one origin.
-- Set the API auth mode (`login` or `cms`) in `config.local.php`, and give each
+- Set the API auth mode (`login` or `cms`) in `core/config.local.php`, and give each
   user the narrowest role they need. Open mode is read-only and is for local
   viewing only.
 - Do not use open mode on a public site with real data.

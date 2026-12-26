@@ -1,0 +1,479 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/lib/FarmRuntime.php';
+require_once dirname(__DIR__) . '/lib/FarmPage.php';
+require_once dirname(__DIR__) . '/lib/FarmUpdater.php';
+
+$config = FarmRuntime::loadConfig();
+$base = FarmRuntime::baseUrl($config);
+FarmRuntime::requireInstalled('install');
+[$store, $accounts, $access, $pdo] = FarmRuntime::openApp($config);
+$user = FarmRuntime::requireLogin($access);
+$account = $accounts->userByUsername((string) $user['username']);
+$isManager = ($user['role'] ?? '') === 'manager';
+$isDemo = ($user['role'] ?? '') === 'demo';
+$updater = new FarmUpdater();
+$updateCheck = is_array($_SESSION['farm_update_check'] ?? null) ? $_SESSION['farm_update_check'] : null;
+$error = '';
+$badBackground = false;
+$ip = FarmRuntime::clientIp();
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    $action = (string) ($_POST['action'] ?? '');
+    $preferenceForm = (string) ($_POST['preference_form'] ?? '');
+    if (!FarmPage::verifyCsrf()) {
+        $error = 'The form expired. Reload the page and try again.';
+        http_response_code(400);
+    } elseif ($isDemo && $action !== 'theme') {
+        $error = 'The demo account is read-only.';
+        http_response_code(403);
+    } else {
+        $errorStatus = 400;
+        try {
+            if ($preferenceForm !== '' || ($action === '' && isset($_POST['features']))) {
+                if (!$isManager) {
+                    $errorStatus = 403;
+                    throw new RuntimeException('Only a manager can change site settings.');
+                }
+                if ($preferenceForm === 'weather') {
+                    $weatherAction = (string) ($_POST['weather_action'] ?? '');
+                    $audit = static function (string $message) use ($store, $user, $ip): void {
+                        $store->audit((string) $user['username'], 'preference_update', $message, 0, $ip);
+                    };
+                    try {
+                        if ($weatherAction === 'provider') {
+                            $provider = (string) ($_POST['provider'] ?? 'forecast');
+                            $store->setWeatherProvider($provider);
+                            $audit('Weather source: ' . ($provider === 'onecall' ? 'One Call 3.0' : '5-day forecast'));
+                            FarmRuntime::flash('ok', $provider === 'onecall'
+                                ? 'Forecast source set to One Call 3.0.'
+                                : 'Forecast source set to 5-day forecast.');
+                        } elseif ($weatherAction === 'save-key') {
+                            $key = trim((string) ($_POST['api_key'] ?? ''));
+                            if ($key === '') {
+                                throw new FarmStoreError(400, 'Paste an OpenWeatherMap API key.');
+                            }
+                            $settings = $store->setWeatherApiKey($key);
+                            $warning = trim((string) ($settings['warning'] ?? ''));
+                            $audit('Weather API key saved');
+                            FarmRuntime::flash(
+                                $warning !== '' ? 'error' : 'ok',
+                                $warning !== '' ? $warning : 'Weather API key saved.'
+                            );
+                        } elseif ($weatherAction === 'test-key') {
+                            $key = trim((string) ($_POST['api_key'] ?? ''));
+                            try {
+                                $result = $store->testWeatherKey($key);
+                            } catch (Throwable $failure) {
+                                $store->recordWeatherKeyTest(false, $failure->getMessage());
+                                throw $failure;
+                            }
+                            $store->recordWeatherKeyTest(true, (string) ($result['message'] ?? ''));
+                            FarmRuntime::flash('ok', (string) ($result['message'] ?? 'OpenWeatherMap accepted the key.'));
+                        } elseif ($weatherAction === 'clear-key') {
+                            $settings = $store->setWeatherApiKey('');
+                            $audit('Weather API key cleared');
+                            FarmRuntime::flash('ok', !empty($settings['configured'])
+                                ? 'Saved key cleared. The config key is still in use.'
+                                : 'Weather key cleared.');
+                        } elseif ($weatherAction === 'save-location') {
+                            $location = trim((string) ($_POST['location'] ?? ''));
+                            if ($location === '') {
+                                throw new FarmStoreError(400, 'Enter a town, postcode or lat,lng coordinates.');
+                            }
+                            $store->setWeatherLocation($location);
+                            $audit('Weather location saved');
+                            FarmRuntime::flash('ok', 'Weather location saved.');
+                        } elseif ($weatherAction === 'clear-location') {
+                            $store->setWeatherLocation('');
+                            $audit('Weather location cleared');
+                            FarmRuntime::flash('ok', 'Weather now uses the farm centre.');
+                        } else {
+                            throw new FarmStoreError(400, 'Choose a weather action.');
+                        }
+                    } catch (Throwable $failure) {
+                        FarmRuntime::flash('error', $failure->getMessage());
+                    }
+                } else {
+                    $before = $accounts->featureMap();
+                    $changes = [];
+                    foreach (array_keys(FarmAccounts::FEATURES) as $key) {
+                        $enabled = isset($_POST['features'][$key]) && (string) $_POST['features'][$key] === '1';
+                        if (($before[$key] ?? true) !== $enabled) {
+                            $accounts->setFeatureEnabled($key, $enabled);
+                            $changes[] = FarmAccounts::featureLabel($key) . ($enabled ? ' on' : ' off');
+                        }
+                    }
+                    if ($changes !== []) {
+                        $store->audit(
+                            (string) $user['username'],
+                            'feature_update',
+                            'Feature flags: ' . implode(', ', $changes),
+                            0,
+                            $ip
+                        );
+                        FarmRuntime::flash('ok', 'Settings saved: ' . implode(', ', $changes) . '.');
+                    } else {
+                        FarmRuntime::flash('ok', 'No settings changed.');
+                    }
+                }
+                header('Location: ' . $base . 'account#site-settings', true, 303);
+                exit;
+            }
+            if ($action === 'theme') {
+                $theme = strtolower(trim((string) ($_POST['theme'] ?? '')));
+                if (!in_array($theme, ['light', 'dark', 'hc'], true)) {
+                    throw new InvalidArgumentException('Choose Light, Dark or High contrast.');
+                }
+                $access->setUserTheme((string) $user['username'], $theme);
+                $store->audit((string) $user['username'], 'theme_changed', 'Changed theme: ' . $theme, 0, $ip);
+                FarmRuntime::flash('ok', 'Theme saved.');
+                header('Location: ' . $base . 'account', true, 303);
+                exit;
+            }
+            if ($action === 'login_background' || $action === 'login_background_remove') {
+                if (!$isManager) {
+                    $errorStatus = 403;
+                    throw new RuntimeException('Only a manager can change the login page background.');
+                }
+                if ($action === 'login_background_remove') {
+                    $store->clearLoginBackground();
+                    $store->audit((string) $user['username'], 'login_background_removed', 'Removed the login page background', 0, $ip);
+                    FarmRuntime::flash('ok', 'The login page background was removed.');
+                } else {
+                    $position = trim((string) ($_POST['position'] ?? 'center'));
+                    $overlay = trim((string) ($_POST['overlay'] ?? 'normal'));
+                    $file = $_FILES['background'] ?? null;
+                    $hasBackground = $store->loginBackground() !== null;
+                    $noNewFile = !is_array($file)
+                        || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE;
+                    if ($noNewFile && !$hasBackground) {
+                        throw new RuntimeException('Choose an image file.');
+                    }
+                    if ($noNewFile && $hasBackground) {
+                        $savedName = $store->updateLoginBackgroundView($position, $overlay);
+                        $store->audit(
+                            (string) $user['username'],
+                            'login_background_changed',
+                            'Changed the login page focal point or overlay',
+                            0,
+                            $ip
+                        );
+                        FarmRuntime::flash('ok', 'The login page preview and overlay were saved.');
+                    } else {
+                        $savedName = $store->uploadLoginBackground($file, $position, $overlay);
+                        $store->audit(
+                            (string) $user['username'],
+                            'login_background_changed',
+                            'Changed the login page background: ' . $savedName,
+                            0,
+                            $ip
+                        );
+                        FarmRuntime::flash('ok', 'The login page background was saved.');
+                    }
+                }
+                header('Location: ' . $base . 'account', true, 303);
+                exit;
+            }
+            if ($action === 'update_check' || $action === 'update_upload') {
+                if (!$isManager) {
+                    $errorStatus = 403;
+                    throw new RuntimeException('Only a manager can update the app.');
+                }
+                if ($action === 'update_check') {
+                    $result = $updater->check();
+                    $_SESSION['farm_update_check'] = $result;
+                    FarmRuntime::flash(
+                        'ok',
+                        !empty($result['update_available'])
+                            ? 'Update available: v' . $result['latest'] . ' (installed v' . $result['current'] . '). Download the release from GitHub, then upload the archive below.'
+                            : 'This copy is up to date: v' . $result['current'] . '.'
+                    );
+                    header('Location: ' . $base . 'account#updates', true, 303);
+                    exit;
+                }
+                $result = $updater->installUpload(is_array($_FILES['package'] ?? null) ? $_FILES['package'] : []);
+                unset($_SESSION['farm_update_check']);
+                $from = (string) ($result['from'] ?? '');
+                $to = (string) ($result['to'] ?? '');
+                $store->audit(
+                    (string) $user['username'],
+                    'app_update',
+                    'Updated the app from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to,
+                    0,
+                    $ip
+                );
+                FarmRuntime::flash('ok', 'Updated from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to . '. The uploaded archive was removed.');
+                header('Location: ' . $base . 'account#updates', true, 303);
+                exit;
+            }
+            throw new RuntimeException('Unknown settings action.');
+        } catch (Throwable $exception) {
+            $error = $exception->getMessage();
+            http_response_code($errorStatus);
+            $action = (string) ($_POST['action'] ?? '');
+            if ($action === 'login_background' || $action === 'login_background_remove') {
+                $badBackground = $isManager;
+            }
+        }
+    }
+}
+
+if ($account !== null) {
+    $account = $accounts->userByUsername((string) $user['username']) ?? $account;
+}
+$background = $store->loginBackground();
+$bgUrl = (string) ($background['url'] ?? '');
+$bgPosition = (string) ($background['position'] ?? 'center');
+$bgOverlay = (string) ($background['overlay'] ?? 'normal');
+$overlayAlpha = match ($bgOverlay) { 'light' => '.25', 'strong' => '.70', default => '.48' };
+$themeValue = FarmAccounts::normalizeTheme($user['theme'] ?? 'light');
+$flags = $isManager ? $accounts->featureFlags() : [];
+$weather = $isManager ? $store->weatherSettings() : null;
+$weatherState = $weather === null ? '' : ($weather['configured']
+    ? ($weather['source'] === 'config' ? 'Config key' : 'Saved key')
+    : 'No key');
+$weatherMode = ($weather['mode'] ?? 'forecast') === 'onecall' ? 'onecall' : 'forecast';
+$weatherTest = $weather['last_test'] ?? null;
+$weatherTestTime = $weatherTest ? gmdate('Y-m-d H:i', (int) strtotime($weatherTest['at'])) . ' UTC' : '';
+
+FarmPage::begin('Settings', $user, ['base' => $base]);
+if ($error !== '') {
+    FarmPage::alert('error', $error, 'form-error');
+}
+?>
+<section class="page-card" aria-labelledby="settings-title">
+    <h1 id="settings-title">Settings</h1>
+    <p class="hint">Choose the app theme. A manager can change your account details on the Users page. Signed in as
+        <strong><?= FarmPage::escape($user['name']) ?></strong>
+        (<?= FarmPage::escape($user['username']) ?>) · <?= FarmPage::escape($user['role']) ?> ·
+        <?= FarmPage::escape(FarmAccounts::farmsLabel($account['farms'] ?? $user['farms'])) ?></p>
+</section>
+
+<?php if ($account === null): ?>
+    <section class="page-card">
+        <?php FarmPage::alert('warn', 'This account is set in core/config.php. Ask the site owner to change its name, email or password.'); ?>
+        <p><a href="<?= $base ?>">Back to the map</a></p>
+    </section>
+<?php endif; ?>
+
+<?php if ($isDemo): ?>
+    <section class="page-card">
+        <?php FarmPage::alert('info', 'The demo account is read-only. You can view the map and data and change the theme. Other changes are blocked.'); ?>
+        <p><a href="<?= $base ?>">Back to the map</a></p>
+    </section>
+<?php endif; ?>
+
+<section class="page-card" aria-labelledby="theme-title">
+    <h2 id="theme-title">Theme</h2>
+    <p class="hint">Choose how the app looks. Your choice is saved on your user account.</p>
+    <form method="post" action="<?= $base ?>account" class="stack">
+        <?= FarmPage::csrfField() ?>
+        <input type="hidden" name="action" value="theme">
+        <label class="field">Theme
+            <select name="theme">
+                <option value="light"<?= $themeValue === 'light' ? ' selected' : '' ?>>Light</option>
+                <option value="dark"<?= $themeValue === 'dark' ? ' selected' : '' ?>>Dark</option>
+                <option value="hc"<?= $themeValue === 'hc' ? ' selected' : '' ?>>High contrast</option>
+            </select>
+        </label>
+        <div class="actions">
+            <button type="submit" class="btn">Save theme</button>
+        </div>
+    </form>
+</section>
+
+<?php if ($isManager): ?>
+<div class="settings-group" id="site-settings" aria-labelledby="site-settings-title">
+    <h2 id="site-settings-title">Site settings</h2>
+    <p class="hint">Manager controls for features, weather, the sign-in page and farm tools.</p>
+    <section class="page-card" aria-labelledby="features-title">
+        <h2 id="features-title">Features</h2>
+        <p class="hint">Turn features on or off for every user. A disabled feature is hidden in the editor
+            and its API routes return a “feature disabled” error.</p>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="features">
+            <?php foreach ($flags as $flag): ?>
+                <div class="feature-row">
+                    <label class="checkbox-field">
+                        <input type="checkbox" name="features[<?= FarmPage::escape($flag['key']) ?>]" value="1"<?= $flag['enabled'] ? ' checked' : '' ?>>
+                        <span><?= FarmPage::escape($flag['label']) ?>
+                            <span class="badge <?= $flag['enabled'] ? 'on' : 'off' ?>"><?= $flag['enabled'] ? 'On' : 'Off' ?></span>
+                        </span>
+                        <small><?= FarmPage::escape($flag['description']) ?></small>
+                    </label>
+                </div>
+            <?php endforeach; ?>
+            <div class="actions">
+                <button type="submit" class="btn">Save features</button>
+                <a href="<?= $base ?>users">Manage users</a>
+            </div>
+        </form>
+    </section>
+
+    <section class="page-card" id="updates" aria-labelledby="updates-title">
+        <h2 id="updates-title">Updates</h2>
+        <p class="hint">Check the GitHub repository for the latest release. Download the full release archive from GitHub and upload it here. The app uses the files in <code>dist/</code> from the archive to update this copy, then removes the uploaded archive from the <code>updates/</code> folder.</p>
+        <p><strong>Installed version:</strong> v<?= FarmPage::escape($updater->currentVersion()) ?></p>
+        <?php if ($updateCheck !== null): ?>
+        <p role="status"><strong>GitHub check:</strong> latest release v<?= FarmPage::escape((string) ($updateCheck['latest'] ?? '')) ?> ·
+            <?= !empty($updateCheck['update_available']) ? 'Update available.' : 'This copy is up to date.' ?>
+            <a href="<?= FarmPage::escape((string) ($updateCheck['url'] ?? $updater->releasesUrl())) ?>" target="_blank" rel="noopener noreferrer">Open release on GitHub</a></p>
+        <?php endif; ?>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="action" value="update_check">
+            <div class="actions">
+                <button type="submit" class="btn">Check GitHub for updates</button>
+                <a href="<?= FarmPage::escape($updater->releasesUrl()) ?>" target="_blank" rel="noopener noreferrer">Releases on GitHub</a>
+            </div>
+        </form>
+        <form method="post" action="<?= $base ?>account" enctype="multipart/form-data" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="action" value="update_upload">
+            <label class="field">Release archive (.zip)
+                <input name="package" type="file" accept=".zip,application/zip" required>
+                <small>Upload the full ZIP from GitHub. The app keeps <code>core/config.local.php</code>, uploads, backups and the <code>updates/</code> folder.</small>
+            </label>
+            <div class="actions">
+                <button type="submit" class="btn">Upload and update</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="page-card" aria-labelledby="weather-title">
+        <h2 id="weather-title">Weather API key</h2>
+        <p class="hint">The forecast shows in the widget on the map. The key is saved on the server and is
+            never shown again. You can also set the key in core/config.php or the environment.</p>
+        <p><strong>Status:</strong> <?= FarmPage::escape($weatherState) ?> ·
+            OpenWeatherMap <?= $weatherMode === 'onecall' ? 'One Call 3.0' : '5-day forecast' ?> ·
+            <?= FarmPage::escape($weather['location'] ? 'Location: ' . $weather['location']['label'] : 'Location: farm centre') ?></p>
+        <?php if ($weatherTest): ?>
+        <p data-weather-last-test><strong>Last key test:</strong> <?= $weatherTestTime ?> ·
+            <?= $weatherTest['ok'] ? 'Accepted' : 'Failed' ?><?= $weatherTest['message'] !== '' ? ' · ' . FarmPage::escape($weatherTest['message']) : '' ?></p>
+        <?php endif; ?>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="weather">
+            <input type="hidden" name="weather_action" value="provider">
+            <label class="field">Forecast source
+                <select name="provider">
+                    <option value="forecast"<?= $weatherMode === 'forecast' ? ' selected' : '' ?>>5-day forecast (5-day key)</option>
+                    <option value="onecall"<?= $weatherMode === 'onecall' ? ' selected' : '' ?>>One Call 3.0 (One Call key, 8 days)</option>
+                </select>
+            </label>
+            <p class="hint">A 5-day key fails One Call 3.0. Use a One Call key for One Call 3.0.</p>
+            <div class="actions">
+                <button type="submit" class="btn">Save source</button>
+            </div>
+        </form>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="weather">
+            <label class="field">OpenWeatherMap API key
+                <input name="api_key" type="password" maxlength="100" autocomplete="off" placeholder="Paste your API key">
+            </label>
+            <div class="actions">
+                <button type="submit" class="btn" name="weather_action" value="save-key">Save API key</button>
+                <button type="submit" class="btn" name="weather_action" value="test-key">Test key</button>
+                <button type="submit" class="btn" name="weather_action" value="clear-key">Clear saved key</button>
+            </div>
+        </form>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="weather">
+            <label class="field">Weather location
+                <input name="location" maxlength="120" autocomplete="off" placeholder="Town, postcode or lat,lng" value="<?= FarmPage::escape($weather['location']['label'] ?? '') ?>">
+            </label>
+            <div class="actions">
+                <button type="submit" class="btn" name="weather_action" value="save-location">Save location</button>
+                <button type="submit" class="btn" name="weather_action" value="clear-location" formnovalidate>Use farm centre</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="page-card" aria-labelledby="login-background-title">
+        <h2 id="login-background-title">Login page background</h2>
+        <p>Add a photo or image behind the sign-in form. Visitors see it on the login page before they sign in.</p>
+        <div class="login-bg-stage" id="login-bg-stage" style="--preview-overlay: <?= $overlayAlpha ?>"<?= $background === null ? ' hidden' : '' ?>>
+            <img id="login-bg-image" src="<?= FarmPage::escape($bgUrl) ?>"
+                 style="object-position: <?= FarmPage::escape($bgPosition) ?>"<?= $background === null ? ' alt=""' : ' alt="Current login page background"' ?>>
+            <span class="login-bg-sample">Sign in</span>
+        </div>
+        <p class="hint" id="login-bg-preview-hint">Preview of the sign-in page crop and dark overlay.</p>
+        <?php if ($background !== null): ?>
+            <p class="hint">Current file: <?= FarmPage::escape((string) ($background['name'] ?: $background['file'])) ?></p>
+            <form method="post" action="<?= $base ?>account" class="stack">
+                <?= FarmPage::csrfField() ?>
+                <input type="hidden" name="action" value="login_background_remove">
+                <div class="actions">
+                    <button type="submit" class="btn secondary">Remove background</button>
+                </div>
+            </form>
+        <?php else: ?>
+            <p class="hint">No background image is set. The login page uses the plain page colour.</p>
+        <?php endif; ?>
+        <form method="post" action="<?= $base ?>account" enctype="multipart/form-data" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="action" value="login_background">
+            <label class="field"><?= $background !== null ? 'Replace image (optional)' : 'Image file' ?>
+                <input id="login-bg-file" name="background" type="file" accept="image/jpeg,image/png,image/webp,image/gif"<?= $background !== null ? '' : ' required' ?><?= FarmPage::invalid($badBackground, true) ?>>
+                <small>JPEG, PNG, WebP or GIF, up to 8 MB. The app resizes the image to 2560 by 1680 pixels or less, converts it to JPEG and removes photo metadata.</small>
+            </label>
+            <label class="field">Focal point
+                <select name="position" id="login-bg-position">
+                    <?php foreach (FarmStore::LOGIN_BG_POSITIONS as $position): ?>
+                        <option value="<?= FarmPage::escape($position) ?>"<?= $bgPosition === $position ? ' selected' : '' ?>><?= FarmPage::escape(ucfirst($position)) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <small>Choose the part of the photo to keep in view when the screen crops it.</small>
+            </label>
+            <label class="field">Dark overlay
+                <select name="overlay" id="login-bg-overlay">
+                    <?php foreach (['light' => 'Light', 'normal' => 'Normal', 'strong' => 'Strong'] as $key => $label): ?>
+                        <option value="<?= FarmPage::escape($key) ?>"<?= $bgOverlay === $key ? ' selected' : '' ?>><?= FarmPage::escape($label) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <small>Makes the sign-in text easier to read over a busy photo.</small>
+            </label>
+            <div class="actions">
+                <button type="submit" class="btn"><?= $background !== null ? 'Save background changes' : 'Upload background' ?></button>
+            </div>
+        </form>
+        <script>
+            (function () {
+                var stage = document.getElementById('login-bg-stage');
+                var image = document.getElementById('login-bg-image');
+                var fileInput = document.getElementById('login-bg-file');
+                var position = document.getElementById('login-bg-position');
+                var overlay = document.getElementById('login-bg-overlay');
+                if (!stage || !image || !position || !overlay) return;
+                var alpha = { light: '.25', normal: '.48', strong: '.70' };
+                function update() {
+                    image.style.objectPosition = position.value;
+                    stage.style.setProperty('--preview-overlay', alpha[overlay.value] || '.48');
+                }
+                position.addEventListener('change', update);
+                overlay.addEventListener('change', update);
+                fileInput?.addEventListener('change', function () {
+                    var file = fileInput.files && fileInput.files[0];
+                    if (!file) return;
+                    image.src = URL.createObjectURL(file);
+                    image.alt = 'Preview of the new login page background';
+                    stage.hidden = false;
+                    update();
+                });
+            })();
+        </script>
+    </section>
+
+    <?php FarmPage::editorMount(
+        'preferences',
+        'Farm tools',
+        'Backup safety, outside-editor alerts, treatment withdrawal rules, API access, security, map data, backup, offline storage, app lock, waiting changes and bin.'
+    ); ?>
+</div>
+<?php endif; ?>
+<?php FarmPage::end(); ?>

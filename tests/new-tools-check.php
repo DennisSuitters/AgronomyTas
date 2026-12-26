@@ -18,9 +18,10 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once dirname(__DIR__) . '/lib/FarmStore.php';
+require_once __DIR__ . '/api-login.php';
 
 $root = dirname(__DIR__);
-$config = require $root . '/config.php';
+$config = require $root . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 preg_match('/dbname=([^;]+)/', $dsn, $match);
@@ -76,11 +77,22 @@ $copyDir = static function (string $from, string $to) use (&$copyDir): void {
         }
     }
 };
-$request = static function (string $method, string $url, ?array $body = null): array {
+$authCookie = '';
+$authCsrf = '';
+$request = static function (string $method, string $url, ?array $body = null) use (&$authCookie, &$authCsrf): array {
+    $headerText = "Content-Type: application/json\r\nX-Farm-Request: 1\r\n";
+    if (!str_contains($url, 'share=')) {
+        if ($authCookie !== '') {
+            $headerText .= 'Cookie: ' . $authCookie . "\r\n";
+        }
+        if ($authCsrf !== '') {
+            $headerText .= 'X-Farm-CSRF: ' . $authCsrf . "\r\n";
+        }
+    }
     $options = [
         'http' => [
             'method' => $method,
-            'header' => "Content-Type: application/json\r\nX-Farm-Request: 1\r\n",
+            'header' => $headerText,
             'ignore_errors' => true,
             'timeout' => 10,
         ],
@@ -1561,11 +1573,15 @@ PHP);
     file_put_contents($weatherRoot . '/data/2.5/forecast', json_encode($forecast));
 
     /* HTTP API check on a temporary server and database. */
+    if (!mkdir($webRoot . '/core', 0777, true) && !is_dir($webRoot . '/core')) {
+        throw new RuntimeException('Could not make the core folder.');
+    }
     foreach (['api.php', 'config.php'] as $file) {
-        if (!copy($root . '/' . $file, $webRoot . '/' . $file)) {
-            throw new RuntimeException('Could not copy ' . $file);
+        if (!copy($root . '/core/' . $file, $webRoot . '/core/' . $file)) {
+            throw new RuntimeException('Could not copy core/' . $file);
         }
     }
+    file_put_contents($webRoot . '/api.php', "<?php\nrequire __DIR__ . '/core/api.php';\n");
     $copyDir($root . '/lib', $webRoot . '/lib');
     $port = $freePort();
     $env = array_merge($_ENV, [
@@ -1577,6 +1593,16 @@ PHP);
         'FARM_BACKUP_DIR' => $tempRoot . '/backup',
         'FARM_OPENWEATHER_API_KEY' => '',
         'FARM_OPENWEATHER_BASE_URL' => $weatherBase,
+        'FARM_AUTH_MODE' => 'login',
+        'FARM_AUTH_USERS' => json_encode([
+            'check-manager' => [
+                'name' => 'Check Manager',
+                'password_hash' => password_hash('check-pass-123', PASSWORD_DEFAULT),
+                'role' => 'manager',
+                'farms' => '*',
+            ],
+        ], JSON_UNESCAPED_SLASHES),
+        'FARM_SESSION_NAME' => 'farm_newtools_check_' . $suffix,
     ]);
     $proc = proc_open(
         [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $webRoot],
@@ -1588,16 +1614,23 @@ PHP);
     if (!is_resource($proc)) {
         throw new RuntimeException('Could not start the temporary PHP server.');
     }
-    $api = 'http://127.0.0.1:' . $port . '/api.php';
+    $base = 'http://127.0.0.1:' . $port;
+    $api = $base . '/api.php';
     $ready = false;
     for ($try = 0; $try < 50; $try += 1) {
-        [$status] = $request('GET', $api . '?resource=weather-settings&farm=1');
-        if ($status === 200) {
+        [$status] = $request('GET', $api . '?resource=auth');
+        if ($status > 0) {
             $ready = true;
             break;
         }
         usleep(100000);
     }
+    if (!$ready) {
+        throw new RuntimeException('The temporary PHP server did not start.');
+    }
+    $login = farmApiLogin($base, 'check-manager', 'check-pass-123');
+    $authCookie = $login['cookie'];
+    $authCsrf = $login['csrf'];
     $apiIssues = $request('GET', $api . '?resource=records&farm=1&issues=1');
     $apiIssueRows = json_decode($apiIssues[1], true);
     $apiIssueNotes = is_array($apiIssueRows) ? array_column($apiIssueRows, 'note') : [];

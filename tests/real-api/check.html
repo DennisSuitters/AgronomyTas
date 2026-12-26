@@ -35,6 +35,7 @@ const until = async (fn, label, ms = 12000) => {
 const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 const suffix = Math.random().toString(36).slice(2, 8);
+let csrfToken = '';
 window.confirm = () => true;
 
 function square(lat, lng, metres = 60) {
@@ -52,12 +53,16 @@ async function api(resource, { method = 'GET', id = null, farm = null, params = 
     if (value !== null && value !== undefined && value !== '') url.searchParams.set(key, String(value));
   }
   const headers = { 'Content-Type': 'application/json' };
+  if (method !== 'GET') headers['X-Farm-Request'] = '1';
+  if (csrfToken) headers['X-Farm-CSRF'] = csrfToken;
   if (op) headers['X-Farm-Op'] = op;
   const response = await fetch(url, {
     method,
     headers,
     body: body === null ? undefined : JSON.stringify(body),
   });
+  const nextCsrf = response.headers.get('X-Farm-CSRF');
+  if (nextCsrf) csrfToken = nextCsrf;
   const text = await response.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
@@ -76,6 +81,13 @@ const check = (name, ok, detail = '') => {
 (async () => {
   let editor = null;
   try {
+    const loginResponse = await fetch('../../api.php?resource=auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Farm-Request': '1' },
+      body: JSON.stringify({ username: 'check-manager', password: 'check-pass-123' }),
+    });
+    if (!loginResponse.ok) throw new Error('sign-in status ' + loginResponse.status);
+    csrfToken = loginResponse.headers.get('X-Farm-CSRF') || csrfToken;
     editor = createFarmEditor(document.getElementById('farm'), {});
     await until(() => document.querySelectorAll('.fe-feature-row').length > 0, 'real API farm load');
     const state = editor.getState();

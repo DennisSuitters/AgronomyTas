@@ -17,15 +17,15 @@ if [ ! -f vendor/aurora-toasts/auroratoasts.mjs ]; then
   exit 1
 fi
 
-# Keep a local config.local.php in dist/ across a rebuild.
+# Keep a local config.local.php in dist/core/ across a rebuild.
 LOCAL_CONFIG=""
-if [ -f dist/config.local.php ]; then
+if [ -f dist/core/config.local.php ]; then
   LOCAL_CONFIG="$(mktemp)"
-  cp dist/config.local.php "$LOCAL_CONFIG"
+  cp dist/core/config.local.php "$LOCAL_CONFIG"
 fi
 
 rm -rf dist
-mkdir -p dist/icons dist/assets dist/vendor dist/lib dist/bin dist/uploads/login
+mkdir -p dist/core dist/icons dist/assets dist/vendor dist/lib dist/bin dist/uploads/login
 
 echo "Bundling the scripts and the styles…"
 "$BUN" build assets/editor.js --minify --format=esm --outfile dist/farm-editor.js
@@ -39,10 +39,11 @@ cp uploads/login/.htaccess dist/uploads/login/.htaccess
 cp vendor/aurorabox.min.js vendor/aurorabox.min.css dist/vendor/
 cp sw.js manifest.webmanifest schema.sql VERSION LICENSE dist/
 
-# Standalone pages and API.
-cp api.php config.php index.php login.php logout.php install.php dist/
-cp account.php forgot-password.php reset-password.php login-background.php dist/
-cp admin-users.php admin-user.php admin-features.php reports.php rainfall.php photos.php docs.php router.php .htaccess dist/
+# Standalone pages, API, router and config live in core/. Only index.php is in the root.
+cp index.php .htaccess dist/
+cp core/api.php core/config.php core/login.php core/logout.php core/install.php dist/core/
+cp core/account.php core/forgot-password.php core/reset-password.php core/login-background.php dist/core/
+cp core/admin-users.php core/admin-user.php core/admin-features.php core/reports.php core/rainfall.php core/photos.php core/docs.php core/router.php dist/core/
 
 # These files are all the app needs at run time.
 cp lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \
@@ -53,7 +54,7 @@ cp lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \
 cp bin/load-schema.php bin/migrate.php bin/send-reminders.php dist/bin/
 
 if [ -n "$LOCAL_CONFIG" ]; then
-  cp "$LOCAL_CONFIG" dist/config.local.php
+  cp "$LOCAL_CONFIG" dist/core/config.local.php
   rm -f "$LOCAL_CONFIG"
 fi
 
@@ -80,9 +81,9 @@ cat > dist/index.html <<'EOF'
 </html>
 EOF
 
-cat > dist/config.example.php <<'EOF'
+cat > dist/core/config.example.php <<'EOF'
 <?php
-// Copy this file to config.local.php and change the values, or open install.php
+// Copy this file to core/config.local.php and change the values, or open /install
 // in a browser and let the installer write config.local.php for you.
 return [
     'dsn' => 'mysql:host=127.0.0.1;dbname=farm;charset=utf8mb4',
@@ -158,22 +159,26 @@ cat > dist/README.txt <<'EOF'
 AgronomyTas (standalone)
 
 Files
-  index.php             Protected editor page (redirects to login or install)
-  login.php             Public sign-in page (own page, outside the editor)
-  login-background.php  Public image endpoint for the login background
-  docs.php              Public documentation pages
-  router.php            Clean URLs and gate for editor files (PHP built-in server)
+  index.php             The only PHP file in the root: protected editor page
+  core/router.php       Clean URLs and gate for editor files (PHP built-in server)
+  core/api.php          PHP API
+  core/config.php       Default settings
+  core/config.example.php  Copy of the settings, ready to edit
+  core/config.local.php    Your database login (made on install or by hand)
+  core/login.php        Public sign-in page (own page, outside the editor)
+  core/login-background.php  Public image endpoint for the login background
+  core/docs.php         Public documentation pages
+  core/install.php      Installation page and server check
+  core/forgot-password.php   Request a password reset link
+  core/reset-password.php    Set a new password from the reset link
+  core/account.php      Your settings page (theme and manager site settings)
+  core/admin-users.php  Manager: list users
+  core/admin-user.php   Manager: create or edit one user
+  core/admin-features.php    Redirect old settings paths to /account#site-settings
+  core/reports.php      Reports page
+  core/rainfall.php     Rainfall log page
+  core/logout.php       Sign out
   .htaccess             Apache mod_rewrite rules for clean URLs and the gate
-  install.php           Installation page and server check
-  forgot-password.php   Request a password reset link
-  reset-password.php    Set a new password from the reset link
-  account.php           Your settings page (theme and manager site settings)
-  admin-users.php       Manager: list users
-  admin-user.php        Manager: create or edit one user
-  admin-features.php    Redirect old settings paths to /account#site-settings
-  reports.php           Reports page
-  rainfall.php          Rainfall log page
-  logout.php            Sign out
   farm-editor.js        Editor scripts, combined and minified
   farm-editor.css       Editor styles and vendor styles, minified
   assets/logo.svg       AgronomyTas logo and browser tab icon
@@ -182,29 +187,27 @@ Files
   uploads/login/.htaccess      Blocks direct access to background images
   icons/                Icons the editor loads by name
   vendor/               AuroraBox script and styles
-  api.php, lib/         PHP API, SQL accounts and feature flags
+  lib/                  PHP libraries: SQL accounts, feature flags and helpers
   schema.sql            Database tables (optional by-hand setup)
   bin/                  Command-line tools: load-schema.php, migrate.php, send-reminders.php
   sw.js                 Offline map worker
-  config.php            Default settings
-  config.example.php    Copy of the settings, ready to edit
   version.txt           Build stamp
   VERSION               App version (1.0.0)
   LICENSE               MIT license
 
 To run it
-  1. Serve this folder with PHP 8 and the router:
-       php -S 127.0.0.1:8790 router.php
+  1. Serve this folder with PHP 8 and the root index.php (or core/router.php):
+       php -S 127.0.0.1:8790 index.php
      The router keeps editor files behind sign-in and serves clean URLs such
      as /login, /account, /users and /docs. Apache uses the included .htaccess
-     mod_rewrite rules. For Nginx, send requests to router.php or use matching
-     try_files rules, deny /uploads/login, and keep editor files behind the
-     session check.
+     mod_rewrite rules. For Nginx, send requests to core/router.php or use
+     matching try_files rules, deny /core and /uploads/login, and keep editor
+     files behind the session check.
   2. Open http://127.0.0.1:8790/ in a browser.
   3. The app opens install. Check the server check list, enter the database
      details and the first administrator account, then sign in.
-     If you prefer, copy config.example.php to config.local.php first and set
-     the database login. install.php then asks only for the first account.
+     If you prefer, copy core/config.example.php to core/config.local.php first and set
+     the database login. core/install.php then asks only for the first account.
   4. Sign in at /login. Managers can add user accounts on the Users page,
      including a read-only account, and open Settings from the navigation bar
      or the editor side panel.
@@ -212,7 +215,7 @@ To run it
      background image, and choose its focal point. The app resizes the image,
      converts it to JPEG and removes photo metadata. Files are stored in
      uploads/login and served by login-background.php.
-  6. Set mail.from in config.local.php so password reset links and email
+  6. Set mail.from in core/config.local.php so password reset links and email
      sign-in codes can be sent. Messages include the AgronomyTas name and logo.
      For local tests set mail.log_file (or FARM_MAIL_LOG) to write messages to a
      file.
@@ -224,7 +227,7 @@ To run it
 Server requirements
   PHP 8.0 or newer, PDO MySQL, sessions, JSON, mbstring, OpenSSL,
   password_hash/password_verify and random_bytes. mail() is needed for
-  password resets and email two-factor codes. install.php and login.php check
+  password resets and email two-factor codes. core/install.php and core/login.php check
   these and show a warning if something is missing. Both pages also warn when
   JavaScript is turned off.
 

@@ -5,7 +5,7 @@
 #      bin/check-all.sh browser    (only checks whose name contains "browser")
 #      bin/check-all.sh php: schema
 #
-# It copies the app without config.local.php, makes a temporary database, exports
+# It copies the app without core/config.local.php, makes a temporary database, exports
 # FARM_DSN and the other FARM_ database settings, and starts one temporary PHP
 # server on a free local port that serves the copy. Then it runs the PHP checks,
 # the real-API browser check, the service worker check, the PDF check, the browser
@@ -146,12 +146,12 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$APP"
-tar -C "$ROOT" --exclude=.git --exclude=config.local.php --dereference -cf - . | tar -C "$APP" -xf -
+tar -C "$ROOT" --exclude=.git --exclude=core/config.local.php --dereference -cf - . | tar -C "$APP" -xf -
 DB_NAME="farm_checkall_$(date +%s)_$$_$RANDOM"
 eval "$("$PHP" -r '
   $root = $argv[1];
   $db = $argv[2];
-  $c = require $root . "/config.php";
+  $c = require $root . "/core/config.php";
   $dsn = (string) $c["dsn"];
   if (!preg_match("/dbname=([^;]+)/", $dsn, $m) || $m[1] === $db) {
     fwrite(STDERR, "config.php does not give a database connection.\n");
@@ -170,7 +170,7 @@ eval "$("$PHP" -r '
 ' "$ROOT" "$DB_NAME")"
 (cd "$APP" && "$PHP" -r '
   require "lib/FarmStore.php";
-  $config = require "config.php";
+  $config = require "core/config.php";
   $pdo = new PDO($config["dsn"], $config["user"], $config["password"], [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -181,12 +181,29 @@ eval "$("$PHP" -r '
 ') >"$TMP/seed.log" 2>&1 || { cat "$TMP/seed.log" >&2; exit 1; }
 
 PORT="$("$PHP" -r '$s = stream_socket_server("tcp://127.0.0.1:0", $errno, $errstr); echo substr(strrchr(stream_socket_get_name($s, false), ":"), 1); fclose($s);')"
-"$PHP" -S "127.0.0.1:$PORT" -t "$APP" >"$TMP/server.log" 2>&1 &
+# The test server runs in login mode with a temporary manager account.
+# The API checks sign in with these values through FARM_CHECK_USER and
+# FARM_CHECK_PASSWORD. The app default login mode is not changed.
+CHECK_USER="check-manager"
+CHECK_PASSWORD="check-pass-123"
+CHECK_AUTH_USERS="$("$PHP" -r '
+  echo json_encode([$argv[1] => [
+    "name" => "Check Manager",
+    "password_hash" => password_hash($argv[2], PASSWORD_DEFAULT),
+    "role" => "manager",
+    "farms" => "*",
+  ]], JSON_UNESCAPED_SLASHES);
+' "$CHECK_USER" "$CHECK_PASSWORD")"
+export FARM_CHECK_USER="$CHECK_USER"
+export FARM_CHECK_PASSWORD="$CHECK_PASSWORD"
+FARM_ALLOW_TESTS=1 FARM_AUTH_MODE=login FARM_AUTH_USERS="$CHECK_AUTH_USERS" \
+  FARM_SESSION_NAME="farm_check_all_session" \
+  "$PHP" -S "127.0.0.1:$PORT" -t "$APP" "$APP/index.php" >"$TMP/server.log" 2>&1 &
 SERVER_PID=$!
 
 READY=0
 for _ in $(seq 1 100); do
-  if "$PHP" -r 'exit(@file_get_contents($argv[1]) === false ? 1 : 0);' "http://127.0.0.1:$PORT/install.php" >/dev/null 2>&1; then
+  if "$PHP" -r 'exit(@file_get_contents($argv[1]) === false ? 1 : 0);' "http://127.0.0.1:$PORT/install" >/dev/null 2>&1; then
     READY=1
     break
   fi

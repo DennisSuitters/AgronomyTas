@@ -25,7 +25,7 @@ if ($key === '') {
 require_once dirname(__DIR__) . '/lib/FarmStore.php';
 
 $root = dirname(__DIR__);
-$config = require $root . '/config.php';
+$config = require $root . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 preg_match('/dbname=([^;]+)/', $dsn, $match);

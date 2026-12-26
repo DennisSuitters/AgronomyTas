@@ -46,7 +46,7 @@ GRANT CREATE, DROP ON `pasture\_%`.* TO 'pasture'@'127.0.0.1';
 ```
 
 On a fresh local machine, `bin/setup-db.sh` does this step. It makes a random
-password and writes `config.local.php`. It needs a root MySQL login.
+password and writes `core/config.local.php`. It needs a root MySQL login.
 
 ### 2. Create the tables
 
@@ -84,7 +84,7 @@ and last used IP fields, webhook secret rotation time, and the
 
 ### 3. Set the connection
 
-Copy this to `config.local.php` and change the values:
+Copy this to `core/config.local.php` and change the values:
 
 ```php
 <?php
@@ -147,7 +147,7 @@ return [
 ];
 ```
 
-`config.php` uses the built-in defaults, then the environment variables
+`core/config.php` uses the built-in defaults, then the environment variables
 `FARM_DSN`, `FARM_DB_USER`, `FARM_DB_PASSWORD`, `FARM_TABLE_PREFIX`,
 `FARM_AUTH_MODE`, `FARM_AUTH_USERS`, `FARM_SESSION_NAME`,
 `FARM_AUTH_IDLE_TIMEOUT`, `FARM_AUTH_ABSOLUTE_TIMEOUT`, `FARM_AUTH_MAX_FAILED`,
@@ -161,17 +161,17 @@ return [
 `FARM_NOTIFY_EMAIL`, `FARM_NOTIFY_FROM`, `FARM_NOTIFY_WEBHOOK`, `FARM_NOTIFY_TOKEN`,
 `FARM_RETENTION_AUTH_LOG_DAYS`, `FARM_RETENTION_HISTORY_DAYS`,
 `FARM_RETENTION_CLIENT_OPS_DAYS` and `FARM_RETENTION_SNAPSHOT_DAYS`,
-then the values in `config.local.php`. The local file wins, and it can set only
-some of the values. Keep `config.local.php` out of version control.
+then the values in `core/config.local.php`. The local file wins, and it can set only
+some of the values. Keep `core/config.local.php` out of version control.
 
 ### Standalone install and accounts
 
-A fresh copy opens the install page when you request the site root or the login page. Clean URLs use the mod_rewrite rules in `.htaccess` or the same routes in `router.php`: `/install`, `/login`, `/logout`, `/account`, `/forgot-password`, `/reset-password`, `/login-background`, `/users`, `/users/add`, `/users/{id}`, `/reports`, `/rainfall`, `/docs`, `/docs/{slug}` and `/api`. `/preferences` and `/features` redirect to `/account#site-settings`. GET and HEAD requests to older `.php` addresses redirect with 301 to the clean URL and keep the query string; `/api.php` and `/index.php` still work directly. Unknown paths show a friendly 404 page with links to the map, sign in and docs.
+A fresh copy opens the install page when you request the site root or the login page. `index.php` is the only PHP file in the app root. The other pages, the API, the router and the config files live in `core/`. Clean URLs use the mod_rewrite rules in `.htaccess` or the same routes in `core/router.php`: `/install`, `/login`, `/logout`, `/account`, `/forgot-password`, `/reset-password`, `/login-background`, `/users`, `/users/add`, `/users/{id}`, `/reports`, `/rainfall`, `/docs`, `/docs/{slug}` and `/api`. `/preferences` and `/features` redirect to `/account#site-settings`. GET and HEAD requests to older `.php` addresses redirect with 301 to the clean URL and keep the query string; `/api.php` and `/index.php` still work directly. Unknown paths show a friendly 404 page with links to the map, sign in and docs.
 The installer adds the redirect from HTTP to HTTPS to `.htaccess` when the install page itself runs over HTTPS (directly or behind a proxy with `X-Forwarded-Proto: https`), and removes it when the page runs over HTTP. The install page says which case applies.
 The page checks PHP 8 and the required PHP functions, shows a warning when
 JavaScript is off, and asks for the database details and the first
 administrator account. It creates the database when needed, writes
-`config.local.php` with `auth.mode = login`, makes the tables and seeds the
+`core/config.local.php` with `auth.mode = login`, makes the tables and seeds the
 example farm with showcase data for the main features, plus example photos, share links, a backup snapshot, an API token, a webhook and alert history. The seeded share links and API token never expire, so the examples stay valid. It does not create a demo account. A manager can create a read-only account on the Users page with the `demo` role and a normal password.
 
 Demo role limits: a `demo` account can sign in with its password and read only the farms a manager allows, including the example share link list (without visitor IP addresses) and the backup snapshot list. It cannot open the users page, site settings, sign-in log, active sessions, API tokens or webhooks (`403 The demo account cannot open account data.`), cannot change farm data, cannot use full backup download, and does not publish presence. The editor clears saved farm data in the browser for a `demo` session. **Sign out** stays visible and works like a normal account sign-out, returning to `/login?logged_out=1`.
@@ -179,34 +179,34 @@ Demo role limits: a `demo` account can sign in with its password and read only t
 Accounts live in the SQL `users` table. Passwords use `password_hash()` and
 `password_verify()` through `lib/password_compat.php`, so PHP versions without
 the built-in functions can use the fallbacks. `auth.users` in
-`config.local.php` still works as a fallback for older setups; SQL users take
+`core/config.local.php` still works as a fallback for older setups; SQL users take
 precedence.
 
-- **Sign in and sign out:** `/login` and `/logout` (or `login.php` and `logout.php`). `index.php` redirects
+- **Sign in and sign out:** `/login` and `/logout` (or `core/login.php` and `core/logout.php`). `index.php` redirects
 to the install page or the sign-in page when needed. The login page has a
   show-password checkbox, keeps the username after a wrong password, and can
   resend an email 2FA code after a 30 second wait. Login, install, reset and
   user edit forms mark the fields that failed with `aria-invalid`,
   `aria-describedby` and focus, and linked pages share the show-password toggle.
-- **For documentation:** `/docs` and `/docs/{slug}` (`docs.php`) serve public help pages matching the login page style and linked from the login page, guest header, main menu and footer. The `example-farm` page explains the seeded photos, share links, backup snapshot, API token, webhook and alert history. Headings get stable IDs with copy-link anchors, and wide docs tables are focusable scroll regions. The getting-started page includes an Nginx example.
-- **Settings page:** `account.php` lets a user choose a theme (Light, Dark or
+- **For documentation:** `/docs` and `/docs/{slug}` (`core/docs.php`) serve public help pages matching the login page style and linked from the login page, guest header, main menu and footer. The `example-farm` page explains the seeded photos, share links, backup snapshot, API token, webhook and alert history. Headings get stable IDs with copy-link anchors, and wide docs tables are focusable scroll regions. The getting-started page includes an Nginx example.
+- **Settings page:** `core/account.php` lets a user choose a theme (Light, Dark or
   High contrast). Managers also see the **Site settings** group with the feature
   flags, app updates, weather API key, login page background and **Farm tools**
   editor preferences, backup and offline controls. User details, passwords and email
   two-step sign-in are edited by a manager on the user edit page.
-- **Password reset:** `forgot-password.php` emails a one-time link to
-  `reset-password.php`. The link expires after `mail.reset_ttl` seconds, works
+- **Password reset:** `core/forgot-password.php` emails a one-time link to
+  `core/reset-password.php`. The link expires after `mail.reset_ttl` seconds, works
   once, and ends older sessions.
 - **Email two-step sign-in:** a manager turns this on or off for a user on the
-  user edit page. When enabled, `login.php` sends a 6-digit code by email after
+  user edit page. When enabled, `core/login.php` sends a 6-digit code by email after
   the password check. The code expires after `auth.two_factor_ttl`
   seconds and allows `auth.two_factor_max_attempts` tries.
-- **Manager users pages:** `admin-users.php` lists accounts; `admin-user.php`
+- **Manager users pages:** `core/admin-users.php` lists accounts; `core/admin-user.php`
   creates and edits accounts with username, display name, email, password,
   role, farm access, active state and 2FA. Farm access uses a tag field with a
   dropdown of all farms. Each farm tag has a remove button. Only a manager with
   access to all farms can change farm access.
-- **Manager site settings:** `account.php` handles the manager posts from
+- **Manager site settings:** `core/account.php` handles the manager posts from
   the Settings page and turns `weather`, `sharing`, `backup`, `reports`,
   `api_tokens`, `webhooks`, `notifications` and `offline_maps` on or off. The
   old `/preferences` and `/features` paths redirect to `/account#site-settings`. The API refuses disabled resources with
@@ -216,7 +216,7 @@ to the install page or the sign-in page when needed. The login page has a
   release in **Settings → Site settings → Updates** (`/account#updates`), download
   the release archive from GitHub and upload the ZIP there. `lib/FarmUpdater.php`
   saves the package in `updates/`, copies the archive `dist/` files over the app
-  files while keeping `config.local.php`, uploads and backups, then deletes the
+  files while keeping `core/config.local.php`, uploads and backups, then deletes the
   uploaded package and temporary extract files. The `updates/` folder is blocked
   from web access. Pushing a tag in the form `v1.2.0` that matches `VERSION` runs
   `.github/workflows/release.yml`. The workflow builds `dist/` and publishes a
@@ -232,13 +232,13 @@ to the install page or the sign-in page when needed. The login page has a
   with ETag revalidation; the stored file is not served directly. Set
   `FARM_LOGIN_BG_DIR` to choose another storage folder.
 
-Set `mail.from` (and `mail.from_name` if wanted) in `config.local.php` so mail
+Set `mail.from` (and `mail.from_name` if wanted) in `core/config.local.php` so mail
 can be sent. For local tests, set `mail.log_file` or `FARM_MAIL_LOG` to a file
 path and messages are appended there instead.
 
 `auth.mode` chooses how the API checks access:
 
-- `login` (default in `config.php`, and used by `install.php` and `config.example.php`): built-in PHP session
+- `login` (default in `core/config.php`, and used by `core/install.php` and `core/config.example.php`): built-in PHP session
   login with the SQL `users` table. The standalone pages use this mode. Only signed-in users can change farm data. When
   the editor is embedded without the standalone page, it shows a sign-in dialog
   after a `401 auth_required` reply and a **Sign out** button when a user is
@@ -311,20 +311,21 @@ can build without the other folder. The source pages use the link
 `vendor/aurora-toasts` to load its toast files. The built `dist/` folder has the
 toast code bundled, so it does not need that project.
 
-The sign-in page is its own page (`login.php`). In login mode, the editor page,
+The sign-in page is its own page (`core/login.php`). In login mode, the editor page,
 API, editor scripts, styles, icons, uploads and service worker are closed until
-a user signs in. Serve the folder with the router script:
+a user signs in. Serve the folder with the root `index.php` (it uses the router
+in `core/router.php`):
 
 ```bash
-php -S 127.0.0.1:8790 router.php
+php -S 127.0.0.1:8790 index.php
 ```
 
 The router checks the PHP session before it sends any editor file, and sends an
 unsigned visitor to `/login`. It also applies the clean URL routes, 301
 redirects from old `.php` addresses and the friendly 404 page. Apache uses the
 included `.htaccess` rules. The getting-started docs page has a complete Nginx
-`server` block: send static requests and unknown paths to `router.php` with the
-`file` query string, hide private folders, and send `.php` requests to PHP-FPM.
+`server` block: send static requests and unknown paths to `core/router.php` with the
+`file` query string, hide `core/` and the other private folders, and send `.php` requests to PHP-FPM.
 Open mode still serves files without sign-in for local development and the
 existing embed pages.
 
@@ -335,14 +336,17 @@ existing embed pages.
 - `farm-editor.js`: the editor scripts, combined and minified
 - `farm-editor.css`: the editor styles and the vendor styles, minified
 - `icons/` and `vendor/`: the files the editor loads at run time
-- `index.php`, `login.php`, `logout.php`, `install.php`, `account.php`,
-  `forgot-password.php`, `reset-password.php`, `login-background.php`,
-  `admin-users.php`, `admin-user.php`, `admin-features.php`, `reports.php`, `rainfall.php`, `docs.php`: the
-  standalone pages, documentation and login background image endpoint
+- `index.php`: the only PHP file in the root, the protected editor page
+- `core/`: the standalone pages, documentation, login background image endpoint,
+  API, settings and router (`core/login.php`, `core/logout.php`, `core/install.php`,
+  `core/account.php`, `core/forgot-password.php`, `core/reset-password.php`,
+  `core/login-background.php`, `core/admin-users.php`, `core/admin-user.php`,
+  `core/admin-features.php`, `core/reports.php`, `core/rainfall.php`,
+  `core/photos.php`, `core/docs.php`, `core/api.php`, `core/router.php`)
 - `assets/icon-192.png`, `assets/icon-512.png`,
   `assets/icon-maskable-512.png`, `assets/apple-touch-icon.png`: app icons
-- `router.php` and `.htaccess`: the sign-in gate for editor files, clean URL routes, old-URL redirects and the friendly 404 page
-- `api.php`, `lib/`, `config.php` and `config.example.php`: the PHP API, SQL
+- `core/router.php` and `.htaccess`: the sign-in gate for editor files, clean URL routes, old-URL redirects and the friendly 404 page
+- `core/api.php`, `core/config.php`, `core/config.example.php` and `lib/`: the PHP API, SQL
   accounts, feature flags and settings
 - `schema.sql` and `bin/`: database setup and upgrade tools plus the
   `send-reminders.php` cron script, ready to run from `dist/`
@@ -365,13 +369,13 @@ To run `dist/`, serve the folder with PHP and the router, then open it in a
 browser:
 
 ```bash
-php -S 127.0.0.1:8790 -t dist dist/router.php
+php -S 127.0.0.1:8790 -t dist dist/index.php
 ```
 
-A fresh copy shows `install.php`. Enter the database details and the first
-administrator account, or copy `dist/config.example.php` to
-`dist/config.local.php` first and set the database login. A rebuild keeps an
-existing `dist/config.local.php`.
+A fresh copy shows the install page. Enter the database details and the first
+administrator account, or copy `dist/core/config.example.php` to
+`dist/core/config.local.php` first and set the database login. A rebuild keeps an
+existing `dist/core/config.local.php`.
 
 ## Tables
 
@@ -708,10 +712,10 @@ default: **On hover**, full labels, and every layer on.
 - Set `key_secret` in the `weather` block, or set `FARM_WEATHER_KEY_SECRET`, to
   encrypt a saved key. Without that it uses `auth.share_secret` or
   `backups.key`.
-- Set `openweather_api_key` in the `weather` block of `config.local.php`, or
+- Set `openweather_api_key` in the `weather` block of `core/config.local.php`, or
   set `FARM_OPENWEATHER_API_KEY` in the environment, to use a config key
   instead. A saved key takes the place of the config key.
-- `provider` in `config.local.php` sets the default source: `forecast` (5-day
+- `provider` in `core/config.local.php` sets the default source: `forecast` (5-day
   key) or `onecall` (One Call 3.0 key, up to 8 days and official alerts). A
   manager can change the source in **Settings → Site settings → Weather API key** with **Save
   source**. A saved source belongs to one farm and takes the place of the
@@ -842,7 +846,7 @@ Run every check with one command:
 bin/check-all.sh
 ```
 
-It copies the app without `config.local.php`, makes a temporary database, sets
+It copies the app without `core/config.local.php`, makes a temporary database, sets
 the `FARM_` database environment variables and starts one temporary PHP server on
 a free local port that serves the copy. Then it runs the PHP checks, the real-API
 browser check, the service worker, PDF, browser smoke, touch profile,

@@ -15,9 +15,10 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once dirname(__DIR__) . '/lib/FarmStore.php';
+require_once __DIR__ . '/api-login.php';
 
 $root = dirname(__DIR__);
-$config = require $root . '/config.php';
+$config = require $root . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 preg_match('/dbname=([^;]+)/', $dsn, $match);
@@ -70,11 +71,20 @@ $copyDir = static function (string $from, string $to) use (&$copyDir): void {
         }
     }
 };
-$request = static function (string $method, string $url, ?array $body = null): array {
+$authCookie = '';
+$authCsrf = '';
+$request = static function (string $method, string $url, ?array $body = null) use (&$authCookie, &$authCsrf): array {
+    $headerText = "Content-Type: application/json\r\nX-Farm-Request: 1\r\n";
+    if ($authCookie !== '') {
+        $headerText .= 'Cookie: ' . $authCookie . "\r\n";
+    }
+    if ($authCsrf !== '') {
+        $headerText .= 'X-Farm-CSRF: ' . $authCsrf . "\r\n";
+    }
     $options = [
         'http' => [
             'method' => $method,
-            'header' => "Content-Type: application/json\r\nX-Farm-Request: 1\r\n",
+            'header' => $headerText,
             'ignore_errors' => true,
             'timeout' => 10,
         ],
@@ -112,11 +122,15 @@ try {
     if (!mkdir($webRoot, 0777, true) && !is_dir($webRoot)) {
         throw new RuntimeException('Could not make the web root.');
     }
+    if (!mkdir($webRoot . '/core', 0777, true) && !is_dir($webRoot . '/core')) {
+        throw new RuntimeException('Could not make the core folder.');
+    }
     foreach (['api.php', 'config.php'] as $file) {
-        if (!copy($root . '/' . $file, $webRoot . '/' . $file)) {
-            throw new RuntimeException('Could not copy ' . $file);
+        if (!copy($root . '/core/' . $file, $webRoot . '/core/' . $file)) {
+            throw new RuntimeException('Could not copy core/' . $file);
         }
     }
+    file_put_contents($webRoot . '/api.php', "<?php\nrequire __DIR__ . '/core/api.php';\n");
     $copyDir($root . '/lib', $webRoot . '/lib');
 
     $store = new FarmStore($pdo, $prefix);
@@ -288,6 +302,16 @@ try {
         'FARM_TABLE_PREFIX' => $prefix,
         'FARM_UPLOAD_DIR' => $uploadDir,
         'FARM_BACKUP_DIR' => $tempRoot . '/backup',
+        'FARM_AUTH_MODE' => 'login',
+        'FARM_AUTH_USERS' => json_encode([
+            'check-manager' => [
+                'name' => 'Check Manager',
+                'password_hash' => password_hash('check-pass-123', PASSWORD_DEFAULT),
+                'role' => 'manager',
+                'farms' => '*',
+            ],
+        ], JSON_UNESCAPED_SLASHES),
+        'FARM_SESSION_NAME' => 'farm_newfollow_check_' . $suffix,
     ]);
     $proc = proc_open(
         [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $webRoot],
@@ -299,18 +323,25 @@ try {
     if (!is_resource($proc)) {
         throw new RuntimeException('Could not start the temporary PHP server.');
     }
-    $api = 'http://127.0.0.1:' . $port . '/api.php';
+    $base = 'http://127.0.0.1:' . $port;
+    $api = $base . '/api.php';
     $ready = false;
     for ($try = 0; $try < 50; $try += 1) {
-        [$status, $raw] = $request('GET', $api . '?resource=harvest-report&farm=1');
-        if ($status === 200) {
+        [$status] = $request('GET', $api . '?resource=auth');
+        if ($status > 0) {
             $ready = true;
-            $apiReport = json_decode($raw, true);
             break;
         }
         usleep(100000);
     }
-    $apiReport = $apiReport ?? [];
+    if (!$ready) {
+        throw new RuntimeException('The temporary PHP server did not start.');
+    }
+    $login = farmApiLogin($base, 'check-manager', 'check-pass-123');
+    $authCookie = $login['cookie'];
+    $authCsrf = $login['csrf'];
+    [$status, $raw] = $request('GET', $api . '?resource=harvest-report&farm=1');
+    $apiReport = json_decode($raw, true);
     $apiRows = array_values(array_filter($apiReport['rows'] ?? [], static fn (array $row): bool => (int) ($row['feature_id'] ?? 0) === (int) $east['id']));
     $check(
         'the API harvest report route returns the totals',

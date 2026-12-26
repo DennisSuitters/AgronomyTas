@@ -15,7 +15,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once dirname(__DIR__) . '/lib/FarmStore.php';
 
-$config = require dirname(__DIR__) . '/config.php';
+$config = require dirname(__DIR__) . '/core/config.php';
 $options = getopt('', ['farm:', 'force']);
 $onlyFarm = (int) ($options['farm'] ?? 0);
 $force = array_key_exists('force', $options);

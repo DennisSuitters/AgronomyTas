@@ -20,7 +20,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $root = dirname(__DIR__);
-$config = require $root . '/config.php';
+$config = require $root . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 preg_match('/dbname=([^;]+)/', $dsn, $match);
@@ -306,9 +306,9 @@ foreach ($tableRows($copySection) as $cells) {
         continue;
     }
     foreach ($tokenMatch[1] as $token) {
-        if ($token === 'config.local.php') {
-            if (!is_file($root . '/dist/config.example.php')) {
-                $copyProblems[] = 'dist/config.example.php is missing';
+        if (basename($token) === 'config.local.php') {
+            if (!is_file($root . '/dist/core/config.example.php')) {
+                $copyProblems[] = 'dist/core/config.example.php is missing';
             }
             continue;
         }
@@ -844,11 +844,15 @@ try {
     $check('all JS and HTML examples parse', $snippetProblems === [], implode('; ', array_slice($snippetProblems, 0, 3)));
 
     $distRoot = $root . '/dist';
-    foreach (['api.php', 'config.php', 'config.example.php', 'farm-editor.js', 'farm-editor.css'] as $file) {
+    if (!mkdir($farmRoot . '/core', 0777, true) && !is_dir($farmRoot . '/core')) {
+        throw new RuntimeException('Could not make the embedded core folder.');
+    }
+    foreach (['core/api.php', 'core/config.php', 'core/config.example.php', 'farm-editor.js', 'farm-editor.css'] as $file) {
         if (!copy($distRoot . '/' . $file, $farmRoot . '/' . $file)) {
             throw new RuntimeException('Could not copy dist/' . $file);
         }
     }
+    file_put_contents($farmRoot . '/api.php', "<?php\nrequire __DIR__ . '/core/api.php';\n");
     foreach (['icons', 'lib', 'vendor'] as $dir) {
         $copyDir($distRoot . '/' . $dir, $farmRoot . '/' . $dir);
     }

@@ -20,7 +20,7 @@ if (PHP_SAPI !== 'cli') {
 require_once dirname(__DIR__) . '/lib/FarmStore.php';
 require_once dirname(__DIR__) . '/lib/FarmAccess.php';
 
-$config = require dirname(__DIR__) . '/config.php';
+$config = require dirname(__DIR__) . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 preg_match('/dbname=([^;]+)/', $dsn, $match);
@@ -83,11 +83,15 @@ try {
         @unlink($seedBackup);
     }
     $pdo->exec("DELETE FROM `{$prefix}meta` WHERE name = 'auto_backup_at:1'");
+    if (!mkdir($tempRoot . '/core', 0777, true) && !is_dir($tempRoot . '/core')) {
+        throw new RuntimeException('Could not make the core folder.');
+    }
     foreach (['api.php', 'config.php'] as $file) {
-        if (!copy($root . '/' . $file, $tempRoot . '/' . $file)) {
-            throw new RuntimeException('Could not copy ' . $file);
+        if (!copy($root . '/core/' . $file, $tempRoot . '/core/' . $file)) {
+            throw new RuntimeException('Could not copy core/' . $file);
         }
     }
+    file_put_contents($tempRoot . '/api.php', "<?php\nrequire __DIR__ . '/core/api.php';\n");
     foreach (['FarmStore.php', 'FarmApi.php', 'FarmAccounts.php', 'FarmMail.php', 'FarmAccess.php', 'password_compat.php', 'geometry.php'] as $file) {
         if (!copy($root . '/lib/' . $file, $tempRoot . '/lib/' . $file)) {
             throw new RuntimeException('Could not copy lib/' . $file);

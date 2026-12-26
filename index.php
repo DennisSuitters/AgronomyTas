@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+/* The built-in server uses this file as its router. */
+if (PHP_SAPI === 'cli-server' && !defined('FARM_ROUTER_ACTIVE')) {
+    require __DIR__ . '/core/router.php';
+    exit;
+}
+
 require_once __DIR__ . '/lib/FarmRuntime.php';
 
 $config = FarmRuntime::loadConfig();
@@ -8,15 +14,10 @@ $mode = strtolower(trim((string) ($config['auth']['mode'] ?? 'login')));
 $standaloneLogin = false;
 $theme = 'light';
 
-/**
- * The built-in server needs router.php for clean routes. Without it, PHP sends
- * missing clean paths to index.php, so use the .php files to avoid a loop.
- */
-$cleanRoutes = PHP_SAPI !== 'cli-server' || !empty($_SERVER['FARM_ROUTED']);
 $installed = FarmRuntime::isInstalled($config);
 // A fresh folder falls back to the installation page.
 if (!$installed) {
-    header('Location: ' . ($cleanRoutes ? 'install' : 'install.php'), true, 302);
+    header('Location: install', true, 302);
     exit;
 }
 
@@ -25,7 +26,7 @@ if ($mode === 'login' || $mode === 'cms') {
     $user = $access->user();
     if ($user === null) {
         $query = $access->expiredReason() !== '' ? '?expired=1' : '';
-        header('Location: ' . ($cleanRoutes ? 'login' : 'login.php') . $query, true, 302);
+        header('Location: login' . $query, true, 302);
         exit;
     }
     $standaloneLogin = $mode === 'login';

@@ -38,9 +38,10 @@ for file in farm-editor.js farm-editor.css; do
   fi
 done
 
-for file in api.php config.php index.php login.php logout.php install.php \
-    account.php forgot-password.php reset-password.php login-background.php \
-    admin-users.php admin-user.php admin-features.php reports.php rainfall.php docs.php router.php .htaccess \
+for file in index.php .htaccess \
+    core/api.php core/config.php core/login.php core/logout.php core/install.php \
+    core/account.php core/forgot-password.php core/reset-password.php core/login-background.php \
+    core/admin-users.php core/admin-user.php core/admin-features.php core/reports.php core/rainfall.php core/photos.php core/docs.php core/router.php \
     sw.js manifest.webmanifest assets/logo.svg assets/icon-192.png assets/icon-512.png \
     assets/icon-maskable-512.png assets/apple-touch-icon.png uploads/login/.htaccess \
     lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \
@@ -53,7 +54,7 @@ for file in api.php config.php index.php login.php logout.php install.php \
   fi
 done
 
-if [ ! -f dist/config.example.php ] || [ ! -f dist/index.html ] || [ ! -f dist/version.txt ] || [ ! -f dist/VERSION ] || [ ! -f dist/LICENSE ] \
+if [ ! -f dist/core/config.example.php ] || [ ! -f dist/index.html ] || [ ! -f dist/version.txt ] || [ ! -f dist/VERSION ] || [ ! -f dist/LICENSE ] \
     || [ ! -f dist/bin/load-schema.php ] || [ ! -f dist/bin/migrate.php ] \
     || [ ! -f dist/bin/send-reminders.php ] || [ ! -f dist/schema.sql ]; then
   echo "dist/ is missing a required file. Run bin/build-dist.sh."
@@ -65,8 +66,8 @@ if ! grep -q 'viewport-fit=cover' dist/index.html || ! grep -q 'index.php' dist/
   echo "dist/index.html must point at index.php and keep viewport-fit=cover."
   status=1
 fi
-if ! grep -q "'mode' => 'login'" dist/config.example.php; then
-  echo "dist/config.example.php must show the standalone login mode."
+if ! grep -q "'mode' => 'login'" dist/core/config.example.php; then
+  echo "dist/core/config.example.php must show the standalone login mode."
   status=1
 fi
 
@@ -82,7 +83,7 @@ fi
 
 # The built-in router must serve the pages and redirect old .php addresses.
 ROUTE_PORT="$("$PHP" -r '$s = stream_socket_server("tcp://127.0.0.1:0", $errno, $errstr); echo substr(strrchr(stream_socket_get_name($s, false), ":"), 1); fclose($s);')"
-"$PHP" -S "127.0.0.1:$ROUTE_PORT" -t dist dist/router.php >/dev/null 2>&1 &
+"$PHP" -S "127.0.0.1:$ROUTE_PORT" -t dist dist/core/router.php >/dev/null 2>&1 &
 ROUTE_PID=$!
 "$PHP" -r '
   $base = "http://127.0.0.1:" . $argv[1];
@@ -100,7 +101,7 @@ ROUTE_PID=$!
   foreach (["/reports", "/rainfall", "/preferences"] as $path) {
     $code = $fetchStatus($path);
     if (!in_array($code, [200, 301, 302, 303], true)) {
-      echo "dist route $path returned $code. Check dist/router.php.\n";
+      echo "dist route $path returned $code. Check dist/core/router.php.\n";
       $fail = true;
     }
   }
