@@ -40,6 +40,9 @@ $phrases = [
     'Use Fit selection to frame every selected item, and Zoom to point to move the map close to one point.',
     'Use Link to neighbour corner to join a point to a nearby corner of another area again.',
     'To divide along a boundary edge, choose Follow a boundary edge.',
+    'The eID report lists each selected animal with its health, withdrawals, movements and treatments.',
+    'Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once.',
+    'Saved destinations show as choices in movement note fields.',
 ];
 
 $failures = 0;

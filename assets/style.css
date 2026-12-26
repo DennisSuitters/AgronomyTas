@@ -862,6 +862,117 @@ body[data-theme="hc"] {
   flex: 0 0 auto;
 }
 
+.fe-eid-scan {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 12px 6px;
+}
+
+.fe-eid-scan .fe-search {
+  flex: 1 1 auto;
+}
+
+.fe-eid-scan select {
+  width: 100px;
+  flex: 0 0 auto;
+  height: 34px;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid var(--fe-line-strong);
+  border-radius: 7px;
+  background: var(--fe-panel);
+  color: var(--fe-ink);
+  font-size: 0.75rem;
+}
+
+.fe-eid-status {
+  margin: 0;
+  padding: 0 12px 8px;
+}
+
+.fe-eid-field {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.fe-eid-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fe-eid-report-scan .fe-eid-scan {
+  padding: 0;
+}
+
+.fe-eid-exit-form {
+  max-width: 560px;
+  gap: 10px;
+}
+
+.fe-eid-exit-form .fe-eid-exit-submit {
+  align-self: flex-start;
+}
+
+.fe-eid-destinations {
+  display: grid;
+  gap: 8px;
+  max-width: 560px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--fe-line);
+}
+
+.fe-eid-destinations h4 {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.fe-eid-destination-add {
+  display: flex;
+  gap: 6px;
+  align-items: end;
+}
+
+.fe-eid-destination-add .fe-field {
+  flex: 1 1 auto;
+}
+
+.fe-eid-destination-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fe-eid-destination-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--fe-line);
+  border-radius: 999px;
+  background: var(--fe-panel-soft);
+  font-size: 0.75rem;
+}
+
+.fe-eid-animal {
+  margin-top: 10px;
+}
+
+.fe-eid-animal > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.fe-eid-animal h4 {
+  margin: 10px 0 4px;
+  font-size: 0.8125rem;
+}
+
 .fe-animal-list {
   flex: 1;
   min-height: 0;
@@ -3974,7 +4085,9 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
     color: #000 !important;
     box-shadow: none !important;
   }
-  .fe-app.is-report-open .fe-report-actions { display: none !important; }
+  .fe-app.is-report-open .fe-report-actions,
+  .fe-app.is-report-open .fe-eid-report-scan,
+  .fe-app.is-report-open .fe-eid-exit { display: none !important; }
   .fe-report-section { break-inside: avoid; page-break-inside: avoid; }
   .fe-report-table thead { display: table-header-group; }
   .fe-report-table tr { break-inside: avoid; page-break-inside: avoid; }

@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>eID check</title>
+<!--
+  Check eID recording, USB serial input and the eID movement and clearance
+  report with a fake API. The page reads and writes no farm data.
+  Run: bin/check-all.sh browser:eid.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="eID farm" data-storage-key="check-eid"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { normaliseEid, findAnimalByEid, eidReportAnimals, eidReportRows } from '../assets/eid.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+function feature(id, name) {
+  return {
+    id, farm_id: 1, name, category: 'pasture', geometry_type: 'polygon',
+    crop_type: '', fence_type: '', asset_type: '', irrigation_type: '', water_supply_type: '',
+    color: '#8a9a5b', notes: '', planted_on: '', harvest_on: '', gates: [],
+    points: [[-37.65, 144.75], [-37.65, 144.752], [-37.648, 144.752], [-37.648, 144.75]],
+    area_sqm: 40000, length_m: 0, svg: '', version: 1, created_at: '', updated_at: '',
+  };
+}
+function animal(id, eid, name, extra = {}) {
+  return {
+    id, farm_id: 1, eid, name, species: 'Cattle', sex: 'female', dob: '',
+    weight_kg: null, health: 'healthy', health_notes: '', area_id: null, lat: null, lng: null,
+    status: 'active', status_date: '', status_note: '', version: 1, created_at: '', updated_at: '',
+    ...extra,
+  };
+}
+
+const farms = [{
+  id: 1, name: 'eID farm', area_unit: 'hectares', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {},
+  movement_destinations: ['Bendigo sale yard', 'Shepparton abattoir'], version: 1, created_at: '',
+}];
+const animals = [
+  animal(11, '982000000000111', 'Bess', {
+    area_id: 1, sex: 'female', health: 'watch', health_notes: 'Lame left front',
+    withdrawal: {
+      active: true, until: '2026-12-30', meat_until: '2026-12-30', milk_until: '2027-01-05',
+      medicines: ['Penicillin'],
+    },
+  }),
+  animal(12, '982000000000222', 'Daisy', { sex: 'female', health: 'healthy' }),
+  animal(13, '982000000000333', 'Old mate', { sex: 'male', health: 'healthy', status: 'sold' }),
+];
+const movements = [
+  {
+    id: 1, animal_id: 11, animal_eid: '982000000000111', animal_name: 'Bess',
+    move_date: '2026-12-01', kind: 'move', from_area_id: null, from_area_name: 'Home farm',
+    to_area_id: 1, to_area_name: 'North paddock', note: 'From Home farm',
+  },
+  {
+    id: 2, animal_id: 11, animal_eid: '982000000000111', animal_name: 'Bess',
+    move_date: '2026-12-20', kind: 'sale', from_area_id: 1, from_area_name: 'North paddock',
+    to_area_id: null, to_area_name: '', note: 'Sale yard — Bendigo',
+  },
+  {
+    id: 3, animal_id: 12, animal_eid: '982000000000222', animal_name: 'Daisy',
+    move_date: '2026-12-10', kind: 'purchase', from_area_id: null, from_area_name: '',
+    to_area_id: 1, to_area_name: 'North paddock', note: 'Bought at Wangaratta',
+  },
+];
+const animalRecords = [
+  {
+    id: 1, animal_id: 11, animal_eid: '982000000000111', animal_name: 'Bess',
+    kind: 'treatment', record_date: '2026-12-18', medicine: 'Penicillin', dose: '10 ml',
+    withdrawal_until: '2026-12-30', meat_withdrawal_until: '2026-12-30',
+    milk_withdrawal_until: '2027-01-05', note: 'Lame leg',
+  },
+  {
+    id: 2, animal_id: 11, animal_eid: '982000000000111', animal_name: 'Bess',
+    kind: 'weight', record_date: '2026-12-19', weight_kg: 520, medicine: '', dose: '', note: '',
+  },
+];
+const calls = [];
+const confirmCalls = [];
+window.confirm = (message) => { confirmCalls.push(String(message)); return true; };
+let nextMovementId = 10;
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const body = init.body ? JSON.parse(String(init.body)) : {};
+  calls.push({ method, resource, body });
+  if (resource === 'farms') {
+    const id = Number(url.searchParams.get('id') || 0);
+    const farm = farms.find((item) => item.id === id) || farms[0];
+    if (method === 'PATCH') {
+      Object.assign(farm, body);
+      delete farm.base_version;
+      farm.version = (farm.version || 1) + 1;
+      return json(farm);
+    }
+    if (id) return json(farm);
+    return json(farms);
+  }
+  if (resource === 'features') return json([feature(1, 'North paddock')]);
+  if (resource === 'livestock') return json(animals);
+  if (resource === 'reminders') return json([]);
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'animal-movements') {
+    if (method === 'POST') {
+      const animal = animals.find((item) => Number(item.id) === Number(body.animal_id));
+      if (!animal) return json({ error: 'Animal not found.' }, 404);
+      const row = {
+        id: nextMovementId++, animal_id: animal.id, animal_eid: animal.eid, animal_name: animal.name,
+        move_date: body.move_date || '2026-12-26', kind: body.kind || 'move',
+        from_area_id: animal.area_id ?? null, from_area_name: animal.area_id ? 'North paddock' : null,
+        to_area_id: body.to_area_id ?? null, to_area_name: null, note: String(body.note || ''),
+        created_at: '',
+      };
+      movements.unshift(row);
+      animal.status = row.kind === 'sale' ? 'sold' : row.kind === 'transfer' ? 'transferred' : animal.status;
+      animal.status_date = row.move_date;
+      animal.status_note = row.note;
+      return json(row, 201);
+    }
+    return json(movements);
+  }
+  if (resource === 'animal-records') return json(animalRecords);
+  return json([]);
+};
+
+const log = [];
+const check = (name, pass, detail = '') => {
+  log.push(`${pass ? 'PASS' : 'FAIL'} ${name}${pass ? '' : ' :: ' + detail}`);
+};
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason)));
+
+function fakeSerialPort() {
+  const encoder = new TextEncoder();
+  let controller = null;
+  const readable = new ReadableStream({
+    start(next) { controller = next; },
+  });
+  return {
+    opened: null,
+    closed: false,
+    readable,
+    async open(options) { this.opened = options; },
+    async close() { this.closed = true; },
+    push(text) { controller.enqueue(encoder.encode(text)); },
+  };
+}
+
+const mount = document.getElementById('farm');
+let editor = null;
+(async () => {
+  try {
+    /* Pure helpers. */
+    check('normaliseEid removes outer spaces and control characters',
+      normaliseEid(' \t9820\r\n') === '9820' && normaliseEid('   ') === '' && normaliseEid('a'.repeat(60)).length === 40,
+      JSON.stringify([normaliseEid(' \t9820\r\n'), normaliseEid('   ')]));
+    check('findAnimalByEid ignores case and outer spaces',
+      findAnimalByEid(animals, ' 982000000000111\n')?.id === 11
+        && findAnimalByEid([{ id: 1, eid: 'abc-1' }], 'ABC-1')?.id === 1
+        && findAnimalByEid(animals, 'missing') === null,
+      'lookup by eID failed');
+    check('eidReportAnimals uses active animals or the selected animals',
+      eidReportAnimals(animals, []).map((a) => a.id).join(',') === '11,12'
+        && eidReportAnimals(animals, [11, 13]).map((a) => a.id).join(',') === '11,13',
+      eidReportAnimals(animals, []).map((a) => a.id).join(','));
+    const pureRows = eidReportRows(eidReportAnimals(animals, [11]), movements, animalRecords);
+    check('eidReportRows joins movements and records newest first',
+      pureRows.length === 1 && pureRows[0].movements[0].move_date === '2026-12-20'
+        && pureRows[0].records[0].record_date === '2026-12-19'
+        && pureRows[0].records.length === 2,
+      JSON.stringify(pureRows.map((row) => [row.movements.map((m) => m.move_date), row.records.map((r) => r.record_date)])));
+
+    editor = createFarmEditor(mount, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'eID farm', storageKey: 'check-eid',
+    });
+    await until(() => editor.getState().animals.length === 3, 'animals loaded');
+
+    /* Panel scan box. */
+    let scan = document.querySelector('[data-el="eid-scan"]');
+    check('the Livestock panel has an eID scan box and USB reader controls',
+      Boolean(scan) && Boolean(document.querySelector('[data-el="eid-baud"]'))
+        && Boolean(document.querySelector('[data-action="eid-serial"]')),
+      'scan controls missing');
+    check('the scan hint names keyboard readers and USB serial readers',
+      /keyboard reader/i.test(document.querySelector('[data-eid-status]')?.textContent || '')
+        && /USB serial reader/i.test(document.querySelector('[data-eid-status]')?.textContent || ''),
+      document.querySelector('[data-eid-status]')?.textContent || '');
+
+    scan.value = ' 982000000000111\r\n';
+    scan.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const knownForm = await until(() => {
+      const form = document.querySelector('form[data-form="animal"]');
+      return form && form.dataset.id === '11' ? form : null;
+    }, 'known eID opens animal');
+    check('scanning a known eID opens that animal and selects it',
+      knownForm.querySelector('[name="eid"]').value === '982000000000111'
+        && editor.getState().selectedAnimalIds.join(',') === '11'
+        && scan.value === '',
+      `selected ${editor.getState().selectedAnimalIds.join(',')} value ${scan.value}`);
+
+    scan.value = '982000000000999\n';
+    scan.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const newForm = await until(() => {
+      const form = document.querySelector('form[data-form="animal"]');
+      return form && form.dataset.id === ''
+        && form.querySelector('[name="eid"]')?.value === '982000000000999' ? form : null;
+    }, 'new animal form with eID');
+    check('scanning a new eID opens a new animal form with the tag filled in',
+      newForm.dataset.id === '' && newForm.querySelector('[name="eid"]').value === '982000000000999'
+        && /Add a new record/.test(document.querySelector('[data-eid-status]')?.textContent || ''),
+      document.querySelector('[data-eid-status]')?.textContent || '');
+
+    scan.value = '982000000000111';
+    scan.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => /belongs to Bess/.test(document.querySelector('[data-eid-status]')?.textContent || ''), 'duplicate eID warning in new form');
+    check('scanning an existing eID into a new animal form fills the field and warns about the duplicate',
+      newForm.querySelector('[name="eid"]').value === '982000000000111'
+        && /belongs to Bess/.test(document.querySelector('[data-eid-status]')?.textContent || '')
+        && document.querySelector('form[data-form="animal"]')?.dataset.id === '',
+      document.querySelector('[data-eid-status]')?.textContent || '');
+
+    /* Keyboard reader into the animal form. */
+    click(document.querySelector('[data-animal-row="11"]'));
+    await until(() => document.querySelector('form[data-form="animal"]')?.dataset.id === '11', 'open animal again');
+    const focusButton = document.querySelector('form[data-form="animal"] [data-action="eid-focus"]');
+    click(focusButton);
+    check('Scan eID focuses the eID field for a keyboard reader',
+      document.activeElement === document.querySelector('form[data-form="animal"] [name="eid"]')
+        && /Ready\. Scan the tag now\./.test(document.querySelector('[data-eid-status]')?.textContent || ''),
+      document.activeElement?.getAttribute('name') || String(document.activeElement?.tagName));
+    const eidField = document.querySelector('form[data-form="animal"] [name="eid"]');
+    eidField.value = '982000000000222';
+    eidField.dispatchEvent(new Event('input', { bubbles: true }));
+    check('the animal form eID field accepts a typed or scanned tag',
+      eidField.value === '982000000000222', eidField.value);
+    const movementNote = document.querySelector('form[data-form="animal-movement"] [name="note"]');
+    const movementListId = movementNote?.getAttribute('list') || '';
+    check('animal movement notes offer the saved destinations',
+      Boolean(movementListId)
+        && [...(document.getElementById(movementListId)?.querySelectorAll('option') || [])]
+          .some((option) => option.value === 'Bendigo sale yard'),
+      movementListId || 'no list');
+
+    /* USB serial reader with a fake port. */
+    const port = fakeSerialPort();
+    const serialDescriptor = Object.getOwnPropertyDescriptor(navigator, 'serial');
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      get: () => ({ requestPort: async () => port }),
+    });
+    change(document.querySelector('[data-el="eid-baud"]'), '115200');
+    click(document.querySelector('[data-action="eid-serial"]'));
+    await until(() => document.querySelector('[data-action="eid-serial"]')?.getAttribute('aria-pressed') === 'true'
+      && /Listening on the USB reader/.test(document.querySelector('[data-eid-status]')?.textContent || ''), 'USB reader started');
+    check('USB reader connects at the chosen baud rate and changes the button state',
+      port.opened?.baudRate === 115200
+        && /Stop USB reader/.test(document.querySelector('[data-action="eid-serial"]')?.textContent || '')
+        && document.querySelector('[data-el="eid-baud"]')?.disabled === true,
+      JSON.stringify({ opened: port.opened, button: document.querySelector('[data-action="eid-serial"]')?.textContent }));
+    port.push('982000000000222\r\n982000000000111\n');
+    await wait(150);
+    check('a tag line from the USB reader opens the matching animal',
+      editor.getState().selectedAnimalIds.join(',') === '11'
+        && document.querySelector('form[data-form="animal"]')?.dataset.id === '11',
+      `selected ${editor.getState().selectedAnimalIds.join(',')} form ${document.querySelector('form[data-form="animal"]')?.dataset.id}`);
+    click(document.querySelector('[data-action="eid-serial"]'));
+    await until(() => document.querySelector('[data-action="eid-serial"]')?.getAttribute('aria-pressed') === 'false', 'USB reader stopped');
+    check('Stop USB reader closes the port and resets the control',
+      port.closed === true && /USB reader stopped\./.test(document.querySelector('[data-eid-status]')?.textContent || '')
+        && document.querySelector('[data-el="eid-baud"]')?.disabled === false,
+      JSON.stringify({ closed: port.closed, status: document.querySelector('[data-eid-status]')?.textContent }));
+    if (serialDescriptor) Object.defineProperty(navigator, 'serial', serialDescriptor);
+    else delete navigator.serial;
+
+    /* eID report. */
+    const clearSelection = document.querySelector('[data-group-clear]') || document.querySelector('[data-clear-selection]');
+    if (clearSelection) click(clearSelection);
+    await until(() => editor.getState().selectedAnimalIds.length === 0, 'selection cleared');
+    const close = document.querySelector('[data-report-close]');
+    if (close) click(close);
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.dataset.action = 'eid-report';
+    trigger.hidden = true;
+    document.querySelector('.fe-app')?.appendChild(trigger);
+    click(trigger);
+    trigger.remove();
+    const eidCard = () => document.querySelector('[data-report-kind="eid"]');
+    await until(() => eidCard(), 'eID report');
+    await until(() => eidCard()?.querySelector('[data-eid-row="11"]') && eidCard()?.querySelector('[data-eid-row="12"]')
+      && !/Loading/.test(eidCard()?.textContent || ''), 'eID report rows');
+    const report = eidCard();
+    const reportRows = [...report.querySelectorAll('[data-eid-row]')].map((row) => row.dataset.eidRow);
+    check('the report shows all active animals by default, with selected count and movements',
+      reportRows.join(',') === '11,12'
+        && !report.querySelector('[data-eid-row="13"]')
+        && /eID movement and clearance report/.test(report.querySelector('#fe-report-title')?.textContent || '')
+        && /2 animals/.test(report.querySelector('.fe-report-head')?.textContent || ''),
+      `rows ${reportRows.join(',')}`);
+    const bessRow = report.querySelector('[data-eid-row="11"]');
+    const bessDetail = report.querySelector('[data-eid-details-section]');
+    check('the summary shows health, withdrawal and the last movement',
+      /Bess/.test(bessRow?.textContent || '')
+        && /Watch/.test(bessRow?.textContent || '')
+        && /Withdrawal until 2026-12-30/.test(bessRow?.textContent || '')
+        && /2026-12-20 · Sale/.test(bessRow?.textContent || '')
+        && /982000000000111/.test(bessRow?.textContent || ''),
+      (bessRow?.textContent || 'no row').replace(/\s+/g, ' ').trim());
+    check('the detail lists health notes, movements with destination note and treatments and weights',
+      /Lame left front/.test(bessDetail?.textContent || '')
+        && /Sale yard — Bendigo/.test(bessDetail?.textContent || '')
+        && /Home farm/.test(bessDetail?.textContent || '')
+        && /North paddock/.test(bessDetail?.textContent || '')
+        && /Penicillin/.test(bessDetail?.textContent || '')
+        && /Lame leg/.test(bessDetail?.textContent || '')
+        && /520 kg/.test(bessDetail?.textContent || '')
+        && /2026-12-19/.test(bessDetail?.textContent || ''),
+      (bessDetail?.textContent || 'no detail').replace(/\s+/g, ' ').trim().slice(0, 240));
+    check('the report has print and CSV export buttons',
+      Boolean(report.querySelector('[data-report-print]')) && Boolean(report.querySelector('[data-action="eid-export"]')),
+      'missing report buttons');
+
+    const reportScan = () => document.querySelector('[data-eid-report-scan]');
+    reportScan().focus();
+    reportScan().value = '982000000000333';
+    reportScan().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => document.querySelector('[data-eid-row="13"]'), 'sold animal added to report');
+    check('scanning an eID in the report adds that animal to the selected report',
+      [...document.querySelectorAll('[data-report-kind="eid"] [data-eid-row]')].map((row) => row.dataset.eidRow).join(',') === '13'
+        && /Sold/.test(document.querySelector('[data-eid-row="13"]')?.textContent || '')
+        && editor.getState().selectedAnimalIds.includes(13)
+        && /Added Old mate to the report\./.test(document.querySelector('[data-eid-report-status]')?.textContent || '')
+        && document.activeElement?.matches('[data-eid-report-scan]'),
+      `selection ${editor.getState().selectedAnimalIds.join(',')} status ${document.querySelector('[data-eid-report-status]')?.textContent} focus ${document.activeElement?.tagName}`);
+
+    reportScan().value = ' 982000000000333\n';
+    reportScan().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => document.querySelector('[data-eid-row="11"]') && !document.querySelector('[data-eid-row="13"]'), 'animal removed from report');
+    check('scanning the same eID again removes it and the report falls back to active animals',
+      editor.getState().selectedAnimalIds.length === 0
+        && /No animals are selected\. The report shows all active animals\./.test(document.querySelector('[data-eid-report-status]')?.textContent || ''),
+      `selection ${editor.getState().selectedAnimalIds.join(',')} status ${document.querySelector('[data-eid-report-status]')?.textContent}`);
+
+    reportScan().value = '000000000000000';
+    reportScan().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => /No animal has eID 000000000000000\./.test(document.querySelector('[data-eid-report-status]')?.textContent || ''), 'unknown eID message');
+    check('an unknown eID in the report shows a message and keeps the rows',
+      document.querySelectorAll('[data-eid-row]').length === 2,
+      document.querySelector('[data-eid-report-status]')?.textContent || '');
+
+    /* Selection from the Livestock list limits the report. */
+    click(document.querySelector('[data-report-close]'));
+    await until(() => !document.querySelector('[data-report-kind="eid"]'), 'report closed');
+    const daisyBox = document.querySelector('[data-select-animal="12"]');
+    daisyBox.checked = true;
+    daisyBox.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => editor.getState().selectedAnimalIds.join(',') === '12', 'Daisy selected');
+    const trigger2 = document.createElement('button');
+    trigger2.type = 'button';
+    trigger2.dataset.action = 'eid-report';
+    trigger2.hidden = true;
+    document.querySelector('.fe-app')?.appendChild(trigger2);
+    click(trigger2);
+    trigger2.remove();
+    await until(() => eidCard()?.querySelector('[data-eid-row="12"]')
+      && !/Loading/.test(eidCard()?.textContent || ''), 'selected report rows');
+    check('the report lists only the animals ticked in the Livestock list',
+      [...document.querySelectorAll('[data-eid-row]')].map((row) => row.dataset.eidRow).join(',') === '12'
+        && /Showing 1 selected animal\./.test(document.querySelector('[data-eid-report-status]')?.textContent || ''),
+      [...document.querySelectorAll('[data-eid-row]')].map((row) => row.dataset.eidRow).join(','));
+
+    /* CSV export. */
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const originalClick = HTMLAnchorElement.prototype.click;
+    let exportedBlob = null;
+    URL.createObjectURL = (blob) => { exportedBlob = blob; return 'blob:check-eid'; };
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = function () {};
+    click(document.querySelector('[data-action="eid-export"]'));
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+    HTMLAnchorElement.prototype.click = originalClick;
+    const csv = exportedBlob ? await exportedBlob.text() : '';
+    check('CSV export includes the eID, health, withdrawal and movement columns',
+      /^eid,name,species,sex,status/m.test(csv)
+        && /982000000000222/.test(csv)
+        && /"Daisy"/.test(csv)
+        && /"Bought at Wangaratta"/.test(csv)
+        && /movement_count/.test(csv)
+        && /treatment_count/.test(csv),
+      csv.replace(/\r?\n/g, ' | ').slice(0, 700));
+
+    /* Saved destinations show as choices and can be managed in the report. */
+    const destinationLabels = () => [...document.querySelectorAll('[data-eid-destinations] .fe-eid-destination-list li span')]
+      .map((node) => node.textContent.trim());
+    const destinationValues = () => [...(document.getElementById('fe-eid-destination-options')?.querySelectorAll('option') || [])]
+      .map((option) => option.value);
+    check('the exit note and movement notes use the saved destination choices',
+      document.querySelector('[data-eid-exit-section] [name="note"]')?.getAttribute('list') === 'fe-eid-destination-options'
+        && destinationValues().includes('Bendigo sale yard')
+        && destinationValues().includes('Shepparton abattoir')
+        && destinationLabels().join('|') === 'Bendigo sale yard|Shepparton abattoir',
+      JSON.stringify({ values: destinationValues(), labels: destinationLabels() }));
+
+    const destinationAddStart = calls.length;
+    document.querySelector('[data-eid-destination-new]').value = 'Corowa property';
+    click(document.querySelector('[data-action="eid-destination-add"]'));
+    await until(() => destinationLabels().includes('Corowa property')
+      && calls.slice(destinationAddStart).some((call) => call.method === 'PATCH' && call.resource === 'farms'
+        && Array.isArray(call.body.movement_destinations) && call.body.movement_destinations.includes('Corowa property')),
+    'destination added');
+    check('a destination can be added to the farm list from the report',
+      destinationLabels().join('|') === 'Bendigo sale yard|Shepparton abattoir|Corowa property'
+        && document.activeElement?.matches('[data-eid-destination-new]'),
+      JSON.stringify({ labels: destinationLabels(), focus: document.activeElement?.tagName }));
+
+    const destinationRemoveStart = calls.length;
+    click(document.querySelector('[data-action="eid-destination-remove"][aria-label="Remove Shepparton abattoir"]'));
+    await until(() => !destinationLabels().includes('Shepparton abattoir')
+      && calls.slice(destinationRemoveStart).some((call) => call.method === 'PATCH' && call.resource === 'farms'
+        && Array.isArray(call.body.movement_destinations) && !call.body.movement_destinations.includes('Shepparton abattoir')),
+    'destination removed');
+    check('a destination can be removed from the farm list',
+      destinationLabels().join('|') === 'Bendigo sale yard|Corowa property'
+        && !destinationValues().includes('Shepparton abattoir'),
+      JSON.stringify({ labels: destinationLabels(), values: destinationValues() }));
+
+    /* Record a sale or transfer from the report while scanning. */
+    const exitForm = () => document.querySelector('[data-report-kind="eid"] form[data-form="eid-exit"]');
+    check('the report has a sale or transfer form for the selected animals',
+      Boolean(exitForm())
+        && /Record sale for selected animals \(1\)/.test(exitForm().querySelector('button[type="submit"]')?.textContent || '')
+        && exitForm().querySelector('button[type="submit"]')?.disabled === false,
+      exitForm()?.textContent || 'no form');
+
+    reportScan().focus();
+    reportScan().value = '982000000000222';
+    reportScan().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => editor.getState().selectedAnimalIds.length === 0
+      && document.querySelector('[data-report-kind="eid"] form[data-form="eid-exit"] button[type="submit"]')?.disabled === true,
+    'empty selection disables exit button');
+    check('the exit button is off when no animals are selected',
+      /Scan or tick animals to select them first\./.test(exitForm()?.textContent || ''),
+      exitForm()?.textContent || 'no form');
+
+    reportScan().focus();
+    reportScan().value = '982000000000222';
+    reportScan().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => editor.getState().selectedAnimalIds.join(',') === '12'
+      && document.querySelector('[data-report-kind="eid"] form[data-form="eid-exit"] button[type="submit"]')?.disabled === false,
+    'Daisy selected for exit');
+    const saleForm = exitForm();
+    change(saleForm.querySelector('[name="kind"]'), 'sale');
+    change(saleForm.querySelector('[name="move_date"]'), '2026-12-26');
+    const saleNote = saleForm.querySelector('[name="note"]');
+    saleNote.value = 'Bendigo sale yard';
+    saleNote.dispatchEvent(new Event('input', { bubbles: true }));
+    const saleStart = calls.length;
+    saleForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => calls.slice(saleStart).some((call) => call.method === 'POST'
+      && call.resource === 'animal-movements' && Number(call.body.animal_id) === 12), 'sale movement posted');
+    await until(() => /Sold/.test(document.querySelector('[data-eid-row="12"]')?.textContent || '')
+      && /Bendigo sale yard/.test(document.querySelector('[data-eid-details-section]')?.textContent || ''), 'sale shown in report');
+    const salePost = calls.slice(saleStart).find((call) => call.method === 'POST'
+      && call.resource === 'animal-movements' && Number(call.body.animal_id) === 12);
+    check('a sale from the report saves the date and destination for the selected animal',
+      salePost?.body.kind === 'sale' && salePost?.body.move_date === '2026-12-26'
+        && salePost?.body.note === 'Bendigo sale yard'
+        && editor.getState().animals.find((animal) => animal.id === 12)?.status === 'sold'
+        && /Recorded sale for 1 animal\./.test(document.querySelector('[data-eid-report-status]')?.textContent || '')
+        && /Recorded sale for 1 animal\./.test(document.querySelector('[data-eid-status]')?.textContent || ''),
+      JSON.stringify({ salePost, status: document.querySelector('[data-eid-report-status]')?.textContent }));
+
+    reportScan().focus();
+    reportScan().value = '982000000000222';
+    reportScan().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => editor.getState().selectedAnimalIds.length === 0, 'Daisy removed from selection');
+    reportScan().focus();
+    reportScan().value = '982000000000111';
+    reportScan().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => editor.getState().selectedAnimalIds.join(',') === '11'
+      && Boolean(exitForm()), 'Bess selected for transfer');
+    const transferForm = exitForm();
+    change(transferForm.querySelector('[name="kind"]'), 'transfer');
+    check('the exit button names the chosen movement type',
+      /Record transfer for selected animals \(1\)/.test(transferForm.querySelector('button[type="submit"]')?.textContent || ''),
+      transferForm.querySelector('button[type="submit"]')?.textContent || '');
+    change(transferForm.querySelector('[name="move_date"]'), '2026-12-27');
+    const transferNote = transferForm.querySelector('[name="note"]');
+    transferNote.value = 'Shepparton abattoir';
+    transferNote.dispatchEvent(new Event('input', { bubbles: true }));
+    const transferStart = calls.length;
+    transferForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => calls.slice(transferStart).some((call) => call.method === 'POST'
+      && call.resource === 'animal-movements' && Number(call.body.animal_id) === 11), 'transfer movement posted');
+    await until(() => /Transferred/.test(document.querySelector('[data-eid-row="11"]')?.textContent || '')
+      && /Shepparton abattoir/.test(document.querySelector('[data-eid-details-section]')?.textContent || ''), 'transfer shown in report');
+    const transferPost = calls.slice(transferStart).find((call) => call.method === 'POST'
+      && call.resource === 'animal-movements' && Number(call.body.animal_id) === 11);
+    const carriesDestinationPatch = (name) => calls.some((call) => call.method === 'PATCH' && call.resource === 'farms'
+      && Array.isArray(call.body.movement_destinations) && call.body.movement_destinations.includes(name));
+    await until(() => destinationLabels().includes('Shepparton abattoir')
+      && destinationValues().includes('Shepparton abattoir') && carriesDestinationPatch('Shepparton abattoir'), 'new exit destination saved');
+    check('a new destination in the exit form is added to the saved list',
+      destinationLabels().join('|') === 'Bendigo sale yard|Corowa property|Shepparton abattoir'
+        && carriesDestinationPatch('Shepparton abattoir'),
+      JSON.stringify({ labels: destinationLabels(), values: destinationValues() }));
+    check('a transfer for an animal in withdrawal asks for confirmation and records the transfer',
+      transferPost?.body.kind === 'transfer' && transferPost?.body.move_date === '2026-12-27'
+        && transferPost?.body.note === 'Shepparton abattoir' && transferPost?.body.confirm_withdrawal === true
+        && confirmCalls.some((message) => /withdrawal/i.test(message))
+        && /Transferred/.test(document.querySelector('[data-eid-row="11"]')?.textContent || ''),
+      JSON.stringify({ transferPost, confirms: confirmCalls }));
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    editor.destroy();
+    editor = null;
+  } catch (error) {
+    check('the check ran to the end', false, (error?.message || String(error)) + (errors.length ? ' :: ' + errors.join(' | ') : ''));
+    if (editor) editor.destroy();
+  }
+
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `EID ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

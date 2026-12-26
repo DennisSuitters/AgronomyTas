@@ -18,6 +18,6 @@ FarmPage::begin('Reports', $user, ['base' => $base]);
 FarmPage::editorMount(
     'reports',
     'Reports',
-    'Treatment register, herd report, medicine use, harvest yield, rainfall chart, grazing plan, weights, sale-ready list, QR labels, farm map pack, scouting issues, data checks and audit report.'
+    'Treatment register, herd report, medicine use, harvest yield, rainfall chart, grazing plan, weights, sale-ready list, eID movement and clearance report, QR labels, farm map pack, scouting issues, data checks and audit report.'
 );
 FarmPage::end();

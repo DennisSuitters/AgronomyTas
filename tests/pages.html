@@ -239,7 +239,7 @@ const backLinkOk = (panel) => {
       }, 'reports page');
       const buttons = [...reportsPanel.querySelectorAll('.fe-layer-tools [data-action]')];
       check('the reports page shows every report button',
-        buttons.length === 13 && buttons.every((button) => button.textContent.trim().length > 0),
+        buttons.length === 14 && buttons.every((button) => button.textContent.trim().length > 0),
         `${buttons.length} buttons`);
       check('the reports page has a back link to the map', backLinkOk(reportsPanel), reportsPanel.querySelector('.fe-layer-head')?.textContent || '');
       check('the reports page does not show the map layers list',

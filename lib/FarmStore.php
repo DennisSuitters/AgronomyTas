@@ -5,7 +5,7 @@ require_once __DIR__ . '/geometry.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 28;
+    public const SCHEMA_VERSION = 30;
     public const CATEGORIES = ['pasture', 'crop', 'garden', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
     public const ASSET_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Shed', 'Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
     public const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
@@ -23,7 +23,7 @@ final class FarmStore
     public const ANIMAL_RECORD_KINDS = ['treatment', 'weight'];
     public const ANIMAL_STATUSES = ['active', 'sold', 'dead', 'transferred'];
     public const MOVEMENT_KINDS = ['move', 'birth', 'purchase', 'sale', 'death', 'transfer'];
-    private const BACKUP_FARM_KEYS = ['name', 'area_unit', 'distance_unit', 'timezone', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views'];
+    private const BACKUP_FARM_KEYS = ['name', 'area_unit', 'distance_unit', 'timezone', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'movement_destinations'];
     private const SHARE_LINK_COLUMNS = 'id, farm_id, label, view_name, expires_at, created_by, revoked_at, layers, hide_notes, passcode_hash, open_count, first_used_at, last_used_at, last_ip, created_at';
     public const CATEGORY_COLORS = [
         'pasture' => '#8a9a5b',
@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS `$farms` (
     `label_names_only` TINYINT(1) NOT NULL DEFAULT 0,
     `layer_labels` VARCHAR(255) NOT NULL DEFAULT '{}',
     `saved_views` VARCHAR(4000) NOT NULL DEFAULT '[]',
+    `movement_destinations` VARCHAR(4000) NOT NULL DEFAULT '[]',
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `archived_at` DATETIME NULL DEFAULT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -417,8 +418,11 @@ SQL);
         if (!$this->columnExists($farms, 'saved_views')) {
             $this->pdo->exec("ALTER TABLE `$farms` ADD COLUMN `saved_views` VARCHAR(4000) NOT NULL DEFAULT '[]' AFTER `layer_labels`");
         }
+        if (!$this->columnExists($farms, 'movement_destinations')) {
+            $this->pdo->exec("ALTER TABLE `$farms` ADD COLUMN `movement_destinations` VARCHAR(4000) NOT NULL DEFAULT '[]' AFTER `saved_views`");
+        }
         if (!$this->columnExists($farms, 'version')) {
-            $this->pdo->exec("ALTER TABLE `$farms` ADD COLUMN `version` INT UNSIGNED NOT NULL DEFAULT 1 AFTER `saved_views`");
+            $this->pdo->exec("ALTER TABLE `$farms` ADD COLUMN `version` INT UNSIGNED NOT NULL DEFAULT 1 AFTER `movement_destinations`");
         }
         if (!$this->columnExists($farms, 'archived_at')) {
             $this->pdo->exec("ALTER TABLE `$farms` ADD COLUMN `archived_at` DATETIME NULL DEFAULT NULL AFTER `version`");
@@ -855,6 +859,7 @@ SQL);
         );
 
         $this->migrateGateIds();
+        $this->migrateWeatherSettings();
 
         // Write the version last so a failed migration runs again on the next request.
         $this->metaSet('schema_version', (string) self::SCHEMA_VERSION);
@@ -928,7 +933,7 @@ SQL);
     {
         $where = $archivedOnly ? 'WHERE f.archived_at IS NOT NULL' : 'WHERE f.archived_at IS NULL';
         $stmt = $this->pdo->query(
-            "SELECT f.id, f.name, f.area_unit, f.distance_unit, f.timezone, f.label_mode, f.label_names_only, f.layer_labels, f.saved_views, f.version, f.archived_at, f.created_at,
+            "SELECT f.id, f.name, f.area_unit, f.distance_unit, f.timezone, f.label_mode, f.label_names_only, f.layer_labels, f.saved_views, f.movement_destinations, f.version, f.archived_at, f.created_at,
                 (SELECT COUNT(*) FROM `{$this->features}` x WHERE x.farm_id = f.id AND x.deleted_at IS NULL) AS feature_count,
                 (SELECT COUNT(*) FROM `{$this->livestock}` a WHERE a.farm_id = f.id AND a.deleted_at IS NULL) AS animal_count
              FROM `{$this->farms}` f {$where} ORDER BY f.name COLLATE utf8mb4_unicode_ci"
@@ -948,6 +953,7 @@ SQL);
             'label_names_only' => (bool) $row['label_names_only'],
             'layer_labels' => json_decode((string) $row['layer_labels'], true) ?: [],
             'saved_views' => is_array($decodedViews = json_decode((string) ($row['saved_views'] ?? '[]'), true)) ? $decodedViews : [],
+            'movement_destinations' => is_array($decodedDest = json_decode((string) ($row['movement_destinations'] ?? '[]'), true)) ? $decodedDest : [],
             'version' => (int) $row['version'],
             'archived' => ($row['archived_at'] ?? null) !== null,
             'archived_at' => $row['archived_at'] ?? null,
@@ -960,7 +966,7 @@ SQL);
     private function farmById(int $id): ?array
     {
         $stmt = $this->pdo->prepare(
-            "SELECT f.id, f.name, f.area_unit, f.distance_unit, f.timezone, f.label_mode, f.label_names_only, f.layer_labels, f.saved_views, f.version, f.archived_at, f.created_at,
+            "SELECT f.id, f.name, f.area_unit, f.distance_unit, f.timezone, f.label_mode, f.label_names_only, f.layer_labels, f.saved_views, f.movement_destinations, f.version, f.archived_at, f.created_at,
                 (SELECT COUNT(*) FROM `{$this->features}` x WHERE x.farm_id = f.id AND x.deleted_at IS NULL) AS feature_count,
                 (SELECT COUNT(*) FROM `{$this->livestock}` a WHERE a.farm_id = f.id AND a.deleted_at IS NULL) AS animal_count
              FROM `{$this->farms}` f WHERE f.id = ?"
@@ -1004,6 +1010,7 @@ SQL);
             'label_names_only' => false,
             'layer_labels' => [],
             'saved_views' => [],
+            'movement_destinations' => [],
             'version' => 1,
             'archived' => false,
             'archived_at' => null,
@@ -1134,19 +1141,48 @@ SQL);
             }
         }
         $viewsJson = json_encode($savedViews, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $destinations = $farm['movement_destinations'] ?? [];
+        if (array_key_exists('movement_destinations', $body)) {
+            $raw = $body['movement_destinations'];
+            if (!is_array($raw) || count($raw) > 40) {
+                throw new FarmStoreError(400, 'Choose 40 destinations or fewer.');
+            }
+            $destinations = [];
+            $seenDestinations = [];
+            foreach ($raw as $item) {
+                if (!is_string($item)) {
+                    throw new FarmStoreError(400, 'Each destination must be text.');
+                }
+                $label = trim($item);
+                if ($label === '') {
+                    continue;
+                }
+                if (mb_strlen($label) > 80) {
+                    throw new FarmStoreError(400, 'Keep each destination name to 80 characters or fewer.');
+                }
+                $destKey = mb_strtolower($label);
+                if (isset($seenDestinations[$destKey])) {
+                    continue;
+                }
+                $seenDestinations[$destKey] = true;
+                $destinations[] = $label;
+            }
+        }
+        $destinationsJson = json_encode(array_values($destinations), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         $stmt = $this->pdo->prepare(
             "UPDATE `{$this->farms}` SET name = ?, area_unit = ?, distance_unit = ?, timezone = ?, label_mode = ?,"
-            . " label_names_only = ?, layer_labels = ?, saved_views = ?, version = version + 1 WHERE id = ?"
+            . " label_names_only = ?, layer_labels = ?, saved_views = ?, movement_destinations = ?, version = version + 1 WHERE id = ?"
         );
         $stmt->execute([
-            $name, $areaUnit, $distanceUnit, $timezone, $labelMode, $labelNamesOnly ? 1 : 0, $layerJson, $viewsJson, $id,
+            $name, $areaUnit, $distanceUnit, $timezone, $labelMode, $labelNamesOnly ? 1 : 0, $layerJson, $viewsJson, $destinationsJson, $id,
         ]);
 
         if ($name !== $farm['name'] || $areaUnit !== $farm['area_unit'] || $distanceUnit !== $farm['distance_unit']
             || $timezone !== ($farm['timezone'] ?? 'UTC')
             || $labelMode !== $farm['label_mode'] || $labelNamesOnly !== $farm['label_names_only']
-            || $layerLabels !== $farm['layer_labels'] || $savedViews !== ($farm['saved_views'] ?? [])) {
+            || $layerLabels !== $farm['layer_labels'] || $savedViews !== ($farm['saved_views'] ?? [])
+            || $destinations !== ($farm['movement_destinations'] ?? [])) {
             $before = [
                 'name' => $farm['name'],
                 'area_unit' => $farm['area_unit'],
@@ -1156,6 +1192,7 @@ SQL);
                 'label_names_only' => (bool) $farm['label_names_only'],
                 'layer_labels' => $farm['layer_labels'],
                 'saved_views' => $farm['saved_views'] ?? [],
+                'movement_destinations' => $farm['movement_destinations'] ?? [],
             ];
             $this->log(
                 'farm', $id, 'update', "Changed settings for {$name}.",
@@ -3421,6 +3458,25 @@ SQL);
             $seen[$id] = true;
         }
         return $gates;
+    }
+
+    /** Move saved weather keys, source and key test from one farm to the whole site. */
+    private function migrateWeatherSettings(): void
+    {
+        foreach (['openweather_api_key', 'weather_provider', 'weather_key_test'] as $globalKey) {
+            $prefix = $globalKey . ':';
+            $length = strlen($prefix);
+            $stmt = $this->pdo->prepare(
+                "SELECT value FROM `{$this->meta}` WHERE LEFT(name, ?) = ? AND value <> '' ORDER BY updated_at DESC, name ASC LIMIT 1"
+            );
+            $stmt->execute([$length, $prefix]);
+            $value = $stmt->fetchColumn();
+            if ($value !== false && $this->metaGet($globalKey) === null) {
+                $this->metaSet($globalKey, (string) $value);
+            }
+            $delete = $this->pdo->prepare("DELETE FROM `{$this->meta}` WHERE LEFT(name, ?) = ?");
+            $delete->execute([$length, $prefix]);
+        }
     }
 
     /** Add stable ids to gates saved before gate ids existed. */
@@ -6096,6 +6152,7 @@ SQL);
                 'name' => 'Farm name', 'area_unit' => 'Area unit', 'distance_unit' => 'Distance unit',
                 'timezone' => 'Time zone', 'label_mode' => 'Label choice', 'label_names_only' => 'Names only',
                 'layer_labels' => 'Layer labels', 'saved_views' => 'Saved views',
+                'movement_destinations' => 'Destinations',
             ],
             'record' => [
                 'feature_id' => 'Area', 'kind' => 'Type', 'record_date' => 'Date', 'note' => 'Note',
@@ -6201,6 +6258,10 @@ SQL);
             $names = array_map(static fn ($view): string => is_array($view) ? (string) ($view['name'] ?? 'View') : (string) $view, $value);
             return count($value) . ' ' . (count($value) === 1 ? 'view' : 'views')
                 . ($names ? ': ' . implode(', ', array_slice($names, 0, 3)) . (count($names) > 3 ? '…' : '') : '');
+        }
+        if ($field === 'movement_destinations' && is_array($value)) {
+            return count($value) . ' ' . (count($value) === 1 ? 'destination' : 'destinations')
+                . ($value ? ': ' . implode(', ', array_slice($value, 0, 3)) . (count($value) > 3 ? '…' : '') : '');
         }
         if (is_array($value)) {
             if ($field === 'layer_labels') {
@@ -6481,7 +6542,7 @@ SQL);
                 throw new FarmStoreError(404, 'Farm not found.');
             }
             $body = ['base_version' => $current['version']];
-            foreach (['name', 'area_unit', 'distance_unit', 'timezone', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views'] as $field) {
+            foreach (['name', 'area_unit', 'distance_unit', 'timezone', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'movement_destinations'] as $field) {
                 if (array_key_exists($field, $before)) {
                     $body[$field] = $before[$field];
                 }
@@ -8001,6 +8062,7 @@ SQL);
                 'label_names_only' => (bool) $farmRow['label_names_only'],
                 'layer_labels' => $farmRow['layer_labels'],
                 'saved_views' => $farmRow['saved_views'],
+                'movement_destinations' => $farmRow['movement_destinations'] ?? [],
             ];
         }
 
@@ -9043,7 +9105,7 @@ SQL);
 
     private function savedWeatherKey(): string
     {
-        $raw = trim((string) ($this->metaGet('openweather_api_key:' . $this->farmId) ?? ''));
+        $raw = trim((string) ($this->metaGet('openweather_api_key') ?? ''));
         if (str_starts_with($raw, 'FARMENC1:')) {
             return $this->decryptWeatherKey($raw);
         }
@@ -9066,7 +9128,7 @@ SQL);
 
     private function weatherProvider(): string
     {
-        $saved = strtolower(trim((string) ($this->metaGet('weather_provider:' . $this->farmId) ?? '')));
+        $saved = strtolower(trim((string) ($this->metaGet('weather_provider') ?? '')));
         if (in_array($saved, ['forecast', 'onecall'], true)) {
             return $saved;
         }
@@ -9123,6 +9185,12 @@ SQL);
     {
         $stmt = $this->pdo->prepare("DELETE FROM `{$this->meta}` WHERE name LIKE ? AND name <> ?");
         $stmt->execute(['weather_cache:' . $this->farmId . ':%', $keep ?? '']);
+    }
+
+    /** Remove saved forecasts for every farm after a site-wide key or source change. */
+    private function clearAllWeatherCaches(): void
+    {
+        $this->pdo->exec("DELETE FROM `{$this->meta}` WHERE name LIKE 'weather_cache:%'");
     }
 
     /** Saved weather location for this farm, or null to use the farm centre. */
@@ -9236,7 +9304,7 @@ SQL);
     /** Last key test result: ok, message and time in UTC. */
     private function weatherKeyTest(): ?array
     {
-        $raw = json_decode((string) ($this->metaGet('weather_key_test:' . $this->farmId) ?? ''), true);
+        $raw = json_decode((string) ($this->metaGet('weather_key_test') ?? ''), true);
         if (!is_array($raw) || !isset($raw['at'])) {
             return null;
         }
@@ -9250,7 +9318,7 @@ SQL);
     /** Save the result of the last weather key test for the Settings page. */
     public function recordWeatherKeyTest(bool $ok, string $message): void
     {
-        $this->metaSet('weather_key_test:' . $this->farmId, json_encode([
+        $this->metaSet('weather_key_test', json_encode([
             'ok' => $ok,
             'message' => mb_substr(trim($message), 0, 240),
             'at' => gmdate('c'),
@@ -9316,17 +9384,17 @@ SQL);
     public function setWeatherApiKey(string $key): array
     {
         $key = trim($key);
-        $metaKey = 'openweather_api_key:' . $this->farmId;
+        $metaKey = 'openweather_api_key';
         if ($key === '') {
             $this->metaDelete($metaKey);
-            $this->clearWeatherCache();
+            $this->clearAllWeatherCaches();
             return $this->weatherSettings();
         }
         if (!preg_match('/^[A-Za-z0-9_-]{8,100}$/', $key)) {
             throw new FarmStoreError(400, 'Paste a valid OpenWeatherMap API key.');
         }
         $this->metaSet($metaKey, $this->encryptWeatherKey($key));
-        $this->clearWeatherCache();
+        $this->clearAllWeatherCaches();
         $settings = $this->weatherSettings();
         if ($this->weatherProvider() === 'onecall') {
             try {
@@ -9347,7 +9415,8 @@ SQL);
         if (!in_array($provider, ['forecast', 'onecall'], true)) {
             throw new FarmStoreError(400, 'Choose 5-day forecast or One Call 3.0.');
         }
-        $this->metaSet('weather_provider:' . $this->farmId, $provider);
+        $this->metaSet('weather_provider', $provider);
+        $this->clearAllWeatherCaches();
         return $this->weatherSettings();
     }
 

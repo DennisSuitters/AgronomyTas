@@ -24,6 +24,8 @@ SET NAMES utf8mb4;
 -- One row for each farm. Every other table points at a farm with farm_id.
 -- area_unit, distance_unit and label_mode keep the choices a farm's users have
 -- made, so every browser that opens the farm sees them.
+-- movement_destinations keeps saved sale yards, abattoirs and properties for
+-- animal movement notes as a JSON list of names.
 CREATE TABLE IF NOT EXISTS `{{prefix}}farms` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(120) NOT NULL,
@@ -34,6 +36,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}farms` (
     `label_names_only` TINYINT(1) NOT NULL DEFAULT 0,
     `layer_labels` VARCHAR(255) NOT NULL DEFAULT '{}',
     `saved_views` VARCHAR(4000) NOT NULL DEFAULT '[]',
+    `movement_destinations` VARCHAR(4000) NOT NULL DEFAULT '[]',
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `archived_at` DATETIME NULL DEFAULT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
