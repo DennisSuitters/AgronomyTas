@@ -98,6 +98,8 @@ final class FarmPage
         <nav aria-label="Main">
             <a href="<?= $base ?>">Map</a>
             <a href="<?= $base ?>photos">Photos</a>
+            <a href="<?= $base ?>chemical-stock">Chemical stock</a>
+            <a href="<?= $base ?>feed-stock">Feed stock</a>
             <a href="<?= $base ?>account">Settings</a>
             <a href="<?= $base ?>reports">Reports</a>
             <a href="<?= $base ?>rainfall">Rainfall</a>
@@ -118,7 +120,7 @@ final class FarmPage
         <?php endif; ?>
     </header>
     <main class="page-main">
-        <?php foreach (FarmRuntime::takeFlashes() as $flash): ?>
+        <?php foreach (FarmRuntime::takeFlashes('') as $flash): ?>
             <?php $type = in_array($flash['type'] ?? '', ['ok', 'warn', 'error'], true) ? $flash['type'] : 'ok'; ?>
             <div class="alert alert-<?= self::escape($type) ?>" role="<?= $type === 'ok' ? 'status' : 'alert' ?>">
                 <?= self::escape($flash['message'] ?? '') ?>
@@ -173,6 +175,15 @@ final class FarmPage
 </body>
 </html>
 <?php
+    }
+
+    /** Show flashes and errors for one page section. */
+    public static function sectionFlashes(string $section): void
+    {
+        foreach (FarmRuntime::takeFlashes($section) as $flash) {
+            $type = in_array($flash['type'] ?? '', ['ok', 'warn', 'error', 'info'], true) ? $flash['type'] : 'ok';
+            self::alert($type, (string) ($flash['message'] ?? ''));
+        }
     }
 
     public static function alert(string $type, string $message, string $id = ''): void
@@ -417,6 +428,10 @@ table.data th, table.data td { text-align: left; padding: 10px 12px; border-bott
 table.data th { background: #f1f5f9; font-size: .9rem; }
 table.data tr:last-child td { border-bottom: 0; }
 table.data.users-table th, table.data.users-table td { white-space: nowrap; vertical-align: middle; padding: 8px 10px; }
+table.data.notify-table { min-width: 0; }
+table.data.notify-table th, table.data.notify-table td { vertical-align: middle; }
+table.data.notify-table th:not(:first-child), table.data.notify-table td:not(:first-child) { width: 96px; text-align: center; }
+.field .notify-table input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; accent-color: var(--brand, #2f5d8a); vertical-align: middle; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .82rem; font-weight: 700; border: 1px solid; }
 .badge.on { color: var(--ok); background: var(--ok-bg); border-color: #86efac; }
 .badge.off { color: var(--error); background: var(--error-bg); border-color: #fca5a5; }

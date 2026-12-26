@@ -13,6 +13,16 @@ require_once dirname(__DIR__) . '/lib/FarmPage.php';
 
 $config = FarmRuntime::loadConfig();
 $base = FarmRuntime::baseUrl($config);
+$user = null;
+$authMode = strtolower(trim((string) ($config['auth']['mode'] ?? 'login')));
+if (($authMode === 'login' || $authMode === 'cms') && FarmRuntime::isInstalled()) {
+    try {
+        [$store, $accounts, $access, $pdo] = FarmRuntime::openApp($config);
+        $user = $access->user();
+    } catch (Throwable) {
+        $user = null;
+    }
+}
 
 /** Add stable heading IDs, section anchors and focusable table regions. */
 function docsDecorate(string $html, string $base = ''): string
@@ -280,7 +290,7 @@ HTML,
 </ul>
 <p>Reports include the herd report, weight and withdrawal report, medicine report and treatment register. Each can be filtered, printed or exported as CSV.</p>
 <p><strong>eID movement &amp; clearance</strong> opens from the reports panel. It works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It has From, To, Animal status and Movement type filters. It prints with the farm PIC and ABN and exports CSV for sale yards, abattoirs and slaughter houses. Use Export full CSV for one row for each movement, treatment and weight. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date, a destination note and optional waybill, truck and driver details. The report asks once for all selected animals still in withdrawal. The report updates the animal status to sold or transferred. Saved destinations show as choices in movement note fields.</p>
-<p><strong>Chemical stock</strong> in farm tools stores product name, active ingredient, batch, quantity, unit, low stock level and expiry date. It shows low stock and expiry warnings, and the daily digest includes them. <strong>Weight &amp; withdrawal</strong> includes a withdrawal calendar grouped by end date, and selected animals have a bulk weight record form.</p>
+<p>The <strong>Chemical stock</strong> page stores product name, active ingredient, batch, quantity, unit, low stock level and expiry date. It shows low stock and expiry warnings, and the daily digest includes them. The <strong>Feed stock</strong> page stores feed name, type, batch, quantity, unit, low stock level and best before date. It shows low stock and expiry warnings, and the daily digest includes them. Use the <strong>Add</strong> button to open the form. Each chemical and feed row has an <strong>Edit</strong> button to update its quantity or other fields. <strong>Weight &amp; withdrawal</strong> includes a withdrawal calendar grouped by end date, and selected animals have a bulk weight record form.</p>
 <p><strong>Spray windows</strong> in the weather widget lists calm 3-hour forecast slots for the next 24 hours with wind up to 16 km/h, gusts up to 29 km/h and low rain risk.</p>
 
 <h2>Area records</h2>
@@ -527,7 +537,7 @@ $navBase = $base . 'docs/';
 $indexUrl = $base . 'docs';
 $pageHeading = $slug === 'index' || !$found ? 'AgronomyTas documentation' : $pages[$slug]['title'];
 
-FarmPage::begin('Documentation', null, ['base' => $base]);
+FarmPage::begin('Documentation', $user, ['base' => $base]);
 ?>
 <style>
 .docs-layout { display: grid; gap: 22px; grid-template-columns: 220px minmax(0, 1fr); align-items: start; }

@@ -1649,6 +1649,42 @@ PHP);
             && !str_contains($emailLog, 'other-farm@example.test'),
         json_encode(['status' => $emailNotifyStatus, 'sent' => $emailNotifyResult, 'log' => $emailLog]),
     );
+    $notifyAccounts->createUser([
+        'username' => 'inactivenotify' . $suffix,
+        'name' => 'Inactive Notify',
+        'email' => 'inactive-notify@example.test',
+        'password' => 'NotifyPass123',
+        'role' => 'viewer',
+        'active' => false,
+        'farms' => [$firstFarmId],
+        'notify' => [(string) $firstFarmId => ['email']],
+    ]);
+    $noAccessNotifyUser = $notifyAccounts->createUser([
+        'username' => 'noaccessnotify' . $suffix,
+        'name' => 'No Access Notify',
+        'email' => 'no-access-notify@example.test',
+        'password' => 'NotifyPass123',
+        'role' => 'viewer',
+        'farms' => [$otherNotifyFarmId],
+        'notify' => [(string) $firstFarmId => ['email']],
+    ]);
+    $excludeStatus = $emailNotifyStore->notificationStatus();
+    $check(
+        'inactive users and users without farm access are not alert recipients',
+        (int) ($excludeStatus['email_recipients'] ?? 0) === 1
+            && ($noAccessNotifyUser['notify'] ?? []) === [],
+        json_encode(['status' => $excludeStatus, 'noAccessUser' => $noAccessNotifyUser]),
+    );
+    $duplicateNotifyConfig = $userNotifyConfig;
+    $duplicateNotifyConfig['notifications']['email_to'] = 'notify-user@example.test';
+    $duplicateNotifyStore = new FarmStore($pdo, $prefix, $duplicateNotifyConfig);
+    $duplicateNotifyStore->setFarm($firstFarmId);
+    $duplicateStatus = $duplicateNotifyStore->notificationStatus();
+    $check(
+        'the alert status counts a repeated email recipient once',
+        (int) ($duplicateStatus['email_recipients'] ?? 0) === 1,
+        json_encode($duplicateStatus),
+    );
     @unlink($tempRoot . '/hook.log');
     $notifyAccounts->createUser([
         'username' => 'hookuser' . $suffix,
@@ -1927,6 +1963,29 @@ PHP);
             && ($updatedChemical['expiry_on'] ?? '') === '2030-01-01' && count($chemicalDigest) >= 1
             && count($store->chemicals()) === 1,
         json_encode([$chemical, $updatedChemical, array_values($chemicalDigest)]),
+    );
+    $feed = $store->createFeedStock([
+        'name' => 'Test pellets ' . $suffix, 'feed_type' => 'Pellets', 'batch' => 'F1',
+        'quantity' => 2, 'unit' => 't', 'low_level' => 2, 'expiry_on' => '2020-01-01',
+    ]);
+    $updatedFeed = $store->updateFeedStock((int) $feed['id'], [
+        'quantity' => 12, 'low_level' => 3, 'expiry_on' => '2030-01-01', 'base_version' => $feed['version'],
+    ]);
+    $lowFeed = $store->createFeedStock([
+        'name' => 'Low hay ' . $suffix, 'feed_type' => 'Hay', 'quantity' => 1, 'unit' => 'bales', 'low_level' => 2,
+    ]);
+    $feedDigestItems = $store->notificationDigest();
+    $feedDigest = array_filter($feedDigestItems, static fn (array $item): bool => ($item['kind'] ?? '') === 'feed');
+    $backupFeedPayload = $store->backup();
+    $store->deleteFeedStock((int) $lowFeed['id']);
+    $check(
+        'feed stock saves, updates, warns, backs up and deletes',
+        (float) ($feed['quantity'] ?? 0) === 2.0 && (float) ($updatedFeed['quantity'] ?? 0) === 12.0
+            && ($updatedFeed['unit'] ?? '') === 't' && ($updatedFeed['feed_type'] ?? '') === 'Pellets'
+            && ($updatedFeed['expiry_on'] ?? '') === '2030-01-01' && count($feedDigest) >= 1
+            && count(is_array($backupFeedPayload['feed_stock'] ?? null) ? $backupFeedPayload['feed_stock'] : []) === 2
+            && count($store->feedStock()) === 1,
+        json_encode([$feed, $updatedFeed, array_values($feedDigest), $backupFeedPayload['feed_stock'] ?? null]),
     );
     $tagAnimal = $store->createAnimal([
         'eid' => 'OLD' . $suffix, 'name' => 'Tag test ' . $suffix, 'species' => 'Cattle',

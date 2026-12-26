@@ -41,7 +41,7 @@ done
 for file in index.php .htaccess \
     core/api.php core/config.php core/login.php core/logout.php core/install.php \
     core/account.php core/forgot-password.php core/reset-password.php core/login-background.php \
-    core/admin-users.php core/admin-user.php core/admin-features.php core/reports.php core/rainfall.php core/photos.php core/docs.php core/router.php \
+    core/admin-users.php core/admin-user.php core/admin-features.php core/reports.php core/chemical-stock.php core/feed-stock.php core/rainfall.php core/photos.php core/docs.php core/router.php \
     sw.js manifest.webmanifest assets/logo.svg assets/icon-192.png assets/icon-512.png \
     assets/icon-maskable-512.png assets/apple-touch-icon.png uploads/login/.htaccess \
     lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \

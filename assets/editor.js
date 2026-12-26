@@ -585,7 +585,7 @@ export function createFarmEditor(mount, options = {}) {
   const farmName = options.farmName || data.farmName || 'Briar Ridge Farm';
   const storageKey = options.storageKey || data.storageKey || 'farm-editor-theme';
   const pageViewRaw = String(options.page || data.page || '').trim();
-  const pageView = ['preferences', 'reports', 'rainfall', 'photos'].includes(pageViewRaw) ? pageViewRaw : '';
+  const pageView = ['preferences', 'reports', 'rainfall', 'photos', 'chemical-stock', 'feed-stock'].includes(pageViewRaw) ? pageViewRaw : '';
   const query = new URLSearchParams(window.location.search);
   const initialShareToken = String(query.get('share') || '').trim();
   const lockedReadOnly = options.readOnly === true
@@ -774,6 +774,9 @@ export function createFarmEditor(mount, options = {}) {
     shareInvalid: false,
     treatmentRules: [],
     chemicals: [],
+    feedStock: [],
+    chemicalEditId: 0,
+    feedEditId: 0,
     rainfall: [],
     weather: null,
     weatherSettings: null,
@@ -1073,16 +1076,18 @@ export function createFarmEditor(mount, options = {}) {
                 <option value="hc">High contrast</option>
               </select>
             </label>
+            <button type="button" class="fe-mini" data-el="sign-out" data-action="sign-out" hidden>Sign out</button>
           </div>
           <div class="fe-user-row" data-el="user-row" hidden>
             <span class="fe-user-links">
               <a class="fe-mini" data-el="settings-link" href="account" hidden>Settings</a>
               <a class="fe-mini" data-el="users-link" href="users" hidden>Users</a>
               <a class="fe-mini" data-el="photos-link" href="photos" hidden>Photos</a>
+              <a class="fe-mini" data-el="chemicals-link" href="chemical-stock" hidden>Chemical stock</a>
+              <a class="fe-mini" data-el="feed-link" href="feed-stock" hidden>Feed stock</a>
               <a class="fe-mini" data-el="reports-link" href="reports" hidden>Reports</a>
               <a class="fe-mini" data-el="rainfall-link" href="rainfall" hidden>Rainfall</a>
             </span>
-            <button type="button" class="fe-mini" data-action="sign-out">Sign out</button>
           </div>
           <div data-el="inspector">
             <div class="fe-loading"><span class="fe-spinner" aria-hidden="true"></span>Loading farm data…</div>
@@ -1574,6 +1579,7 @@ export function createFarmEditor(mount, options = {}) {
       pagePanel.hidden = false;
       pagePanel.setAttribute('aria-label', {
         preferences: 'Farm tools panel', reports: 'Report tools', rainfall: 'Rainfall entries', photos: 'Farm photos',
+        'chemical-stock': 'Chemical stock', 'feed-stock': 'Feed stock',
       }[pageView]);
       pageWrap.appendChild(pagePanel);
     }
@@ -2107,12 +2113,15 @@ export function createFarmEditor(mount, options = {}) {
 
   function updateUserUi() {
     if (el['user-row']) el['user-row'].hidden = !serverUserName;
+    if (el['sign-out']) el['sign-out'].hidden = !serverUserName;
     if (el['user-name-wrap']) el['user-name-wrap'].hidden = !serverUserName;
     if (el['user-name']) el['user-name'].textContent = serverUserName;
     if (el['user-role']) el['user-role'].textContent = serverRole ? ` · ${serverRole}` : '';
     if (el['settings-link']) el['settings-link'].hidden = !standaloneLogin || serverRole === 'demo';
     if (el['users-link']) el['users-link'].hidden = !standaloneLogin || serverRole !== 'manager';
     if (el['photos-link']) el['photos-link'].hidden = !standaloneLogin;
+    if (el['chemicals-link']) el['chemicals-link'].hidden = !standaloneLogin;
+    if (el['feed-link']) el['feed-link'].hidden = !standaloneLogin;
     if (el['reports-link']) el['reports-link'].hidden = !standaloneLogin;
     if (el['rainfall-link']) el['rainfall-link'].hidden = !standaloneLogin;
     if (serverRole === 'demo' && el['readonly-banner']) {
@@ -2241,6 +2250,9 @@ export function createFarmEditor(mount, options = {}) {
     state.shareLinks = [];
     state.treatmentRules = [];
     state.chemicals = [];
+    state.feedStock = [];
+    state.chemicalEditId = 0;
+    state.feedEditId = 0;
     state.rainfall = [];
     state.backupSafety = null;
     state.alertStatus = null;
@@ -8210,7 +8222,7 @@ export function createFarmEditor(mount, options = {}) {
 
   function layersFocusSelector(node, panel) {
     if (!node) return '';
-    let selector = nodeFocusSelector(node, ['data-layer', 'data-layer-labels', 'data-label-mode', 'data-label-names-only', 'data-layer-toggle', 'data-view-name', 'data-export-type', 'data-revoke-token', 'data-toggle-webhook', 'data-rotate-webhook', 'data-delete-webhook', 'data-delete-rule', 'data-delete-chemical', 'data-delete-rain', 'data-action']);
+    let selector = nodeFocusSelector(node, ['data-layer', 'data-layer-labels', 'data-label-mode', 'data-label-names-only', 'data-layer-toggle', 'data-view-name', 'data-export-type', 'data-revoke-token', 'data-toggle-webhook', 'data-rotate-webhook', 'data-delete-webhook', 'data-delete-rule', 'data-delete-chemical', 'data-edit-chemical', 'data-delete-feed', 'data-edit-feed', 'data-delete-rain', 'data-action']);
     if (!selector) {
       const form = node.closest?.('form[data-form]');
       if (form && node.name) selector = `form[data-form="${CSS.escape(form.dataset.form)}"] [name="${CSS.escape(node.name)}"]`;
@@ -8218,8 +8230,9 @@ export function createFarmEditor(mount, options = {}) {
     return selector && panel.querySelectorAll(selector).length === 1 ? selector : '';
   }
 
-  function pageShellHtml(body) {
-    return `<div class="fe-layer-head"><a class="fe-btn fe-small fe-ghost" href="./">Back to map</a></div>${body}`;
+  function pageShellHtml(body, backLink = true) {
+    const head = backLink ? '<div class="fe-layer-head"><a class="fe-btn fe-small fe-ghost" href="./">Back to map</a></div>' : '';
+    return `${head}${body}`;
   }
 
   function rainfallLogHtml() {
@@ -8299,26 +8312,13 @@ export function createFarmEditor(mount, options = {}) {
           <button type="submit" class="fe-btn fe-small fe-primary">Add rule</button>
         </form>
       </section>
-      <section class="fe-layer-box" data-chemicals-box>
-        <div class="fe-block-head"><h2>Chemical stock</h2><small data-chemicals-count></small></div>
-        <div data-chemicals-list class="fe-rules-list"></div>
-        <form class="fe-mini-form" data-form="chemical">
-          <div class="fe-form-row">
-            <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Glyphosate 450"></label>
-            <label class="fe-field">Active ingredient <input name="active_ingredient" maxlength="120" placeholder="Optional"></label>
-          </div>
-          <div class="fe-form-row">
-            <label class="fe-field">Batch <input name="batch" maxlength="80" placeholder="Optional"></label>
-            <label class="fe-field">Quantity <input name="quantity" type="number" min="0" step="0.01" inputmode="decimal" required placeholder="0"></label>
-            <label class="fe-field">Unit <select name="unit"><option value="L">L</option><option value="mL">mL</option><option value="kg">kg</option><option value="g">g</option><option value="units">units</option></select></label>
-          </div>
-          <div class="fe-form-row">
-            <label class="fe-field">Low stock level <input name="low_level" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0 = off"></label>
-            <label class="fe-field">Expiry date <input name="expiry_on" type="date"></label>
-          </div>
-          <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
-          <button type="submit" class="fe-btn fe-small fe-primary">Add chemical</button>
-        </form>
+      <section class="fe-layer-box" data-stock-links-box>
+        <div class="fe-block-head"><h2>Stock</h2><small>Separate pages</small></div>
+        <p class="fe-block-hint">Chemical stock and feed stock now have their own pages.</p>
+        <div class="fe-layer-tools">
+          <a class="fe-btn fe-small fe-ghost" href="chemical-stock">Open chemical stock</a>
+          <a class="fe-btn fe-small fe-ghost" href="feed-stock">Open feed stock</a>
+        </div>
       </section>
       ${manage ? `<section class="fe-layer-box" data-access-box>
         <div class="fe-block-head"><h2>API access</h2><small>Tokens and webhooks</small></div>
@@ -8479,6 +8479,78 @@ export function createFarmEditor(mount, options = {}) {
       return [photo.caption, photoLibraryItemLabel(photo), photoEntityLabel(photo.entity_type), photo.taken_at]
         .some((value) => String(value || '').toLowerCase().includes(query));
     });
+  }
+
+  function chemicalStockPageHtml() {
+    return `<section class="fe-layer-box" data-chemicals-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Chemical stock</h2><small data-chemicals-count></small></div>
+        <button type="button" class="fe-btn fe-small fe-primary" data-open-stock-form="chemical" aria-label="Add chemical">Add</button>
+      </div>
+      <div data-chemicals-list class="fe-rules-list"></div>
+      <dialog class="fe-dialog fe-stock-dialog" data-stock-dialog="chemical" aria-labelledby="chemical-stock-form-title">
+        <div class="fe-dialog-card">
+          <h2 id="chemical-stock-form-title" data-stock-dialog-title>Add chemical</h2>
+          <form class="fe-mini-form" data-form="chemical">
+            <input type="hidden" name="id" value="">
+            <div class="fe-form-row">
+              <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Glyphosate 450"></label>
+              <label class="fe-field">Active ingredient <input name="active_ingredient" maxlength="120" placeholder="Optional"></label>
+            </div>
+            <div class="fe-form-row">
+              <label class="fe-field">Batch <input name="batch" maxlength="80" placeholder="Optional"></label>
+              <label class="fe-field">Quantity <input name="quantity" type="number" min="0" step="0.01" inputmode="decimal" required placeholder="0"></label>
+              <label class="fe-field">Unit <select name="unit"><option value="L">L</option><option value="mL">mL</option><option value="kg">kg</option><option value="g">g</option><option value="units">units</option></select></label>
+            </div>
+            <div class="fe-form-row">
+              <label class="fe-field">Low stock level <input name="low_level" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0 = off"></label>
+              <label class="fe-field">Expiry date <input name="expiry_on" type="date"></label>
+            </div>
+            <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
+            <div class="fe-dialog-actions">
+              <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-edit-chemical>Cancel</button>
+              <button type="submit" class="fe-btn fe-small fe-primary">Add chemical</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+    </section>`;
+  }
+
+  function feedStockPageHtml() {
+    return `<section class="fe-layer-box" data-feed-stock-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Feed stock</h2><small data-feed-count></small></div>
+        <button type="button" class="fe-btn fe-small fe-primary" data-open-stock-form="feed" aria-label="Add feed">Add</button>
+      </div>
+      <div data-feed-list class="fe-rules-list"></div>
+      <dialog class="fe-dialog fe-stock-dialog" data-stock-dialog="feed" aria-labelledby="feed-stock-form-title">
+        <div class="fe-dialog-card">
+          <h2 id="feed-stock-form-title" data-stock-dialog-title>Add feed</h2>
+          <form class="fe-mini-form" data-form="feed-stock">
+            <input type="hidden" name="id" value="">
+            <div class="fe-form-row">
+              <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Dairy pellets"></label>
+              <label class="fe-field">Feed type <input name="feed_type" maxlength="80" placeholder="e.g. Pellets, hay, silage"></label>
+            </div>
+            <div class="fe-form-row">
+              <label class="fe-field">Batch <input name="batch" maxlength="80" placeholder="Optional"></label>
+              <label class="fe-field">Quantity <input name="quantity" type="number" min="0" step="0.01" inputmode="decimal" required placeholder="0"></label>
+              <label class="fe-field">Unit <select name="unit"><option value="kg">kg</option><option value="t">t</option><option value="bags">bags</option><option value="bales">bales</option><option value="L">L</option></select></label>
+            </div>
+            <div class="fe-form-row">
+              <label class="fe-field">Low stock level <input name="low_level" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0 = off"></label>
+              <label class="fe-field">Best before <input name="expiry_on" type="date"></label>
+            </div>
+            <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
+            <div class="fe-dialog-actions">
+              <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-edit-feed>Cancel</button>
+              <button type="submit" class="fe-btn fe-small fe-primary">Add feed</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+    </section>`;
   }
 
   function photosPageHtml() {
@@ -8675,11 +8747,25 @@ export function createFarmEditor(mount, options = {}) {
       panel.innerHTML = pageShellHtml(`<section class="fe-layer-box" data-reports-box>
         <div class="fe-block-head"><h2>Reports</h2><small>Date range</small></div>
         ${reportsButtonsHtml()}
-      </section>`);
+      </section>`, false);
       return;
     }
     if (pageView === 'rainfall') {
-      panel.innerHTML = pageShellHtml(rainfallLogHtml());
+      panel.innerHTML = pageShellHtml(rainfallLogHtml(), false);
+      renderLayersExtras();
+      return;
+    }
+    if (pageView === 'chemical-stock') {
+      panel.innerHTML = pageShellHtml(chemicalStockPageHtml(), false);
+      const stockDialog = panel.querySelector('dialog[data-stock-dialog]');
+      if (stockDialog) listen(stockDialog, 'close', () => handleStockDialogClose(stockDialog));
+      renderLayersExtras();
+      return;
+    }
+    if (pageView === 'feed-stock') {
+      panel.innerHTML = pageShellHtml(feedStockPageHtml(), false);
+      const stockDialog = panel.querySelector('dialog[data-stock-dialog]');
+      if (stockDialog) listen(stockDialog, 'close', () => handleStockDialogClose(stockDialog));
       renderLayersExtras();
       return;
     }
@@ -8693,7 +8779,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function loadPageViewData() {
-    if (pageView === 'preferences' || pageView === 'rainfall') void loadLayersExtras();
+    if (pageView === 'preferences' || pageView === 'rainfall' || pageView === 'chemical-stock' || pageView === 'feed-stock') void loadLayersExtras();
     if (pageView === 'preferences') void loadTrash();
     if (pageView === 'photos') void loadPhotoLibrary();
   }
@@ -17397,7 +17483,7 @@ export function createFarmEditor(mount, options = {}) {
   const RESTORE_PREVIEW_ROWS = [
     ['features', 'Areas'], ['animals', 'Animals'], ['records', 'Area records'], ['photos', 'Photos'],
     ['reminders', 'Reminders'], ['animal_records', 'Animal records'], ['animal_movements', 'Movements'],
-    ['rainfall', 'Rainfall records'], ['treatment_rules', 'Treatment rules'], ['chemicals', 'Chemicals'], ['saved_views', 'Saved views'],
+    ['rainfall', 'Rainfall records'], ['treatment_rules', 'Treatment rules'], ['chemicals', 'Chemicals'], ['feed_stock', 'Feed stock'], ['saved_views', 'Saved views'],
     ['history', 'History changes'],
   ];
 
@@ -18657,9 +18743,37 @@ export function createFarmEditor(mount, options = {}) {
       await deleteAnimalMovement(Number(movementDelete.dataset.deleteMovement), Number(form?.dataset.animalId || state.selectedAnimalIds[0] || 0));
       return;
     }
+    const openStockButton = event.target.closest('[data-open-stock-form]');
+    if (openStockButton) {
+      openStockForm(openStockButton.dataset.openStockForm);
+      return;
+    }
+    const editChemicalButton = event.target.closest('[data-edit-chemical]');
+    if (editChemicalButton) {
+      startStockEdit('chemical', Number(editChemicalButton.dataset.editChemical));
+      return;
+    }
+    if (event.target.closest('[data-cancel-edit-chemical]')) {
+      cancelStockEdit('chemical');
+      return;
+    }
     const deleteChemicalButton = event.target.closest('[data-delete-chemical]');
     if (deleteChemicalButton) {
-      await deleteChemical(Number(deleteChemicalButton.dataset.deleteChemical));
+      await deleteStock('chemical', Number(deleteChemicalButton.dataset.deleteChemical));
+      return;
+    }
+    const editFeedButton = event.target.closest('[data-edit-feed]');
+    if (editFeedButton) {
+      startStockEdit('feed', Number(editFeedButton.dataset.editFeed));
+      return;
+    }
+    if (event.target.closest('[data-cancel-edit-feed]')) {
+      cancelStockEdit('feed');
+      return;
+    }
+    const deleteFeedButton = event.target.closest('[data-delete-feed]');
+    if (deleteFeedButton) {
+      await deleteStock('feed', Number(deleteFeedButton.dataset.deleteFeed));
       return;
     }
     const deleteRuleButton = event.target.closest('[data-delete-rule]');
@@ -23083,9 +23197,22 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   async function loadLayersExtras() {
-    if (!state.permissions.edit) return;
     const panel = el['layers-panel'];
     if (!panel) return;
+    if (!state.permissions.edit || state.readOnly) {
+      const stockJobs = [];
+      if (panel.querySelector('[data-chemicals-box]')) {
+        stockJobs.push(request('chemicals').then((rows) => { state.chemicals = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      }
+      if (panel.querySelector('[data-feed-stock-box]')) {
+        stockJobs.push(request('feed-stock').then((rows) => { state.feedStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      }
+      if (stockJobs.length) {
+        await Promise.allSettled(stockJobs);
+        renderLayersExtras();
+      }
+      return;
+    }
     const setText = (selector, text) => {
       const node = panel.querySelector(selector);
       if (node) node.textContent = text;
@@ -23108,7 +23235,12 @@ export function createFarmEditor(mount, options = {}) {
       jobs.push(request('api-tokens').then((rows) => { state.apiTokens = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       jobs.push(request('webhooks').then((rows) => { state.webhooks = Array.isArray(rows) ? rows : []; }).catch(() => {}));
     }
-    jobs.push(request('chemicals').then((rows) => { state.chemicals = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+    if (panel.querySelector('[data-chemicals-box]')) {
+      jobs.push(request('chemicals').then((rows) => { state.chemicals = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+    }
+    if (panel.querySelector('[data-feed-stock-box]')) {
+      jobs.push(request('feed-stock').then((rows) => { state.feedStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+    }
     jobs.push(request('weather-settings').then((result) => {
       state.weatherSettings = result || { configured: false };
     }).catch(() => { state.weatherSettings = { configured: false }; }));
@@ -23205,6 +23337,7 @@ export function createFarmEditor(mount, options = {}) {
         }
       }
     }
+    const canEditStock = Boolean(state.permissions.edit) && !state.readOnly;
     const chemicalsBox = panel.querySelector('[data-chemicals-list]');
     if (chemicalsBox) {
       const chemicals = state.chemicals || [];
@@ -23218,10 +23351,28 @@ export function createFarmEditor(mount, options = {}) {
           const expired = row.expiry_on && String(row.expiry_on) < today;
           const expiring = row.expiry_on && !expired && String(row.expiry_on) <= soon;
           const flags = [low ? 'Low stock' : '', expired ? 'Expired' : '', expiring ? `Expires ${row.expiry_on}` : ''].filter(Boolean);
-          return `<div class="fe-rule-row" data-chemical-row="${row.id}"><span><strong>${escapeHtml(row.name)}</strong> · ${escapeHtml(String(Number(row.quantity).toFixed(2)))} ${escapeHtml(row.unit)}${row.active_ingredient ? ` · ${escapeHtml(row.active_ingredient)}` : ''}${row.batch ? ` · batch ${escapeHtml(row.batch)}` : ''}${row.expiry_on ? ` · expiry ${escapeHtml(row.expiry_on)}` : ''}${row.low_level > 0 ? ` · low level ${escapeHtml(String(Number(row.low_level).toFixed(2)))} ${escapeHtml(row.unit)}` : ''}${row.note ? ` · ${escapeHtml(row.note)}` : ''}${flags.length ? ` · <em class="fe-stock-warning">${escapeHtml(flags.join(' · '))}</em>` : ''}</span><button type="button" class="fe-btn fe-small fe-ghost" data-delete-chemical="${row.id}" aria-label="Delete chemical ${escapeHtml(row.name)}">Delete</button></div>`;
+          return `<div class="fe-rule-row${Number(state.chemicalEditId) === Number(row.id) ? ' is-editing' : ''}" data-chemical-row="${row.id}"><span><strong>${escapeHtml(row.name)}</strong> · ${escapeHtml(String(Number(row.quantity).toFixed(2)))} ${escapeHtml(row.unit)}${row.active_ingredient ? ` · ${escapeHtml(row.active_ingredient)}` : ''}${row.batch ? ` · batch ${escapeHtml(row.batch)}` : ''}${row.expiry_on ? ` · expiry ${escapeHtml(row.expiry_on)}` : ''}${row.low_level > 0 ? ` · low level ${escapeHtml(String(Number(row.low_level).toFixed(2)))} ${escapeHtml(row.unit)}` : ''}${row.note ? ` · ${escapeHtml(row.note)}` : ''}${flags.length ? ` · <em class="fe-stock-warning">${escapeHtml(flags.join(' · '))}</em>` : ''}</span>${canEditStock ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-edit-chemical="${row.id}" aria-label="Edit chemical ${escapeHtml(row.name)}">Edit</button><button type="button" class="fe-btn fe-small fe-ghost" data-delete-chemical="${row.id}" aria-label="Delete chemical ${escapeHtml(row.name)}">Delete</button></span>` : ''}</div>`;
         }).join('')
         : '<p class="fe-block-hint">No chemicals in stock. Add a product to track quantity, low stock and expiry.</p>';
     }
+    const feedBox = panel.querySelector('[data-feed-list]');
+    if (feedBox) {
+      const feedRows = state.feedStock || [];
+      const countNode = panel.querySelector('[data-feed-count]');
+      const today = todayIso();
+      const soon = addDays(today, 30);
+      if (countNode) countNode.textContent = `${feedRows.length} ${feedRows.length === 1 ? 'item' : 'items'}`;
+      feedBox.innerHTML = feedRows.length
+        ? feedRows.map((row) => {
+          const low = Number(row.low_level) > 0 && Number(row.quantity) <= Number(row.low_level);
+          const expired = row.expiry_on && String(row.expiry_on) < today;
+          const expiring = row.expiry_on && !expired && String(row.expiry_on) <= soon;
+          const flags = [low ? 'Low stock' : '', expired ? 'Expired' : '', expiring ? `Expires ${row.expiry_on}` : ''].filter(Boolean);
+          return `<div class="fe-rule-row${Number(state.feedEditId) === Number(row.id) ? ' is-editing' : ''}" data-feed-row="${row.id}"><span><strong>${escapeHtml(row.name)}</strong> · ${escapeHtml(String(Number(row.quantity).toFixed(2)))} ${escapeHtml(row.unit)}${row.feed_type ? ` · ${escapeHtml(row.feed_type)}` : ''}${row.batch ? ` · batch ${escapeHtml(row.batch)}` : ''}${row.expiry_on ? ` · best before ${escapeHtml(row.expiry_on)}` : ''}${row.low_level > 0 ? ` · low level ${escapeHtml(String(Number(row.low_level).toFixed(2)))} ${escapeHtml(row.unit)}` : ''}${row.note ? ` · ${escapeHtml(row.note)}` : ''}${flags.length ? ` · <em class="fe-stock-warning">${escapeHtml(flags.join(' · '))}</em>` : ''}</span>${canEditStock ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-edit-feed="${row.id}" aria-label="Edit feed ${escapeHtml(row.name)}">Edit</button><button type="button" class="fe-btn fe-small fe-ghost" data-delete-feed="${row.id}" aria-label="Delete feed ${escapeHtml(row.name)}">Delete</button></span>` : ''}</div>`;
+        }).join('')
+        : '<p class="fe-block-hint">No feed in stock. Add feed to track quantity, low stock and best before dates.</p>';
+    }
+    syncStockEditForms(panel);
     const rulesBox = panel.querySelector('[data-treatment-rules-list]');
     if (rulesBox) {
       const rules = state.treatmentRules || [];
@@ -23303,7 +23454,8 @@ export function createFarmEditor(mount, options = {}) {
               : focusSelector.startsWith('[data-delete-rule') ? 'form[data-form="treatment-rule"] input[name="species"]'
                 : focusSelector.startsWith('[data-delete-rain') ? 'form[data-form="rainfall"] input[name="rain_date"]'
                   : focusSelector.startsWith('[data-delete-chemical') ? 'form[data-form="chemical"] input[name="name"]'
-                    : '';
+                    : focusSelector.startsWith('[data-delete-feed') ? 'form[data-form="feed-stock"] input[name="name"]'
+                      : '';
       restoreFocusTarget(panel, focusSelector, -1, fallback);
     }
   }
@@ -23441,33 +23593,169 @@ export function createFarmEditor(mount, options = {}) {
     }
   }
 
-  async function addChemical(form) {
-    const data = new FormData(form);
-    const created = await request('chemicals', {
-      method: 'POST',
-      body: {
-        name: String(data.get('name') || '').trim(),
-        active_ingredient: String(data.get('active_ingredient') || '').trim(),
-        batch: String(data.get('batch') || '').trim(),
-        quantity: Number(data.get('quantity') || 0),
-        unit: String(data.get('unit') || 'L'),
-        low_level: Number(data.get('low_level') || 0),
-        expiry_on: String(data.get('expiry_on') || '').trim() || null,
-        note: String(data.get('note') || '').trim(),
-      },
-    });
-    if (created) state.chemicals = [...(state.chemicals || []), created].sort((a, b) => String(a.name).localeCompare(String(b.name)));
-    form.reset();
-    renderLayersExtras();
-    showToast('Chemical added to stock.');
+  function setStockField(form, name, value) {
+    const field = form.querySelector(`[name="${name}"]`);
+    if (!field) return;
+    if (field.tagName === 'SELECT') {
+      const text = value === null || value === undefined ? '' : String(value);
+      if (text !== '' && !Array.from(field.options).some((option) => option.value === text)) {
+        const option = document.createElement('option');
+        option.value = text;
+        option.textContent = text;
+        field.appendChild(option);
+      }
+      field.value = text;
+      return;
+    }
+    field.value = value === null || value === undefined ? '' : String(value);
   }
 
-  async function deleteChemical(id) {
-    try {
-      await request('chemicals', { method: 'DELETE', id });
-      state.chemicals = (state.chemicals || []).filter((row) => Number(row.id) !== Number(id));
+  const STOCK_KINDS = {
+    chemical: {
+      resource: 'chemicals', listKey: 'chemicals', editKey: 'chemicalEditId', altField: 'active_ingredient', defaultUnit: 'L',
+      formSelector: 'form[data-form="chemical"]', dialogSelector: 'dialog[data-stock-dialog="chemical"]',
+      openSelector: '[data-open-stock-form="chemical"]', titleSelector: '[data-stock-dialog-title]',
+      cancelSelector: '[data-cancel-edit-chemical]', editAttr: 'data-edit-chemical',
+      addTitle: 'Add chemical', editTitle: 'Edit chemical', addLabel: 'Add chemical', saveLabel: 'Save chemical',
+      addedToast: 'Chemical added to stock.', updatedToast: 'Chemical updated.', deletedToast: 'Chemical removed from stock.',
+    },
+    feed: {
+      resource: 'feed-stock', listKey: 'feedStock', editKey: 'feedEditId', altField: 'feed_type', defaultUnit: 'kg',
+      formSelector: 'form[data-form="feed-stock"]', dialogSelector: 'dialog[data-stock-dialog="feed"]',
+      openSelector: '[data-open-stock-form="feed"]', titleSelector: '[data-stock-dialog-title]',
+      cancelSelector: '[data-cancel-edit-feed]', editAttr: 'data-edit-feed',
+      addTitle: 'Add feed', editTitle: 'Edit feed', addLabel: 'Add feed', saveLabel: 'Save feed',
+      addedToast: 'Feed added to stock.', updatedToast: 'Feed updated.', deletedToast: 'Feed removed from stock.',
+    },
+  };
+
+  function syncStockEditForms(panel) {
+    const canEdit = Boolean(state.permissions.edit) && !state.readOnly;
+    for (const config of Object.values(STOCK_KINDS)) {
+      const form = panel.querySelector(config.formSelector);
+      if (!form) continue;
+      const openButton = panel.querySelector(config.openSelector);
+      if (openButton) openButton.hidden = !canEdit;
+      const rows = state[config.listKey] || [];
+      const row = canEdit ? rows.find((item) => Number(item.id) === Number(state[config.editKey])) : null;
+      const editing = Boolean(row);
+      if (!editing) state[config.editKey] = 0;
+      const idInput = form.querySelector('input[name="id"]');
+      if (idInput) idInput.value = editing ? String(row.id) : '';
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit) submit.textContent = editing ? config.saveLabel : config.addLabel;
+      const title = panel.querySelector(config.titleSelector);
+      if (title) title.textContent = editing ? config.editTitle : config.addTitle;
+    }
+  }
+
+  function handleStockDialogClose(dialog) {
+    const config = STOCK_KINDS[dialog.dataset.stockDialog];
+    if (!config) return;
+    state[config.editKey] = 0;
+    const form = dialog.querySelector(config.formSelector);
+    if (form) form.reset();
+    const idInput = dialog.querySelector('input[name="id"]');
+    if (idInput) idInput.value = '';
+    renderLayersExtras();
+  }
+
+  function closeStockDialog(config) {
+    const dialog = el['layers-panel']?.querySelector(config.dialogSelector);
+    if (dialog?.open) dialog.close();
+  }
+
+  function openStockForm(kind) {
+    const config = STOCK_KINDS[kind];
+    if (!config || !state.permissions.edit || state.readOnly) return;
+    const panel = el['layers-panel'];
+    const form = panel?.querySelector(config.formSelector);
+    const dialog = panel?.querySelector(config.dialogSelector);
+    if (!form || !dialog) return;
+    state[config.editKey] = 0;
+    form.reset();
+    const idInput = form.querySelector('input[name="id"]');
+    if (idInput) idInput.value = '';
+    renderLayersExtras();
+    if (!dialog.open) dialog.showModal();
+    form.querySelector('input[name="name"]')?.focus();
+  }
+
+  function startStockEdit(kind, id) {
+    const config = STOCK_KINDS[kind];
+    const row = (state[config.listKey] || []).find((item) => Number(item.id) === Number(id));
+    const panel = el['layers-panel'];
+    const form = panel?.querySelector(config.formSelector);
+    const dialog = panel?.querySelector(config.dialogSelector);
+    if (!row || !panel || !form || !dialog) return;
+    state[config.editKey] = Number(row.id);
+    const fields = ['name', config.altField, 'batch', 'quantity', 'unit', 'low_level', 'expiry_on', 'note'];
+    for (const field of fields) setStockField(form, field, row[field]);
+    renderLayersExtras();
+    if (!dialog.open) dialog.showModal();
+    form.querySelector('input[name="name"]')?.focus();
+  }
+
+  function cancelStockEdit(kind) {
+    const config = STOCK_KINDS[kind];
+    state[config.editKey] = 0;
+    const panel = el['layers-panel'];
+    const form = panel?.querySelector(config.formSelector);
+    if (form) form.reset();
+    const dialog = panel?.querySelector(config.dialogSelector);
+    if (dialog?.open) dialog.close();
+    renderLayersExtras();
+  }
+
+  async function saveStock(kind, form) {
+    const config = STOCK_KINDS[kind];
+    const data = new FormData(form);
+    const body = {
+      name: String(data.get('name') || '').trim(),
+      [config.altField]: String(data.get(config.altField) || '').trim(),
+      batch: String(data.get('batch') || '').trim(),
+      quantity: Number(data.get('quantity') || 0),
+      unit: String(data.get('unit') || config.defaultUnit),
+      low_level: Number(data.get('low_level') || 0),
+      expiry_on: String(data.get('expiry_on') || '').trim() || null,
+      note: String(data.get('note') || '').trim(),
+    };
+    const rows = state[config.listKey] || [];
+    const id = Number(data.get('id') || 0);
+    if (id > 0) {
+      const existing = rows.find((row) => Number(row.id) === id);
+      if (existing) body.base_version = Number(existing.version || 0);
+      const updated = await request(config.resource, { method: 'PATCH', id, body });
+      state[config.listKey] = rows
+        .map((row) => Number(row.id) === id ? (updated || { ...row, ...body }) : row)
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      state[config.editKey] = 0;
+      form.reset();
+      closeStockDialog(config);
       renderLayersExtras();
-      showToast('Chemical removed from stock.');
+      showToast(config.updatedToast);
+      return;
+    }
+    const created = await request(config.resource, { method: 'POST', body });
+    if (created) state[config.listKey] = [...rows, created].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    form.reset();
+    closeStockDialog(config);
+    renderLayersExtras();
+    showToast(config.addedToast);
+  }
+
+  async function deleteStock(kind, id) {
+    const config = STOCK_KINDS[kind];
+    try {
+      await request(config.resource, { method: 'DELETE', id });
+      state[config.listKey] = (state[config.listKey] || []).filter((row) => Number(row.id) !== Number(id));
+      if (Number(state[config.editKey]) === Number(id)) {
+        state[config.editKey] = 0;
+        el['layers-panel']?.querySelector(config.formSelector)?.reset();
+        closeStockDialog(config);
+      }
+      renderLayersExtras();
+      showToast(config.deletedToast);
     } catch (error) {
       showToast(error.message, 'error');
     }
@@ -23852,7 +24140,8 @@ export function createFarmEditor(mount, options = {}) {
     if (submit) submit.disabled = true;
     try {
       if (form.dataset.form === 'treatment-rule') await addTreatmentRule(form);
-      else if (form.dataset.form === 'chemical') await addChemical(form);
+      else if (form.dataset.form === 'chemical') await saveStock('chemical', form);
+      else if (form.dataset.form === 'feed-stock') await saveStock('feed', form);
       else if (form.dataset.form === 'rainfall') await addRainfall(form);
       else if (form.dataset.form === 'api-token') await createApiToken(form);
       else if (form.dataset.form === 'webhook') await addWebhook(form);

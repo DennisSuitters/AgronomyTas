@@ -43,7 +43,7 @@ cp sw.js manifest.webmanifest schema.sql VERSION LICENSE dist/
 cp index.php .htaccess dist/
 cp core/api.php core/config.php core/login.php core/logout.php core/install.php dist/core/
 cp core/account.php core/forgot-password.php core/reset-password.php core/login-background.php dist/core/
-cp core/admin-users.php core/admin-user.php core/admin-features.php core/reports.php core/rainfall.php core/photos.php core/docs.php core/router.php dist/core/
+cp core/admin-users.php core/admin-user.php core/admin-features.php core/reports.php core/chemical-stock.php core/feed-stock.php core/rainfall.php core/photos.php core/docs.php core/router.php dist/core/
 
 # These files are all the app needs at run time.
 cp lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \
@@ -176,6 +176,8 @@ Files
   core/admin-user.php   Manager: create or edit one user
   core/admin-features.php    Redirect old settings paths to /account#site-settings
   core/reports.php      Reports page
+  core/chemical-stock.php   Chemical stock page
+  core/feed-stock.php   Feed stock page
   core/rainfall.php     Rainfall log page
   core/logout.php       Sign out
   .htaccess             Apache mod_rewrite rules for clean URLs and the gate

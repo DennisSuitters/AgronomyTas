@@ -6,7 +6,7 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 33;
+    public const SCHEMA_VERSION = 34;
     public const CATEGORIES = ['pasture', 'crop', 'garden', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
     public const ASSET_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Shed', 'Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
     public const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
@@ -55,6 +55,7 @@ final class FarmStore
     private string $presence;
     private string $treatmentRules;
     private string $chemicals;
+    private string $feedStock;
     private string $animalMovements;
     private string $rainfall;
     private string $apiTokens;
@@ -93,6 +94,7 @@ final class FarmStore
         $this->presence = $prefix . 'presence';
         $this->treatmentRules = $prefix . 'treatment_rules';
         $this->chemicals = $prefix . 'chemicals';
+        $this->feedStock = $prefix . 'feed_stock';
         $this->animalMovements = $prefix . 'animal_movements';
         $this->rainfall = $prefix . 'rainfall';
         $this->apiTokens = $prefix . 'api_tokens';
@@ -753,6 +755,25 @@ CREATE TABLE IF NOT EXISTS `$this->chemicals` (
     `batch` VARCHAR(80) NOT NULL DEFAULT '',
     `quantity` DOUBLE NOT NULL DEFAULT 0,
     `unit` VARCHAR(20) NOT NULL DEFAULT 'L',
+    `low_level` DOUBLE NOT NULL DEFAULT 0,
+    `expiry_on` DATE NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->feedStock` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL,
+    `feed_type` VARCHAR(80) NOT NULL DEFAULT '',
+    `batch` VARCHAR(80) NOT NULL DEFAULT '',
+    `quantity` DOUBLE NOT NULL DEFAULT 0,
+    `unit` VARCHAR(20) NOT NULL DEFAULT 'kg',
     `low_level` DOUBLE NOT NULL DEFAULT 0,
     `expiry_on` DATE NULL DEFAULT NULL,
     `note` VARCHAR(240) NOT NULL DEFAULT '',
@@ -8255,6 +8276,7 @@ SQL);
             'animal_records' => $animalRecords,
             'treatment_rules' => $this->treatmentRules(),
             'chemicals' => $this->chemicals(),
+            'feed_stock' => $this->feedStock(),
             'animal_movements' => $this->animalMovements(),
             'rainfall' => $this->rainfall(),
             'history' => $history,
@@ -8553,6 +8575,7 @@ SQL);
             'rainfall' => $count($this->rainfall, false),
             'treatment_rules' => $count($this->treatmentRules, false),
             'chemicals' => $count($this->chemicals, false),
+            'feed_stock' => $count($this->feedStock, false),
             'saved_views' => is_array($savedViews) ? count($savedViews) : 0,
             'history' => $count($this->history, false),
         ];
@@ -8584,6 +8607,7 @@ SQL);
             'rainfall' => is_array($payload['rainfall'] ?? null) ? count($payload['rainfall']) : 0,
             'treatment_rules' => is_array($payload['treatment_rules'] ?? null) ? count($payload['treatment_rules']) : 0,
             'chemicals' => is_array($payload['chemicals'] ?? null) ? count($payload['chemicals']) : 0,
+            'feed_stock' => is_array($payload['feed_stock'] ?? null) ? count($payload['feed_stock']) : 0,
             'saved_views' => is_array($farm['saved_views'] ?? null) ? count($farm['saved_views']) : 0,
             'history' => is_array($payload['history'] ?? null) ? count($payload['history']) : 0,
         ];
@@ -8623,6 +8647,7 @@ SQL);
         $animalRecords = is_array($payload['animal_records'] ?? null) ? $payload['animal_records'] : [];
         $treatmentRules = is_array($payload['treatment_rules'] ?? null) ? $payload['treatment_rules'] : [];
         $chemicals = is_array($payload['chemicals'] ?? null) ? $payload['chemicals'] : [];
+        $feedStock = is_array($payload['feed_stock'] ?? null) ? $payload['feed_stock'] : [];
         $movements = is_array($payload['animal_movements'] ?? null) ? $payload['animal_movements'] : [];
         $rainfall = is_array($payload['rainfall'] ?? null) ? $payload['rainfall'] : [];
         $historyRows = is_array($payload['history'] ?? null) ? $payload['history'] : [];
@@ -8641,7 +8666,7 @@ SQL);
             if ($farmSettings) {
                 $this->updateFarm($this->farmId, $farmSettings);
             }
-            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->animalMovements, $this->rainfall, $this->notificationDeliveries] as $clearTable) {
+            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall, $this->notificationDeliveries] as $clearTable) {
                 $clear = $this->pdo->prepare("DELETE FROM `{$clearTable}` WHERE farm_id = ?");
                 $clear->execute([$this->farmId]);
             }
@@ -8999,8 +9024,20 @@ SQL);
                     continue;
                 }
                 try {
-                    $this->insertChemical($this->chemicalInput($chemical));
+                    $this->insertStock('chemical', $this->stockInput('chemical', $chemical));
                     $chemicalCount += 1;
+                } catch (Throwable) {
+                    continue;
+                }
+            }
+            $feedCount = 0;
+            foreach ($feedStock as $feed) {
+                if (!is_array($feed)) {
+                    continue;
+                }
+                try {
+                    $this->insertStock('feed', $this->stockInput('feed', $feed));
+                    $feedCount += 1;
                 } catch (Throwable) {
                     continue;
                 }
@@ -10483,25 +10520,46 @@ SQL);
         ];
     }
 
-    /* ------------------------------ chemicals ------------------------------ */
+    /* --------------------------- chemicals and feed -------------------------- */
 
-    public function chemicals(): array
+    private function stockConfig(string $kind): array
     {
-        $stmt = $this->pdo->prepare(
-            "SELECT id, farm_id, name, active_ingredient, batch, quantity, unit, low_level, expiry_on, note, version, created_at
-             FROM `{$this->chemicals}` WHERE farm_id = ? ORDER BY name, id"
-        );
-        $stmt->execute([$this->farmId]);
-        return array_map([$this, 'chemicalOut'], $stmt->fetchAll());
+        if ($kind === 'chemical') {
+            return [
+                'table' => $this->chemicals, 'alt' => 'active_ingredient', 'altLength' => 120,
+                'unit' => 'L', 'label' => 'chemical',
+                'nameError' => 'Add a chemical name.', 'expiryError' => 'Use a valid expiry date.',
+                'notFound' => 'Chemical not found.',
+            ];
+        }
+        return [
+            'table' => $this->feedStock, 'alt' => 'feed_type', 'altLength' => 80,
+            'unit' => 'kg', 'label' => 'feed stock',
+            'nameError' => 'Add a feed name.', 'expiryError' => 'Use a valid best before date.',
+            'notFound' => 'Feed stock not found.',
+        ];
     }
 
-    private function chemicalOut(array $row): array
+    private function stockRows(string $kind): array
     {
+        $config = $this->stockConfig($kind);
+        $alt = $config['alt'];
+        $stmt = $this->pdo->prepare(
+            "SELECT id, farm_id, name, {$alt}, batch, quantity, unit, low_level, expiry_on, note, version, created_at
+             FROM `{$config['table']}` WHERE farm_id = ? ORDER BY name, id"
+        );
+        $stmt->execute([$this->farmId]);
+        return array_map(fn (array $row): array => $this->stockOut($kind, $row), $stmt->fetchAll());
+    }
+
+    private function stockOut(string $kind, array $row): array
+    {
+        $alt = $this->stockConfig($kind)['alt'];
         return [
             'id' => (int) $row['id'],
             'farm_id' => (int) $row['farm_id'],
             'name' => (string) $row['name'],
-            'active_ingredient' => (string) $row['active_ingredient'],
+            $alt => (string) $row[$alt],
             'batch' => (string) $row['batch'],
             'quantity' => (float) $row['quantity'],
             'unit' => (string) $row['unit'],
@@ -10513,11 +10571,13 @@ SQL);
         ];
     }
 
-    private function chemicalInput(array $body, ?array $existing = null): array
+    private function stockInput(string $kind, array $body, ?array $existing = null): array
     {
+        $config = $this->stockConfig($kind);
+        $alt = $config['alt'];
         $name = mb_substr(trim((string) ($body['name'] ?? $existing['name'] ?? '')), 0, 120);
         if ($name === '') {
-            throw new FarmStoreError(400, 'Add a chemical name.');
+            throw new FarmStoreError(400, $config['nameError']);
         }
         $number = static function (string $key, float $default) use ($body, $existing): float {
             $raw = array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? $default);
@@ -10535,79 +10595,127 @@ SQL);
             $expiryText = trim((string) $expiryRaw);
             $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $expiryText);
             if (!$parsed || $parsed->format('Y-m-d') !== $expiryText) {
-                throw new FarmStoreError(400, 'Use a valid expiry date.');
+                throw new FarmStoreError(400, $config['expiryError']);
             }
             $expiry = $expiryText;
         }
         return [
             'name' => $name,
-            'active_ingredient' => mb_substr(trim((string) ($body['active_ingredient'] ?? $existing['active_ingredient'] ?? '')), 0, 120),
+            $alt => mb_substr(trim((string) ($body[$alt] ?? $existing[$alt] ?? '')), 0, $config['altLength']),
             'batch' => mb_substr(trim((string) ($body['batch'] ?? $existing['batch'] ?? '')), 0, 80),
             'quantity' => $number('quantity', 0),
-            'unit' => mb_substr(trim((string) ($body['unit'] ?? $existing['unit'] ?? 'L')) ?: 'L', 0, 20),
+            'unit' => mb_substr(trim((string) ($body['unit'] ?? $existing['unit'] ?? $config['unit'])) ?: $config['unit'], 0, 20),
             'low_level' => $number('low_level', 0),
             'expiry_on' => $expiry,
             'note' => mb_substr(trim((string) ($body['note'] ?? $existing['note'] ?? '')), 0, 240),
         ];
     }
 
-    private function insertChemical(array $data): int
+    private function insertStock(string $kind, array $data): int
     {
+        $config = $this->stockConfig($kind);
+        $alt = $config['alt'];
         $stmt = $this->pdo->prepare(
-            "INSERT INTO `{$this->chemicals}` (farm_id, name, active_ingredient, batch, quantity, unit, low_level, expiry_on, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO `{$config['table']}` (farm_id, name, {$alt}, batch, quantity, unit, low_level, expiry_on, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $stmt->execute([
-            $this->farmId, $data['name'], $data['active_ingredient'], $data['batch'], $data['quantity'],
+            $this->farmId, $data['name'], $data[$alt], $data['batch'], $data['quantity'],
             $data['unit'], $data['low_level'], $data['expiry_on'], $data['note'],
         ]);
         return (int) $this->pdo->lastInsertId();
     }
 
-    public function createChemical(array $body): array
+    private function stockById(string $kind, int $id): array
     {
-        $data = $this->chemicalInput($body);
-        $id = $this->insertChemical($data);
-        $this->log('farm', $this->farmId, 'create', 'Added chemical ' . $data['name'] . '.');
-        return $this->chemicalById($id);
-    }
-
-    public function updateChemical(int $id, array $body): array
-    {
-        $existing = $this->chemicalById($id);
-        $this->assertFresh($existing, $body);
-        $data = $this->chemicalInput($body, $existing);
+        $config = $this->stockConfig($kind);
+        $alt = $config['alt'];
         $stmt = $this->pdo->prepare(
-            "UPDATE `{$this->chemicals}` SET name = ?, active_ingredient = ?, batch = ?, quantity = ?, unit = ?, low_level = ?, expiry_on = ?, note = ?, version = version + 1
-             WHERE id = ? AND farm_id = ?"
-        );
-        $stmt->execute([
-            $data['name'], $data['active_ingredient'], $data['batch'], $data['quantity'],
-            $data['unit'], $data['low_level'], $data['expiry_on'], $data['note'], $id, $this->farmId,
-        ]);
-        $this->log('farm', $this->farmId, 'update', 'Changed chemical ' . $data['name'] . '.');
-        return $this->chemicalById($id);
-    }
-
-    public function deleteChemical(int $id): void
-    {
-        $existing = $this->chemicalById($id);
-        $stmt = $this->pdo->prepare("DELETE FROM `{$this->chemicals}` WHERE id = ? AND farm_id = ?");
-        $stmt->execute([$id, $this->farmId]);
-        $this->log('farm', $this->farmId, 'delete', 'Removed chemical ' . $existing['name'] . '.');
-    }
-
-    private function chemicalById(int $id): array
-    {
-        $stmt = $this->pdo->prepare(
-            "SELECT id, farm_id, name, active_ingredient, batch, quantity, unit, low_level, expiry_on, note, version, created_at
-             FROM `{$this->chemicals}` WHERE id = ? AND farm_id = ?"
+            "SELECT id, farm_id, name, {$alt}, batch, quantity, unit, low_level, expiry_on, note, version, created_at
+             FROM `{$config['table']}` WHERE id = ? AND farm_id = ?"
         );
         $stmt->execute([$id, $this->farmId]);
         $row = $stmt->fetch();
         if (!is_array($row)) {
-            throw new FarmStoreError(404, 'Chemical not found.');
+            throw new FarmStoreError(404, $config['notFound']);
         }
-        return $this->chemicalOut($row);
+        return $this->stockOut($kind, $row);
+    }
+
+    private function createStock(string $kind, array $body): array
+    {
+        $config = $this->stockConfig($kind);
+        $data = $this->stockInput($kind, $body);
+        $id = $this->insertStock($kind, $data);
+        $this->log('farm', $this->farmId, 'create', 'Added ' . $config['label'] . ' ' . $data['name'] . '.');
+        return $this->stockById($kind, $id);
+    }
+
+    private function updateStock(string $kind, int $id, array $body): array
+    {
+        $config = $this->stockConfig($kind);
+        $alt = $config['alt'];
+        $existing = $this->stockById($kind, $id);
+        $this->assertFresh($existing, $body);
+        $data = $this->stockInput($kind, $body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$config['table']}` SET name = ?, {$alt} = ?, batch = ?, quantity = ?, unit = ?, low_level = ?, expiry_on = ?, note = ?, version = version + 1
+             WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['name'], $data[$alt], $data['batch'], $data['quantity'], $data['unit'],
+            $data['low_level'], $data['expiry_on'], $data['note'], $id, $this->farmId,
+        ]);
+        $this->log('farm', $this->farmId, 'update', 'Changed ' . $config['label'] . ' ' . $data['name'] . '.');
+        return $this->stockById($kind, $id);
+    }
+
+    private function deleteStock(string $kind, int $id): void
+    {
+        $config = $this->stockConfig($kind);
+        $existing = $this->stockById($kind, $id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$config['table']}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('farm', $this->farmId, 'delete', 'Removed ' . $config['label'] . ' ' . $existing['name'] . '.');
+    }
+
+    public function chemicals(): array
+    {
+        return $this->stockRows('chemical');
+    }
+
+    public function createChemical(array $body): array
+    {
+        return $this->createStock('chemical', $body);
+    }
+
+    public function updateChemical(int $id, array $body): array
+    {
+        return $this->updateStock('chemical', $id, $body);
+    }
+
+    public function deleteChemical(int $id): void
+    {
+        $this->deleteStock('chemical', $id);
+    }
+
+    public function feedStock(): array
+    {
+        return $this->stockRows('feed');
+    }
+
+    public function createFeedStock(array $body): array
+    {
+        return $this->createStock('feed', $body);
+    }
+
+    public function updateFeedStock(int $id, array $body): array
+    {
+        return $this->updateStock('feed', $id, $body);
+    }
+
+    public function deleteFeedStock(int $id): void
+    {
+        $this->deleteStock('feed', $id);
     }
 
     /* --------------------------- treatment rules --------------------------- */
@@ -11764,6 +11872,32 @@ SQL);
 
     /* -------------------------- notification alerts ------------------------ */
 
+    private function stockDigestItems(string $kind, string $today, string $soon): array
+    {
+        $rows = $kind === 'chemical' ? $this->chemicals() : $this->feedStock();
+        $items = [];
+        foreach ($rows as $row) {
+            $expiry = $row['expiry_on'];
+            if ($expiry !== null && $expiry <= $soon) {
+                $items[] = [
+                    'kind' => $kind,
+                    'title' => $row['name'] . ($expiry < $today ? ' is expired' : ' expires ' . $expiry),
+                    'detail' => 'Batch ' . ($row['batch'] !== '' ? $row['batch'] : 'not set') . ' · expiry ' . $expiry,
+                    'date' => max($expiry, $today),
+                ];
+            }
+            if ($row['low_level'] > 0 && $row['quantity'] <= $row['low_level']) {
+                $items[] = [
+                    'kind' => $kind,
+                    'title' => $row['name'] . ' is low on stock',
+                    'detail' => rtrim(rtrim(number_format($row['quantity'], 2, '.', ''), '0'), '.') . ' ' . $row['unit'] . ' left · low level ' . rtrim(rtrim(number_format($row['low_level'], 2, '.', ''), '0'), '.') . ' ' . $row['unit'],
+                    'date' => $today,
+                ];
+            }
+        }
+        return $items;
+    }
+
     /** Due items. $weather is 'none', 'cache' for a fresh saved forecast, or 'fetch'. */
     public function notificationDigest(?string $today = null, string $weather = 'none'): array
     {
@@ -11866,25 +12000,11 @@ SQL);
                 'date' => $date,
             ];
         }
-        foreach ($this->chemicals() as $chemical) {
-            $expiry = $chemical['expiry_on'];
-            if ($expiry !== null && $expiry <= $soon) {
-                $items[] = [
-                    'kind' => 'chemical',
-                    'title' => $chemical['name'] . ($expiry < $today ? ' is expired' : ' expires ' . $expiry),
-                    'detail' => 'Batch ' . ($chemical['batch'] !== '' ? $chemical['batch'] : 'not set') . ' · expiry ' . $expiry,
-                    'date' => max($expiry, $today),
-                ];
-            }
-            if ($chemical['low_level'] > 0 && $chemical['quantity'] <= $chemical['low_level']) {
-                $items[] = [
-                    'kind' => 'chemical',
-                    'title' => $chemical['name'] . ' is low on stock',
-                    'detail' => rtrim(rtrim(number_format($chemical['quantity'], 2, '.', ''), '0'), '.') . ' ' . $chemical['unit'] . ' left · low level ' . rtrim(rtrim(number_format($chemical['low_level'], 2, '.', ''), '0'), '.') . ' ' . $chemical['unit'],
-                    'date' => $today,
-                ];
-            }
-        }
+        $items = array_merge(
+            $items,
+            $this->stockDigestItems('chemical', $today, $soon),
+            $this->stockDigestItems('feed', $today, $soon),
+        );
         foreach ($this->weatherNotificationItems($today, $weather) as $item) {
             $items[] = $item;
         }
@@ -12063,12 +12183,26 @@ SQL);
             }
         }
         $warning = implode(' ', $warnings);
+        $emailKeys = [];
+        if ($email !== '') {
+            $emailKeys[strtolower($email)] = true;
+        }
+        foreach ($userRecipients['email'] as $recipient) {
+            $emailKeys[strtolower((string) $recipient['email'])] = true;
+        }
+        $webhookKeys = [];
+        if ($webhook !== '') {
+            $webhookKeys[$webhook] = true;
+        }
+        foreach ($userRecipients['webhook'] as $recipient) {
+            $webhookKeys[(string) $recipient['url']] = true;
+        }
         return [
             'configured' => $configured,
             'email' => $emailReady,
             'webhook' => $webhookReady,
-            'email_recipients' => ($email !== '' ? 1 : 0) + count($userRecipients['email']),
-            'webhook_recipients' => ($webhook !== '' ? 1 : 0) + count($userRecipients['webhook']),
+            'email_recipients' => count($emailKeys),
+            'webhook_recipients' => count($webhookKeys),
             'last_sent_at' => $this->metaGet('notify_sent_at:' . $this->farmId),
             'last_error' => $this->metaGet('notify_error:' . $this->farmId) ?? '',
             'last_run_at' => $lastRunAt,
@@ -12391,7 +12525,7 @@ SQL);
                 $this->features, $this->livestock, $this->records, $this->photos, $this->history,
                 $this->reminders, $this->animalRecords, $this->clientOps, $this->authLog,
                 $this->shareLinks, $this->backupSnapshots, $this->presence,
-                $this->treatmentRules, $this->chemicals, $this->animalMovements, $this->rainfall,
+                $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall,
                 $this->apiTokens, $this->webhooks, $this->notificationDeliveries,
             ];
             $this->pdo->beginTransaction();

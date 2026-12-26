@@ -13,8 +13,9 @@ $base = FarmRuntime::baseUrl($config);
 if (($user['role'] ?? '') !== 'manager') {
     http_response_code(403);
     FarmPage::begin('User', $user, ['base' => $base]);
+    echo '<section class="page-card">';
     FarmPage::alert('error', 'Only a manager can open this page.');
-    echo '<section class="page-card"><p><a href="' . FarmPage::escape($base) . '">Back to the map</a></p></section>';
+    echo '<p><a href="' . FarmPage::escape($base) . '">Back to the map</a></p></section>';
     FarmPage::end();
     exit;
 }
@@ -28,8 +29,9 @@ if ($id > 0) {
     if ($editing === null) {
         http_response_code(404);
         FarmPage::begin('User not found', $user, ['base' => $base]);
+        echo '<section class="page-card">';
         FarmPage::alert('error', 'That user was not found.');
-        echo '<section class="page-card"><p><a href="' . FarmPage::escape($base) . 'users">Back to users</a></p></section>';
+        echo '<p><a href="' . FarmPage::escape($base) . 'users">Back to users</a></p></section>';
         FarmPage::end();
         exit;
     }
@@ -124,7 +126,7 @@ if ($isPost) {
                     'two_factor' => $values['two_factor'],
                 ]);
                 $store->audit((string) $user['username'], 'user_created', 'Created user ' . $created['username'], 0, FarmRuntime::clientIp());
-                FarmRuntime::flash('ok', 'User ' . $created['username'] . ' was created.');
+                FarmRuntime::flash('ok', 'User ' . $created['username'] . ' was created.', 'users');
                 header('Location: ' . $base . 'users', true, 303);
                 exit;
             } catch (Throwable $exception) {
@@ -182,7 +184,7 @@ if ($isPost) {
                 }
                 $updated = $accounts->updateUser((int) $editing['id'], $data);
                 $store->audit((string) $user['username'], 'user_updated', 'Updated user ' . $updated['username'], 0, FarmRuntime::clientIp());
-                FarmRuntime::flash('ok', 'User ' . $updated['username'] . ' was saved.');
+                FarmRuntime::flash('ok', 'User ' . $updated['username'] . ' was saved.', 'users');
                 header('Location: ' . $base . 'users', true, 303);
                 exit;
             } catch (Throwable $exception) {
@@ -214,9 +216,6 @@ if ($selectedFarms === '*') {
 }
 
 FarmPage::begin($editing === null ? 'Add user' : 'Edit ' . $editing['username'], $user, ['base' => $base]);
-if ($error !== '') {
-    FarmPage::alert('error', $error, 'form-error');
-}
 ?>
 <section class="page-card" aria-labelledby="user-title">
     <h1 id="user-title"><?= $editing === null ? 'Add user' : 'Edit user' ?></h1>
@@ -225,6 +224,9 @@ if ($error !== '') {
             ? 'Create a SQL account that can sign in on the login page.'
             : 'Change this user’s details, role, farm access, active state or password.' ?>
     </p>
+    <?php if ($error !== ''): ?>
+        <?php FarmPage::alert('error', $error, 'form-error'); ?>
+    <?php endif; ?>
     <form method="post" action="<?= $base ?><?= $editing !== null ? 'users/' . (int) $editing['id'] : 'users/add' ?>" class="stack">
         <?= FarmPage::csrfField() ?>
         <?php if ($editing !== null): ?>
@@ -295,7 +297,7 @@ if ($error !== '') {
                 <p class="hint">No farms found.</p>
             <?php else: ?>
                 <div class="table-wrap">
-                    <table class="data" aria-labelledby="notify-label">
+                    <table class="data notify-table" aria-labelledby="notify-label">
                         <thead>
                             <tr>
                                 <th scope="col">Farm</th>
