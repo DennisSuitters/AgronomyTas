@@ -97,6 +97,7 @@ final class FarmPage
         <?php if ($user): ?>
         <nav aria-label="Main">
             <a href="<?= $base ?>">Map</a>
+            <a href="<?= $base ?>photos">Photos</a>
             <a href="<?= $base ?>account">Settings</a>
             <a href="<?= $base ?>reports">Reports</a>
             <a href="<?= $base ?>rainfall">Rainfall</a>
@@ -126,7 +127,7 @@ final class FarmPage
 <?php
     }
 
-    /** Mount the farm editor script in a single-page view (preferences, reports or rainfall). */
+    /** Mount the farm editor script in a single-page view (preferences, reports, rainfall or photos). */
     public static function editorMount(string $page, string $title, string $hint = ''): void
     {
         $root = dirname(__DIR__);

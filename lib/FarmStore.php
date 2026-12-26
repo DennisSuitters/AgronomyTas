@@ -5447,17 +5447,21 @@ SQL);
         $delete->execute([$id, $this->farmId]);
     }
 
-    /** All active photos with the linked item name, for search. */
-    public function allPhotos(?int $page = null, ?int $perPage = null): array
+    /** All active photos with the linked item name, for search and the Photos page. */
+    public function allPhotos(?int $page = null, ?int $perPage = null, bool $withImages = false): array
     {
         $shareMode = $this->shareLayers !== null;
         $shared = $shareMode && count($this->shareLayers) > 0;
         $window = $shared ? null : $this->pageWindow($page, $perPage);
-        $sql = "SELECT p.id, p.entity_type, p.entity_id, p.caption, p.taken_at, p.lat, p.lng,
+        $fields = "p.id, p.entity_type, p.entity_id, p.caption, p.taken_at, p.lat, p.lng, p.created_at, p.version,
                 CASE WHEN p.entity_type = 'feature'
                     THEN (SELECT name FROM `{$this->features}` WHERE id = p.entity_id)
                     ELSE (SELECT COALESCE(NULLIF(name, ''), eid) FROM `{$this->livestock}` WHERE id = p.entity_id)
-                END AS entity_name
+                END AS entity_name";
+        if ($withImages) {
+            $fields .= ', p.thumb_url, p.file_path, p.data_url';
+        }
+        $sql = "SELECT {$fields}
              FROM `{$this->photos}` p
              WHERE p.farm_id = ? AND p.deleted_at IS NULL ORDER BY p.id DESC";
         $params = [$this->farmId];
@@ -5468,14 +5472,21 @@ SQL);
         }
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute($params);
-        $rows = array_map(function (array $row): array {
-            return [
+        $rows = array_map(function (array $row) use ($withImages): array {
+            $item = [
                 'id' => (int) $row['id'],
                 'entity_type' => (string) $row['entity_type'],
                 'entity_id' => (int) $row['entity_id'],
                 'entity_name' => (string) ($row['entity_name'] ?? ''),
                 'caption' => (string) $row['caption'],
+                'created_at' => $row['created_at'],
+                'version' => (int) $row['version'],
             ] + $this->photoPlaceFields($row);
+            if ($withImages) {
+                $item['data_url'] = ($row['file_path'] ?? '') !== '' ? $row['file_path'] : $row['data_url'];
+                $item['thumb_url'] = (string) ($row['thumb_url'] ?? '');
+            }
+            return $item;
         }, $stmt->fetchAll());
         if ($shareMode) {
             $rows = array_values(array_filter(

@@ -83,6 +83,8 @@ let nextPhotoId = 200;
 let failDelete = false;
 let failDeleteId = 0;
 let failPhotoUpload = false;
+let photoListCalls = 0;
+let storageCalls = 0;
 const animal = {
   id: 1, farm_id: 1, eid: 'CHECK001', name: 'Check animal', species: 'Cattle', sex: '',
   dob: '', weight_kg: null, health: 'good', health_notes: '', area_id: null,
@@ -131,11 +133,13 @@ window.fetch = async (input, init = {}) => {
     }
     const type = url.searchParams.get('entity_type');
     const entity = Number(url.searchParams.get('entity'));
+    photoListCalls += 1;
     return json(photos.filter((photo) => photo.entity_type === type && photo.entity_id === entity));
   }
   if (resource === 'history' || resource === 'records') return json([]);
   if (resource === 'trash') return json({ features: [], animals: [] });
   if (resource === 'storage') {
+    storageCalls += 1;
     const bytes = photos.reduce((sum, photo) => sum + String(photo.data_url || '').length, 0);
     return json({ photos: { count: photos.length, bytes, quota_bytes: 52428800 } });
   }
@@ -296,12 +300,20 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     boxes[1].dispatchEvent(new Event('change', { bubbles: true }));
     check('selecting photos enables Remove selected with a count',
       !removeSelected.disabled && removeSelected.textContent.includes('(2)'), removeSelected.textContent);
+    const partialListBefore = photoListCalls;
+    const partialStorageBefore = storageCalls;
     failDeleteId = Number(boxes[1].dataset.photoSelect);
     click(removeSelected);
-    await until(() => photos.length === 2 && document.querySelectorAll('.fe-photo').length === 2, 'partial selected removal');
+    await until(() => photos.length === 2 && document.querySelectorAll('.fe-photo').length === 2
+      && photoListCalls === partialListBefore + 1, 'partial selected removal');
     const partialText = [...document.querySelectorAll('.aurora-toast')].map((node) => node.textContent || '').join(' ');
     check('a partial bulk delete reports both counts',
       partialText.includes('1 photo deleted.') && partialText.includes('1 photo could not be deleted.'), partialText);
+    check('a partial bulk delete offers Undo for the deleted photo',
+      Boolean(document.querySelector('.aurora-toast-action')));
+    check('a partial bulk delete refreshes the item and storage once',
+      photoListCalls === partialListBefore + 1 && storageCalls === partialStorageBefore + 1,
+      `${photoListCalls - partialListBefore} item calls, ${storageCalls - partialStorageBefore} storage calls`);
     failDeleteId = 0;
     const leftBoxes = [...document.querySelectorAll('[data-photo-select]')];
     leftBoxes.forEach((box) => {
@@ -311,9 +323,25 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     const removeLeft = document.querySelector('[data-delete-selected-photos]');
     check('remaining photos can be selected for removal',
       leftBoxes.length === 2 && Boolean(removeLeft) && !removeLeft.disabled);
+    const leftListBefore = photoListCalls;
+    const leftStorageBefore = storageCalls;
     click(removeLeft);
-    await until(() => photos.length === 0 && document.querySelectorAll('.fe-photo').length === 0, 'selected photos removed');
+    await until(() => photos.length === 0 && document.querySelectorAll('.fe-photo').length === 0
+      && photoListCalls === leftListBefore + 1, 'selected photos removed');
     check('Remove selected deletes the selected photos', photos.length === 0 && document.querySelectorAll('.fe-photo').length === 0);
+    check('bulk removal refreshes the item and storage once',
+      photoListCalls === leftListBefore + 1 && storageCalls === leftStorageBefore + 1,
+      `${photoListCalls - leftListBefore} item calls, ${storageCalls - leftStorageBefore} storage calls`);
+    const undoButton = await until(() => document.querySelector('.aurora-toast-action'), 'bulk undo button');
+    check('bulk removal offers Undo', Boolean(undoButton));
+    const undoListBefore = photoListCalls;
+    click(undoButton);
+    await until(() => photos.length === 2 && document.querySelectorAll('.fe-photo').length === 2
+      && photoListCalls === undoListBefore + 1, 'bulk photos restored');
+    check('bulk Undo restores every deleted photo',
+      photos.length === 2 && document.querySelectorAll('.fe-photo').length === 2, String(photos.length));
+    check('bulk Undo refreshes the item once',
+      photoListCalls === undoListBefore + 1, String(photoListCalls - undoListBefore));
 
     check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (error) {
