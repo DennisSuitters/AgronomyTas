@@ -85,6 +85,7 @@ let failDeleteId = 0;
 let failPhotoUpload = false;
 let photoListCalls = 0;
 let storageCalls = 0;
+const deletedPhotos = [];
 const animal = {
   id: 1, farm_id: 1, eid: 'CHECK001', name: 'Check animal', species: 'Cattle', sex: '',
   dob: '', weight_kg: null, health: 'good', health_notes: '', area_id: null,
@@ -128,7 +129,7 @@ window.fetch = async (input, init = {}) => {
       const id = Number(url.searchParams.get('id'));
       if (failDelete || id === failDeleteId) return json({ error: 'Could not delete this photo.' }, 500);
       const index = photos.findIndex((photo) => photo.id === id);
-      if (index >= 0) photos.splice(index, 1);
+      if (index >= 0) deletedPhotos.push(...photos.splice(index, 1));
       return json({ ok: true });
     }
     const type = url.searchParams.get('entity_type');
@@ -137,7 +138,20 @@ window.fetch = async (input, init = {}) => {
     return json(photos.filter((photo) => photo.entity_type === type && photo.entity_id === entity));
   }
   if (resource === 'history' || resource === 'records') return json([]);
-  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'trash') {
+    if (method === 'POST') {
+      const body = JSON.parse(init.body || '{}');
+      if (body.entity_type === 'photo') {
+        const index = deletedPhotos.findIndex((photo) => Number(photo.id) === Number(body.id));
+        if (index < 0) return json({ error: 'That photo is not in the bin.' }, 404);
+        const [photo] = deletedPhotos.splice(index, 1);
+        photos.push(photo);
+        return json({ id: photo.id, entity_type: photo.entity_type, entity_id: photo.entity_id, caption: photo.caption, version: photo.version + 1 });
+      }
+      return json({});
+    }
+    return json({ features: [], animals: [], photos: [] });
+  }
   if (resource === 'storage') {
     storageCalls += 1;
     const bytes = photos.reduce((sum, photo) => sum + String(photo.data_url || '').length, 0);

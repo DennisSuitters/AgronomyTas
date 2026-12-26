@@ -6,8 +6,9 @@
 <!--
   Check the separate editor page views (Reports, Rainfall log, Photos)
   with a fake API: the report buttons and a report dialog, the rain list with
-  add and delete, the photos page filters, selection, removal and Undo,
-  the preferences sections, the back-to-map link, the weather error link to
+  add and delete, the photos page filters, selection, single delete, viewer
+  navigation across items, removal, Undo and read-only controls, the
+  preferences sections, the back-to-map link, the weather error link to
   Settings, and the version label.
   The page reads and writes no farm data.
   Run: bin/check-all.sh browser:pages.html
@@ -48,16 +49,22 @@ let rainfallRows = [
 let nextRainId = 100;
 const rainPosts = [];
 const rainDeletes = [];
+const photoImage = (label, color) => `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32"><rect width="48" height="32" fill="${color}"/><text x="2" y="20" font-size="10" fill="#fff">${label}</text></svg>`
+)}`;
 const initialPhotoRows = () => [
-  { id: 301, entity_type: 'feature', entity_id: 1, entity_name: 'Page paddock', caption: 'North gate', data_url: 'data:image/png;base64,AA==', thumb_url: 'data:image/png;base64,AA==', taken_at: '2026-12-20T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
-  { id: 302, entity_type: 'animal', entity_id: 50, entity_name: 'Daisy', caption: 'Trough photo', data_url: 'data:image/png;base64,AA==', thumb_url: 'data:image/png;base64,AA==', taken_at: '2026-12-21T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
-  { id: 303, entity_type: 'feature', entity_id: 2, entity_name: 'South paddock', caption: 'Dam', data_url: 'data:image/png;base64,AA==', thumb_url: 'data:image/png;base64,AA==', taken_at: '2026-12-22T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
+  { id: 301, entity_type: 'feature', entity_id: 1, entity_name: 'Page paddock', caption: 'North gate', data_url: photoImage('301 full', '#2f5d8a'), thumb_url: photoImage('301 thumb', '#7aa3c4'), taken_at: '2026-12-20T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
+  { id: 302, entity_type: 'animal', entity_id: 50, entity_name: 'Daisy', caption: 'Trough photo', data_url: photoImage('302 full', '#5c7a3a'), thumb_url: photoImage('302 thumb', '#8fae66'), taken_at: '2026-12-21T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
+  { id: 303, entity_type: 'feature', entity_id: 2, entity_name: 'South paddock', caption: 'Dam', data_url: photoImage('303 full', '#8a5a2b'), thumb_url: photoImage('303 thumb', '#c09a72'), taken_at: '2026-12-22T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
 ];
 let photoRows = initialPhotoRows();
 let nextPhotoId = 400;
 let failPhotoDeleteId = 0;
-const photoPosts = [];
 const photoDeletes = [];
+const photoTrashRestores = [];
+let deletedPhotoRows = [];
+const photoListParams = [];
+const photoFullFetches = [];
 let weatherConfigured = false;
 let weatherFailMessage = '';
 let userTheme = 'light';
@@ -87,12 +94,24 @@ installFetch(async ({ resource, method, params, body }) => {
     || resource === 'animal-records') return ok([]);
   if (resource === 'photos') {
     if (method === 'GET') {
+      if (params.id) {
+        const id = Number(params.id);
+        photoFullFetches.push(id);
+        const row = photoRows.find((item) => Number(item.id) === id);
+        return row ? ok(row) : ok({ error: 'Photo not found.' }, 404);
+      }
       if (params.all === '1') {
+        photoListParams.push({ ...params });
         const page = Math.max(1, Number(params.page) || 1);
         const perPage = Math.max(1, Number(params.per_page) || 100);
         const withImages = params.images === '1';
+        const withThumbs = withImages || params.thumbs === '1';
         const rows = photoRows.map((row) => {
           if (withImages) return row;
+          if (withThumbs) {
+            const { data_url, ...rest } = row;
+            return rest;
+          }
           const { data_url, thumb_url, ...rest } = row;
           return rest;
         });
@@ -108,14 +127,14 @@ installFetch(async ({ resource, method, params, body }) => {
     if (method === 'POST') {
       const row = { ...body, id: nextPhotoId += 1, version: 1, created_at: '' };
       photoRows = [row, ...photoRows];
-      photoPosts.push(body);
       return ok(row, 201);
     }
     if (method === 'DELETE') {
       const id = Number(params.id);
       photoDeletes.push(id);
       if (id === failPhotoDeleteId) return ok({ error: 'Could not delete this photo.' }, 500);
-      photoRows = photoRows.filter((row) => Number(row.id) !== id);
+      const index = photoRows.findIndex((row) => Number(row.id) === id);
+      if (index >= 0) deletedPhotoRows.push({ row: photoRows.splice(index, 1)[0], index });
       return ok({ ok: true });
     }
     return ok({});
@@ -158,7 +177,25 @@ installFetch(async ({ resource, method, params, body }) => {
   if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
   if (resource === 'history') return ok({ items: [], total: 0 });
   if (resource === 'storage') return ok({ photos: { count: photoRows.length, bytes: photoRows.length * 512, quota_bytes: 52428800 }, tiles: {} });
-  if (resource === 'trash') return ok({ features: [], animals: [] });
+  if (resource === 'trash') {
+    if (method === 'POST') {
+      if (body?.entity_type === 'photo') {
+        const id = Number(body.id);
+        const index = deletedPhotoRows.findIndex((entry) => Number(entry.row.id) === id);
+        if (index < 0) return ok({ error: 'That photo is not in the bin.' }, 404);
+        const [entry] = deletedPhotoRows.splice(index, 1);
+        photoRows.splice(Math.min(entry.index, photoRows.length), 0, entry.row);
+        photoTrashRestores.push(id);
+        const { data_url, thumb_url, ...rest } = entry.row;
+        return ok(rest);
+      }
+      return ok({});
+    }
+    return ok({
+      features: [], animals: [],
+      photos: deletedPhotoRows.map(({ row: { data_url, thumb_url, ...rest } }) => rest),
+    });
+  }
   if (resource === 'notifications') return ok({ configured: false, count: 0, channels: {} });
   if (resource === 'backup') {
     return ok({
@@ -258,14 +295,17 @@ const backLinkOk = (panel) => {
 
     /* Photos page view. */
     photoRows = initialPhotoRows();
-    photoPosts.length = 0;
+    deletedPhotoRows = [];
     photoDeletes.length = 0;
+    photoTrashRestores.length = 0;
+    photoListParams.length = 0;
+    photoFullFetches.length = 0;
     failPhotoDeleteId = 0;
     const photosHost = makeHost('data-page="photos"', { storageKey: 'check-pages-photos' });
     const photosEditor = createFarmEditor(photosHost, { storageKey: 'check-pages-photos', page: 'photos' });
     try {
       const currentPhotoBox = () => photosHost.querySelector('[data-photo-library-box]');
-      const photoBox = await until(() => {
+      let photoBox = await until(() => {
         const box = photosHost.querySelector('[data-photo-library-box]');
         return box && box.querySelectorAll('[data-library-photo]').length === 3 ? box : null;
       }, 'photos page list');
@@ -276,12 +316,73 @@ const backLinkOk = (panel) => {
           && /1\.5 KB of 50\.0 MB used \(3 photos\)/.test(photoStorageText()),
         photoStorageText());
       check('the photos page has a back link to the map', backLinkOk(photoPanel));
+      const photoFullUrl = (id) => photoRows.find((row) => Number(row.id) === id)?.data_url || '';
+      const photoThumbUrl = (id) => photoRows.find((row) => Number(row.id) === id)?.thumb_url || '';
+      const photosPageListParams = photoListParams.filter((params) => params.per_page === '200');
+      check('the photos page loads thumbnails and not full images up front',
+        photosPageListParams.length > 0
+          && photosPageListParams.every((params) => params.all === '1' && params.thumbs === '1' && params.images !== '1')
+          && photoListParams.every((params) => params.images !== '1')
+          && photoFullFetches.length === 0
+          && photoBox.querySelector('[data-library-photo="301"] img')?.getAttribute('src') === photoThumbUrl(301),
+        `${JSON.stringify(photoListParams)} :: full fetches ${JSON.stringify(photoFullFetches)}`);
+      click(photoBox.querySelector('[data-delete-photo="303"]'));
+      await until(() => photoRows.length === 2 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 2, 'single photo deleted');
+      check('single-photo delete on a light row removes only the chosen photo without a full image fetch',
+        photoDeletes.length === 1 && photoDeletes[0] === 303 && photoFullFetches.length === 0
+          && !currentPhotoBox()?.querySelector('[data-library-photo="303"]')
+          && Boolean(currentPhotoBox()?.querySelector('[data-library-photo="301"]'))
+          && Boolean(currentPhotoBox()?.querySelector('[data-library-photo="302"]')),
+        `${JSON.stringify(photoDeletes)} :: full fetches ${JSON.stringify(photoFullFetches)}`);
+      check('the photos page count and storage update after single-photo delete',
+        /2 shown · 2 photos/.test(currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || '')
+          && /1\.0 KB of 50\.0 MB used \(2 photos\)/.test(photoStorageText()),
+        `${currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || ''} :: ${photoStorageText()}`);
+      click(await until(() => photosHost.querySelector('.aurora-toast-action'), 'single-photo undo'));
+      await until(() => photoRows.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'single photo restored');
+      check('Undo restores a single deleted photo from the bin without a full image fetch',
+        photoTrashRestores.length === 1 && photoTrashRestores[0] === 303 && photoFullFetches.length === 0
+          && Boolean(currentPhotoBox()?.querySelector('[data-library-photo="303"]'))
+          && /3 shown · 3 photos/.test(currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || '')
+          && /Dam/.test(currentPhotoBox()?.textContent || ''),
+        `${JSON.stringify(photoTrashRestores)} :: full fetches ${JSON.stringify(photoFullFetches)}`);
+      photoDeletes.length = 0;
+      photoTrashRestores.length = 0;
+      photoBox = currentPhotoBox();
       click(photoBox.querySelector('[data-open-library-photo]'));
       const photoViewer = await until(() => document.querySelector('dialog.aurorabox[open]'), 'photos page AuroraBox viewer');
+      const viewerCounter = () => photoViewer.querySelector('.ab-counter')?.textContent.replace(/\s+/g, '') || '';
+      const viewerAlt = () => photoViewer.querySelector('img.ab-img')?.alt || '';
+      const viewerSrc = () => photoViewer.querySelector('img.ab-img')?.getAttribute('src') || '';
+      const viewerDownload = () => photoViewer.querySelector('.ab-download')?.getAttribute('href') || '';
       check('a photos page photo opens in AuroraBox',
-        Boolean(photoViewer.querySelector('img.ab-img'))
-          && /1\s*\/\s*3/.test(photoViewer.querySelector('.ab-counter')?.textContent || ''),
-        photoViewer.querySelector('.ab-counter')?.textContent || '');
+        Boolean(photoViewer.querySelector('img.ab-img')) && viewerCounter() === '1/3' && viewerAlt() === 'North gate',
+        `${viewerCounter()} :: ${viewerAlt()}`);
+      check('opening the viewer fetches only the shown photo full image',
+        photoFullFetches.length === 1 && photoFullFetches[0] === 301
+          && viewerSrc() === photoFullUrl(301) && viewerSrc() !== photoThumbUrl(301)
+          && viewerDownload() === photoFullUrl(301),
+        `${JSON.stringify(photoFullFetches)} :: ${viewerSrc().slice(0, 40)}`);
+      click(photoViewer.querySelector('.ab-next'));
+      await until(() => viewerCounter() === '2/3' && viewerAlt() === 'Trough photo'
+        && photoFullFetches.includes(302) && viewerSrc() === photoFullUrl(302), 'next photo full image across items');
+      check('the AuroraBox viewer moves from an area photo to an animal photo and fetches its full image',
+        viewerCounter() === '2/3' && viewerAlt() === 'Trough photo' && viewerSrc() === photoFullUrl(302)
+          && viewerDownload() === photoFullUrl(302) && !photoFullFetches.includes(303),
+        `${viewerCounter()} :: ${viewerAlt()} :: ${JSON.stringify(photoFullFetches)}`);
+      click(photoViewer.querySelector('.ab-next'));
+      await until(() => viewerCounter() === '3/3' && viewerAlt() === 'Dam'
+        && photoFullFetches.includes(303) && viewerSrc() === photoFullUrl(303), 'next photo full image to another area');
+      check('the AuroraBox viewer moves to a photo of another area and fetches its full image',
+        viewerCounter() === '3/3' && viewerAlt() === 'Dam' && viewerSrc() === photoFullUrl(303)
+          && viewerDownload() === photoFullUrl(303),
+        `${viewerCounter()} :: ${viewerAlt()} :: ${JSON.stringify(photoFullFetches)}`);
+      click(photoViewer.querySelector('.ab-prev'));
+      await until(() => viewerCounter() === '2/3' && viewerAlt() === 'Trough photo', 'previous photo across items');
+      check('the AuroraBox viewer moves back across items without fetching the full image again',
+        viewerCounter() === '2/3' && viewerAlt() === 'Trough photo' && viewerSrc() === photoFullUrl(302)
+          && photoFullFetches.filter((id) => id === 302).length === 1,
+        `${viewerCounter()} :: ${viewerAlt()} :: ${JSON.stringify(photoFullFetches)}`);
       photoViewer.dispatchEvent(new Event('cancel', { cancelable: true }));
       await until(() => !document.querySelector('dialog.aurorabox[open]'), 'photos page viewer closed');
       click(photoBox.querySelector('.fe-photo-library-caption'));
@@ -347,11 +448,12 @@ const backLinkOk = (panel) => {
         /512 B of 50\.0 MB used \(1 photo\)/.test(photoStorageText()), photoStorageText());
       click(await until(() => photosHost.querySelector('.aurora-toast-action'), 'partial photos undo'));
       await until(() => photoRows.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'partial photos restored');
-      check('Undo restores a partial page removal',
-        photoPosts.length === 2 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3);
+      check('Undo restores a partial page removal from the bin',
+        photoTrashRestores.length === 2 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3,
+        JSON.stringify(photoTrashRestores));
       click(currentPhotoBox()?.querySelector('[data-photo-clear-selection]'));
       failPhotoDeleteId = 0;
-      photoPosts.length = 0;
+      photoTrashRestores.length = 0;
       photoDeletes.length = 0;
       click(currentPhotoBox()?.querySelector('[data-photo-select-all]'));
       click(currentPhotoBox()?.querySelector('[data-delete-library-selected]'));
@@ -364,12 +466,52 @@ const backLinkOk = (panel) => {
       const photoUndo = await until(() => photosHost.querySelector('.aurora-toast-action'), 'photos page undo');
       click(photoUndo);
       await until(() => photoRows.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'photos restored');
-      check('Undo restores photos removed across items',
-        photoPosts.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3);
+      check('Undo restores photos removed across items from the bin',
+        photoTrashRestores.length === 3 && new Set(photoTrashRestores).size === 3
+          && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3,
+        JSON.stringify(photoTrashRestores));
     } finally {
       photosEditor.destroy();
       photosHost.remove();
       clearKeys('check-pages-photos');
+    }
+
+    /* Read-only Photos page view. */
+    const viewerPhotosKey = 'check-pages-photos-viewer';
+    clearKeys(viewerPhotosKey);
+    const viewerPhotosHost = makeHost('data-page="photos" data-role="viewer"', { storageKey: viewerPhotosKey });
+    const viewerPhotosEditor = createFarmEditor(viewerPhotosHost, { storageKey: viewerPhotosKey, page: 'photos' });
+    try {
+      const viewerPhotoBox = await until(() => {
+        const box = viewerPhotosHost.querySelector('[data-photo-library-box]');
+        return box && box.querySelectorAll('[data-library-photo]').length === 3 ? box : null;
+      }, 'read-only photos page list');
+      check('a read-only Photos page hides single and bulk removal controls',
+        viewerPhotosEditor.getState().readOnly
+          && !viewerPhotosEditor.getState().permissions.delete
+          && !viewerPhotoBox.querySelector('[data-library-photo-select]')
+          && !viewerPhotoBox.querySelector('[data-delete-photo]')
+          && !viewerPhotoBox.querySelector('[data-photo-select-all]')
+          && !viewerPhotoBox.querySelector('[data-photo-clear-selection]')
+          && !viewerPhotoBox.querySelector('[data-delete-library-selected]')
+          && Boolean(viewerPhotoBox.querySelector('[data-action="photo-library-refresh"]')),
+        JSON.stringify(viewerPhotosEditor.getState().permissions));
+      check('the read-only Photos page still shows photos and filters',
+        viewerPhotoBox.querySelectorAll('[data-library-photo]').length === 3
+          && Boolean(viewerPhotoBox.querySelector('[data-photo-filter-search]'))
+          && /1\.5 KB of 50\.0 MB used \(3 photos\)/.test(viewerPhotoBox.querySelector('[data-photo-library-storage]')?.textContent || ''));
+      click(viewerPhotoBox.querySelector('[data-open-library-photo]'));
+      const viewerPhotoDialog = await until(() => document.querySelector('dialog.aurorabox[open]'), 'read-only AuroraBox viewer');
+      check('the read-only Photos page AuroraBox viewer hides Delete and keeps Download',
+        viewerPhotoDialog.querySelector('.fe-photo-view-delete')?.hidden === true
+          && Boolean(viewerPhotoDialog.querySelector('.fe-photo-view-download'))
+          && viewerPhotoDialog.querySelector('.fe-photo-view-download')?.hidden === false);
+      viewerPhotoDialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      await until(() => !document.querySelector('dialog.aurorabox[open]'), 'read-only viewer closed');
+    } finally {
+      viewerPhotosEditor.destroy();
+      viewerPhotosHost.remove();
+      clearKeys(viewerPhotosKey);
     }
 
     /* Preferences page view. */

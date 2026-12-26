@@ -5115,14 +5115,12 @@ export function createFarmEditor(mount, options = {}) {
       await undoGates(record);
     } else if (record.kind === 'recreate') {
       await undoRecreate(record);
-    } else if (record.kind === 'recreateMany') {
-      await undoRecreateMany(record);
     } else {
       await restoreDeletedItems(record.items);
     }
   }
 
-  /** Add back a record, reminder or photo that was deleted. */
+  /** Add back a record or reminder that was deleted. */
   async function undoRecreate(record) {
     const created = await request(record.resource, { method: 'POST', body: record.body });
     if (record.resource === 'reminders') {
@@ -5141,49 +5139,9 @@ export function createFarmEditor(mount, options = {}) {
     } else if (record.resource === 'animal-records') {
       await refreshExtras('animal', record.entityId);
       showToast('Animal record restored.');
-    } else if (record.resource === 'photos') {
-      rememberRestoredPhoto(record, created);
-      await refreshPhotoStorage();
-      await refreshExtras(record.entityType, record.entityId);
-      syncMap();
-      if (pageView === 'photos') renderPageView();
-      showToast('Photo restored.');
     } else {
       await loadAll();
       showToast('Restored.');
-    }
-  }
-
-  /** Add back a group of photos that were deleted together. */
-  async function undoRecreateMany(record) {
-    const records = Array.isArray(record.records) ? record.records : [];
-    let restored = 0;
-    let firstError = '';
-    for (const item of records) {
-      try {
-        const created = await request(item.resource, { method: 'POST', body: item.body });
-        if (item.resource === 'photos') rememberRestoredPhoto(item, created);
-        restored += 1;
-      } catch (error) {
-        if (!firstError) firstError = error.message;
-      }
-    }
-    const photoRecord = records.find((item) => item.resource === 'photos');
-    if (photoRecord) {
-      await refreshPhotoStorage();
-      if (photoRecord.entityType && photoRecord.entityId) {
-        await refreshExtras(photoRecord.entityType, photoRecord.entityId);
-      }
-      syncMap();
-      if (pageView === 'photos') renderPageView();
-    }
-    const failed = records.length - restored;
-    if (restored && failed) {
-      showToast(`${restored} photos restored. ${failed} could not be restored.`, 'error');
-    } else if (restored) {
-      showToast(restored === 1 ? 'Photo restored.' : `${restored} photos restored.`);
-    } else if (firstError) {
-      throw new Error(firstError);
     }
   }
 
@@ -5338,13 +5296,46 @@ export function createFarmEditor(mount, options = {}) {
     if (!state.offline) await loadTrash();
   }
 
+  /** Refresh the photo views after photos come back from the bin. */
+  async function refreshRestoredPhotos(photoItems) {
+    await refreshPhotoStorage();
+    const links = new Map();
+    for (const item of photoItems) {
+      if (item.entityType && item.entityId) {
+        links.set(`${item.entityType}:${item.entityId}`, item);
+      }
+    }
+    for (const link of links.values()) {
+      if (state.extras.key === extrasKey(link.entityType, link.entityId)) {
+        await refreshExtras(link.entityType, link.entityId);
+      }
+    }
+    if (pageView === 'photos') await loadPhotoLibrary();
+    syncMap();
+  }
+
   /** Put deleted items back: one item, or every item of a group delete, returns from the bin. */
   async function restoreDeletedItems(items = []) {
+    const photoItems = items.filter((item) => item.type === 'photo');
+    if (photoItems.length && state.offline) {
+      showToast('Connect to the server to restore photos.', 'error');
+      return;
+    }
     const results = await Promise.allSettled(
       items.map((item) => request('trash', { method: 'POST', body: { entity_type: item.type, id: item.id } })),
     );
     const failed = results.filter((result) => result.status === 'rejected').length;
     for (const item of items) delete state.deletedSnapshots[`${item.type}:${item.id}`];
+    if (photoItems.length && photoItems.length === items.length) {
+      await refreshRestoredPhotos(photoItems);
+      showToast(
+        failed
+          ? 'Not every photo came back. Open the bin to finish.'
+          : photoItems.length === 1 ? 'Photo restored.' : `${photoItems.length} photos restored.`,
+        failed ? 'error' : 'ok',
+      );
+      return;
+    }
     if (state.offline) {
       const restoreFeatures = items
         .filter((item) => item.type === 'feature' && item.data && !featureById(item.id))
@@ -8320,6 +8311,26 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   const PHOTO_ENTITY_LABELS = { feature: 'Area', animal: 'Animal', record: 'Record', reminder: 'Reminder' };
+  const photoFullRequests = new Map();
+
+  /** Get the full image of one photo when the viewer needs it. */
+  async function loadFullPhoto(photo) {
+    if (!photo || photo.data_url) return photo;
+    const id = Number(photo.id);
+    if (!id) return photo;
+    if (photoFullRequests.has(id)) return photoFullRequests.get(id);
+    const pending = request('photos', { id }).then((full) => {
+      if (full && typeof full === 'object') {
+        if (full.data_url) photo.data_url = full.data_url;
+        if (full.thumb_url && !photo.thumb_url) photo.thumb_url = full.thumb_url;
+        if (full.entity_name && !photo.entity_name) photo.entity_name = full.entity_name;
+        if (full.version && !photo.version) photo.version = full.version;
+      }
+      return photo;
+    }).finally(() => { photoFullRequests.delete(id); });
+    photoFullRequests.set(id, pending);
+    return pending;
+  }
 
   function photoEntityLabel(type) {
     const key = String(type || '').toLowerCase();
@@ -8485,7 +8496,7 @@ export function createFarmEditor(mount, options = {}) {
       let pages = 1;
       let items = [];
       do {
-        const result = await request('photos', { params: { all: '1', images: '1', page, per_page: 200 } });
+        const result = await request('photos', { params: { all: '1', thumbs: '1', page, per_page: 200 } });
         if (state.farmId !== farmId) return;
         const chunk = pagedList(result, 200);
         items = mergeRows(items, chunk.items);
@@ -8535,36 +8546,6 @@ export function createFarmEditor(mount, options = {}) {
       showToast(batch.lastError, 'error');
     }
     if (pageView === 'photos') renderPageView();
-  }
-
-  function buildLibraryPhotoRow(record, created) {
-    const body = record?.body && typeof record.body === 'object' ? record.body : {};
-    const type = String(record?.entityType || body.entity_type || created?.entity_type || 'feature');
-    const entityId = Number(record?.entityId ?? body.entity_id ?? created?.entity_id ?? 0);
-    const id = Number(created?.id ?? 0);
-    if (!id) return null;
-    const animal = type === 'animal' ? animalById(entityId) : null;
-    const feature = type === 'feature' ? featureById(entityId) : null;
-    return {
-      ...body,
-      ...(created && typeof created === 'object' ? created : {}),
-      id,
-      entity_type: type,
-      entity_id: entityId,
-      entity_name: (record?.entityName || '') || (animal ? (animal.name || animal.eid || '') : feature ? (feature.name || '') : ''),
-      caption: created?.caption ?? body.caption ?? '',
-      data_url: created?.data_url || body.data_url || '',
-      thumb_url: created?.thumb_url || body.thumb_url || '',
-    };
-  }
-
-  function rememberRestoredPhoto(record, created) {
-    const row = buildLibraryPhotoRow(record, created);
-    if (!row) return;
-    state.photosLibrary.items = [row, ...(state.photosLibrary.items || []).filter((photo) => Number(photo.id) !== row.id)]
-      .sort((a, b) => Number(b.id) - Number(a.id));
-    state.photosLibrary.selected = (state.photosLibrary.selected || []).filter((id) => Number(id) !== row.id);
-    state.searchPhotos = [row, ...(state.searchPhotos || []).filter((photo) => Number(photo.id) !== row.id)];
   }
 
   function renderPageView() {
@@ -14655,8 +14636,58 @@ export function createFarmEditor(mount, options = {}) {
     });
   }
 
+  /** Load a photo's full image when the viewer moves to it. */
+  function showFullPhoto(abDialog, photo) {
+    if (!photo?.data_url) return;
+    const images = abDialog.querySelectorAll('img.ab-img');
+    const image = images[images.length - 1];
+    if (image && image.getAttribute('src') !== photo.data_url) image.src = photo.data_url;
+    const downloadLink = abDialog.querySelector('.ab-download');
+    if (downloadLink) {
+      downloadLink.setAttribute('href', photo.data_url);
+      if (/^data:/i.test(photo.data_url)) {
+        downloadLink.removeAttribute('download');
+        downloadLink.setAttribute('target', '_blank');
+      } else {
+        downloadLink.setAttribute('download', '');
+        downloadLink.removeAttribute('target');
+      }
+    }
+  }
+
+  function addPhotoFullLoader(abDialog, photos, index, loadFull) {
+    let shownIndex = index;
+    const apply = async () => {
+      const targetIndex = shownIndex;
+      const photo = photos[targetIndex];
+      if (!photo) return;
+      try {
+        await loadFull(photo);
+      } catch (error) {
+        if (shownIndex !== targetIndex) return;
+        const errorNode = abDialog.querySelector('.fe-photo-view-error');
+        if (errorNode) {
+          errorNode.textContent = error.message || 'Could not load the full photo.';
+          errorNode.hidden = false;
+        }
+        return;
+      }
+      if (shownIndex !== targetIndex) return;
+      showFullPhoto(abDialog, photo);
+    };
+    abDialog.addEventListener('aurorabox:navigate', (event) => {
+      if (!Number.isInteger(event.detail?.index)) return;
+      shownIndex = event.detail.index;
+      const errorNode = abDialog.querySelector('.fe-photo-view-error');
+      if (errorNode) errorNode.hidden = true;
+      void apply();
+    });
+    if (photos[shownIndex]?.data_url) showFullPhoto(abDialog, photos[shownIndex]);
+    else void apply();
+  }
+
   /** Open a set of item photos in AuroraBox, with the viewer actions. */
-  function openPhotoGallery(photos, entityType, entityId, index, trigger) {
+  function openPhotoGallery(photos, entityType, entityId, index, trigger, loadFull = null) {
     const box = auroraBox();
     if (!box) {
       const photo = photos[index] || photos[0];
@@ -14681,7 +14712,10 @@ export function createFarmEditor(mount, options = {}) {
       })),
       { index, theme: state.theme, origin: trigger },
     );
-    if (instance?.element) addPhotoViewerActions(instance.element, photos, entityType, entityId, index);
+    if (instance?.element) {
+      addPhotoViewerActions(instance.element, photos, entityType, entityId, index);
+      if (typeof loadFull === 'function') addPhotoFullLoader(instance.element, photos, index, loadFull);
+    }
   }
 
   /** Open all photos of the item whose map label thumbnail was clicked. */
@@ -14699,12 +14733,24 @@ export function createFarmEditor(mount, options = {}) {
     openPhotoGallery(photos, entityType, entityId, index, trigger);
   }
 
-  function openLibraryPhoto(photoId, trigger) {
+  async function openLibraryPhoto(photoId, trigger) {
     const photos = state.photosLibrary.items || [];
     const index = photos.findIndex((photo) => Number(photo.id) === Number(photoId));
     if (index < 0) return;
     const photo = photos[index];
-    openPhotoGallery(photos, photo.entity_type || 'feature', Number(photo.entity_id) || 0, index, trigger);
+    const farmId = state.farmId;
+    try {
+      await loadFullPhoto(photo);
+    } catch (error) {
+      showToast(error.message || 'Could not load the photo.', 'error');
+      return;
+    }
+    if (state.farmId !== farmId) return;
+    const items = state.photosLibrary.items || [];
+    const currentIndex = items.findIndex((item) => Number(item.id) === Number(photoId));
+    if (currentIndex < 0) return;
+    const current = items[currentIndex];
+    openPhotoGallery(items, current.entity_type || 'feature', Number(current.entity_id) || 0, currentIndex, trigger, loadFullPhoto);
   }
 
   function focusPhotoBlock() {
@@ -14804,34 +14850,6 @@ export function createFarmEditor(mount, options = {}) {
     }
   }
 
-  async function photoUndoBody(photo, entityType, entityId) {
-    if (!photo) return null;
-    let dataUrl = String(photo.data_url || '');
-    if (!/^data:image\//.test(dataUrl)) {
-      try {
-        const response = await fetch(new URL(dataUrl, document.baseURI), { credentials });
-        if (!response.ok) return null;
-        const blob = await response.blob();
-        dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('The photo could not be read.'));
-          reader.readAsDataURL(blob);
-        });
-      } catch {
-        return null;
-      }
-    }
-    if (!/^data:image\//.test(dataUrl)) return null;
-    return {
-      entity_type: entityType || photo.entity_type || 'feature',
-      entity_id: entityId || photo.entity_id,
-      caption: photo.caption || '',
-      data_url: dataUrl,
-      thumb_url: photo.thumb_url || '',
-    };
-  }
-
   function updatePhotoSelection(section) {
     if (!section) return;
     const checked = section.querySelectorAll('[data-photo-select]:checked').length;
@@ -14871,14 +14889,14 @@ export function createFarmEditor(mount, options = {}) {
   async function removePhotoBatch(items) {
     let removed = 0;
     let lastError = '';
-    const undos = [];
+    const undoItems = [];
     for (const item of items) {
       const result = await removePhoto(item.id, item.entityType, item.entityId, {
         quiet: true, focus: false, refresh: false, sync: false, render: false,
       });
       if (result.ok) {
         removed += 1;
-        if (result.undo) undos.push(result.undo);
+        if (result.undo) undoItems.push(...result.undo.items);
       } else if (result.error) {
         lastError = result.error;
       }
@@ -14890,7 +14908,7 @@ export function createFarmEditor(mount, options = {}) {
       removed,
       failed,
       lastError,
-      undo: undos.length ? { kind: 'recreateMany', records: undos } : null,
+      undo: undoItems.length ? { kind: 'restore', items: undoItems } : null,
       message: removed ? done + missed : '',
     };
   }
@@ -14904,7 +14922,6 @@ export function createFarmEditor(mount, options = {}) {
       || (state.photosLibrary.items || []).find((photo) => Number(photo.id) === Number(id))
       || (state.searchPhotos || []).find((photo) => Number(photo.id) === Number(id))
       || null;
-    const undoBody = await photoUndoBody(known, entityType, entityId);
     try {
       await request('photos', { method: 'DELETE', id });
       const targetType = entityType || known?.entity_type || 'feature';
@@ -14927,14 +14944,10 @@ export function createFarmEditor(mount, options = {}) {
       if (library.item && !library.items.some((photo) => photoLibraryItemKey(photo) === library.item)) library.item = '';
       if (library.type && !library.items.some((photo) => photo.entity_type === library.type)) library.type = '';
       if (sync) syncMap();
-      const undo = undoBody ? {
-        kind: 'recreate',
-        resource: 'photos',
-        entityType: targetType,
-        entityId: targetId,
-        entityName: known?.entity_name || '',
-        body: undoBody,
-      } : null;
+      const undo = {
+        kind: 'restore',
+        items: [{ type: 'photo', id: Number(id), entityType: targetType, entityId: Number(targetId) || 0 }],
+      };
       if (!quiet) showToast('Photo deleted.', 'ok', undo);
       refreshBinIfOpen();
       if (focus) focusPhotoBlock();

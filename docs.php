@@ -290,7 +290,7 @@ HTML,
     <li>Add photos to an area, fence, animal, record or reminder. Each photo can have a caption, time, latitude and longitude.</li>
     <li><strong>Camera</strong> opens the phone camera. The editor shrinks large photos before upload. The server re-encodes photos, strips metadata and keeps a small preview.</li>
     <li>The photo block shows how much photo storage the farm uses. The server refuses photos over the farm quota.</li>
-    <li>The <strong>Photos</strong> page at <code>/photos</code> lists all farm photos. Filter by caption or item, type or item. Use <strong>Select all</strong> and <strong>Clear</strong> to choose photos, then <strong>Remove selected</strong> to delete photos across items. The page shows storage totals and offers Undo.</li>
+    <li>The <strong>Photos</strong> page at <code>/photos</code> lists all farm photos. Filter by caption or item, type or item. Use <strong>Select all</strong> and <strong>Clear</strong> to choose photos, then <strong>Remove selected</strong> to delete photos across items. The page shows storage totals and offers Undo. The page loads small thumbnails first and fetches a full image only when the viewer opens it.</li>
 </ul>
 
 <h2>Entry, history and recovery</h2>

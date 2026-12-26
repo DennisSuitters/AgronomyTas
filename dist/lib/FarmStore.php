@@ -5120,16 +5120,59 @@ SQL);
         ];
     }
 
+    private function photoSelectFields(bool $withThumbs, bool $withImages): string
+    {
+        $fields = "p.id, p.entity_type, p.entity_id, p.caption, p.taken_at, p.lat, p.lng, p.created_at, p.version,
+                CASE WHEN p.entity_type = 'feature'
+                    THEN (SELECT name FROM `{$this->features}` WHERE id = p.entity_id)
+                    ELSE (SELECT COALESCE(NULLIF(name, ''), eid) FROM `{$this->livestock}` WHERE id = p.entity_id)
+                END AS entity_name";
+        if ($withThumbs) {
+            $fields .= ', p.thumb_url';
+        }
+        if ($withImages) {
+            $fields .= ', p.file_path, p.data_url';
+        }
+        return $fields;
+    }
+
+    private function photoRow(array $row, bool $withThumbs, bool $withImages): array
+    {
+        $item = [
+            'id' => (int) $row['id'],
+            'entity_type' => (string) $row['entity_type'],
+            'entity_id' => (int) $row['entity_id'],
+            'entity_name' => (string) ($row['entity_name'] ?? ''),
+            'caption' => (string) $row['caption'],
+            'created_at' => $row['created_at'],
+            'version' => (int) $row['version'],
+        ] + $this->photoPlaceFields($row);
+        if ($withThumbs) {
+            $item['thumb_url'] = (string) ($row['thumb_url'] ?? '');
+        }
+        if ($withImages) {
+            $item['data_url'] = ($row['file_path'] ?? '') !== '' ? $row['file_path'] : $row['data_url'];
+        }
+        return $item;
+    }
+
+    private function photoShareAllowed(string $entityType, int $entityId): bool
+    {
+        if ($this->shareLayers === null) {
+            return true;
+        }
+        if (in_array($entityType, ['reminder', 'record'], true)) {
+            return false;
+        }
+        return !(count($this->shareLayers) > 0 && $entityType === 'feature' && $this->feature($entityId) === null);
+    }
+
     public function photos(string $entityType, int $entityId, ?int $page = null, ?int $perPage = null): array
     {
-        if ($this->shareLayers !== null && in_array($entityType, ['reminder', 'record'], true)) {
+        if (!$this->photoShareAllowed($entityType, $entityId)) {
             return [];
         }
         $this->assertPhotoEntity($entityType, $entityId);
-        if ($this->shareLayers !== null && count($this->shareLayers) > 0 && $entityType === 'feature'
-            && $this->feature($entityId) === null) {
-            return [];
-        }
         $where = "FROM `{$this->photos}` WHERE farm_id = ? AND entity_type = ? AND entity_id = ? AND deleted_at IS NULL";
         $params = [$this->farmId, $entityType, $entityId];
         $window = $this->pageWindow($page, $perPage);
@@ -5447,20 +5490,38 @@ SQL);
         $delete->execute([$id, $this->farmId]);
     }
 
+    /** One active photo with its full image, for the photo viewer. */
+    public function photo(int $id): array
+    {
+        $fields = $this->photoSelectFields(true, true);
+        $stmt = $this->pdo->prepare(
+            "SELECT {$fields}
+             FROM `{$this->photos}` p
+             WHERE p.id = ? AND p.farm_id = ? AND p.deleted_at IS NULL"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Photo not found.');
+        }
+        if (!$this->photoShareAllowed((string) $row['entity_type'], (int) $row['entity_id'])) {
+            throw new FarmStoreError(404, 'Photo not found.');
+        }
+        $item = $this->photoRow($row, true, true);
+        if ($this->shareHideNotes) {
+            $item['caption'] = '';
+        }
+        return $item;
+    }
+
     /** All active photos with the linked item name, for search and the Photos page. */
-    public function allPhotos(?int $page = null, ?int $perPage = null, bool $withImages = false): array
+    public function allPhotos(?int $page = null, ?int $perPage = null, bool $withImages = false, bool $withThumbs = false): array
     {
         $shareMode = $this->shareLayers !== null;
         $shared = $shareMode && count($this->shareLayers) > 0;
         $window = $shared ? null : $this->pageWindow($page, $perPage);
-        $fields = "p.id, p.entity_type, p.entity_id, p.caption, p.taken_at, p.lat, p.lng, p.created_at, p.version,
-                CASE WHEN p.entity_type = 'feature'
-                    THEN (SELECT name FROM `{$this->features}` WHERE id = p.entity_id)
-                    ELSE (SELECT COALESCE(NULLIF(name, ''), eid) FROM `{$this->livestock}` WHERE id = p.entity_id)
-                END AS entity_name";
-        if ($withImages) {
-            $fields .= ', p.thumb_url, p.file_path, p.data_url';
-        }
+        $needThumbs = $withImages || $withThumbs;
+        $fields = $this->photoSelectFields($needThumbs, $withImages);
         $sql = "SELECT {$fields}
              FROM `{$this->photos}` p
              WHERE p.farm_id = ? AND p.deleted_at IS NULL ORDER BY p.id DESC";
@@ -5472,22 +5533,10 @@ SQL);
         }
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute($params);
-        $rows = array_map(function (array $row) use ($withImages): array {
-            $item = [
-                'id' => (int) $row['id'],
-                'entity_type' => (string) $row['entity_type'],
-                'entity_id' => (int) $row['entity_id'],
-                'entity_name' => (string) ($row['entity_name'] ?? ''),
-                'caption' => (string) $row['caption'],
-                'created_at' => $row['created_at'],
-                'version' => (int) $row['version'],
-            ] + $this->photoPlaceFields($row);
-            if ($withImages) {
-                $item['data_url'] = ($row['file_path'] ?? '') !== '' ? $row['file_path'] : $row['data_url'];
-                $item['thumb_url'] = (string) ($row['thumb_url'] ?? '');
-            }
-            return $item;
-        }, $stmt->fetchAll());
+        $rows = array_map(
+            fn (array $row): array => $this->photoRow($row, $needThumbs, $withImages),
+            $stmt->fetchAll()
+        );
         if ($shareMode) {
             $rows = array_values(array_filter(
                 $rows,

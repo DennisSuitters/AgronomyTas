@@ -1080,6 +1080,14 @@ try {
         'reports ' . $reportsPage['status'] . ' rainfall ' . $rainfallPage['status'] . ' photos ' . $photosPage['status'] . ' pref ' . $prefPage['status'],
     );
     $check(
+        'the mounted editor pages load the AuroraBox stylesheet',
+        str_contains($reportsPage['body'], 'vendor/aurorabox.min.css')
+            && str_contains($rainfallPage['body'], 'vendor/aurorabox.min.css')
+            && str_contains($photosPage['body'], 'vendor/aurorabox.min.css')
+            && str_contains($prefPage['body'], 'vendor/aurorabox.min.css'),
+        'missing AuroraBox stylesheet link',
+    );
+    $check(
         'the map editor Layers panel no longer holds the moved preferences, reports or rainfall sections',
         !str_contains($editorAfter['body'], 'data-reports-box')
             && !str_contains($editorAfter['body'], 'data-rainfall-box')
@@ -1646,10 +1654,28 @@ try {
     sort($seedPhotoKinds);
     $demoPhotos = $http('demovis', 'GET', '/api.php?resource=photos&farm=1&all=1');
     $demoPhotoItems = is_array($demoPhotos['json']) ? $demoPhotos['json'] : [];
+    $demoPhotoThumbs = $http('demovis', 'GET', '/api.php?resource=photos&farm=1&all=1&thumbs=1');
+    $demoPhotoThumbItems = is_array($demoPhotoThumbs['json']) ? $demoPhotoThumbs['json'] : [];
     $demoPhotosWithImages = $http('demovis', 'GET', '/api.php?resource=photos&farm=1&all=1&images=1');
     $demoPhotoImageItems = is_array($demoPhotosWithImages['json']) ? $demoPhotosWithImages['json'] : [];
-    $photoPageApiOk = $demoPhotosWithImages['status'] === 200 && count($demoPhotoImageItems) === 2
-        && !array_key_exists('thumb_url', $demoPhotoItems[0] ?? []);
+    $photoId = (int) ($demoPhotoItems[0]['id'] ?? 0);
+    $demoPhotoOne = $http('demovis', 'GET', '/api.php?resource=photos&farm=1&id=' . $photoId);
+    $demoPhotoOneRow = is_array($demoPhotoOne['json']) ? $demoPhotoOne['json'] : [];
+    $demoPhotoMissing = $http('demovis', 'GET', '/api.php?resource=photos&farm=1&id=999999');
+    $photoPageApiOk = $demoPhotos['status'] === 200 && count($demoPhotoItems) === 2
+        && $demoPhotoMissing['status'] === 404
+        && $demoPhotoThumbs['status'] === 200 && count($demoPhotoThumbItems) === 2
+        && $demoPhotosWithImages['status'] === 200 && count($demoPhotoImageItems) === 2
+        && $demoPhotoOne['status'] === 200 && (int) ($demoPhotoOneRow['id'] ?? 0) === $photoId
+        && !array_key_exists('thumb_url', $demoPhotoItems[0] ?? [])
+        && !array_key_exists('data_url', $demoPhotoItems[0] ?? []);
+    foreach ($demoPhotoThumbItems as $photoThumbRow) {
+        if (!str_starts_with((string) ($photoThumbRow['thumb_url'] ?? ''), 'data:image/')
+            || array_key_exists('data_url', $photoThumbRow)
+            || (string) ($photoThumbRow['entity_name'] ?? '') === '') {
+            $photoPageApiOk = false;
+        }
+    }
     foreach ($demoPhotoImageItems as $photoImageRow) {
         if (!str_starts_with((string) ($photoImageRow['thumb_url'] ?? ''), 'data:image/')
             || (string) ($photoImageRow['data_url'] ?? '') === ''
@@ -1657,10 +1683,17 @@ try {
             $photoPageApiOk = false;
         }
     }
+    if (!str_starts_with((string) ($demoPhotoOneRow['thumb_url'] ?? ''), 'data:image/')
+        || (string) ($demoPhotoOneRow['data_url'] ?? '') === ''
+        || (string) ($demoPhotoOneRow['entity_name'] ?? '') === '') {
+        $photoPageApiOk = false;
+    }
     $check(
-        'the photos page API list adds images and item names only when asked',
+        'the photos page API lists thumbnails first and returns full images on demand',
         $photoPageApiOk,
-        'status ' . $demoPhotosWithImages['status'] . ' items ' . json_encode($demoPhotoImageItems),
+        'thumbs ' . $demoPhotoThumbs['status'] . ' images ' . $demoPhotosWithImages['status']
+            . ' one ' . $demoPhotoOne['status'] . ' missing ' . $demoPhotoMissing['status']
+            . ' items ' . json_encode($demoPhotoThumbItems),
     );
     $seedShareRows = $pdo->query(
         "SELECT label, layers, hide_notes, expires_at, revoked_at FROM `{$prefix}share_links` ORDER BY id"
