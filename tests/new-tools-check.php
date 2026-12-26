@@ -18,6 +18,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once dirname(__DIR__) . '/lib/FarmStore.php';
+require_once dirname(__DIR__) . '/lib/FarmAccounts.php';
 require_once __DIR__ . '/api-login.php';
 
 $root = dirname(__DIR__);
@@ -1581,6 +1582,101 @@ PHP);
             && !in_array('Weather advice: Wind watch', $digestTitles, true)
             && count($noKeyWeatherItems) === 0,
         json_encode(['titles' => $digestTitles, 'detail' => $digestDetails, 'noKey' => count($noKeyWeatherItems)]),
+    );
+    /* Alert options on user accounts send email and webhooks per farm. */
+    $userNotifyConfig = $testConfig;
+    $userNotifyConfig['mail'] = array_replace(
+        is_array($testConfig['mail'] ?? null) ? $testConfig['mail'] : [],
+        ['log_file' => $tempRoot . '/notify-mail.log']
+    );
+    $userNotifyConfig['notifications'] = ['webhook_url' => '', 'email_to' => ''];
+    @unlink($tempRoot . '/notify-mail.log');
+    $otherNotifyFarm = $store->createFarm(['name' => 'Other notify farm ' . $suffix]);
+    $otherNotifyFarmId = (int) $otherNotifyFarm['id'];
+    $notifyAccounts = new FarmAccounts($pdo, $prefix, $userNotifyConfig);
+    $notifyUser = $notifyAccounts->createUser([
+        'username' => 'notifyuser' . $suffix,
+        'name' => 'Notify User',
+        'email' => 'notify-user@example.test',
+        'password' => 'NotifyPass123',
+        'role' => 'viewer',
+        'farms' => [$firstFarmId],
+        'notify' => [(string) $firstFarmId => ['email']],
+        'webhook_url' => '',
+    ]);
+    $notifyAccounts->createUser([
+        'username' => 'othernotify' . $suffix,
+        'name' => 'Other Farm User',
+        'email' => 'other-farm@example.test',
+        'password' => 'NotifyPass123',
+        'role' => 'viewer',
+        'farms' => '*',
+        'notify' => [(string) $otherNotifyFarmId => ['email']],
+        'webhook_url' => '',
+    ]);
+    $webhookRejected = false;
+    try {
+        $notifyAccounts->createUser([
+            'username' => 'badwebhook' . $suffix,
+            'name' => 'Bad Webhook',
+            'email' => 'bad-webhook@example.test',
+            'password' => 'NotifyPass123',
+            'role' => 'viewer',
+            'farms' => [$firstFarmId],
+            'notify' => [(string) $firstFarmId => ['webhook']],
+            'webhook_url' => '',
+        ]);
+    } catch (InvalidArgumentException $error) {
+        $webhookRejected = str_contains($error->getMessage(), 'webhook URL');
+    }
+    $emailNotifyStore = new FarmStore($pdo, $prefix, $userNotifyConfig);
+    $emailNotifyStore->setFarm($firstFarmId);
+    $emailNotifyStatus = $emailNotifyStore->notificationStatus();
+    $emailNotifyResult = $emailNotifyStore->sendNotifications(true);
+    $emailLog = (string) @file_get_contents($tempRoot . '/notify-mail.log');
+    $check(
+        'a user email alert option sends the digest to that user email only',
+        ($notifyUser['notify'][(string) $firstFarmId] ?? []) === ['email']
+            && $webhookRejected
+            && ($emailNotifyStatus['configured'] ?? false) === true
+            && ($emailNotifyStatus['email'] ?? false) === true
+            && ($emailNotifyStatus['webhook'] ?? true) === false
+            && (int) ($emailNotifyStatus['email_recipients'] ?? 0) === 1
+            && ($emailNotifyResult['sent'] ?? false) === true
+            && ($emailNotifyResult['channels']['email']['status'] ?? '') === 'sent'
+            && ($emailNotifyResult['channels']['webhook']['status'] ?? '') === 'skipped'
+            && str_contains($emailLog, 'To: notify-user@example.test')
+            && !str_contains($emailLog, 'other-farm@example.test'),
+        json_encode(['status' => $emailNotifyStatus, 'sent' => $emailNotifyResult, 'log' => $emailLog]),
+    );
+    @unlink($tempRoot . '/hook.log');
+    $notifyAccounts->createUser([
+        'username' => 'hookuser' . $suffix,
+        'name' => 'Hook User',
+        'email' => 'hook-user@example.test',
+        'password' => 'NotifyPass123',
+        'role' => 'viewer',
+        'farms' => [$firstFarmId],
+        'notify' => [(string) $firstFarmId => ['webhook']],
+        'webhook_url' => $weatherBase . '/hook',
+    ]);
+    $previousAllowPrivate = getenv('FARM_WEBHOOK_ALLOW_PRIVATE');
+    putenv('FARM_WEBHOOK_ALLOW_PRIVATE=1');
+    $webhookNotifyResult = $emailNotifyStore->sendNotifications(true);
+    if ($previousAllowPrivate === false) {
+        putenv('FARM_WEBHOOK_ALLOW_PRIVATE');
+    } else {
+        putenv('FARM_WEBHOOK_ALLOW_PRIVATE=' . $previousAllowPrivate);
+    }
+    $hookUserPayload = json_decode(trim((string) @file_get_contents($tempRoot . '/hook.log')), true);
+    $check(
+        'a user webhook alert option posts the digest to that user webhook URL',
+        ($webhookNotifyResult['sent'] ?? false) === true
+            && ($webhookNotifyResult['channels']['webhook']['status'] ?? '') === 'sent'
+            && is_array($hookUserPayload)
+            && (int) ($hookUserPayload['farm_id'] ?? 0) === $firstFarmId
+            && ($hookUserPayload['recipient'] ?? '') === 'Hook User',
+        json_encode(['sent' => $webhookNotifyResult, 'payload' => $hookUserPayload]),
     );
     $deadNotifyPort = $freePort();
     $cacheNotifyConfig = $testConfig;

@@ -39,6 +39,7 @@ $badUsername = false;
 $badEmail = false;
 $badPassword = false;
 $badConfirmPassword = false;
+$badWebhookUrl = false;
 $canManageFarms = FarmAccess::allFarms($user);
 $fallbackFarms = $editing !== null
     ? FarmAccounts::farmsInput($editing['farms'])
@@ -49,6 +50,8 @@ $values = [
     'email' => $editing['email'] ?? '',
     'role' => $editing['role'] ?? 'viewer',
     'farms' => $fallbackFarms,
+    'webhook_url' => (string) ($editing['webhook_url'] ?? ''),
+    'notify' => $editing['notify'] ?? [],
     'active' => $editing['active'] ?? true,
     'two_factor' => $editing['two_factor'] ?? false,
 ];
@@ -70,10 +73,21 @@ if ($isPost) {
         'email' => trim((string) ($_POST['email'] ?? '')),
         'role' => (string) ($_POST['role'] ?? 'viewer'),
         'farms' => $canManageFarms ? trim((string) ($_POST['farms'] ?? '')) : $fallbackFarms,
+        'webhook_url' => trim((string) ($_POST['webhook_url'] ?? '')),
+        'notify' => isset($_POST['notify']) && is_array($_POST['notify']) ? $_POST['notify'] : [],
         'active' => isset($_POST['active']) && (string) $_POST['active'] === '1',
         'two_factor' => isset($_POST['two_factor']) && (string) $_POST['two_factor'] === '1',
     ];
     $postedFarms = $canManageFarms ? FarmAccounts::normalizeFarms($values['farms']) : [];
+    $effectiveFarms = FarmAccounts::normalizeFarms($values['farms']);
+    $notifyFarmIds = $effectiveFarms === '*' ? array_keys($farmNames) : $effectiveFarms;
+    $cleanNotify = [];
+    foreach (FarmAccounts::normalizeNotify($values['notify']) as $farmId => $channels) {
+        if (in_array((int) $farmId, $notifyFarmIds, true)) {
+            $cleanNotify[(string) $farmId] = $channels;
+        }
+    }
+    $values['notify'] = $cleanNotify;
     if (!FarmPage::verifyCsrf()) {
         $error = 'The form expired. Reload the page and try again.';
         http_response_code(400);
@@ -104,6 +118,8 @@ if ($isPost) {
                     'password' => $password,
                     'role' => $values['role'],
                     'farms' => $values['farms'],
+                    'webhook_url' => $values['webhook_url'],
+                    'notify' => $values['notify'],
                     'active' => $values['active'],
                     'two_factor' => $values['two_factor'],
                 ]);
@@ -116,6 +132,8 @@ if ($isPost) {
                 $lower = strtolower($error);
                 if (str_contains($lower, 'username')) {
                     $badUsername = true;
+                } elseif (str_contains($lower, 'webhook')) {
+                    $badWebhookUrl = true;
                 } elseif (str_contains($lower, 'email')) {
                     $badEmail = true;
                 } elseif (str_contains($lower, 'password')) {
@@ -154,6 +172,8 @@ if ($isPost) {
                     'email' => $values['email'],
                     'role' => $values['role'],
                     'farms' => $values['farms'],
+                    'webhook_url' => $values['webhook_url'],
+                    'notify' => $values['notify'],
                     'active' => $values['active'],
                     'two_factor' => $values['two_factor'],
                 ];
@@ -168,7 +188,9 @@ if ($isPost) {
             } catch (Throwable $exception) {
                 $error = $exception->getMessage();
                 $lower = strtolower($error);
-                if (str_contains($lower, 'email')) {
+                if (str_contains($lower, 'webhook')) {
+                    $badWebhookUrl = true;
+                } elseif (str_contains($lower, 'email')) {
                     $badEmail = true;
                 } elseif (str_contains($lower, 'password')) {
                     $badPassword = true;
@@ -180,6 +202,8 @@ if ($isPost) {
 }
 
 $selectedFarms = FarmAccounts::normalizeFarms($values['farms']);
+$notifyMap = FarmAccounts::normalizeNotify($values['notify'] ?? []);
+$visibleNotifyFarmIds = $selectedFarms === '*' ? array_keys($farmNames) : $selectedFarms;
 $farmTags = [];
 if ($selectedFarms === '*') {
     $farmTags[] = ['value' => '*', 'label' => 'All farms'];
@@ -260,6 +284,47 @@ if ($error !== '') {
                 ? 'Choose farms from the list. Use All farms to allow every farm.'
                 : 'Only a manager with access to all farms can change this list.' ?></small>
         </div>
+        <label class="field">Notification webhook URL (optional)
+            <input name="webhook_url" type="url" value="<?= FarmPage::escape($values['webhook_url']) ?>" maxlength="500" placeholder="https://example.com/hook" autocomplete="off"<?= FarmPage::invalid($badWebhookUrl, $badWebhookUrl) ?>>
+            <small>Receives a JSON POST when Webhook is on for an allowed farm.</small>
+        </label>
+        <div class="field" data-notify-input>
+            <span id="notify-label">Outside-editor notifications</span>
+            <small>Choose alert channels for each farm this user can access. Email goes to the user email address. Webhook uses the URL above.</small>
+            <?php if ($farms === []): ?>
+                <p class="hint">No farms found.</p>
+            <?php else: ?>
+                <div class="table-wrap">
+                    <table class="data" aria-labelledby="notify-label">
+                        <thead>
+                            <tr>
+                                <th scope="col">Farm</th>
+                                <th scope="col">Email</th>
+                                <th scope="col">Webhook</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($farms as $farm): ?>
+                            <?php
+                            $farmId = (int) $farm['id'];
+                            $channels = $notifyMap[(string) $farmId] ?? [];
+                            $visible = in_array($farmId, $visibleNotifyFarmIds, true);
+                            ?>
+                            <tr data-notify-farm="<?= $farmId ?>"<?= $visible ? '' : ' hidden' ?>>
+                                <td><?= FarmPage::escape($farmNames[$farmId] ?? ('Farm ' . $farmId)) ?></td>
+                                <td>
+                                    <input type="checkbox" name="notify[<?= $farmId ?>][email]" value="1" aria-label="Email alerts for <?= FarmPage::escape($farmNames[$farmId] ?? ('Farm ' . $farmId)) ?>"<?= in_array('email', $channels, true) ? ' checked' : '' ?><?= $visible ? '' : ' disabled' ?>>
+                                </td>
+                                <td>
+                                    <input type="checkbox" name="notify[<?= $farmId ?>][webhook]" value="1" aria-label="Webhook alerts for <?= FarmPage::escape($farmNames[$farmId] ?? ('Farm ' . $farmId)) ?>"<?= in_array('webhook', $channels, true) ? ' checked' : '' ?><?= $visible ? '' : ' disabled' ?>>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </div>
         <div class="form-row">
             <label class="field"><?= $editing === null ? 'Password' : 'New password (optional)' ?>
                 <input id="user-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200"<?= $editing === null ? ' required' : '' ?><?= FarmPage::invalid($badPassword, true) ?>>
@@ -300,11 +365,22 @@ if ($error !== '') {
         var select = root.querySelector('[data-tag-select]');
         var hidden = root.querySelector('[data-tag-value]');
         if (!list || !select || !hidden) return;
+        function syncNotify(chosen) {
+            var all = chosen.indexOf('*') !== -1;
+            Array.from(document.querySelectorAll('[data-notify-farm]')).forEach(function (row) {
+                var show = all || chosen.indexOf(row.dataset.notifyFarm) !== -1;
+                row.hidden = !show;
+                Array.from(row.querySelectorAll('input')).forEach(function (input) {
+                    input.disabled = !show;
+                });
+            });
+        }
         function sync() {
             var chosen = Array.from(list.querySelectorAll('.tag'), function (tag) {
                 return tag.dataset.tag;
             });
             hidden.value = chosen.join(',');
+            syncNotify(chosen);
             Array.from(select.options).forEach(function (option) {
                 if (!option.value) return;
                 var used = chosen.indexOf(option.value) !== -1;

@@ -2,10 +2,11 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/geometry.php';
+require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 32;
+    public const SCHEMA_VERSION = 33;
     public const CATEGORIES = ['pasture', 'crop', 'garden', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
     public const ASSET_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Shed', 'Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
     public const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
@@ -852,6 +853,8 @@ CREATE TABLE IF NOT EXISTS `$this->users` (
     `active` TINYINT(1) NOT NULL DEFAULT 1,
     `two_factor` TINYINT(1) NOT NULL DEFAULT 0,
     `theme` VARCHAR(8) NOT NULL DEFAULT 'light',
+    `webhook_url` VARCHAR(500) NOT NULL DEFAULT '',
+    `notify` TEXT NULL DEFAULT NULL,
     `last_login_at` DATETIME NULL DEFAULT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -863,6 +866,12 @@ CREATE TABLE IF NOT EXISTS `$this->users` (
 SQL);
         if (!$this->columnExists($this->users, 'theme')) {
             $this->pdo->exec("ALTER TABLE `{$this->users}` ADD COLUMN `theme` VARCHAR(8) NOT NULL DEFAULT 'light' AFTER `two_factor`");
+        }
+        if (!$this->columnExists($this->users, 'webhook_url')) {
+            $this->pdo->exec("ALTER TABLE `{$this->users}` ADD COLUMN `webhook_url` VARCHAR(500) NOT NULL DEFAULT '' AFTER `theme`");
+        }
+        if (!$this->columnExists($this->users, 'notify')) {
+            $this->pdo->exec("ALTER TABLE `{$this->users}` ADD COLUMN `notify` TEXT NULL DEFAULT NULL AFTER `webhook_url`");
         }
 
         $this->pdo->exec(<<<SQL
@@ -11962,11 +11971,58 @@ SQL);
         }
     }
 
+    /** Active users with an email or webhook alert option for this farm. */
+    private function notificationUserRecipients(): array
+    {
+        $result = ['email' => [], 'webhook' => []];
+        $stmt = $this->pdo->query(
+            "SELECT `id`, `username`, `name`, `email`, `farms`, `notify`, `webhook_url`
+             FROM `{$this->users}` WHERE `active` = 1 ORDER BY `id`"
+        );
+        foreach ($stmt->fetchAll() as $row) {
+            $rawFarms = trim((string) ($row['farms'] ?? ''));
+            if ($rawFarms !== '*') {
+                $decoded = json_decode($rawFarms, true);
+                $farms = is_array($decoded) ? array_map('intval', $decoded) : [];
+                if (!in_array($this->farmId, $farms, true)) {
+                    continue;
+                }
+            }
+            $map = json_decode((string) ($row['notify'] ?? ''), true);
+            if (!is_array($map)) {
+                continue;
+            }
+            $channels = $map[(string) $this->farmId] ?? $map[$this->farmId] ?? null;
+            if (!is_array($channels)) {
+                continue;
+            }
+            $wantsEmail = in_array('email', $channels, true) || !empty($channels['email']);
+            $wantsWebhook = in_array('webhook', $channels, true) || !empty($channels['webhook']);
+            $name = trim((string) ($row['name'] ?? ''));
+            if ($name === '') {
+                $name = (string) ($row['username'] ?? '');
+            }
+            $email = trim((string) ($row['email'] ?? ''));
+            if ($wantsEmail && filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
+                $result['email'][] = ['email' => $email, 'name' => $name];
+            }
+            $url = trim((string) ($row['webhook_url'] ?? ''));
+            if ($wantsWebhook && filter_var($url, FILTER_VALIDATE_URL) !== false
+                && in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+                $result['webhook'][] = ['url' => $url, 'name' => $name];
+            }
+        }
+        return $result;
+    }
+
     public function notificationStatus(): array
     {
         $settings = is_array($this->settings['notifications'] ?? null) ? $this->settings['notifications'] : [];
         $email = trim((string) ($settings['email_to'] ?? ''));
         $webhook = trim((string) ($settings['webhook_url'] ?? ''));
+        $userRecipients = $this->notificationUserRecipients();
+        $emailReady = $email !== '' || $userRecipients['email'] !== [];
+        $webhookReady = $webhook !== '' || $userRecipients['webhook'] !== [];
         $items = $this->notificationDigest(null, 'cache');
         $deliveries = $this->pdo->prepare(
             "SELECT id, channel, status, error, item_count, created_at FROM `{$this->notificationDeliveries}`
@@ -11992,7 +12048,7 @@ SQL);
             }
             $channels[$name] = ['status' => $row['status'], 'error' => $row['error'], 'at' => $row['created_at']];
         }
-        $configured = $email !== '' || $webhook !== '';
+        $configured = $emailReady || $webhookReady;
         $lastRunAt = $this->metaGet('notify_run_at:' . $this->farmId);
         $lastRunOkRaw = $this->metaGet('notify_run_ok:' . $this->farmId);
         $lastRunOk = $lastRunOkRaw === null ? null : $lastRunOkRaw === '1';
@@ -12009,8 +12065,10 @@ SQL);
         $warning = implode(' ', $warnings);
         return [
             'configured' => $configured,
-            'email' => $email !== '',
-            'webhook' => $webhook !== '',
+            'email' => $emailReady,
+            'webhook' => $webhookReady,
+            'email_recipients' => ($email !== '' ? 1 : 0) + count($userRecipients['email']),
+            'webhook_recipients' => ($webhook !== '' ? 1 : 0) + count($userRecipients['webhook']),
             'last_sent_at' => $this->metaGet('notify_sent_at:' . $this->farmId),
             'last_error' => $this->metaGet('notify_error:' . $this->farmId) ?? '',
             'last_run_at' => $lastRunAt,
@@ -12052,8 +12110,11 @@ SQL);
         $settings = is_array($this->settings['notifications'] ?? null) ? $this->settings['notifications'] : [];
         $email = trim((string) ($settings['email_to'] ?? ''));
         $webhook = trim((string) ($settings['webhook_url'] ?? ''));
-        if ($email === '' && $webhook === '') {
-            throw new FarmStoreError(400, 'Add a notification email or webhook in core/config.php first.');
+        $userRecipients = $this->notificationUserRecipients();
+        $emailReady = $email !== '' || $userRecipients['email'] !== [];
+        $webhookReady = $webhook !== '' || $userRecipients['webhook'] !== [];
+        if (!$emailReady && !$webhookReady) {
+            throw new FarmStoreError(400, 'Add a notification email or webhook, or turn on alerts in a user account, first.');
         }
         if ($retryFailed && $channels === null) {
             $channels = $this->failedNotificationChannels();
@@ -12098,7 +12159,21 @@ SQL);
         ];
         $wanted = static fn (string $name): bool => $requested === null || in_array($name, $requested, true);
         if ($wanted('webhook')) {
-            if ($webhook === '') {
+            $endpoints = [];
+            $seenUrls = [];
+            if ($webhook !== '') {
+                $endpoints[] = ['url' => $webhook, 'name' => '', 'check' => false];
+                $seenUrls[$webhook] = true;
+            }
+            foreach ($userRecipients['webhook'] as $recipient) {
+                $url = (string) $recipient['url'];
+                if (isset($seenUrls[$url])) {
+                    continue;
+                }
+                $seenUrls[$url] = true;
+                $endpoints[] = ['url' => $url, 'name' => (string) $recipient['name'], 'check' => true];
+            }
+            if ($endpoints === []) {
                 $results['webhook'] = ['status' => 'skipped', 'error' => 'Webhook address is not set.'];
                 if ($requested !== null) {
                     $errors[] = 'Webhook failed: address is not set.';
@@ -12109,48 +12184,94 @@ SQL);
                 if ($token !== '') {
                     $headers[] = 'Authorization: Bearer ' . $token;
                 }
-                $body = (string) json_encode([
-                    'farm_id' => $this->farmId,
-                    'farm_name' => $this->farmName(),
-                    'text' => $text,
-                    'items' => $items,
-                    'at' => gmdate('c'),
-                ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-                [$status, $error] = $this->httpRequest('POST', $webhook, $body, $headers, 5);
-                if ($status >= 200 && $status < 300) {
-                    $sentAny = true;
-                    $results['webhook'] = ['status' => 'sent', 'error' => ''];
-                    $this->recordNotificationDelivery('webhook', 'sent', '', count($items));
-                } else {
-                    $message = $error !== '' ? $error : 'HTTP ' . $status;
+                $failures = [];
+                $okCount = 0;
+                foreach ($endpoints as $endpoint) {
+                    try {
+                        $url = $endpoint['check'] ? $this->assertSafeWebhookUrl($endpoint['url']) : $endpoint['url'];
+                    } catch (Throwable $error) {
+                        $label = $endpoint['name'] !== '' ? $endpoint['name'] . ': ' : '';
+                        $failures[] = $label . $error->getMessage();
+                        continue;
+                    }
+                    $body = (string) json_encode([
+                        'farm_id' => $this->farmId,
+                        'farm_name' => $this->farmName(),
+                        'recipient' => $endpoint['name'],
+                        'text' => $text,
+                        'items' => $items,
+                        'at' => gmdate('c'),
+                    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                    [$status, $error] = $this->httpRequest('POST', $url, $body, $headers, 5);
+                    if ($status >= 200 && $status < 300) {
+                        $okCount++;
+                    } else {
+                        $message = $error !== '' ? $error : 'HTTP ' . $status;
+                        $label = $endpoint['name'] !== '' ? $endpoint['name'] . ': ' : '';
+                        $failures[] = $label . $message;
+                    }
+                }
+                if ($failures) {
+                    $message = implode('; ', $failures);
                     $errors[] = 'Webhook failed: ' . $message;
                     $results['webhook'] = ['status' => 'failed', 'error' => $message];
                     $this->recordNotificationDelivery('webhook', 'failed', $message, count($items));
+                    if ($okCount > 0) {
+                        $sentAny = true;
+                    }
+                } else {
+                    $sentAny = true;
+                    $results['webhook'] = ['status' => 'sent', 'error' => ''];
+                    $this->recordNotificationDelivery('webhook', 'sent', '', count($items));
                 }
             }
         }
         if ($wanted('email')) {
-            if ($email === '') {
+            $emailRecipients = [];
+            $seenEmails = [];
+            if ($email !== '') {
+                $emailRecipients[] = ['email' => $email, 'name' => ''];
+                $seenEmails[strtolower($email)] = true;
+            }
+            foreach ($userRecipients['email'] as $recipient) {
+                $key = strtolower((string) $recipient['email']);
+                if (isset($seenEmails[$key])) {
+                    continue;
+                }
+                $seenEmails[$key] = true;
+                $emailRecipients[] = $recipient;
+            }
+            if ($emailRecipients === []) {
                 $results['email'] = ['status' => 'skipped', 'error' => 'Email address is not set.'];
                 if ($requested !== null) {
                     $errors[] = 'Email failed: address is not set.';
                 }
             } else {
-                $from = trim((string) ($settings['from'] ?? ''));
-                if ($from === '') {
-                    $from = 'farm-editor@' . (parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? 'localhost'), PHP_URL_HOST) ?: 'localhost');
+                $subject = $this->farmName() . ' daily farm digest';
+                $failures = [];
+                $okCount = 0;
+                foreach ($emailRecipients as $recipient) {
+                    $ok = FarmMail::send($this->settings, (string) $recipient['email'], $subject, $text);
+                    if ($ok) {
+                        $okCount++;
+                    } else {
+                        $failures[] = $recipient['name'] !== ''
+                            ? $recipient['name'] . ' (' . $recipient['email'] . ')'
+                            : (string) $recipient['email'];
+                    }
                 }
-                $headers = ['From: ' . $from, 'Content-Type: text/plain; charset=utf-8'];
-                $ok = @mail($email, $this->farmName() . ' daily farm digest', $text, implode("\r\n", $headers));
-                if ($ok) {
-                    $sentAny = true;
-                    $results['email'] = ['status' => 'sent', 'error' => ''];
-                    $this->recordNotificationDelivery('email', 'sent', '', count($items));
-                } else {
-                    $message = 'Email could not be sent. Check the PHP mail setup.';
+                if ($failures) {
+                    $message = 'Email could not be sent to ' . implode(', ', $failures) . '. Check the mail setup.';
                     $errors[] = $message;
                     $results['email'] = ['status' => 'failed', 'error' => $message];
                     $this->recordNotificationDelivery('email', 'failed', $message, count($items));
+                    if ($okCount > 0) {
+                        $sentAny = true;
+                    }
+                } else {
+                    $sentAny = true;
+                    $results['email'] = ['status' => 'sent', 'error' => ''];
+                    $this->recordNotificationDelivery('email', 'sent', '', count($items));
                 }
             }
         }

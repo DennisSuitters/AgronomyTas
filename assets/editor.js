@@ -23172,7 +23172,7 @@ export function createFarmEditor(mount, options = {}) {
       else if (info.error) alertBox.innerHTML = `<p class="fe-form-error">${escapeHtml(info.error)}</p>`;
       else {
         const lines = [];
-        lines.push(info.configured ? `Alerts are on: ${info.email ? 'email' : ''}${info.email && info.webhook ? ' and ' : ''}${info.webhook ? 'webhook' : ''}.` : 'Alerts are off. Add FARM_NOTIFY_EMAIL or FARM_NOTIFY_WEBHOOK in config.php or the environment.');
+        lines.push(info.configured ? `Alerts are on: ${info.email ? 'email' : ''}${info.email && info.webhook ? ' and ' : ''}${info.webhook ? 'webhook' : ''}.` : 'Alerts are off. Add FARM_NOTIFY_EMAIL or FARM_NOTIFY_WEBHOOK in config.php or the environment, or turn on alerts in a user account.');
         lines.push(`${Number(info.count) || 0} due ${Number(info.count) === 1 ? 'item' : 'items'}.`);
         if (info.last_run_at) lines.push(`Last alert job run: ${escapeHtml(humanTime(info.last_run_at))}${info.last_run_ok === false ? ' · failed' : ''}.`);
         if (info.last_run_error) lines.push(`Alert job error: ${escapeHtml(info.last_run_error)}`);

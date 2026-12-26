@@ -73,6 +73,7 @@ $config = [
         'remote_token' => getenv('FARM_BACKUP_REMOTE_TOKEN') ?: '',
     ],
     'notifications' => [
+        // Farm-wide alert destinations. Users can also opt in per farm on their account.
         'email_to' => getenv('FARM_NOTIFY_EMAIL') ?: '',
         'from' => getenv('FARM_NOTIFY_FROM') ?: '',
         'webhook_url' => getenv('FARM_NOTIFY_WEBHOOK') ?: '',

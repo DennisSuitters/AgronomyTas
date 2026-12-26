@@ -21,6 +21,14 @@ if (($user['role'] ?? '') !== 'manager') {
 
 $currentAccount = $accounts->userByUsername((string) $user['username']);
 $users = $accounts->listUsers();
+$farmNames = [];
+try {
+    foreach ($store->farms() as $farm) {
+        $farmNames[(int) $farm['id']] = (string) ($farm['name'] ?? ('Farm ' . (int) $farm['id']));
+    }
+} catch (Throwable) {
+    $farmNames = [];
+}
 
 FarmPage::begin('Users', $user, ['base' => $base]);
 ?>
@@ -44,6 +52,7 @@ FarmPage::begin('Users', $user, ['base' => $base]);
                         <th scope="col">Email</th>
                         <th scope="col">Role</th>
                         <th scope="col">Farms</th>
+                        <th scope="col">Alerts</th>
                         <th scope="col">Status</th>
                         <th scope="col">2FA</th>
                         <th scope="col">Last sign-in</th>
@@ -63,6 +72,7 @@ FarmPage::begin('Users', $user, ['base' => $base]);
                         <td><?= FarmPage::escape($row['email']) ?></td>
                         <td><?= FarmPage::escape($row['role']) ?></td>
                         <td><?= FarmPage::escape(FarmAccounts::farmsLabel($row['farms'])) ?></td>
+                        <td><?= FarmPage::escape(FarmAccounts::notifyLabel($row['notify'] ?? [], $farmNames)) ?></td>
                         <td><span class="badge <?= $row['active'] ? 'on' : 'off' ?>"><?= $row['active'] ? 'Active' : 'Disabled' ?></span></td>
                         <td><?= $row['two_factor'] ? 'On' : 'Off' ?></td>
                         <td><?= FarmPage::escape($row['last_login_at'] !== '' ? $row['last_login_at'] . ' UTC' : 'Never') ?></td>
