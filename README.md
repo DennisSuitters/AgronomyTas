@@ -533,7 +533,7 @@ default: **On hover**, full labels, and every layer on.
 - **Treatment rules and register**: `Settings → Farm tools → Treatment withdrawal rules` stores medicine rules by species with meat, milk and second dose days. New treatment records fill meat and milk end dates from a matching rule. The treatment form also has separate meat and milk end dates. A treatment record with a matching rule adds a **Second dose** reminder and a **Check after withdrawal** reminder to the reminder list, due alert, browser notices and worklist. **Treatment register** on the farm report lists all treatments with withdrawal dates, prints, exports CSV and filters by date range.
 - **Livestock lifecycle and movements**: animals keep a status (`active`, `sold`, `dead`, `transferred`), status date, status note, dam and sire. The animal sheet lists movements and lets you add, edit or delete a move, sale, death, transfer, birth or purchase (`PATCH` and `DELETE ?resource=animal-movements&id=ID`). Moving to another area updates the area; sale, death and transfer update the status. When you edit or delete a movement, the server rebuilds the animal's area, position and status from the remaining movements. Movement create, edit and delete each run in one database transaction. The animal report shows status and parents.
 - **eID recording**: the Livestock panel has an eID scan box. Scan with a USB or Bluetooth reader that acts as a keyboard, or type the eID. A known eID opens that animal. A new eID starts a new animal record with the eID filled in. In the animal form, **Scan eID** focuses the eID field, so a keyboard reader types the tag into it. **USB reader** connects a USB serial reader in Chrome or Edge at 9600 or 115200 baud. Bluetooth readers that use a serial or HID keyboard profile type into the scan box. Other Bluetooth tag readers need their own app.
-- **eID movement and clearance report**: **Reports → eID movement & clearance** works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It prints and exports CSV for sale yards, abattoirs and slaughter houses. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date and a destination note, such as the sale yard, abattoir or property. The report updates the animal status to sold or transferred. Use **Saved destinations** in the report to store sale yards, abattoirs and properties. Saved destinations show as choices in movement note fields. A new destination in the eID report exit form is added to the list.
+- **eID movement and clearance report**: **Reports → eID movement & clearance** works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The report has From, To, Animal status and Movement type filters. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It prints and shows the farm PIC and ABN. **Export CSV** gives one row per animal. **Export full CSV** gives one row for each movement, treatment and weight. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date and a destination note, such as the sale yard, abattoir or property. The report asks once for all selected animals still in withdrawal. The report updates the animal status to sold or transferred. Use **Saved destinations** in the report or the animal Movements block to store sale yards, abattoirs and properties with an optional type, PIC and contact. Saved destinations show as choices in movement note fields. A new destination in the eID report exit form is added to the list. Set the farm PIC and ABN in **Farm → Rename**.
 - **Withdrawal safety**: animals show an active meat or milk withdrawal with a **Withdrawal until** badge in the list and animal form. A sale, death or transfer movement for an animal in withdrawal returns `409 withdrawal_active` with the withdrawal dates. The editor asks you to confirm, then sends `confirm_withdrawal: true`. Both dates also show in the animal record row.
 - **Medicine use report**: **Medicine report** in the farm reports filters by date range, species and medicine. It lists treatment counts, animals treated, first and last date and the latest meat and milk withdrawal dates for each medicine group, with the treatment rows below. `GET ?resource=medicine-report&from=&to=&species=&medicine=` returns the same grouped data.
 - **Offline map areas**: **Settings → Farm tools → Offline map area** saves a named map box and zoom range. Each row shows its expiry, and **Refresh** downloads its tiles again and restarts the 7-day expiry. **Remove** deletes the tiles of that map that no other saved area uses. **Cancel save** also removes the partial tiles it fetched. **Share** copies a read-only link to the map area view.
@@ -738,6 +738,9 @@ default: **On hover**, full labels, and every layer on.
 - The manager can save a town, postcode or `lat,lng` pin for the forecast, or
   use the farm centre. The weather location belongs to one farm, so each farm
   can show its own forecast. Farm forecast details show only in the map widget.
+- The saved key and forecast source apply to every farm. The saved forecast is
+  shared by provider and position, and the weather request limit is shared by
+  the site. A manager must confirm before clearing the site weather key.
 - Set the farm timezone to match the forecast location so daylight saving times
   stay correct with the fixed offset from the 5-day source.
 
@@ -818,8 +821,9 @@ Share links cannot call weather routes. API tokens with read scope can call
   so in 5-day mode `current` can be up to 3 hours from now. The One Call
   provider builds `current` from the One Call `current` block, also one call
   per cache fill. `weather-test` still calls the current weather endpoint.
-- Forecasts are cached for each farm, provider and position. A new fetch,
-  location change or key change removes old saved forecasts for that farm.
+- Forecasts are cached for the provider and position, so farms at the same
+  position share a forecast. A key change or source change removes all saved
+  forecasts. The request limit is per action for the site.
   `stale_seconds` controls how long the last saved forecast can show after a
   provider failure. `cache_seconds` controls normal reuse. A forced refresh
   skips normal reuse.
@@ -986,8 +990,8 @@ and database: proof photos, cover and target weight limits, bad dates and pins,
 gate ids, weather key encryption, key test success and rejection for 5-day and
 One Call, town search matches and picked locations, coordinate locations, farm
 with no area, grouped alerts and timezone offset, frost, heat and poor spray
-advice, One Call forecast data, forecast cache reuse, expiry, location cache
-cleanup, stale fallback and error messages, report filters, KML export and
+advice, One Call forecast data, forecast cache reuse, expiry, shared position cache,
+location change cache, stale fallback and error messages, report filters, KML export and
 share limits. `tests/qr-check.mjs` checks the QR
 code matrix and SVG output against the spec vectors.
 `tests/map-import-check.mjs` checks KML, KMZ, GPX, GeoJSON and shapefile ZIP

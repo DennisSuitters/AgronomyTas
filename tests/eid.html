@@ -60,9 +60,13 @@ function animal(id, eid, name, extra = {}) {
 }
 
 const farms = [{
-  id: 1, name: 'eID farm', area_unit: 'hectares', distance_unit: 'm',
+  id: 1, name: 'eID farm', area_unit: 'hectares', distance_unit: 'm', pic: '3EID123', abn: '12 345 678 901',
   label_mode: 'hover', label_names_only: false, layer_labels: {},
-  movement_destinations: ['Bendigo sale yard', 'Shepparton abattoir'], version: 1, created_at: '',
+  movement_destinations: [
+    { name: 'Bendigo sale yard', kind: 'sale_yard', pic: '3BEN123', contact: '03 1234' },
+    { name: 'Shepparton abattoir', kind: 'abattoir', pic: '', contact: '' },
+  ],
+  version: 1, created_at: '',
 }];
 const animals = [
   animal(11, '982000000000111', 'Bess', {
@@ -269,7 +273,8 @@ let editor = null;
     check('animal movement notes offer the saved destinations',
       Boolean(movementListId)
         && [...(document.getElementById(movementListId)?.querySelectorAll('option') || [])]
-          .some((option) => option.value === 'Bendigo sale yard'),
+          .some((option) => option.value === 'Bendigo sale yard')
+        && Boolean(document.querySelector('[data-destination-manager="animal-destinations-11"] [data-action="destination-add"]')),
       movementListId || 'no list');
 
     /* USB serial reader with a fake port. */
@@ -321,6 +326,9 @@ let editor = null;
     await until(() => eidCard()?.querySelector('[data-eid-row="11"]') && eidCard()?.querySelector('[data-eid-row="12"]')
       && !/Loading/.test(eidCard()?.textContent || ''), 'eID report rows');
     const report = eidCard();
+    check('the report shows the farm PIC and ABN',
+      /PIC 3EID123/.test(report.textContent || '') && /ABN 12 345 678 901/.test(report.textContent || ''),
+      report.querySelector('h2')?.parentElement?.textContent || '');
     const reportRows = [...report.querySelectorAll('[data-eid-row]')].map((row) => row.dataset.eidRow);
     check('the report shows all active animals by default, with selected count and movements',
       reportRows.join(',') === '11,12'
@@ -422,8 +430,41 @@ let editor = null;
         && /treatment_count/.test(csv),
       csv.replace(/\r?\n/g, ' | ').slice(0, 700));
 
+    /* Filters narrow the report by date, animal status and movement type. */
+    const filter = (name, value) => change(document.querySelector(`[data-eid-filter="${name}"]`), value);
+    filter('kind', 'sale');
+    await until(() => !document.querySelector('[data-eid-row="12"]') && document.querySelector('[data-eid-empty]'), 'kind filter empty');
+    filter('kind', '');
+    await until(() => Boolean(document.querySelector('[data-eid-row="12"]')), 'kind filter cleared');
+    filter('status', 'dead');
+    await until(() => document.querySelector('[data-eid-empty]'), 'status filter empty');
+    document.querySelector('[data-action="eid-filter-clear"]')?.click();
+    await until(() => Boolean(document.querySelector('[data-eid-row="12"]')), 'filters cleared');
+    check('the report filters by movement type and animal status',
+      editor.getState().animals.length === 3 && Boolean(document.querySelector('[data-report-kind="eid"] [data-eid-filters]')),
+      'filter controls missing');
+
+    /* Full CSV export lists every movement and record row. */
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
+    const prevClick = HTMLAnchorElement.prototype.click;
+    let fullBlob = null;
+    URL.createObjectURL = (blob) => { fullBlob = blob; return 'blob:check-eid-full'; };
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = function () {};
+    click(document.querySelector('[data-action="eid-export-full"]'));
+    URL.createObjectURL = prevCreate;
+    URL.revokeObjectURL = prevRevoke;
+    HTMLAnchorElement.prototype.click = prevClick;
+    const fullCsv = fullBlob ? await fullBlob.text() : '';
+    check('the full CSV export lists each movement row',
+      /^eid,name,species,sex,status,area,health,record_type/.test(fullCsv)
+        && /"movement","2026-12-10","Purchase"/.test(fullCsv)
+        && /"Bought at Wangaratta"/.test(fullCsv),
+      fullCsv.replace(/\r?\n/g, ' | ').slice(0, 500));
+
     /* Saved destinations show as choices and can be managed in the report. */
-    const destinationLabels = () => [...document.querySelectorAll('[data-eid-destinations] .fe-eid-destination-list li span')]
+    const destinationLabels = () => [...document.querySelectorAll('[data-destination-manager="eid-destinations"] .fe-eid-destination-list li strong')]
       .map((node) => node.textContent.trim());
     const destinationValues = () => [...(document.getElementById('fe-eid-destination-options')?.querySelectorAll('option') || [])]
       .map((option) => option.value);
@@ -431,26 +472,35 @@ let editor = null;
       document.querySelector('[data-eid-exit-section] [name="note"]')?.getAttribute('list') === 'fe-eid-destination-options'
         && destinationValues().includes('Bendigo sale yard')
         && destinationValues().includes('Shepparton abattoir')
-        && destinationLabels().join('|') === 'Bendigo sale yard|Shepparton abattoir',
+        && destinationLabels().join('|') === 'Bendigo sale yard|Shepparton abattoir'
+        && /Sale yard · PIC 3BEN123 · 03 1234/.test(document.querySelector('[data-destination-manager="eid-destinations"]')?.textContent || ''),
       JSON.stringify({ values: destinationValues(), labels: destinationLabels() }));
 
     const destinationAddStart = calls.length;
-    document.querySelector('[data-eid-destination-new]').value = 'Corowa property';
-    click(document.querySelector('[data-action="eid-destination-add"]'));
+    const destinationManager = () => document.querySelector('[data-destination-manager="eid-destinations"]');
+    destinationManager().querySelector('[data-destination-new]').value = 'Corowa property';
+    change(destinationManager().querySelector('[data-destination-kind]'), 'sale_yard');
+    destinationManager().querySelector('[data-destination-pic]').value = '3COR123';
+    destinationManager().querySelector('[data-destination-contact]').value = 'Lock up';
+    click(destinationManager().querySelector('[data-action="destination-add"]'));
     await until(() => destinationLabels().includes('Corowa property')
       && calls.slice(destinationAddStart).some((call) => call.method === 'PATCH' && call.resource === 'farms'
-        && Array.isArray(call.body.movement_destinations) && call.body.movement_destinations.includes('Corowa property')),
+        && Array.isArray(call.body.movement_destinations)
+        && call.body.movement_destinations.some((item) => item?.name === 'Corowa property' && item.kind === 'sale_yard'
+          && item.pic === '3COR123' && item.contact === 'Lock up')),
     'destination added');
     check('a destination can be added to the farm list from the report',
       destinationLabels().join('|') === 'Bendigo sale yard|Shepparton abattoir|Corowa property'
-        && document.activeElement?.matches('[data-eid-destination-new]'),
+        && destinationManager().querySelector('[data-destination-new]') === document.activeElement
+        && /Sale yard · PIC 3COR123 · Lock up/.test(destinationManager()?.textContent || ''),
       JSON.stringify({ labels: destinationLabels(), focus: document.activeElement?.tagName }));
 
     const destinationRemoveStart = calls.length;
-    click(document.querySelector('[data-action="eid-destination-remove"][aria-label="Remove Shepparton abattoir"]'));
+    click(document.querySelector('[data-action="destination-remove"][aria-label="Remove Shepparton abattoir"]'));
     await until(() => !destinationLabels().includes('Shepparton abattoir')
       && calls.slice(destinationRemoveStart).some((call) => call.method === 'PATCH' && call.resource === 'farms'
-        && Array.isArray(call.body.movement_destinations) && !call.body.movement_destinations.includes('Shepparton abattoir')),
+        && Array.isArray(call.body.movement_destinations)
+        && !call.body.movement_destinations.some((item) => item?.name === 'Shepparton abattoir')),
     'destination removed');
     check('a destination can be removed from the farm list',
       destinationLabels().join('|') === 'Bendigo sale yard|Corowa property'
@@ -530,17 +580,19 @@ let editor = null;
     const transferPost = calls.slice(transferStart).find((call) => call.method === 'POST'
       && call.resource === 'animal-movements' && Number(call.body.animal_id) === 11);
     const carriesDestinationPatch = (name) => calls.some((call) => call.method === 'PATCH' && call.resource === 'farms'
-      && Array.isArray(call.body.movement_destinations) && call.body.movement_destinations.includes(name));
+      && Array.isArray(call.body.movement_destinations)
+      && call.body.movement_destinations.some((item) => item?.name === name));
     await until(() => destinationLabels().includes('Shepparton abattoir')
       && destinationValues().includes('Shepparton abattoir') && carriesDestinationPatch('Shepparton abattoir'), 'new exit destination saved');
     check('a new destination in the exit form is added to the saved list',
       destinationLabels().join('|') === 'Bendigo sale yard|Corowa property|Shepparton abattoir'
         && carriesDestinationPatch('Shepparton abattoir'),
       JSON.stringify({ labels: destinationLabels(), values: destinationValues() }));
-    check('a transfer for an animal in withdrawal asks for confirmation and records the transfer',
+    const transferConfirms = confirmCalls.filter((message) => /still in withdrawal/i.test(message));
+    check('a transfer for an animal in withdrawal asks once and records the transfer',
       transferPost?.body.kind === 'transfer' && transferPost?.body.move_date === '2026-12-27'
         && transferPost?.body.note === 'Shepparton abattoir' && transferPost?.body.confirm_withdrawal === true
-        && confirmCalls.some((message) => /withdrawal/i.test(message))
+        && transferConfirms.length === 1 && /Bess/.test(transferConfirms[0])
         && /Transferred/.test(document.querySelector('[data-eid-row="11"]')?.textContent || ''),
       JSON.stringify({ transferPost, confirms: confirmCalls }));
 

@@ -786,7 +786,7 @@ export function createFarmEditor(mount, options = {}) {
     rotatedWebhook: null,
     paging: emptyPagingState(),
     medicineReport: emptyMedicineReport(),
-    eidReport: { loading: false, error: '', movements: [], records: [], message: '', exit: { kind: 'sale', move_date: '', note: '' } },
+    eidReport: { loading: false, error: '', movements: [], records: [], message: '', filters: emptyEidFilters(), exit: { kind: 'sale', move_date: '', note: '' } },
     harvestReport: { from: '', to: '', crop: '', season: '', compare: '', loading: false, error: '', data: null },
     rainReport: { from: '', to: '', area: '', loading: false, error: '', data: null },
     issueReport: { from: '', to: '', type: '', severity: '', status: '', area: '', loading: false, error: '', data: null },
@@ -923,7 +923,7 @@ export function createFarmEditor(mount, options = {}) {
             <div class="fe-section-head">
               <h2>Farm</h2>
               <div class="fe-section-actions">
-                <button type="button" class="fe-mini" data-action="rename-farm" aria-label="Rename this farm and change its time zone" data-tooltip="bottom">Rename</button>
+                <button type="button" class="fe-mini" data-action="rename-farm" aria-label="Rename this farm, set PIC and ABN, and change its time zone" data-tooltip="bottom">Rename</button>
                 <button type="button" class="fe-mini" data-action="archive-farm" aria-label="Archive this farm" data-tooltip="bottom">Archive</button>
                 <button type="button" class="fe-mini" data-action="archived-farms" aria-label="Show archived farms" data-tooltip="bottom">Archived</button>
                 <button type="button" class="fe-mini" data-action="new-farm" aria-label="Create a new farm" data-tooltip="bottom">${icon('plus')}New</button>
@@ -1358,7 +1358,15 @@ export function createFarmEditor(mount, options = {}) {
               <input name="timezone" list="fe-timezone-list" maxlength="64" placeholder="e.g. Australia/Melbourne" autocomplete="off">
             </label>
             <datalist id="fe-timezone-list"></datalist>
-            <p class="fe-block-hint">Reminders, treatments, withdrawals and reports use this farm's local date.</p>
+            <div class="fe-form-row">
+              <label class="fe-field">PIC
+                <input name="pic" maxlength="20" placeholder="Property Identification Code" autocomplete="off">
+              </label>
+              <label class="fe-field">ABN
+                <input name="abn" maxlength="20" placeholder="Australian Business Number" autocomplete="off">
+              </label>
+            </div>
+            <p class="fe-block-hint">PIC and ABN show on the eID clearance report. Reminders, treatments, withdrawals and reports use this farm's local date.</p>
             <p class="fe-form-error" data-el="farm-error" hidden></p>
             <div class="fe-dialog-actions">
               <button type="button" class="fe-btn fe-ghost" data-action="close-dialog">Cancel</button>
@@ -3506,7 +3514,7 @@ export function createFarmEditor(mount, options = {}) {
     taken_at: 'Photo time',
     points: 'Shape points', gates: 'Gates', area_unit: 'Area unit', distance_unit: 'Distance unit',
     label_mode: 'Label choice', label_names_only: 'Names only', layer_labels: 'Layer labels',
-    movement_destinations: 'Destinations',
+    pic: 'PIC', abn: 'ABN', movement_destinations: 'Destinations',
     entity_type: 'Linked item type', entity_id: 'Linked item', note: 'Note', category: 'Type',
     crop_type: 'Crop or garden type', fence_type: 'Fence type', asset_type: 'Asset type',
     irrigation_type: 'Irrigation type', water_supply_type: 'Water supply type', color: 'Color',
@@ -4108,6 +4116,15 @@ export function createFarmEditor(mount, options = {}) {
     const info = animal?.withdrawal;
     if (!info?.active) return true;
     return window.confirm(`This animal is still in withdrawal: ${withdrawalText(info)}. Record the ${kind} anyway?`);
+  }
+
+  function confirmsWithdrawals(animals, kind) {
+    if (!WITHDRAWAL_KINDS.includes(kind)) return true;
+    const inWithdrawal = (animals || []).filter((animal) => animal?.withdrawal?.active);
+    if (!inWithdrawal.length) return true;
+    const lines = inWithdrawal.map((animal) => `${animal.name || animal.eid || 'Animal'}: ${withdrawalText(animal.withdrawal)}`);
+    const subject = inWithdrawal.length === 1 ? 'This animal is' : `These ${inWithdrawal.length} animals are`;
+    return window.confirm(`${subject} still in withdrawal: ${lines.join('; ')}. Record the ${kind} anyway?`);
   }
 
   function queuedLocally(resource, method, id) {
@@ -8052,7 +8069,7 @@ export function createFarmEditor(mount, options = {}) {
       '.fe-record-form input', '.fe-record-form select',
       '.fe-record-form button:not([data-delete-record]):not([data-delete-animal-record]):not([data-delete-photo])',
       '.fe-left .fe-mini:not([data-action="sign-out"])', '[data-save-photo-meta]', '.fe-photo-meta input', '[data-tool="area"]', '[data-tool="rect"]', '[data-quick-draw]',
-      '[data-quick-garden]', '[data-quick-animal]', '[data-quick-water]', '[data-quick-irrigator]',
+      '[data-quick-animal]',
       '[data-action="add-reminder"]', '[data-add-photo]', '[data-add-photo-camera]', '[data-reminder-done]',
       '[data-add-gate]', '[data-gate-remove]', '[data-gate-swing]', '[data-gate-hinge]',
       '[data-shape-edit]', '[data-divide-area]', '[data-merge-area]', '[data-copy-feature]',
@@ -8088,8 +8105,8 @@ export function createFarmEditor(mount, options = {}) {
     ];
     const structureSelectors = [
       '[data-tool="area"]', '[data-tool="rect"]', '[data-action="draw-area"]',
-      '[data-action="draw-area-coordinates"]', '[data-quick-draw]', '[data-quick-garden]',
-      '[data-quick-water]', '[data-quick-irrigator]', '[data-shape-edit]', '[data-divide-area]',
+      '[data-action="draw-area-coordinates"]', '[data-quick-draw]',
+      '[data-shape-edit]', '[data-divide-area]',
       '[data-merge-area]', '[data-copy-feature]', '[data-save-shape]', '[data-place-shape]',
       '[data-apply-points-text]', '[data-point-row-lat]', '[data-point-row-lng]',
       '[data-offset-north]', '[data-offset-east]', '[data-add-point-after]',
@@ -11385,6 +11402,8 @@ export function createFarmEditor(mount, options = {}) {
     const setupRows = [
       ['Farm name', currentFarmName()],
       ['Time zone', farm?.timezone || 'UTC'],
+      ['PIC', farm?.pic || '—'],
+      ['ABN', farm?.abn || '—'],
       ['Area unit', areaUnitInfo(state.areaUnit).label],
       ['Distance unit', DISTANCE_UNITS[state.distanceUnit]?.label || state.distanceUnit],
       ['Map labels', `${labelChoice}${state.labelNamesOnly ? ' (names only)' : ''}`],
@@ -12593,12 +12612,9 @@ export function createFarmEditor(mount, options = {}) {
       ${shapeDraftsBlock()}
       <span class="fe-eyebrow">Workspace</span>
       <h2>Farm overview</h2>
-      <p class="fe-muted">Select an area or animal, or draw a new area on the map.</p>
+      <p class="fe-muted">Select an area or animal, or add a new area on the map.</p>
       <div class="fe-quick-actions">
-        <button class="fe-btn fe-primary" type="button" data-quick-draw="area">Draw area</button>
-        <button class="fe-btn fe-ghost" type="button" data-quick-garden>Garden bed</button>
-        <button class="fe-btn fe-ghost" type="button" data-quick-water>Water supply</button>
-        <button class="fe-btn fe-ghost" type="button" data-quick-irrigator>Irrigator</button>
+        <button class="fe-btn fe-primary" type="button" data-quick-draw="area">Add Area</button>
         <button class="fe-btn fe-ghost" type="button" data-quick-animal>Add animal</button>
         <button class="fe-btn fe-ghost" type="button" data-action="locate">My location</button>
         <button class="fe-btn fe-ghost" type="button" data-action="offline">Save offline</button>
@@ -13556,30 +13572,37 @@ export function createFarmEditor(mount, options = {}) {
     }
   }
 
-  async function addEidDestination() {
-    const input = el.report?.querySelector('[data-eid-destination-new]');
-    if (!input) return;
-    const value = String(input.value || '').trim();
-    if (!value) {
+  async function addDestination(manager) {
+    if (!manager) return;
+    const input = manager.querySelector('[data-destination-new]');
+    const name = String(input?.value || '').trim();
+    if (!name) {
       showToast('Type a destination name first.', 'error');
       return;
     }
-    if (value.length > 80) {
+    if (name.length > 80) {
       showToast('Keep each destination name to 80 characters or fewer.', 'error');
       return;
     }
+    const pic = String(manager.querySelector('[data-destination-pic]')?.value || '').trim();
+    const contact = String(manager.querySelector('[data-destination-contact]')?.value || '').trim();
+    if (pic.length > 20 || contact.length > 60) {
+      showToast('Keep PIC to 20 characters and contact to 60 characters or fewer.', 'error');
+      return;
+    }
     const list = movementDestinations();
-    if (list.some((item) => item.toLowerCase() === value.toLowerCase())) {
+    if (list.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
       showToast('That destination is already in the list.', 'info');
       return;
     }
-    if (await saveMovementDestinations([...list, value])) {
+    const kind = String(manager.querySelector('[data-destination-kind]')?.value || '');
+    if (await saveMovementDestinations([...list, { name, kind, pic, contact }])) {
       showToast('Destination added.');
-      el.report?.querySelector('[data-eid-destination-new]')?.focus();
+      root.querySelector(`[data-destination-manager="${manager.dataset.destinationManager}"] [data-destination-new]`)?.focus();
     }
   }
 
-  async function removeEidDestination(index) {
+  async function removeDestination(manager, index) {
     const list = movementDestinations();
     if (!Number.isInteger(index) || index < 0 || index >= list.length) return;
     if (await saveMovementDestinations(list.filter((_, itemIndex) => itemIndex !== index))) {
@@ -13599,7 +13622,7 @@ export function createFarmEditor(mount, options = {}) {
       showToast('Scan or tick at least one animal first.', 'error');
       return;
     }
-    if (animals.some((animal) => !confirmsWithdrawal(animal, kind))) {
+    if (!confirmsWithdrawals(animals, kind)) {
       showToast('Movement cancelled. Some animals are still in withdrawal.', 'info');
       return;
     }
@@ -13622,8 +13645,10 @@ export function createFarmEditor(mount, options = {}) {
       }
       if (note && note.length <= 80) {
         const destinations = movementDestinations();
-        if (!destinations.some((item) => item.toLowerCase() === note.toLowerCase())) {
-          await saveMovementDestinations([...destinations, note]);
+        if (!destinations.some((item) => item.name.toLowerCase() === note.toLowerCase())) {
+          await saveMovementDestinations([...destinations, {
+            name: note, kind: kind === 'sale' ? 'sale_yard' : 'property', pic: '', contact: '',
+          }]);
         }
       }
     }
@@ -13935,6 +13960,10 @@ export function createFarmEditor(mount, options = {}) {
     if (input) input.value = farmDialogMode === 'rename' ? currentFarmName() : '';
     const timezone = form?.querySelector('input[name="timezone"]');
     if (timezone) timezone.value = farmDialogMode === 'rename' ? (currentFarm()?.timezone || 'UTC') : browserTimezone();
+    const pic = form?.querySelector('input[name="pic"]');
+    if (pic) pic.value = farmDialogMode === 'rename' ? (currentFarm()?.pic || '') : '';
+    const abn = form?.querySelector('input[name="abn"]');
+    if (abn) abn.value = farmDialogMode === 'rename' ? (currentFarm()?.abn || '') : '';
     openModal('farm-dialog');
     window.setTimeout(() => input?.focus(), 0);
   }
@@ -13943,25 +13972,30 @@ export function createFarmEditor(mount, options = {}) {
     const data = new FormData(form);
     const name = String(data.get('name') || '').trim();
     const timezone = String(data.get('timezone') || '').trim() || 'UTC';
+    const pic = String(data.get('pic') || '').trim();
+    const abn = String(data.get('abn') || '').trim();
     if (!name) throw new Error('Give the farm a name.');
+    if (pic.length > 20 || abn.length > 20) throw new Error('Keep PIC and ABN to 20 characters or fewer.');
     if (farmDialogMode === 'rename') {
       if (!state.farmId) throw new Error('Choose a farm first.');
-      const changedZone = timezone !== String(currentFarm()?.timezone || 'UTC');
+      const farm = currentFarm();
+      const changedZone = timezone !== String(farm?.timezone || 'UTC');
+      const changedCodes = pic !== String(farm?.pic || '') || abn !== String(farm?.abn || '');
       const updated = await request('farms', {
         method: 'PATCH',
         id: state.farmId,
-        body: { name, timezone, base_version: currentFarm()?.version },
+        body: { name, timezone, pic, abn, base_version: farm?.version },
       });
-      if (updated?.id) state.farms = state.farms.map((farm) => (farm.id === updated.id ? { ...farm, ...updated } : farm));
+      if (updated?.id) state.farms = state.farms.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
       closeModal('farm-dialog');
       renderAll();
-      showToast(changedZone ? 'Farm settings saved.' : 'Farm renamed.');
+      showToast(changedZone || changedCodes ? 'Farm settings saved.' : 'Farm renamed.');
       return;
     }
     if (state.offline || navigator.onLine === false) {
       throw new Error('Connect to the farm server to create a new farm.');
     }
-    const created = await request('farms', { method: 'POST', body: { name, timezone } });
+    const created = await request('farms', { method: 'POST', body: { name, timezone, pic, abn } });
     if (!created || !created.id) throw new Error('The farm could not be created.');
     state.farms = [...state.farms.filter((farm) => farm.id !== created.id), created];
     closeModal('farm-dialog');
@@ -17272,7 +17306,7 @@ export function createFarmEditor(mount, options = {}) {
     // A saved file has lists; server summaries have counts.
     const count = (value) => (Array.isArray(value) ? value.length : Number(value) || 0);
     const settings = payload?.farm && typeof payload.farm === 'object'
-      ? Object.keys(payload.farm).filter((key) => ['name', 'timezone', 'area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'movement_destinations'].includes(key)).length
+      ? Object.keys(payload.farm).filter((key) => ['name', 'timezone', 'pic', 'abn', 'area_unit', 'distance_unit', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'movement_destinations'].includes(key)).length
       : payload?.has_farm_settings ? 1 : 0;
     return `${count(payload?.features)} areas, ${count(payload?.animals)} animals, ${count(payload?.records)} records, ${count(payload?.photos)} photos, ${count(payload?.reminders)} reminders, ${count(payload?.animal_records)} animal records and ${count(payload?.history)} history changes${settings ? `, with ${settings} farm settings` : ''}`;
   }
@@ -17301,7 +17335,7 @@ export function createFarmEditor(mount, options = {}) {
       : 0;
     const lines = [];
     if (preview?.name) lines.push(`Backup farm name: ${escapeHtml(preview.name)}.`);
-    lines.push(preview?.has_farm_settings ? 'This backup also replaces the farm name, time zone, units and saved map views.' : 'This backup keeps the current farm settings.');
+    lines.push(preview?.has_farm_settings ? 'This backup also replaces the farm name, time zone, PIC, ABN, units, destinations and saved map views.' : 'This backup keeps the current farm settings.');
     lines.push('Restoring replaces the live areas, animals, records, photos, reminders and history changes on this farm. Saved history changes in this file are imported.');
     if (removedTotal > 0) lines.push(`This removes ${removedTotal} ${removedTotal === 1 ? 'item' : 'items'} that are on the farm now.`);
     lines.push('A safety snapshot of the current data is saved first.');
@@ -19556,12 +19590,21 @@ export function createFarmEditor(mount, options = {}) {
         submitEidReportScan();
         return;
       }
-      if (action === 'eid-destination-add') {
-        await addEidDestination();
+      if (action === 'eid-export-full') {
+        exportEidDetailCsv();
         return;
       }
-      if (action === 'eid-destination-remove') {
-        await removeEidDestination(Number(actionEl.dataset.eidDestinationIndex));
+      if (action === 'eid-filter-clear') {
+        state.eidReport.filters = emptyEidFilters();
+        renderReport();
+        return;
+      }
+      if (action === 'destination-add') {
+        await addDestination(actionEl.closest('[data-destination-manager]'));
+        return;
+      }
+      if (action === 'destination-remove') {
+        await removeDestination(actionEl.closest('[data-destination-manager]'), Number(actionEl.dataset.destinationIndex));
         return;
       }
       if (action === 'eid-serial') {
@@ -19728,14 +19771,20 @@ export function createFarmEditor(mount, options = {}) {
         return;
       }
       if (action === 'add-reminder') {
-        if (!state.permissions.edit) return;
+        if (!state.permissions.edit || state.readOnly) return;
         if (!state.reminderFormOpen) {
           state.reminderFormLink = '';
           state.reminderDraft = null;
         }
-        state.reminderFormOpen = !state.reminderFormOpen;
+        state.reminderFormOpen = true;
+        if (state.panels.reminders === false) {
+          state.panels.reminders = true;
+          savePanelState();
+        }
+        applyPanelState();
+        applyLeftOpen(true);
         renderReminders();
-        if (state.reminderFormOpen) el['reminder-list'].querySelector('input[name="title"]')?.focus();
+        el['reminder-list'].querySelector('input[name="title"]')?.focus();
         return;
       }
       return;
@@ -19745,21 +19794,6 @@ export function createFarmEditor(mount, options = {}) {
     if (quickDraw) {
       state.defaultCategory = 'pasture';
       setTool(quickDraw.dataset.quickDraw);
-      return;
-    }
-    if (event.target.closest('[data-quick-garden]')) {
-      state.defaultCategory = 'garden';
-      setTool('area');
-      return;
-    }
-    if (event.target.closest('[data-quick-water]')) {
-      state.defaultCategory = 'water';
-      setTool('area');
-      return;
-    }
-    if (event.target.closest('[data-quick-irrigator]')) {
-      state.defaultCategory = 'irrigator';
-      setTool('area');
       return;
     }
     if (event.target.closest('[data-quick-animal]')) {
@@ -20003,8 +20037,12 @@ export function createFarmEditor(mount, options = {}) {
     submitEidReportScan(scan);
   });
 
-  listen(el.report, 'input', syncEidExitField);
-  listen(el.report, 'change', syncEidExitField);
+  const syncEidField = (event) => {
+    syncEidExitField(event);
+    syncEidFilters(event);
+  };
+  listen(el.report, 'input', syncEidField);
+  listen(el.report, 'change', syncEidField);
   listen(el.report, 'submit', async (event) => {
     const form = event.target.closest('form[data-form="eid-exit"]');
     if (!form) return;
@@ -20355,15 +20393,69 @@ export function createFarmEditor(mount, options = {}) {
     return MOVEMENT_KIND_OPTIONS.map(([value, label]) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
   }
 
+  const DESTINATION_KINDS = [['', 'Any type'], ['property', 'Property'], ['sale_yard', 'Sale yard'], ['abattoir', 'Abattoir']];
+
+  function destinationKindLabel(kind) {
+    return (DESTINATION_KINDS.find(([value]) => value && value === kind) || ['', ''])[1];
+  }
+
   function movementDestinations() {
     const list = currentFarm()?.movement_destinations;
-    return Array.isArray(list) ? list.filter((item) => typeof item === 'string' && item.trim() !== '') : [];
+    if (!Array.isArray(list)) return [];
+    return list.map((item) => {
+      if (typeof item === 'string') return { name: item.trim(), kind: '', pic: '', contact: '' };
+      if (!item || typeof item !== 'object') return null;
+      return {
+        name: String(item.name || '').trim(), kind: String(item.kind || '').trim(),
+        pic: String(item.pic || '').trim(), contact: String(item.contact || '').trim(),
+      };
+    }).filter((item) => item && item.name);
   }
 
   function movementDestinationDatalist(id) {
     const options = movementDestinations()
-      .map((name) => `<option value="${escapeHtml(name)}"></option>`).join('');
+      .map((item) => `<option value="${escapeHtml(item.name)}"></option>`).join('');
     return `<datalist id="${escapeHtml(id)}">${options}</datalist>`;
+  }
+
+  function destinationManagerHtml(managerId, { collapsible = false } = {}) {
+    const destinations = movementDestinations();
+    const list = destinations.length
+      ? `<ul class="fe-eid-destination-list">${destinations.map((item, index) => {
+          const detail = [destinationKindLabel(item.kind), item.pic ? `PIC ${item.pic}` : '', item.contact].filter(Boolean).join(' · ');
+          return `<li><span><strong>${escapeHtml(item.name)}</strong>${detail ? ` <small>${escapeHtml(detail)}</small>` : ''}</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="destination-remove" data-destination-index="${index}" aria-label="Remove ${escapeHtml(item.name)}">Remove</button></li>`;
+        }).join('')}</ul>`
+      : '<p class="fe-block-hint" data-destinations-empty>No saved destinations yet. Add a sale yard, abattoir or property.</p>';
+    const add = `<div class="fe-destination-add">
+        <div class="fe-form-row">
+          <label class="fe-field">Name
+            <input data-destination-new maxlength="80" placeholder="Bendigo sale yard">
+          </label>
+          <label class="fe-field">Type
+            <select data-destination-kind>${DESTINATION_KINDS.map(([value, label]) => `<option value="${value}">${escapeHtml(label)}</option>`).join('')}</select>
+          </label>
+        </div>
+        <div class="fe-form-row">
+          <label class="fe-field">PIC
+            <input data-destination-pic maxlength="20" placeholder="Property or yard PIC">
+          </label>
+          <label class="fe-field">Contact
+            <input data-destination-contact maxlength="60" placeholder="Phone or contact name">
+          </label>
+        </div>
+        <button type="button" class="fe-btn fe-small fe-ghost" data-action="destination-add">Add destination</button>
+      </div>`;
+    if (collapsible) {
+      return `<details class="fe-eid-destinations" data-destination-manager="${escapeHtml(managerId)}" open>
+        <summary>Saved destinations (${destinations.length})</summary>
+        ${add}${list}
+      </details>`;
+    }
+    return `<div class="fe-eid-destinations" data-destination-manager="${escapeHtml(managerId)}">
+      <h4>Saved destinations</h4>
+      ${add}${list}
+      <p class="fe-block-hint">Saved destinations show as choices in movement note fields.</p>
+    </div>`;
   }
 
   async function saveMovementDestinations(next) {
@@ -20372,10 +20464,12 @@ export function createFarmEditor(mount, options = {}) {
     const cleaned = [];
     const seen = new Set();
     for (const item of next) {
-      const value = String(item || '').trim();
-      if (!value || seen.has(value.toLowerCase())) continue;
-      seen.add(value.toLowerCase());
-      cleaned.push(value);
+      const name = String(item?.name || '').trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      cleaned.push({
+        name, kind: String(item.kind || '').trim(), pic: String(item.pic || '').trim(), contact: String(item.contact || '').trim(),
+      });
     }
     try {
       const updated = await request('farms', {
@@ -20387,6 +20481,7 @@ export function createFarmEditor(mount, options = {}) {
         state.farms = state.farms.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
       }
       if (state.reportOpen && state.reportKind === 'eid') renderReport();
+      else renderInspectorPreservingFocus();
       return true;
     } catch (error) {
       showToast(error.message, 'error');
@@ -20463,6 +20558,7 @@ export function createFarmEditor(mount, options = {}) {
         <button type="submit" class="fe-btn fe-small fe-ghost">Add movement</button>
       </form>` : ''}
       ${movementDestinationDatalist(destinationListId)}
+      ${state.permissions.edit && !state.readOnly ? destinationManagerHtml(`animal-destinations-${animal.id}`, { collapsible: true }) : ''}
       ${extras.movementsPage && extras.movementsPage.pages > extras.movementsPage.page
         ? `<button type="button" class="fe-btn fe-small fe-ghost" data-more-movements="${animal.id}">Load more movements (${(extras.movements || []).length} of ${extras.movementsPage.total})</button>`
         : ''}
@@ -21296,6 +21392,34 @@ export function createFarmEditor(mount, options = {}) {
 
   let eidReportSequence = 0;
 
+  function emptyEidFilters() {
+    return { from: '', to: '', kind: '', status: '' };
+  }
+
+  function syncEidFilters(event) {
+    const field = event.target.closest?.('[data-eid-filter]');
+    if (!field || !state.eidReport) return;
+    if (!state.eidReport.filters) state.eidReport.filters = emptyEidFilters();
+    if (!Object.hasOwn(state.eidReport.filters, field.dataset.eidFilter)) return;
+    state.eidReport.filters[field.dataset.eidFilter] = field.value;
+    renderReport();
+  }
+
+  function currentEidEntries() {
+    const info = state.eidReport;
+    const filters = info.filters || emptyEidFilters();
+    const animals = eidReportAnimals(state.animals, state.selectedAnimalIds, filters.status);
+    const inRange = (date) => (!filters.from || String(date || '') >= filters.from)
+      && (!filters.to || String(date || '') <= filters.to);
+    const movements = info.movements.filter((row) => (!filters.kind || row.kind === filters.kind) && inRange(row.move_date));
+    const records = info.records.filter((row) => inRange(row.record_date));
+    let entries = eidReportRows(animals, movements, records);
+    if (filters.from || filters.to || filters.kind) {
+      entries = entries.filter((entry) => entry.movements.length || entry.records.length);
+    }
+    return { animals, entries, filters };
+  }
+
   function openEidReport() {
     noteReportOpener();
     state.reportKind = 'eid';
@@ -21305,7 +21429,7 @@ export function createFarmEditor(mount, options = {}) {
     state.reportData = { key: 'eid', records: [], animalRecords: [], photos: [], loading: false };
     state.eidReport = {
       loading: true, error: '', movements: [], records: [], message: '',
-      exit: { kind: 'sale', move_date: todayIso(), note: '' },
+      filters: emptyEidFilters(), exit: { kind: 'sale', move_date: todayIso(), note: '' },
     };
     renderAll();
     if (el.report) el.report.scrollTop = 0;
@@ -21354,9 +21478,10 @@ export function createFarmEditor(mount, options = {}) {
       JSON.stringify(`${currentFarmName()} — eID movement and clearance report · ${printDate}`));
     document.documentElement.style.setProperty('--fe-print-foot', JSON.stringify(`Generated ${printDate} · `));
     const info = state.eidReport;
-    const animals = eidReportAnimals(state.animals, state.selectedAnimalIds);
-    const entries = eidReportRows(animals, info.movements, info.records);
+    const { animals, entries, filters } = currentEidEntries();
     const selectedCount = state.selectedAnimalIds.length;
+    const farm = currentFarm();
+    const farmCodes = [farm?.pic ? `PIC ${farm.pic}` : '', farm?.abn ? `ABN ${farm.abn}` : ''].filter(Boolean).join(' · ');
     const selectedOnly = selectedCount > 0;
     const statusText = info.message || (selectedOnly
       ? `Showing ${animals.length} selected ${animals.length === 1 ? 'animal' : 'animals'}.`
@@ -21372,12 +21497,32 @@ export function createFarmEditor(mount, options = {}) {
       </div>
       <p class="fe-block-hint" data-eid-report-status role="status">${escapeHtml(statusText)}</p>
     </section>`;
+    const filterControls = `<section class="fe-report-section fe-eid-filters" data-eid-filters>
+      <h3>Filters</h3>
+      <div class="fe-form-row">
+        <label class="fe-field">From
+          <input type="date" data-eid-filter="from" data-report-focus="eid-filter-from" value="${escapeHtml(filters.from || '')}">
+        </label>
+        <label class="fe-field">To
+          <input type="date" data-eid-filter="to" data-report-focus="eid-filter-to" value="${escapeHtml(filters.to || '')}">
+        </label>
+        <label class="fe-field">Animal status
+          <select data-eid-filter="status" data-report-focus="eid-filter-status">
+            <option value=""${filters.status === '' ? ' selected' : ''}>Selected or active</option>
+            ${['active', 'sold', 'dead', 'transferred'].map((value) => `<option value="${value}"${filters.status === value ? ' selected' : ''}>${escapeHtml(eidStatusLabel(value))}</option>`).join('')}
+          </select>
+        </label>
+        <label class="fe-field">Movement type
+          <select data-eid-filter="kind" data-report-focus="eid-filter-kind">
+            <option value=""${filters.kind === '' ? ' selected' : ''}>All</option>
+            ${MOVEMENT_KIND_OPTIONS.map(([value, label]) => `<option value="${value}"${filters.kind === value ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      ${filters.from || filters.to || filters.kind || filters.status ? '<button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-filter-clear">Clear filters</button>' : ''}
+    </section>`;
     const exit = info.exit || { kind: 'sale', move_date: '', note: '' };
     const exitKind = exit.kind === 'transfer' ? 'transfer' : 'sale';
-    const destinations = movementDestinations();
-    const destinationList = destinations.length
-      ? `<ul class="fe-eid-destination-list">${destinations.map((name, index) => `<li><span>${escapeHtml(name)}</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-destination-remove" data-eid-destination-index="${index}" aria-label="Remove ${escapeHtml(name)}">Remove</button></li>`).join('')}</ul>`
-      : '<p class="fe-block-hint" data-eid-destinations-empty>No saved destinations yet. Add one here, or type a destination in the note and it will be saved.</p>';
     const exitForm = state.permissions.edit && !state.readOnly ? `<section class="fe-report-section fe-eid-exit" data-eid-exit-section>
       <h3>Record sale or transfer</h3>
       <form class="fe-form fe-eid-exit-form" data-form="eid-exit">
@@ -21398,17 +21543,7 @@ export function createFarmEditor(mount, options = {}) {
         <button type="submit" class="fe-btn fe-primary fe-eid-exit-submit" data-report-focus="eid-exit-submit"${selectedCount ? '' : ' disabled'}>Record ${exitKind} for selected animals (${selectedCount})</button>
         <p class="fe-block-hint">${selectedCount ? `This adds one movement to each of the ${selectedCount} selected ${selectedCount === 1 ? 'animal' : 'animals'} and updates status.` : 'Scan or tick animals to select them first.'}</p>
       </form>
-      <div class="fe-eid-destinations" data-eid-destinations>
-        <h4>Saved destinations</h4>
-        <div class="fe-eid-destination-add">
-          <label class="fe-field">Add a property, sale yard or abattoir
-            <input data-eid-destination-new data-report-focus="eid-destination-new" maxlength="80" placeholder="Bendigo sale yard">
-          </label>
-          <button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-destination-add">Add</button>
-        </div>
-        ${destinationList}
-        <p class="fe-block-hint">Saved destinations show as choices in movement note fields.</p>
-      </div>
+      ${destinationManagerHtml('eid-destinations')}
       ${movementDestinationDatalist('fe-eid-destination-options')}
     </section>` : '';
     let body;
@@ -21484,14 +21619,16 @@ export function createFarmEditor(mount, options = {}) {
     el.report.innerHTML = `<div class="fe-report-card fe-report-sheet" data-report-kind="eid">
       <div class="fe-report-head">
         <div><span class="fe-eyebrow">Livestock movement and health</span><h2 id="fe-report-title">eID movement and clearance report</h2>
-        <p class="fe-block-hint">${escapeHtml(currentFarmName())} · ${animals.length} ${animals.length === 1 ? 'animal' : 'animals'} · Generated ${escapeHtml(printDate)}.</p></div>
+        <p class="fe-block-hint">${escapeHtml([currentFarmName(), farmCodes, `${animals.length} ${animals.length === 1 ? 'animal' : 'animals'}`, `Generated ${printDate}`].filter(Boolean).join(' · '))}.</p></div>
         <div class="fe-report-actions">
           <button type="button" class="fe-btn fe-primary" data-report-print data-report-focus="print">Print report</button>
           <button type="button" class="fe-btn fe-ghost" data-action="eid-export" data-report-focus="eid-export">Export CSV</button>
+          <button type="button" class="fe-btn fe-ghost" data-action="eid-export-full" data-report-focus="eid-export-full">Export full CSV</button>
           <button type="button" class="fe-btn fe-ghost" data-report-close data-report-focus="close">Close</button>
         </div>
       </div>
       ${scanControls}
+      ${filterControls}
       ${exitForm}
       ${info.loading && entries.length ? '<p class="fe-block-hint">Loading latest movements and records…</p>' : ''}
       ${body}
@@ -21499,9 +21636,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function exportEidCsv() {
-    const info = state.eidReport;
-    const animals = eidReportAnimals(state.animals, state.selectedAnimalIds);
-    const entries = eidReportRows(animals, info.movements, info.records);
+    const { entries } = currentEidEntries();
     const lines = [[
       'eid', 'name', 'species', 'sex', 'status', 'area', 'health', 'health_notes',
       'meat_withdrawal_until', 'milk_withdrawal_until', 'movement_count',
@@ -21526,6 +21661,41 @@ export function createFarmEditor(mount, options = {}) {
     const filename = `eid-movement-report-${todayIso()}.csv`;
     downloadBlobFile(new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), filename);
     showToast(`eID report downloaded: ${filename}.`);
+  }
+
+  function exportEidDetailCsv() {
+    const { entries } = currentEidEntries();
+    const lines = [[
+      'eid', 'name', 'species', 'sex', 'status', 'area', 'health', 'record_type', 'date', 'kind',
+      'detail', 'from_area', 'to_area', 'note', 'meat_withdrawal_until', 'milk_withdrawal_until',
+    ].join(',')];
+    for (const entry of entries) {
+      const a = entry.animal;
+      const meat = a.withdrawal?.meat_until || (a.withdrawal?.active ? a.withdrawal.until : '') || '';
+      const milk = a.withdrawal?.milk_until || '';
+      const base = [a.eid, a.name, a.species, eidSexLabel(a.sex), a.status || 'active', areaName(a.area_id), healthLabel(a.health)];
+      if (!entry.movements.length && !entry.records.length) {
+        lines.push([...base, '', '', '', '', '', '', '', '', meat, milk].map(csvCell).join(','));
+      }
+      for (const row of entry.movements) {
+        lines.push([
+          ...base, 'movement', row.move_date, movementKindLabel(row.kind), '',
+          row.from_area_name || '', row.to_area_name || '', row.note || '', meat, milk,
+        ].map(csvCell).join(','));
+      }
+      for (const row of entry.records) {
+        const detail = row.kind === 'weight'
+          ? `${row.weight_kg ?? ''} kg`
+          : [row.medicine, row.dose].filter(Boolean).join(' · ');
+        lines.push([
+          ...base, 'record', row.record_date, animalRecordKindLabel(row.kind), detail, '', '', row.note || '',
+          row.meat_withdrawal_until || meat, row.milk_withdrawal_until || milk,
+        ].map(csvCell).join(','));
+      }
+    }
+    const filename = `eid-movement-history-${todayIso()}.csv`;
+    downloadBlobFile(new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), filename);
+    showToast(`eID full report downloaded: ${filename}.`);
   }
 
   function openQrLabels() {
@@ -22518,13 +22688,13 @@ export function createFarmEditor(mount, options = {}) {
       ? ' <a class="fe-mini" href="account#site-settings">Open Settings</a>' : '';
     const noticeHtml = (message) => `${escapeHtml(message)}${/weather api key/i.test(message) ? prefsLink : ''}`;
     const widgetHead = (place) => `<div class="fe-weather-widget-head">
-        <div class="fe-weather-drag" data-weather-drag role="button" tabindex="0" aria-label="Move weather widget. Use arrow keys." title="Move weather widget">
+        <div class="fe-weather-drag" data-weather-drag role="button" tabindex="0" aria-label="Move weather widget. Use arrow keys." data-tooltip="bottom">
           <span class="fe-weather-place">${place}</span>
           <span class="fe-weather-grip" aria-hidden="true">⋮⋮</span>
         </div>
         <div class="fe-weather-widget-actions">
-          <button type="button" class="fe-weather-icon-btn" data-action="weather-reset-position" aria-label="Reset weather widget position" title="Reset position">↺</button>
-          <button type="button" class="fe-weather-icon-btn" data-action="weather-minimize" aria-expanded="${weatherMinimized ? 'false' : 'true'}" aria-label="${weatherMinimized ? 'Expand weather widget' : 'Minimise weather widget'}" title="${weatherMinimized ? 'Expand' : 'Minimise'}">${weatherMinimized ? '+' : '−'}</button>
+          <button type="button" class="fe-weather-icon-btn" data-action="weather-reset-position" aria-label="Reset weather widget position" data-tooltip="bottom">↺</button>
+          <button type="button" class="fe-weather-icon-btn" data-action="weather-minimize" aria-expanded="${weatherMinimized ? 'false' : 'true'}" aria-label="${weatherMinimized ? 'Expand weather widget' : 'Minimise weather widget'}" data-tooltip="bottom">${weatherMinimized ? '+' : '−'}</button>
         </div>
       </div>`;
     const loadingHead = widgetHead('<strong>Weather</strong>');
@@ -22709,7 +22879,6 @@ export function createFarmEditor(mount, options = {}) {
       const label = weatherMinimized ? 'Expand weather widget' : 'Minimise weather widget';
       button.setAttribute('aria-expanded', weatherMinimized ? 'false' : 'true');
       button.setAttribute('aria-label', label);
-      button.title = weatherMinimized ? 'Expand' : 'Minimise';
       button.textContent = weatherMinimized ? '+' : '−';
     }
     applyWeatherPosition();

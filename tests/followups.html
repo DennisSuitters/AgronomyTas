@@ -767,8 +767,14 @@ const check = (name, ok, detail = '') => {
       reminderText.includes('Dose cattle') && reminderText.includes('Harvest Bed One (Tomatoes)'),
       reminderText.replace(/\s+/g, ' ').slice(0, 150),
     );
+    const reminderToggle = document.querySelector('[data-panel-toggle="reminders"]');
+    if (reminderToggle?.getAttribute('aria-expanded') === 'true') click(reminderToggle);
     click(document.querySelector('[data-action="add-reminder"]'));
-    const reminderForm = await until(() => document.querySelector('form[data-form="reminder"]'), 'reminder form');
+    const reminderForm = await until(() => {
+      const form = document.querySelector('form[data-form="reminder"]');
+      const body = document.querySelector('[data-panel-body="reminders"]');
+      return form && body?.hidden === false ? form : null;
+    }, 'reminder form');
     reminderForm.querySelector('[name="title"]').value = 'Drench ewes';
     reminderForm.querySelector('[name="kind"]').value = 'drench';
     reminderForm.querySelector('[name="due_on"]').value = '2027-01-05';

@@ -345,8 +345,7 @@ if ($error !== '') {
 
     <section class="page-card" aria-labelledby="weather-title">
         <h2 id="weather-title">Weather API key</h2>
-        <p class="hint">The forecast shows in the widget on the map. The key is saved on the server and is
-            never shown again. You can also set the key in core/config.php or the environment.</p>
+        <p class="hint">The forecast shows in the widget on the map. The saved key and forecast source apply to every farm, so the widget shows on all farm locations. Each farm has its own weather location. The key is saved on the server and is never shown again. You can also set the key in core/config.php or the environment.</p>
         <p><strong>Status:</strong> <?= FarmPage::escape($weatherState) ?> ·
             OpenWeatherMap <?= $weatherMode === 'onecall' ? 'One Call 3.0' : '5-day forecast' ?> ·
             <?= FarmPage::escape($weather['location'] ? 'Location: ' . $weather['location']['label'] : 'Location: farm centre') ?></p>
@@ -369,7 +368,7 @@ if ($error !== '') {
                 <button type="submit" class="btn">Save source</button>
             </div>
         </form>
-        <form method="post" action="<?= $base ?>account" class="stack">
+        <form method="post" action="<?= $base ?>account" class="stack" data-confirm="Clear the weather key for every farm?">
             <?= FarmPage::csrfField() ?>
             <input type="hidden" name="preference_form" value="weather">
             <label class="field">OpenWeatherMap API key
@@ -384,7 +383,7 @@ if ($error !== '') {
         <form method="post" action="<?= $base ?>account" class="stack">
             <?= FarmPage::csrfField() ?>
             <input type="hidden" name="preference_form" value="weather">
-            <label class="field">Weather location
+            <label class="field">Weather location for <?= FarmPage::escape($store->farmName()) ?>
                 <input name="location" maxlength="120" autocomplete="off" placeholder="Town, postcode or lat,lng" value="<?= FarmPage::escape($weather['location']['label'] ?? '') ?>">
             </label>
             <div class="actions">
@@ -444,6 +443,14 @@ if ($error !== '') {
         </form>
         <script>
             (function () {
+                var forms = document.querySelectorAll('form[data-confirm]');
+                forms.forEach(function (form) {
+                    form.addEventListener('submit', function (event) {
+                        var submitter = event.submitter;
+                        if (!submitter || submitter.value !== 'clear-key') return;
+                        if (!window.confirm(form.getAttribute('data-confirm') || 'Continue?')) event.preventDefault();
+                    });
+                });
                 var stage = document.getElementById('login-bg-stage');
                 var image = document.getElementById('login-bg-image');
                 var fileInput = document.getElementById('login-bg-file');

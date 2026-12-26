@@ -82,12 +82,14 @@ export class SerialEidReader {
   }
 }
 
-/** Animals for the clearance report: selected animals, or all active animals. */
-export function eidReportAnimals(animals, selectedIds = []) {
+/** Animals for the clearance report: selected animals, a status filter, or all active animals. */
+export function eidReportAnimals(animals, selectedIds = [], status = '') {
   const selected = new Set((selectedIds || []).map(Number));
-  const list = (animals || []).filter((animal) => (selected.size
-    ? selected.has(Number(animal.id))
-    : (!animal.status || animal.status === 'active')));
+  const list = (animals || []).filter((animal) => {
+    if (status) return String(animal.status || 'active') === status;
+    if (selected.size) return selected.has(Number(animal.id));
+    return !animal.status || animal.status === 'active';
+  });
   return list.slice().sort((a, b) => normaliseEid(a.eid).localeCompare(normaliseEid(b.eid))
     || String(a.name || '').localeCompare(String(b.name || '')));
 }

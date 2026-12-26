@@ -695,6 +695,10 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
         && /Today/.test(weatherWidget.textContent) && /Updated /.test(weatherWidget.textContent)
         && Boolean(weatherWidget.querySelector('[data-weather-drag][tabindex="0"]')),
       weatherWidget.outerHTML.slice(0, 220));
+    check('the weather widget controls use the shared tooltip attribute',
+      [weatherWidget.querySelector('[data-weather-drag]'), ...weatherWidget.querySelectorAll('.fe-weather-icon-btn')]
+        .every((node) => node?.getAttribute('data-tooltip') === 'bottom' && !node.hasAttribute('title')),
+      weatherWidget.querySelector('.fe-weather-widget-head')?.outerHTML.slice(0, 220) || '');
     const widgetCurrentText = weatherWidget.querySelector('[data-weather-widget-current]')?.textContent || '';
     check('the weather overlay shows the current day with icon, temperature and wind',
       /Melbourne/.test(weatherWidget.textContent) && /Today · /.test(weatherWidget.textContent)

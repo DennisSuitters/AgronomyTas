@@ -816,9 +816,13 @@ try {
         return [];
     };
     $store->updateFarm($store->farmId(), [
-        'movement_destinations' => [' Bendigo sale yard ', 'Bendigo Sale Yard', '', 'Shepparton abattoir'],
+        'pic' => '3AB12345', 'abn' => '12 345 678 901',
+        'movement_destinations' => [
+            ['name' => ' Bendigo sale yard ', 'kind' => 'sale_yard', 'pic' => '3BEN123', 'contact' => '03 1234'],
+            'Bendigo Sale Yard', '', 'Shepparton abattoir',
+        ],
     ]);
-    $destinationNames = $checkDestinations();
+    $destinationEntries = $checkDestinations();
     $badDestinationLong = false;
     try {
         $store->updateFarm($store->farmId(), ['movement_destinations' => [str_repeat('a', 81)]]);
@@ -831,6 +835,12 @@ try {
     } catch (FarmStoreError $error) {
         $badDestinationType = $error->status === 400;
     }
+    $badDestinationKind = false;
+    try {
+        $store->updateFarm($store->farmId(), ['movement_destinations' => [['name' => 'Bad', 'kind' => 'shop']]]);
+    } catch (FarmStoreError $error) {
+        $badDestinationKind = $error->status === 400;
+    }
     $badDestinationCount = false;
     try {
         $store->updateFarm($store->farmId(), ['movement_destinations' => array_map(static fn (int $i): string => 'Place ' . $i, range(1, 41))]);
@@ -838,12 +848,22 @@ try {
         $badDestinationCount = $error->status === 400;
     }
     $store->updateFarm($store->farmId(), ['name' => 'Follow-up farm']);
+    $savedFarmDetails = null;
+    foreach ($store->farms() as $farmRow) {
+        if ($farmRow['id'] === $store->farmId()) {
+            $savedFarmDetails = $farmRow;
+        }
+    }
     $check(
-        'movement destinations save trimmed, de-duplicated names and stay through other farm updates',
-        $destinationNames === ['Bendigo sale yard', 'Shepparton abattoir']
-            && $checkDestinations() === $destinationNames
-            && $badDestinationLong && $badDestinationType && $badDestinationCount,
-        json_encode([$destinationNames, $checkDestinations(), $badDestinationLong, $badDestinationType, $badDestinationCount]),
+        'movement destinations keep details, accept old names and stay through other farm updates',
+        $destinationEntries === [
+            ['name' => 'Bendigo sale yard', 'kind' => 'sale_yard', 'pic' => '3BEN123', 'contact' => '03 1234'],
+            ['name' => 'Shepparton abattoir', 'kind' => '', 'pic' => '', 'contact' => ''],
+        ]
+            && $checkDestinations() === $destinationEntries
+            && ($savedFarmDetails['pic'] ?? '') === '3AB12345' && ($savedFarmDetails['abn'] ?? '') === '12 345 678 901'
+            && $badDestinationLong && $badDestinationType && $badDestinationKind && $badDestinationCount,
+        json_encode([$destinationEntries, $savedFarmDetails['pic'] ?? null, $badDestinationLong, $badDestinationType, $badDestinationKind, $badDestinationCount]),
     );
 
     $store->createFeature([
