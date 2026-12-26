@@ -3188,6 +3188,16 @@ export class MapEngine {
     }
 
     const touch = event.pointerType === 'touch';
+    // Ctrl-click or Cmd-click adds an item to the selection, or takes it out.
+    if (event.button === 0 && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
+      const target = this.latLngAt(x, y);
+      const feature = this.featureAt(target[0], target[1]);
+      if (feature) {
+        this.cancelLongPress();
+        this.cb.onToggleFeatureSelection?.(feature.id);
+        return;
+      }
+    }
     // In remove point mode, the next point that is clicked or tapped goes away.
     // A gate handle that is closer than the point keeps the tap.
     if (this.state.removingVertex && this.state.shapeEditing && event.button === 0) {

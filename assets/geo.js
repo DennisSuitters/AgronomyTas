@@ -472,6 +472,21 @@ export function sharedEdgeLinks(pointsA, ringA, pointsB, ringB, toleranceMetres 
       }
     }
   }
+  // Also link single points that share the same place, so a shared corner
+  // moves with its neighbour even when the two shapes do not share a whole edge.
+  const usedA = new Set(links.keys());
+  const usedB = new Set(links.values());
+  for (let i = 0; i < a.length; i += 1) {
+    if (usedA.has(i)) continue;
+    for (let j = 0; j < b.length; j += 1) {
+      if (usedB.has(j)) continue;
+      if (!near(a[i], b[j])) continue;
+      links.set(i, j);
+      usedA.add(i);
+      usedB.add(j);
+      break;
+    }
+  }
   return [...links.entries()]
     .map(([aIndex, bIndex]) => ({ a: aIndex, b: bIndex }))
     .sort((left, right) => left.a - right.a);

@@ -724,6 +724,50 @@ const barText = () => document.querySelector('[data-el="group-bar"]')?.textConte
       String(editor.getState().selectedFeatureIds),
     );
 
+    /* ------------------------------ ctrl click ------------------------------ */
+
+    resetData('pair');
+    await editor.refresh();
+    await until(() => document.querySelectorAll('[data-feature-row]').length === 2, 'pair reloaded');
+    await fitMap();
+    const areaCentre = (id) => {
+      const points = features.find((feature) => feature.id === id).points;
+      const lats = points.map((point) => point[0]);
+      const lngs = points.map((point) => point[1]);
+      return screenOf(
+        (Math.min(...lats) + Math.max(...lats)) / 2,
+        (Math.min(...lngs) + Math.max(...lngs)) / 2,
+        editor.getState(),
+      );
+    };
+    const clickArea = (spot, ctrl) => {
+      pointer('pointerdown', spot.x, spot.y, { ctrlKey: ctrl });
+      pointer('pointerup', spot.x, spot.y, { ctrlKey: ctrl });
+    };
+    clickArea(areaCentre(1), false);
+    await until(() => editor.getState().selectedFeatureIds.join(',') === '1', 'first area chosen');
+    clickArea(areaCentre(2), true);
+    await until(() => editor.getState().selectedFeatureIds.length === 2, 'second area added with ctrl');
+    check(
+      'ctrl click adds a second area to the selection',
+      editor.getState().selectedFeatureIds.includes(1)
+        && editor.getState().selectedFeatureIds.includes(2),
+      String(editor.getState().selectedFeatureIds),
+    );
+    check(
+      'the group panel opens for two ctrl-clicked areas',
+      selectedText().includes('2 items selected'),
+      selectedText(),
+    );
+    clickArea(areaCentre(1), true);
+    await until(() => editor.getState().selectedFeatureIds.join(',') === '2', 'ctrl click removes the area');
+    check(
+      'ctrl click takes a selected area out again',
+      editor.getState().selectedFeatureIds.length === 1
+        && editor.getState().selectedFeatureIds[0] === 2,
+      String(editor.getState().selectedFeatureIds),
+    );
+
     /* ----------------------------- empty rectangle ---------------------------- */
 
     await editor.refresh();

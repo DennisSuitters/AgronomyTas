@@ -560,6 +560,23 @@ function chooseDivideStyle(dialog, style) {
         `rotated L-shaped ${testCase.partCount}-part ${styleLabel} pieces keep the original area`,
         Math.abs(pieceAreas.reduce((sum, value) => sum + value, 0) - acres(testCase.feature)) < 0.05,
       );
+      const edgeDirection = (points, index) => {
+        const a = points[index];
+        const b = points[(index + 1) % points.length];
+        const mid = (a[0] + b[0]) / 2;
+        return Math.atan2((b[1] - a[1]) * Math.cos((mid * Math.PI) / 180), b[0] - a[0]) * 180 / Math.PI;
+      };
+      const parallelToBoundary = (direction, boundary) => {
+        const diff = Math.abs(direction - boundary) % 180;
+        return Math.min(diff, 180 - diff) < 0.2;
+      };
+      const boundaryDirections = testCase.feature.points.map((_, index) => edgeDirection(testCase.feature.points, index));
+      const aligned = pieces.every((piece) => piece.points.every((_, index) =>
+        boundaryDirections.some((boundary) => parallelToBoundary(edgeDirection(piece.points, index), boundary))));
+      check(
+        `rotated L-shaped ${testCase.partCount}-part ${styleLabel} divisions align with the existing boundary`,
+        aligned,
+      );
     }
 
     change(document.querySelector('[data-el="area-unit"]'), 'hectares');
