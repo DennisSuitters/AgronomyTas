@@ -1285,6 +1285,15 @@ PHP);
             && (float) ($cachedForecast['items'][0]['temp_c'] ?? 0) === 19.4,
         json_encode(['cached' => $cachedForecast['cached'] ?? null, 'temp' => $cachedForecast['items'][0]['temp_c'] ?? null]),
     );
+    $sharedFarm = $store->createFarm(['name' => 'Weather shared cache farm ' . $suffix]);
+    $store->setFarm((int) $sharedFarm['id']);
+    $sharedForecast = $store->weatherForecast(-37.65, 144.75);
+    $store->setFarm($firstFarmId);
+    $check(
+        'a saved forecast is shared by position across farms',
+        ($sharedForecast['cached'] ?? false) === true && (float) ($sharedForecast['items'][0]['temp_c'] ?? 0) === 19.4,
+        json_encode(['cached' => $sharedForecast['cached'] ?? null, 'temp' => $sharedForecast['items'][0]['temp_c'] ?? null]),
+    );
     $forcedForecast = $store->weatherForecast(-37.65, 144.75, true);
     $check(
         'a forced refresh skips the saved forecast and fetches new data',
@@ -1298,6 +1307,7 @@ PHP);
     $store->setWeatherLocation('-42.9, 147.3');
     $rateConfig = $testConfig;
     $rateConfig['weather'] = array_replace($testConfig['weather'], ['request_limit' => 2]);
+    $pdo->exec("DELETE FROM `{$prefix}meta` WHERE LEFT(name, 13) = 'weather_rate:'");
     $rateStore = new FarmStore($pdo, $prefix, $rateConfig);
     $rateStore->setFarm((int) $rateFarm['id']);
     $tryWeatherCall = static function (callable $call): array {
@@ -1327,14 +1337,17 @@ PHP);
         $lastLimit = $tryWeatherCall(static fn () => $rateStore->testWeatherKey('testkey123456'));
         $keyStatuses[] = $lastLimit[0];
     }
+    $rateStore->setFarm($firstFarmId);
+    $sharedRateStatus = $tryWeatherCall(static fn () => $rateStore->weatherForecast(-37.65, 144.75, true))[0];
+    $rateStore->setFarm((int) $rateFarm['id']);
     $check(
-        'weather refresh, town search and key tests share a clear rate limit',
+        'weather refresh, town search and key tests share a clear site rate limit',
         $refreshStatuses === [200, 200, 429] && $searchStatuses === [200, 200, 429]
-            && $keyStatuses === [200, 200, 429]
+            && $keyStatuses === [200, 200, 429] && $sharedRateStatus === 429
             && $lastLimit[1] !== '' && str_contains($lastLimit[1], 'Too many weather requests')
             && str_contains($lastLimit[1], 'Try again in') && $lastLimit[2] === 'weather_rate_limited'
             && $lastLimit[3] > 0,
-        json_encode(['refresh' => $refreshStatuses, 'search' => $searchStatuses, 'key' => $keyStatuses, 'last' => $lastLimit]),
+        json_encode(['refresh' => $refreshStatuses, 'search' => $searchStatuses, 'key' => $keyStatuses, 'shared' => $sharedRateStatus, 'last' => $lastLimit]),
     );
     $store->setFarm($firstFarmId);
     $expiredConfig = $testConfig;
@@ -1348,16 +1361,21 @@ PHP);
             && (float) ($refreshedForecast['items'][0]['temp_c'] ?? 0) === 31.5,
         json_encode($refreshedForecast['items'][0] ?? []),
     );
-    $store->setWeatherLocation('Hobart');
     $cacheStmt = $pdo->prepare("SELECT COUNT(*) FROM `{$prefix}meta` WHERE name LIKE ?");
-    $cacheStmt->execute(['weather_cache:' . $firstFarmId . ':%']);
-    $remainingCache = (int) $cacheStmt->fetchColumn();
+    $cacheStmt->execute(['weather_cache:%']);
+    $cacheBeforeNewLocation = (int) $cacheStmt->fetchColumn();
+    $expiredStore->weatherForecast(-42.9, 147.3);
+    $cacheStmt->execute(['weather_cache:%']);
+    $cacheAfterNewLocation = (int) $cacheStmt->fetchColumn();
+    $store->setWeatherLocation('-42.9, 147.3');
     $store->setWeatherLocation('');
-    $expiredStore->weatherForecast(-37.65, 144.75);
+    $cacheStmt->execute(['weather_cache:%']);
+    $cacheAfterLocationChange = (int) $cacheStmt->fetchColumn();
     $check(
-        'changing the weather location clears saved forecasts for that farm',
-        $remainingCache === 0,
-        'saved forecasts left: ' . $remainingCache,
+        'a new forecast or a farm location change keeps shared saved forecasts',
+        $cacheAfterNewLocation === $cacheBeforeNewLocation + 1
+            && $cacheAfterLocationChange === $cacheAfterNewLocation,
+        json_encode(['before' => $cacheBeforeNewLocation, 'new' => $cacheAfterNewLocation, 'after_location' => $cacheAfterLocationChange]),
     );
     $deadWeatherPort = $freePort();
     $staleConfig = $testConfig;
@@ -1392,10 +1410,10 @@ PHP);
     );
     file_put_contents($weatherRoot . '/data/2.5/forecast', json_encode($forecast));
     $expiredStore->weatherForecast(-37.65, 144.75);
-    $cacheStmt->execute(['weather_cache:' . $firstFarmId . ':%']);
+    $cacheStmt->execute(['weather_cache:%']);
     $cacheBeforeKeyChange = (int) $cacheStmt->fetchColumn();
     $store->setWeatherApiKey('newkey123456');
-    $cacheStmt->execute(['weather_cache:' . $firstFarmId . ':%']);
+    $cacheStmt->execute(['weather_cache:%']);
     $cacheAfterKeyChange = (int) $cacheStmt->fetchColumn();
     $check(
         'saving a new weather key clears old saved forecasts',
@@ -1434,6 +1452,28 @@ PHP);
             && ($oneCallAlerts[0]['detail'] ?? '') === 'Storms likely in the afternoon.'
             && ($oneCallKey['ok'] ?? false) === true,
         json_encode(['days' => count($oneCallForecast['days'] ?? []), 'items' => count($oneCallForecast['items'] ?? []), 'current' => $oneCallForecast['current'] ?? null, 'alerts' => $oneCallAlerts, 'key' => $oneCallKey]),
+    );
+    $placeFarmA = $store->createFarm(['name' => 'Weather place A ' . $suffix]);
+    $placeFarmB = $store->createFarm(['name' => 'Weather place B ' . $suffix]);
+    $placeStore = new FarmStore($pdo, $prefix, array_replace($testConfig, [
+        'weather' => [
+            'openweather_api_key' => 'testkey123456', 'base_url' => $weatherBase,
+            'provider' => 'onecall', 'cache_seconds' => 600, 'stale_seconds' => 0,
+        ],
+    ]));
+    $placeStore->setFarm((int) $placeFarmA['id']);
+    $placeStore->setWeatherProvider('onecall');
+    $placeStore->setWeatherLocation('First farm label', -38.1, 146.1);
+    $placeForecastA = $placeStore->weatherForecast();
+    $placeStore->setFarm((int) $placeFarmB['id']);
+    $placeStore->setWeatherLocation('Second farm label', -38.1, 146.1);
+    $placeForecastB = $placeStore->weatherForecast();
+    $check(
+        'a shared One Call forecast uses the place label of the current farm',
+        ($placeForecastA['current']['name'] ?? '') === 'First farm label'
+            && ($placeForecastB['cached'] ?? false) === true
+            && ($placeForecastB['current']['name'] ?? '') === 'Second farm label',
+        json_encode(['a' => $placeForecastA['current']['name'] ?? null, 'b' => $placeForecastB['current']['name'] ?? null, 'cached' => $placeForecastB['cached'] ?? null]),
     );
     $splitHours = [];
     foreach ([0.5, 0.5, 0.5, 1.0, 1.0, 1.0] as $index => $rain) {

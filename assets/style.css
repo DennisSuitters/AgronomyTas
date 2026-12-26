@@ -929,14 +929,23 @@ body[data-theme="hc"] {
   font-size: 0.8125rem;
 }
 
-.fe-eid-destination-add {
-  display: flex;
+.fe-destination-add {
+  display: grid;
   gap: 6px;
-  align-items: end;
+  max-width: 560px;
 }
 
-.fe-eid-destination-add .fe-field {
-  flex: 1 1 auto;
+.fe-destination-add .fe-form-row {
+  gap: 6px;
+}
+
+.fe-destination-add .fe-btn {
+  justify-self: start;
+}
+
+.fe-eid-filters .fe-form-row {
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .fe-eid-destination-list {
@@ -3885,7 +3894,6 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
 .fe-app.is-readonly [data-gate-hinge],
 .fe-app.is-readonly [data-select-kind],
 .fe-app.is-readonly [data-quick-draw],
-.fe-app.is-readonly [data-quick-garden],
 .fe-app.is-readonly [data-quick-animal],
 .fe-app.is-readonly [data-restore-history] { display: none !important; }
 

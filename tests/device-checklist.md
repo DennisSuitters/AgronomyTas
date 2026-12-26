@@ -191,10 +191,11 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       rain total, chance and wind or gust, and the 3-hour rows show the same
       details. If the forecast has frost, heat or poor spray advice, check the
       row and the note that the rows are not official warnings. If more than 8
-      alert rows exist, check the widget states how many rows are hidden. Use
-      the arrow keys on the drag header, check **Reset position** returns it to
-      the corner, and check **Minimise** and expand work with the larger phone
-      icon targets. With the widget minimised, check it shows only the current
+      alert rows exist, check the widget states how many rows are hidden. Hover
+      or focus the drag header, reset button and minimise button, and check the
+      shared tooltip shows for each. Use the arrow keys on the drag header,
+      check the reset button returns the widget to the corner, and check
+      minimise and expand work with the larger phone icon targets. With the widget minimised, check it shows only the current
       day: icon, temperature, description, today's high and low, and today's
       rain and wind summary, with no alert list or refresh button. Tap
       **Refresh forecast** and check it shows a busy state, loads a new
@@ -227,6 +228,24 @@ touch profile, soft-keyboard overlap, 320 px to tablet layouts and live resize.
       fit without sideways scroll.
 - [ ] Open the **Audit report** and check TalkBack reads the report title and
       table headings.
+
+## eID readers and live weather key
+
+- [ ] Plug in a USB serial eID reader. In Chrome or Edge open the Livestock
+      panel, choose the reader speed, tap **USB reader** and pick the reader.
+      Scan one known tag and one new tag. Check the known tag opens the animal
+      and the new tag fills the new animal form. Check **Stop USB reader**
+      releases the port.
+- [ ] Pair a Bluetooth eID reader that acts as a keyboard. Focus the eID scan
+      box, scan a tag, and check it finds or starts the animal. Repeat with the
+      **Scan eID** button in the animal form.
+- [ ] In a test farm with a forecast location, open **Reports → eID movement
+      & clearance**. Scan tags or tick animals. Record a sale or transfer, then
+      check the report, print preview, summary CSV and full CSV.
+- [ ] As a manager, open **Settings → Site settings → Weather API key**. Save a
+      real OpenWeatherMap key. Check the widget shows on two different farms,
+      and each farm can keep its own weather location. Check **Test key**, then
+      check the clear key button asks for a confirm first.
 
 ## Desktop Safari or WebKit
 

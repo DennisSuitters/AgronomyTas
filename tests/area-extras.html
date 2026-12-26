@@ -853,10 +853,17 @@ const setDistance = async (unit) => {
     click(unitDialog.querySelector('[data-action="close-dialog"]'));
     await until(() => !abOpen(), 'unit dialog closed');
 
-    // Close-up garden work: the Garden bed action, then a crop type of your own.
+    // Close-up garden work: Add Area, then set the type to garden and use a crop type of your own.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    const gardenAction = await until(() => document.querySelector('[data-quick-garden]'), 'garden bed action');
-    click(gardenAction);
+    const addAreaAction = await until(() => document.querySelector('[data-quick-draw="area"]'), 'add area action');
+    check(
+      'the farm overview has only the Add Area draw button',
+      addAreaAction.textContent.trim() === 'Add Area'
+        && !document.querySelector('[data-quick-garden]') && !document.querySelector('[data-quick-water]')
+        && !document.querySelector('[data-quick-irrigator]'),
+      addAreaAction.textContent.trim(),
+    );
+    click(addAreaAction);
     await wait(80);
     press(200, 200);
     press(420, 210);
@@ -870,10 +877,13 @@ const setDistance = async (unit) => {
     );
     click(gardenHint.querySelector('[data-finish-draft]'));
     const gardenForm = await until(() => document.querySelector('form[data-form="feature"]'), 'garden form');
+    const categorySelect = gardenForm.querySelector('select[name="category"]');
+    change(categorySelect, 'garden');
+    await wait(60);
     check(
-      'the Garden bed action starts a garden area',
-      gardenForm.querySelector('select[name="category"]')?.value === 'garden',
-      gardenForm.querySelector('select[name="category"]')?.value,
+      'Add Area starts an area and the type can change to garden',
+      categorySelect.value === 'garden',
+      categorySelect.value,
     );
     const cropSelect = gardenForm.querySelector('[data-crop-type]');
     const cropGroups = Object.fromEntries(

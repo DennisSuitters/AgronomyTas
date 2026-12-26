@@ -266,7 +266,7 @@ HTML,
     <li>Assign an animal to an area. Animals show on the map at their saved position.</li>
     <li>Animals keep a status (active, sold, dead or transferred), a status date, a note, and dam and sire links.</li>
     <li>Animal movements record birth, purchase, sale, death, transfer and area moves. Editing a movement rebuilds the animal's area, position and status from the remaining movements.</li>
-    <li>Use <strong>Saved destinations</strong> in the eID report to store sale yards, abattoirs and properties. Saved destinations show as choices in movement note fields. A new destination in the eID report exit form is added to the list.</li>
+    <li>Use <strong>Saved destinations</strong> in the eID report or the animal Movements block to store sale yards, abattoirs and properties with an optional type, PIC and contact. Saved destinations show as choices in movement note fields. A new destination in the eID report exit form is added to the list.</li>
     <li>Bulk edit changes the selected animals. Bulk treatment adds one record to each selected animal.</li>
 </ul>
 
@@ -278,7 +278,7 @@ HTML,
     <li>Animals in withdrawal show a <strong>Withdrawal until</strong> badge. A sale, death or transfer asks for confirmation before it saves.</li>
 </ul>
 <p>Reports include the herd report, weight and withdrawal report, medicine report and treatment register. Each can be filtered, printed or exported as CSV.</p>
-<p><strong>eID movement &amp; clearance</strong> opens from the reports panel. It works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It prints and exports CSV for sale yards, abattoirs and slaughter houses. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date and a destination note, such as the sale yard, abattoir or property. The report updates the animal status to sold or transferred. Saved destinations show as choices in movement note fields.</p>
+<p><strong>eID movement &amp; clearance</strong> opens from the reports panel. It works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It has From, To, Animal status and Movement type filters. It prints with the farm PIC and ABN and exports CSV for sale yards, abattoirs and slaughter houses. Use Export full CSV for one row for each movement, treatment and weight. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date and a destination note, such as the sale yard, abattoir or property. The report asks once for all selected animals still in withdrawal. The report updates the animal status to sold or transferred. Saved destinations show as choices in movement note fields.</p>
 
 <h2>Area records</h2>
 <p>Areas keep grazing, crop, spray, fertiliser, harvest, maintenance, water, irrigation, issue and other records.</p>

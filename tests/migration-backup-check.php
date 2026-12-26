@@ -169,6 +169,8 @@ try {
     $legacyWeather->execute(['openweather_api_key:1', 'legacyweatherkey123456']);
     $legacyWeather->execute(['weather_provider:1', 'onecall']);
     $legacyWeather->execute(['weather_key_test:1', $legacyWeatherTest]);
+    $legacyWeather->execute(['weather_cache:1:forecast:1.000,1.000', '{}']);
+    $legacyWeather->execute(['weather_rate:1:refresh', '[1]']);
     $pdo->exec("UPDATE `{$prefix}meta` SET value = '{$oldVersion}' WHERE name = 'schema_version'");
     $check(
         'the temporary database starts one schema version behind with old data',
@@ -266,7 +268,7 @@ try {
     );
     $weatherAfter = $goodStore->weatherSettings();
     $legacyWeatherRows = (int) $pdo->query(
-        "SELECT COUNT(*) FROM `{$prefix}meta` WHERE name IN ('openweather_api_key:1', 'weather_provider:1', 'weather_key_test:1')"
+        "SELECT COUNT(*) FROM `{$prefix}meta` WHERE name IN ('openweather_api_key:1', 'weather_provider:1', 'weather_key_test:1', 'weather_cache:1:forecast:1.000,1.000', 'weather_rate:1:refresh')"
     )->fetchColumn();
     $check(
         'the upgrade moves saved farm weather settings to the site',
