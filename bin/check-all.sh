@@ -43,6 +43,7 @@ PHP_CHECKS=(
   final-followups-api-check
   new-followups-api-check
   new-tools-check
+  docs-sync-check
   embedding-guide-check
   area-divide-api-check
   merge-api-check

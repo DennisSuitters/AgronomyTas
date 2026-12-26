@@ -2269,7 +2269,7 @@ const setDistance = async (unit) => {
         && wq('[data-shared-boundary]').textContent.includes('Shared right'),
       wq('[data-shared-boundary]')?.textContent.replace(/\s+/g, ' ').trim() || 'no shared block',
     );
-    // A point with the same coordinates moves on the adjoining area by default.
+    // A point with the same coordinates stays put on an area that is not selected.
     await workPickPoint(1);
     const autoLeftBefore = workFeature(9011).points.map((point) => [point[0], point[1]]);
     const autoRightBefore = workFeature(9012).points.map((point) => [point[0], point[1]]);
@@ -2277,22 +2277,199 @@ const setDistance = async (unit) => {
     change(wq('[data-point-lat]'), String(autoLat));
     click(wq('[data-apply-point]'));
     await until(
-      () => workSynced(9011, (saved) => Math.abs(saved.points[1][0] - autoLat) < 1e-9)
-        && workSynced(9012, (saved) => Math.abs(saved.points[0][0] - autoLat) < 1e-9),
-      'matching shared point moved',
+      () => workSynced(9011, (saved) => Math.abs(saved.points[1][0] - autoLat) < 1e-9),
+      'single area point moved',
     );
     check(
-      'moving a point moves the adjoining area point with the same coordinates',
-      Math.abs(workFeature(9012).points[0][0] - autoLat) < 1e-9
-        && Math.abs(workFeature(9012).points[0][1] - autoRightBefore[0][1]) < 1e-12,
+      'moving a point leaves the adjoining area point when it is not selected',
+      Math.abs(workFeature(9011).points[1][0] - autoLat) < 1e-9
+        && samePoints(workFeature(9012).points, autoRightBefore),
+      `${workFeature(9011).points[1][0].toFixed(6)} / ${workFeature(9012).points[0][0].toFixed(6)}`,
+    );
+    check(
+      'shape editing offers Link to neighbour corner',
+      Boolean(wq('[data-link-corner]')),
+      wq('[data-link-corner]')?.textContent || 'no button',
+    );
+    click(wq('[data-link-corner]'));
+    await until(
+      () => workSynced(9011, (saved) => samePoints(saved.points, autoLeftBefore))
+        && workSynced(9012, (saved) => samePoints(saved.points, autoRightBefore)),
+      'point linked back to the neighbour corner',
+    );
+    check(
+      'Link to neighbour corner joins the point back to the neighbour and links it again',
+      samePoints([workFeature(9011).points[1]], [workFeature(9012).points[0]])
+        && sharedEdgeLinks(workFeature(9011).points, true, workFeature(9012).points, true).length >= 1,
       `${workFeature(9011).points[1][0].toFixed(6)} / ${workFeature(9012).points[0][0].toFixed(6)}`,
     );
     click(wq('[data-undo-shape]'));
     await until(
-      () => workSynced(9011, (saved) => samePoints(saved.points, autoLeftBefore))
-        && workSynced(9012, (saved) => samePoints(saved.points, autoRightBefore)),
-      'matching shared point undone',
+      () => workSynced(9011, (saved) => Math.abs(saved.points[1][0] - autoLat) < 1e-9),
+      'linked point undone',
     );
+    click(wq('[data-undo-shape]'));
+    await until(() => workSynced(9011, (saved) => samePoints(saved.points, autoLeftBefore)), 'single area point undone');
+    // With both areas selected, dragging the shared point moves it on both.
+    const workCanvas = workHost.querySelector('[data-el="canvas"]');
+    const workRect = workCanvas.getBoundingClientRect();
+    const rightRow = [...workHost.querySelectorAll('[data-feature-row]')]
+      .find((row) => row.textContent.includes('Shared right'));
+    rightRow.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    await until(() => workEditor.getState().selectedFeatureIds.length === 2, 'both areas selected');
+    const mapX = (lng) => ((lng + 180) / 360) * 256;
+    const mapY = (lat) => {
+      const sin = Math.sin((lat * Math.PI) / 180);
+      return (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 256;
+    };
+    const workView = workEditor.getState().view;
+    const sharedSpot = {
+      x: mapX(autoLeftBefore[1][1]) * 2 ** workView.zoom - mapX(workView.lng) * 2 ** workView.zoom + workRect.width / 2,
+      y: mapY(autoLeftBefore[1][0]) * 2 ** workView.zoom - mapY(workView.lat) * 2 ** workView.zoom + workRect.height / 2,
+    };
+    const workPointer = (type, x, y) => (type === 'pointerdown' ? workCanvas : window).dispatchEvent(new PointerEvent(type, {
+      bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 21,
+      clientX: workRect.left + x, clientY: workRect.top + y, shiftKey: true,
+    }));
+    const multiLeftBefore = workFeature(9011).points.map((point) => [point[0], point[1]]);
+    const multiRightBefore = workFeature(9012).points.map((point) => [point[0], point[1]]);
+    workPointer('pointerdown', sharedSpot.x, sharedSpot.y);
+    workPointer('pointermove', sharedSpot.x, sharedSpot.y - 12);
+    workPointer('pointerup', sharedSpot.x, sharedSpot.y - 12);
+    await until(
+      () => workSynced(9011, (saved) => Math.abs(saved.points[1][0] - autoLeftBefore[1][0]) > 1e-7)
+        && workSynced(9012, (saved) => Math.abs(saved.points[0][0] - autoLeftBefore[1][0]) > 1e-7),
+      'shared point moved with both areas selected',
+    );
+    check(
+      'moving a shared point with both areas selected moves it on both',
+      samePoints([workFeature(9011).points[1]], [workFeature(9012).points[0]])
+        && Math.abs(workFeature(9011).points[1][0] - autoLeftBefore[1][0]) > 1e-7,
+      `${workFeature(9011).points[1][0].toFixed(6)} / ${workFeature(9012).points[0][0].toFixed(6)}`,
+    );
+    const sharedToastUndo = await until(() => {
+      const toast = document.querySelector('.aurora-toast');
+      return toast && (toast.textContent || '').includes('Shape saved.')
+        ? toast.querySelector('.aurora-toast-action')
+        : null;
+    }, 'multi-area drag undo toast');
+    check(
+      'a shared point drag with both areas selected offers Undo',
+      Boolean(sharedToastUndo),
+      document.querySelector('.aurora-toast')?.textContent || 'no toast',
+    );
+    click(sharedToastUndo);
+    await until(
+      () => workSynced(9011, (saved) => samePoints(saved.points, multiLeftBefore))
+        && workSynced(9012, (saved) => samePoints(saved.points, multiRightBefore)),
+      'multi-area drag undone',
+    );
+    check(
+      'Undo puts back both areas after a shared point drag',
+      samePoints(workFeature(9011).points, multiLeftBefore)
+        && samePoints(workFeature(9012).points, multiRightBefore),
+      'both restored',
+    );
+    // With both areas still selected, type an exact point place in the selection panel.
+    const selectionPointPanel = wq('[data-selection-point]');
+    check(
+      'the selection panel offers one point form for several selected areas',
+      Boolean(selectionPointPanel)
+        && Boolean(wq('[data-selection-point-feature]'))
+        && Boolean(wq('[data-selection-point-index]'))
+        && Boolean(wq('[data-selection-point-lat]'))
+        && Boolean(wq('[data-apply-selection-point]')),
+      selectionPointPanel?.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) || 'no point form',
+    );
+    const selectionPointFeature = wq('[data-selection-point-feature]');
+    change(selectionPointFeature, '9011');
+    change(wq('[data-selection-point-index]'), '1');
+    const chosenSharedPoint = workFeature(9011).points[1];
+    check(
+      'choosing an area point fills the exact coordinates',
+      Math.abs(Number(wq('[data-selection-point-lat]')?.value) - chosenSharedPoint[0]) < 1e-6
+        && Math.abs(Number(wq('[data-selection-point-lng]')?.value) - chosenSharedPoint[1]) < 1e-6,
+      `${wq('[data-selection-point-lat]')?.value}, ${wq('[data-selection-point-lng]')?.value}`,
+    );
+    const selectionPointLat = chosenSharedPoint[0] - 0.0002;
+    change(wq('[data-selection-point-lat]'), String(selectionPointLat));
+    click(wq('[data-apply-selection-point]'));
+    await until(
+      () => workSynced(9011, (saved) => Math.abs(saved.points[1][0] - selectionPointLat) < 1e-9)
+        && workSynced(9012, (saved) => Math.abs(saved.points[0][0] - selectionPointLat) < 1e-9),
+      'selection point form moved the shared point',
+    );
+    check(
+      'the selection point form moves one chosen point and its shared neighbour when both are selected',
+      Math.abs(workFeature(9011).points[1][0] - selectionPointLat) < 1e-9
+        && Math.abs(workFeature(9012).points[0][0] - selectionPointLat) < 1e-9,
+      `${workFeature(9011).points[1][0].toFixed(6)} / ${workFeature(9012).points[0][0].toFixed(6)}`,
+    );
+    await until(() => document.querySelector('.aurora-toast-action'), 'selection point undo toast');
+    click(document.querySelector('.aurora-toast-action'));
+    await until(
+      () => workSynced(9011, (saved) => samePoints(saved.points, multiLeftBefore))
+        && workSynced(9012, (saved) => samePoints(saved.points, multiRightBefore)),
+      'selection point form undone',
+    );
+    const selectionFitButton = wq('.fe-move-block [data-action="zoom-selection"]');
+    check(
+      'the selection panel offers Fit selection',
+      Boolean(selectionFitButton) && (selectionFitButton.textContent || '').includes('Fit selection'),
+      selectionFitButton?.textContent || 'no fit button',
+    );
+    click(wq('[data-selection-point] [data-zoom-point]'));
+    await until(() => workEditor.getState().view.zoom === 19, 'zoom to point view');
+    const pointView = workEditor.getState().view;
+    const zoomedPoint = workFeature(9011).points[1];
+    check(
+      'Zoom to point centres the map on the chosen point',
+      Math.abs(pointView.lat - zoomedPoint[0]) < 1e-9
+        && Math.abs(pointView.lng - zoomedPoint[1]) < 1e-9
+        && pointView.zoom === 19,
+      `${pointView.lat.toFixed(6)}, ${pointView.lng.toFixed(6)} z${pointView.zoom}`,
+    );
+    click(selectionFitButton);
+    await until(() => Math.abs(workEditor.getState().view.lat - pointView.lat) > 1e-6
+      || Math.abs(workEditor.getState().view.lng - pointView.lng) > 1e-6, 'fit selection view change');
+    const fittedView = workEditor.getState().view;
+    const fittedPoints = [...workFeature(9011).points, ...workFeature(9012).points];
+    const inFittedView = fittedPoints.every(([lat, lng]) => {
+      const x = mapX(lng) * 2 ** fittedView.zoom - mapX(fittedView.lng) * 2 ** fittedView.zoom + workRect.width / 2;
+      const y = mapY(lat) * 2 ** fittedView.zoom - mapY(fittedView.lat) * 2 ** fittedView.zoom + workRect.height / 2;
+      return x >= 0 && x <= workRect.width && y >= 0 && y <= workRect.height;
+    });
+    check(
+      'Fit selection puts every selected area point in the view',
+      inFittedView,
+      `view ${fittedView.lat.toFixed(5)}, ${fittedView.lng.toFixed(5)} z${fittedView.zoom}`,
+    );
+    check(
+      'the shared point list names the two selected areas that share a boundary',
+      (wq('[data-selection-shared]')?.textContent || '').includes('Shared left and Shared right share a boundary'),
+      wq('[data-selection-shared]')?.textContent.replace(/\s+/g, ' ').trim().slice(0, 120) || 'no shared block',
+    );
+    // Add an area that overlaps an unselected area and leave the shared neighbour out.
+    const rightSelectRow = [...workHost.querySelectorAll('[data-feature-row]')]
+      .find((row) => row.textContent.includes('Shared right'));
+    rightSelectRow.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    const overlapRow = [...workHost.querySelectorAll('[data-feature-row]')]
+      .find((row) => row.textContent.includes('Overlap block'));
+    overlapRow.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    await until(
+      () => workEditor.getState().selectedFeatureIds.includes(9013)
+        && !workEditor.getState().selectedFeatureIds.includes(9012),
+      'shared neighbour left out of the selection',
+    );
+    const sharedWarnings = wq('[data-selection-shared-warning]')?.textContent || '';
+    check(
+      'the selection panel warns when a move leaves a shared neighbour or overlaps an unselected area',
+      sharedWarnings.includes('Shared left shares a boundary with Shared right, which is not selected.')
+        && sharedWarnings.includes('Overlap block overlaps Tool block (not selected).'),
+      sharedWarnings.replace(/\s+/g, ' ').trim().slice(0, 200) || 'no shared warning',
+    );
+    await workSelect('Shared left');
+    await openWorkShape();
     click(wq('[data-link-shared]'));
     await until(() => wq('[data-link-shared]')?.getAttribute('aria-pressed') === 'true', 'shared links on');
     await workPickPoint(1);

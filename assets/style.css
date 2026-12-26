@@ -1687,6 +1687,26 @@ body[data-theme="hc"] .fe-app input[type="date"] {
   width: 84px;
 }
 
+.fe-divide-row select {
+  width: 100%;
+  max-width: 340px;
+  padding: 7px 8px;
+  border: 1px solid var(--fe-line);
+  border-radius: 6px;
+  background: var(--fe-panel);
+  color: var(--fe-ink);
+  font: inherit;
+}
+
+.fe-divide-row select:focus {
+  outline: 2px solid var(--fe-accent);
+  outline-offset: 1px;
+}
+
+.fe-divide-row select:disabled {
+  opacity: 0.55;
+}
+
 .fe-divide-row span {
   color: var(--fe-muted);
   font-size: 0.75rem;
@@ -2470,6 +2490,17 @@ body[data-theme="hc"] .fe-app .fe-animal-row.is-selected {
 .fe-draft-bulk {
   justify-content: flex-start;
   margin: 0 0 4px;
+}
+
+.fe-shared-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.fe-shared-list li + li {
+  margin-top: 2px;
 }
 
 .fe-share-block {
