@@ -299,10 +299,10 @@ try {
         str_contains($installBody, '<noscript') && str_contains($installBody, 'JavaScript is off'),
     );
     $check(
-        'install page offers show-password, field error hooks and a demo note',
+        'install page offers show-password, field error hooks and no demo hint',
         str_contains($installBody, 'data-show-password')
             && str_contains($installBody, 'aria-controls="install-db-password install-admin-password install-admin-password-confirm"')
-            && str_contains($installBody, 'docs/example-farm')
+            && stripos($installBody, 'demo') === false
             && str_contains($installBody, 'aria-describedby="form-error"') === false,
     );
     $installCsrf = $csrfFrom($installBody);
@@ -429,9 +429,8 @@ try {
             && preg_match('/<img class="brand-logo" src="' . $logoPath . '"/', $loginBody) === 1,
     );
     $check(
-        'login page offers the read-only demo button, show-password control and documentation link',
-        str_contains($loginBody, 'name="demo"')
-            && str_contains($loginBody, 'Open the demo farm')
+        'login page offers the show-password control and documentation link with no demo hint',
+        stripos($loginBody, 'demo') === false
             && str_contains($loginBody, 'data-show-password')
             && str_contains($loginBody, 'id="login-password"')
             && str_contains($loginBody, 'href="http://127.0.0.1:' . $port . '/docs"'),
@@ -457,8 +456,11 @@ try {
             && str_contains($docs['body'], 'AgronomyTas documentation')
             && str_contains($docsPage['body'], 'Getting started')
             && str_contains($docs['body'], '/docs/map')
-            && str_contains($docs['body'], 'login#demo')
-            && str_contains($docs['body'], '/docs/example-farm'),
+            && str_contains($docs['body'], '/docs/example-farm')
+            && stripos($docs['body'], 'demo') === false
+            && stripos($docsPage['body'], 'demo') === false
+            && stripos($docsExample['body'], 'demo') === false
+            && stripos($docsAccounts['body'], 'demo') === false,
         'index ' . $docs['status'] . ' page ' . $docsPage['status'] . ' example ' . $docsExample['status'],
     );
     $license = $http('guest', 'GET', '/LICENSE');
@@ -1543,8 +1545,21 @@ try {
     );
 
     /* Read-only demo account and showcase data. */
+    $demoRowBefore = $pdo->query("SELECT * FROM `{$prefix}users` WHERE username = 'demo'")->fetch();
+    $demoCreatePage = $http('admin2', 'GET', '/users/add');
+    $demoCreate = $http('admin2', 'POST', '/users/add', [
+        'csrf_token' => $csrfFrom($demoCreatePage['body']),
+        'username' => 'demo',
+        'name' => 'Demo account',
+        'email' => 'demo@example.test',
+        'role' => 'demo',
+        'farms' => '1',
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => 'DemoPass123',
+        'password_confirm' => 'DemoPass123',
+    ]);
     $demoRow = $pdo->query("SELECT * FROM `{$prefix}users` WHERE username = 'demo'")->fetch();
-    $demoFarmId = (string) $pdo->query("SELECT value FROM `{$prefix}meta` WHERE name = 'demo_farm_id'")->fetchColumn();
     $seedCounts = [];
     foreach ([
         'features', 'livestock', 'records', 'reminders', 'rainfall', 'treatment_rules',
@@ -1553,9 +1568,8 @@ try {
         $seedCounts[$seedTable] = (int) $pdo->query("SELECT COUNT(*) FROM `{$prefix}{$seedTable}`")->fetchColumn();
     }
     $check(
-        'install keeps a read-only demo account and a full example farm',
-        is_array($demoRow) && $demoRow['role'] === 'demo' && (int) $demoRow['active'] === 1
-            && $demoFarmId === '1' && $demoRow['farms'] === $demoFarmId
+        'install seeds a full example farm without a public demo account',
+        $demoRowBefore === false
             && $seedCounts['features'] === 14 && $seedCounts['livestock'] === 10
             && $seedCounts['records'] === 18 && $seedCounts['reminders'] === 6
             && $seedCounts['rainfall'] === 5 && $seedCounts['treatment_rules'] === 2
@@ -1564,10 +1578,19 @@ try {
             && $seedCounts['webhooks'] === 1 && $seedCounts['notification_deliveries'] === 2,
         json_encode($seedCounts),
     );
+    $check(
+        'manager can create a read-only demo account with a normal password',
+        $demoCreate['status'] === 303 && is_array($demoRow)
+            && $demoRow['role'] === 'demo' && (int) $demoRow['active'] === 1
+            && $demoRow['farms'] === '[1]'
+            && farm_password_verify('DemoPass123', (string) $demoRow['password_hash']),
+        'status ' . $demoCreate['status'] . ' demo ' . json_encode(is_array($demoRow) ? ['role' => $demoRow['role'], 'farms' => $demoRow['farms']] : null),
+    );
     $demoLoginPage = $http('demovis', 'GET', '/login');
     $demoStart = $http('demovis', 'POST', '/login', [
         'csrf_token' => $csrfFrom($demoLoginPage['body']),
-        'demo' => '1',
+        'username' => 'demo',
+        'password' => 'DemoPass123',
     ]);
     $demoAuth = $http('demovis', 'GET', '/api.php?resource=auth');
     $demoCsrf = $headerValue($demoAuth['headers'], 'X-Farm-CSRF');
@@ -1578,7 +1601,7 @@ try {
         'X-Farm-CSRF: ' . $demoCsrf,
     ], ['name' => 'Demo change']);
     $check(
-        'the demo button signs in read-only and blocks farm changes',
+        'the demo role signs in read-only and blocks farm changes',
         $demoStart['status'] === 303
             && parse_url($headerValue($demoStart['headers'], 'Location'), PHP_URL_PATH) === '/'
             && $demoAuth['status'] === 200
@@ -1787,7 +1810,8 @@ try {
     $demoLogoutLogin = $http('demologout', 'GET', '/login');
     $http('demologout', 'POST', '/login', [
         'csrf_token' => $csrfFrom($demoLogoutLogin['body']),
-        'demo' => '1',
+        'username' => 'demo',
+        'password' => 'DemoPass123',
     ]);
     $demoLogoutPage = $http('demologout', 'GET', '/logout');
     $demoLogout = $http('demologout', 'POST', '/logout', ['csrf_token' => $csrfFrom($demoLogoutPage['body'])]);
@@ -1850,21 +1874,22 @@ try {
         'status ' . $usersPage['status'] . ' edit ' . $demoEdit['status'],
     );
 
-    /* An upgraded database with real data gets no public demo account. */
+    /* An upgraded database does not recreate a demo account or expose a demo button. */
     $pdo->exec("DELETE FROM `{$prefix}users` WHERE username = 'demo'");
-    $pdo->exec("DELETE FROM `{$prefix}meta` WHERE name = 'demo_farm_id'");
     $upgradeAccounts = new FarmAccounts($pdo, $prefix, $config);
-    $upgradeDemo = $upgradeAccounts->ensureDemoAccount();
+    $upgradeAccounts->ensureDefaults();
+    $upgradedDemoRow = $pdo->query("SELECT * FROM `{$prefix}users` WHERE username = 'demo'")->fetch();
     $upgradeLogin = $http('upgradeguest', 'GET', '/login');
+    $upgradePost = $http('upgradeguest', 'POST', '/login', [
+        'csrf_token' => $csrfFrom($upgradeLogin['body']),
+        'demo' => '1',
+    ]);
     $check(
-        'an upgraded database without a demo farm has no demo account or button',
-        $upgradeDemo === null
-            && $http('upgradeguest', 'POST', '/login', [
-                'csrf_token' => $csrfFrom($upgradeLogin['body']),
-                'demo' => '1',
-            ])['status'] === 403
-            && !str_contains($upgradeLogin['body'], 'Open the demo farm'),
-        'status ' . $upgradeLogin['status'],
+        'an upgraded database has no demo account or public demo button',
+        $upgradedDemoRow === false
+            && $upgradePost['status'] === 401
+            && stripos($upgradeLogin['body'], 'demo') === false,
+        'status ' . $upgradeLogin['status'] . ' post ' . $upgradePost['status'],
     );
 } catch (Throwable $error) {
     $check('the check completes', false, $error->getMessage());

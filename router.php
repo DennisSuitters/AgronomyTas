@@ -197,7 +197,7 @@ if (str_starts_with($relative, 'uploads/login/')
 $gated = false;
 if (!in_array($relative, $publicStatic, true)) {
     $config = FarmRuntime::loadConfig();
-    $mode = strtolower(trim((string) ($config['auth']['mode'] ?? 'open')));
+    $mode = strtolower(trim((string) ($config['auth']['mode'] ?? 'login')));
     $gated = in_array($mode, ['login', 'cms'], true);
     if ($gated) {
         if (!FarmRuntime::isInstalled($config)) {

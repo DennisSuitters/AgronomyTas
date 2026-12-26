@@ -110,6 +110,7 @@ const farms = [{
   id: 1, name: 'Label farm', area_unit: 'sqm', distance_unit: 'm',
   created_at: '', feature_count: 2, animal_count: 1,
 }];
+const featurePhotos = [];
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -134,7 +135,13 @@ window.fetch = async (input, init = {}) => {
   }
   if (resource === 'features') return json(features);
   if (resource === 'livestock') return json(animals);
-  if (['records', 'photos', 'history', 'trash'].includes(resource)) return json([]);
+  if (resource === 'photos') {
+    const type = url.searchParams.get('entity_type');
+    const entity = Number(url.searchParams.get('entity'));
+    if (type) return json(featurePhotos.filter((photo) => photo.entity_type === type && Number(photo.entity_id) === entity));
+    return json(featurePhotos);
+  }
+  if (['records', 'history', 'trash'].includes(resource)) return json([]);
   return json({});
 };
 
@@ -534,6 +541,63 @@ let drawnAt = [];
     await until(() => editor.getState().selectedFeatureId === null, 'touch selection cleared');
     await wait(150);
 
+    // Photos for an item show as a map label thumbnail on selection, and a
+    // click on the thumbnail opens the AuroraBox gallery with every photo.
+    const makePhoto = (label, color) => {
+      const image = document.createElement('canvas');
+      image.width = 64;
+      image.height = 48;
+      const context = image.getContext('2d');
+      context.fillStyle = color;
+      context.fillRect(0, 0, 64, 48);
+      context.fillStyle = '#fff';
+      context.font = '14px sans-serif';
+      context.fillText(label, 4, 28);
+      return image.toDataURL('image/png');
+    };
+    featurePhotos.push(
+      { id: 301, entity_type: 'feature', entity_id: 1, caption: 'North gate', data_url: makePhoto('One', '#2f5d8a'), thumb_url: makePhoto('One', '#2f5d8a') },
+      { id: 302, entity_type: 'feature', entity_id: 1, caption: 'Second view', data_url: makePhoto('Two', '#5c7a3a'), thumb_url: makePhoto('Two', '#5c7a3a') },
+    );
+    await editor.refresh();
+    await until(() => document.querySelector('[data-feature-row="1"]'), 'area row for photos');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    move(rect.left + 4, rect.top + 4);
+    await wait(200);
+    click(document.querySelector('[data-feature-row="1"]'));
+    await until(() => editor.getState().selectedFeatureId === 1, 'area selected for photo');
+    const labelImages = [];
+    const originalPhotoDraw = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+      if (image?.src === featurePhotos[0].thumb_url) labelImages.push(args);
+      return originalPhotoDraw.call(this, image, ...args);
+    };
+    await until(() => labelImages.length > 0, 'map label photo thumbnail');
+    CanvasRenderingContext2D.prototype.drawImage = originalPhotoDraw;
+    const thumbArgs = labelImages[0] || [];
+    const thumbX = thumbArgs[0] + thumbArgs[2] / 2;
+    const thumbY = thumbArgs[1] + thumbArgs[3] / 2;
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, pointerId: 51, pointerType: 'mouse',
+      clientX: rect.left + thumbX, clientY: rect.top + thumbY,
+    }));
+    window.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, button: 0, pointerId: 51, pointerType: 'mouse',
+      clientX: rect.left + thumbX, clientY: rect.top + thumbY,
+    }));
+    const photoDialog = await until(() => document.querySelector('dialog.aurorabox[open]'), 'map label photo gallery');
+    check('the selected map label shows the first photo as a thumbnail',
+      labelImages.length > 0, JSON.stringify({ width: thumbArgs[2], height: thumbArgs[3] }));
+    check('a click on the map label thumbnail opens every photo in AuroraBox',
+      photoDialog.querySelector('.ab-counter')?.textContent.replace(/\s+/g, '') === '1/2'
+        && photoDialog.querySelector('img.ab-img')?.src === featurePhotos[0].data_url,
+      `${photoDialog.querySelector('.ab-counter')?.textContent} / ${photoDialog.querySelector('img.ab-img')?.src?.slice(0, 30)}`);
+    window.AuroraBox.close();
+    await until(() => !document.querySelector('dialog.aurorabox[open]'), 'photo gallery closed');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => editor.getState().selectedFeatureId === null, 'photo selection cleared');
+    await wait(150);
+
     CanvasRenderingContext2D.prototype.fillText = originalFillText;
 
     // A new visit reads the farm record first, then the stored choice.
@@ -886,6 +950,87 @@ let drawnAt = [];
     check('labels wait while the map zooms',
       !duringZoom.includes('Probe A') && settledZoom.includes('Probe A'),
       `${duringZoom.includes('Probe A')} / ${settledZoom.includes('Probe A')}`);
+
+    // A map label with photos shows the first as a thumbnail on hover or
+    // selection, keeps the hover open on the thumbnail, and opens all photos.
+    const photoCanvas = document.createElement('canvas');
+    photoCanvas.width = 64;
+    photoCanvas.height = 48;
+    const photoCtx = photoCanvas.getContext('2d');
+    photoCtx.fillStyle = '#2f5d8a';
+    photoCtx.fillRect(0, 0, 64, 48);
+    const photoUrl = photoCanvas.toDataURL('image/png');
+    const photoList = [
+      { id: 501, entity_type: 'feature', entity_id: 91, caption: 'First', data_url: photoUrl, thumb_url: photoUrl },
+      { id: 502, entity_type: 'feature', entity_id: 91, caption: 'Second', data_url: photoUrl, thumb_url: photoUrl },
+    ];
+    map.setState({
+      features: [featA, featB], animals: [], selectedFeatureId: null, selectedFeatureIds: [],
+      labelMode: 'hover', showAnimals: true, shapeEditing: false,
+      itemPhotos: { 'feature:91': photoList },
+    });
+    map.setView({ lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0), zoom: 19 });
+    map.clearHover();
+    map.pointer = null;
+    const plainLabel = map.measureFeatureLabel(map.ctx, 'Probe A', 'Pasture');
+    const photoLabel = map.measureFeatureLabel(map.ctx, 'Probe A', 'Pasture', true);
+    check('a label with a photo is wider and tall enough for the thumbnail',
+      photoLabel.width > plainLabel.width && photoLabel.height >= 40,
+      `${JSON.stringify(plainLabel)} / ${JSON.stringify(photoLabel)}`);
+    const drawnImages = [];
+    const originalDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+      drawnImages.push(image);
+      return originalDrawImage.call(this, image, ...args);
+    };
+    map.pointer = [lat0 + 15 / 110574, lng0 + 20 / perLng(lat0)];
+    map.checkHover();
+    for (let i = 0; i < 20 && !drawnImages.length; i += 1) {
+      drawNow();
+      if (!drawnImages.length) await wait(30);
+    }
+    CanvasRenderingContext2D.prototype.drawImage = originalDrawImage;
+    check('the hovered label draws the first photo as a thumbnail',
+      map.hoverId === 91 && map.labelHits.length === 1 && drawnImages.length > 0,
+      `${map.hoverId} / ${map.labelHits.length} / ${drawnImages.length}`);
+    const photoHit = map.labelHits[0]?.rect || null;
+    const photoPoint = photoHit
+      ? { x: probeRect.left + photoHit.left + photoHit.width / 2, y: probeRect.top + photoHit.top + photoHit.height / 2 }
+      : null;
+    if (photoHit) {
+      map.pointer = map.latLngAt(photoHit.left + photoHit.width / 2, photoHit.top + photoHit.height / 2);
+      map.checkHover();
+    }
+    check('the hover stays on the item while the pointer is on the thumbnail',
+      map.hoverId === 91, `${map.hoverId} / ${JSON.stringify(photoHit)}`);
+    let openedPhotos = null;
+    map.cb.onOpenItemPhotos = (payload) => { openedPhotos = payload; };
+    if (photoPoint) {
+      probeCanvas.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, button: 0, pointerId: 42, pointerType: 'mouse',
+        clientX: photoPoint.x, clientY: photoPoint.y,
+      }));
+      probeUp(photoPoint.x, photoPoint.y);
+    }
+    check('a click on the thumbnail opens all photos of the item',
+      openedPhotos?.kind === 'feature' && openedPhotos?.id === 91
+        && openedPhotos?.photos?.length === 2 && openedPhotos.photos[0].id === 501,
+      JSON.stringify(openedPhotos && { kind: openedPhotos.kind, id: openedPhotos.id, count: openedPhotos.photos?.length }));
+    map.clearHover();
+    map.pointer = null;
+    map.setState({ selectedFeatureId: 91, selectedFeatureIds: [91] });
+    const selectedImages = [];
+    CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+      selectedImages.push(image);
+      return originalDrawImage.call(this, image, ...args);
+    };
+    drawNow();
+    CanvasRenderingContext2D.prototype.drawImage = originalDrawImage;
+    check('a selected label shows its first photo too',
+      map.labelHits.length === 1 && selectedImages.length > 0,
+      `${map.labelHits.length} / ${selectedImages.length}`);
+    map.labelHits = [];
+    map.setState({ selectedFeatureId: null, selectedFeatureIds: [], itemPhotos: {} });
 
     map.destroy();
     probe.remove();

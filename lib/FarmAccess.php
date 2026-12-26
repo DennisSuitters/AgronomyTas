@@ -40,7 +40,7 @@ final class FarmAccess
         $this->config = $config;
         $this->accounts = $accounts;
         $auth = isset($config['auth']) && is_array($config['auth']) ? $config['auth'] : $config;
-        $mode = strtolower(trim((string) ($auth['mode'] ?? 'open')));
+        $mode = strtolower(trim((string) ($auth['mode'] ?? 'login')));
         $this->mode = in_array($mode, ['open', 'login', 'cms'], true) ? $mode : 'login';
         $this->users = is_array($auth['users'] ?? null) ? $auth['users'] : [];
         $name = trim((string) ($auth['session_name'] ?? 'farm_editor_session'));
@@ -312,29 +312,6 @@ final class FarmAccess
             return null;
         }
         return $this->completeLogin($record);
-    }
-
-    /** Start a read-only session for the active demo account. */
-    public function loginDemo(): ?array
-    {
-        if ($this->mode !== 'login' || $this->accounts === null) {
-            return null;
-        }
-        $demo = $this->accounts->demoUser();
-        $demoFarmId = $this->accounts->demoFarmId();
-        if ($demo === null || $demoFarmId === null) {
-            return null;
-        }
-        return $this->completeLogin([
-            'id' => (int) $demo['id'],
-            'username' => (string) $demo['username'],
-            'name' => (string) $demo['name'],
-            'role' => 'demo',
-            // Always limit the demo session to the seeded demo farm.
-            'farms' => (string) $demoFarmId,
-            'email' => (string) $demo['email'],
-            'two_factor' => false,
-        ]);
     }
 
     /** Send a 6-digit email code and keep the pending sign-in in the session. */

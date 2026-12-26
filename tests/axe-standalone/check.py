@@ -286,6 +286,22 @@ async def run(root):
             check("temporary admin signs in", status == 200 and login_status in (200, 303),
                   f"login {status} post {login_status}")
 
+            _, add_user_html = get("/users/add")
+            create_demo_status, _ = post("/users/add", {
+                "csrf_token": csrf_from(add_user_html),
+                "username": "demo",
+                "name": "Demo account",
+                "email": "demo@example.test",
+                "role": "demo",
+                "farms": "1",
+                "active": "1",
+                "two_factor": "0",
+                "password": "DemoPass123",
+                "password_confirm": "DemoPass123",
+            })
+            check("temporary demo user is created", create_demo_status in (200, 303),
+                  f"create user {create_demo_status}")
+
             await cdp.call("Network.clearBrowserCookies")
             await cdp.call("Network.setCookies", {"cookies": set_jar_cookies(jar)})
 
@@ -302,7 +318,8 @@ async def run(root):
             _, demo_login_html = get_demo("/login")
             demo_status, _ = post_demo("/login", {
                 "csrf_token": csrf_from(demo_login_html),
-                "demo": "1",
+                "username": "demo",
+                "password": "DemoPass123",
             })
             check("temporary demo signs in", demo_status in (200, 303), f"demo login {demo_status}")
             await cdp.call("Network.clearBrowserCookies")

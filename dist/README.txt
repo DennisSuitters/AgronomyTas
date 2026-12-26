@@ -48,9 +48,9 @@ To run it
      details and the first administrator account, then sign in.
      If you prefer, copy config.example.php to config.local.php first and set
      the database login. install.php then asks only for the first account.
-  4. Sign in at /login. Use the read-only demo account with the demo button to
-     view all features without changing the example farm. Managers can open
-     Users and Settings from the navigation bar or the editor side panel.
+  4. Sign in at /login. Managers can add user accounts on the Users page,
+     including a read-only account, and open Settings from the navigation bar
+     or the editor side panel.
   5. Managers can open Settings to add, replace or remove a login page
      background image, and choose its focal point. The app resizes the image,
      converts it to JPEG and removes photo metadata. Files are stored in

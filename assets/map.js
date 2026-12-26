@@ -27,6 +27,9 @@ const WHEEL_ZOOM_COOLDOWN = 220;
 const GRID_MAX_MPP = 0.12;
 const VEIL_MAX_MPP = 0.04;
 const GATE_HANDLE_RADIUS = 7;
+const LABEL_PHOTO = 32;
+const LABEL_PHOTO_PAD = 4;
+const LABEL_PHOTO_GAP = 6;
 const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 export const THEMES = {
@@ -168,12 +171,16 @@ export class MapEngine {
       keepSquare: false,
       userLocation: null,
       mapPhotos: [],
+      // Photos of each item, keyed as feature:<id> and animal:<id>.
+      itemPhotos: {},
     mapIssues: [],
     };
     this.view = { lat: -37.654, lng: 144.754, zoom: 15 };
     this.size = { w: 0, h: 0, dpr: 1 };
     this.tiles = new Map();
     this.emptyTiles = new Set();
+    this.photoImages = new Map();
+    this.labelHits = [];
     this.draft = [];
     this.cursor = null;
     this.pointer = null;
@@ -1117,6 +1124,7 @@ export class MapEngine {
     this.gateLabelRects = [];
     this.gateLabelJobs = [];
     this.placedLabelRects = [];
+    this.labelHits = [];
     const animalDraws = this.animalDraws();
     const markerRects = animalDraws.map(({ point }) => ({
       left: point.x - 10, top: point.y - 10, width: 20, height: 20,
@@ -1683,7 +1691,7 @@ export class MapEngine {
         const length = this.polylineScreenLength(screenPoints);
         if (showNames && (selected || isHovered || (labelMode === 'always' && length > 55))) {
           const mid = this.lineScreenMidpoint(screenPoints);
-          labels.push({ item: feature, selected, hovered: isHovered, cx: mid.x, cy: mid.y, size: length });
+          labels.push({ kind: 'feature', item: feature, selected, hovered: isHovered, cx: mid.x, cy: mid.y, size: length });
         }
       } else {
         this.drawPolygon(ctx, feature, screenPoints, selected);
@@ -1698,7 +1706,7 @@ export class MapEngine {
           const shift = this.featureMoveShift(feature) || [0, 0];
           const base = polygonCentroid(this.liveGeometry && selected ? this.liveGeometry : feature.points);
           const centre = this.toScreen([base[0] + shift[0], base[1] + shift[1]]);
-          labels.push({ item: feature, selected, hovered: isHovered, cx: centre.x, cy: centre.y, size: (maxX - minX) * (maxY - minY) });
+          labels.push({ kind: 'feature', item: feature, selected, hovered: isHovered, cx: centre.x, cy: centre.y, size: (maxX - minX) * (maxY - minY) });
         }
       }
     }
@@ -1713,6 +1721,7 @@ export class MapEngine {
         const detail = compact ? '' : this.mapDetail(draw.animal);
         const metrics = this.measureFeatureLabel(ctx, name, detail);
         labels.push({
+          kind: 'animal',
           item: draw.animal,
           selected: draw.selected,
           hovered: true,
@@ -1734,7 +1743,9 @@ export class MapEngine {
     for (const label of labels) {
       const name = label.item.name || label.item.eid || '';
       const text = compact ? '' : this.mapDetail(label.item);
-      const metrics = this.measureFeatureLabel(ctx, name, text);
+      const photos = label.selected || label.hovered ? this.labelPhotos(label.kind, label.item) : null;
+      const photo = photos ? photos[0] : null;
+      const metrics = this.measureFeatureLabel(ctx, name, text, Boolean(photo));
       const down = metrics.height + 6;
       const side = metrics.width + 6;
       const shifts = [[0, 0], [0, -down], [0, down], [-side, 0], [side, 0]];
@@ -1764,7 +1775,7 @@ export class MapEngine {
         continue;
       }
       placed.push(spot);
-      labelDraws.push({ label, name, text, rect: spot });
+      labelDraws.push({ label, name, text, rect: spot, photo });
     }
     this.placedLabelRects = placed;
     this.hiddenLabelCount = labelMode === 'always' && !labelsHidden ? hiddenLabels : 0;
@@ -1785,7 +1796,8 @@ export class MapEngine {
     for (const draw of labelDraws) {
       const x = draw.rect.left + draw.rect.width / 2;
       const y = draw.rect.top + draw.rect.height / 2;
-      this.drawFeatureLabel(ctx, x, y, draw.name, draw.text, draw.label.selected);
+      this.drawFeatureLabel(ctx, x, y, draw.name, draw.text, draw.label.selected, draw.photo);
+      if (draw.photo) this.addLabelPhotoHit(draw.label.kind, draw.label.item, draw.rect);
     }
     this.flushGateLabels(ctx);
 
@@ -1863,8 +1875,16 @@ export class MapEngine {
   checkHover() {
     const active = this.state.labelMode !== 'off' && this.pointer;
     const point = active ? this.toScreen(this.pointer) : null;
-    const animal = active ? this.hitAnimal(point.x, point.y) : null;
-    const feature = active && !animal ? this.featureAt(this.pointer[0], this.pointer[1]) : null;
+    let animal = active ? this.hitAnimal(point.x, point.y) : null;
+    let feature = active && !animal ? this.featureAt(this.pointer[0], this.pointer[1]) : null;
+    // Keep a label open while the pointer moves onto its photo.
+    if (active && !animal && !feature) {
+      const hit = this.labelPhotoAt(point.x, point.y);
+      if (hit) {
+        if (hit.kind === 'animal') animal = this.state.animals.find((item) => item.id === hit.id) || null;
+        else feature = this.state.features.find((item) => item.id === hit.id) || null;
+      }
+    }
     const featureId = feature ? feature.id : null;
     const animalId = animal ? animal.id : null;
     if (featureId === this.hoverId && animalId === this.hoverAnimalId) return;
@@ -2346,8 +2366,8 @@ export class MapEngine {
     return `${categoryLabel(feature.category)} · ${formatAreaAuto(feature.area_sqm)}${fence}`;
   }
 
-  measureFeatureLabel(ctx, name, detail) {
-    const key = `${name}|${detail}`;
+  measureFeatureLabel(ctx, name, detail, hasPhoto = false) {
+    const key = `${name}|${detail}|${hasPhoto ? 'photo' : 'text'}`;
     const cached = this.labelMeasureCache.get(key);
     if (cached) return cached;
     ctx.save();
@@ -2359,10 +2379,98 @@ export class MapEngine {
       detailWidth = ctx.measureText(detail).width;
     }
     ctx.restore();
-    const metrics = { width: Math.max(nameWidth, detailWidth) + 18, height: detail ? 36 : 22 };
+    const extra = hasPhoto ? LABEL_PHOTO + LABEL_PHOTO_PAD + LABEL_PHOTO_GAP : 0;
+    const height = hasPhoto ? Math.max(detail ? 36 : 22, LABEL_PHOTO + LABEL_PHOTO_PAD * 2)
+      : (detail ? 36 : 22);
+    const metrics = { width: Math.max(nameWidth, detailWidth) + 18 + extra, height };
     if (this.labelMeasureCache.size > 500) this.labelMeasureCache.clear();
     this.labelMeasureCache.set(key, metrics);
     return metrics;
+  }
+
+  /** The photos of one feature or animal, in order. */
+  labelPhotos(kind, item) {
+    const groups = this.state.itemPhotos;
+    if (!groups || !item) return null;
+    const list = groups[`${kind}:${item.id}`];
+    return Array.isArray(list) && list.length ? list : null;
+  }
+
+  /** The first photo thumbnail of a label that is ready to draw. */
+  photoImage(photo) {
+    const src = photo?.thumb_url || photo?.data_url || '';
+    if (!src) return null;
+    let image = this.photoImages.get(src);
+    if (!image) {
+      image = new Image();
+      image.decoding = 'async';
+      image.onload = () => this.requestDraw();
+      image.onerror = () => { image.__failed = true; };
+      image.src = src;
+      this.photoImages.set(src, image);
+      if (this.photoImages.size > 120) this.photoImages.delete(this.photoImages.keys().next().value);
+    }
+    return image.complete && image.naturalWidth > 0 && !image.__failed ? image : null;
+  }
+
+  /** The part of a label box that holds its photo thumbnail. */
+  labelPhotoRect(box) {
+    return {
+      left: box.left + LABEL_PHOTO_PAD,
+      top: box.top + (box.height - LABEL_PHOTO) / 2,
+      width: LABEL_PHOTO,
+      height: LABEL_PHOTO,
+    };
+  }
+
+  addLabelPhotoHit(kind, item, box) {
+    this.labelHits.push({ kind, id: item.id, rect: this.labelPhotoRect(box) });
+  }
+
+  /** The shown label photo under a screen point, if there is one. */
+  labelPhotoAt(x, y) {
+    for (let index = this.labelHits.length - 1; index >= 0; index -= 1) {
+      const rect = this.labelHits[index].rect;
+      if (x >= rect.left && x <= rect.left + rect.width
+        && y >= rect.top && y <= rect.top + rect.height) return this.labelHits[index];
+    }
+    return null;
+  }
+
+  /** Open the photo gallery for the item of a clicked label thumbnail. */
+  openLabelPhotoAt(x, y) {
+    const hit = this.labelPhotoAt(x, y);
+    if (!hit) return false;
+    const item = hit.kind === 'animal'
+      ? this.state.animals.find((row) => row.id === hit.id)
+      : this.state.features.find((row) => row.id === hit.id);
+    const photos = item ? this.labelPhotos(hit.kind, item) : null;
+    if (!photos) return false;
+    this.cancelLongPress();
+    this.cb.onOpenItemPhotos?.({ kind: hit.kind, id: hit.id, photos, trigger: this.canvas });
+    return true;
+  }
+
+  drawLabelPhoto(ctx, rect, image) {
+    ctx.save();
+    this.roundRect(ctx, rect.left, rect.top, rect.width, rect.height, 4);
+    ctx.clip();
+    if (image) {
+      const scale = Math.max(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+      const width = image.naturalWidth * scale;
+      const height = image.naturalHeight * scale;
+      ctx.drawImage(image, rect.left + (rect.width - width) / 2, rect.top + (rect.height - height) / 2, width, height);
+    } else {
+      ctx.fillStyle = this.palette.gateFill;
+      ctx.fillRect(rect.left, rect.top, rect.width, rect.height);
+    }
+    ctx.restore();
+    ctx.save();
+    this.roundRect(ctx, rect.left, rect.top, rect.width, rect.height, 4);
+    ctx.strokeStyle = this.palette.labelBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** True when two boxes touch or sit closer than the gap. */
@@ -2390,8 +2498,9 @@ export class MapEngine {
     ctx.restore();
   }
 
-  drawFeatureLabel(ctx, x, y, name, detail, selected) {
-    const { width, height } = this.measureFeatureLabel(ctx, name, detail);
+  drawFeatureLabel(ctx, x, y, name, detail, selected, photo = null) {
+    const hasPhoto = Boolean(photo);
+    const { width, height } = this.measureFeatureLabel(ctx, name, detail, hasPhoto);
     const left = x - width / 2;
     const top = y - height / 2;
     ctx.save();
@@ -2401,20 +2510,26 @@ export class MapEngine {
     ctx.strokeStyle = selected ? this.palette.accent : this.palette.labelBorder;
     ctx.lineWidth = selected ? 1.75 : 1.25;
     ctx.stroke();
-
+    if (hasPhoto) {
+      this.drawLabelPhoto(ctx, this.labelPhotoRect({ left, top, width, height }), this.photoImage(photo));
+    }
+    const offset = hasPhoto ? LABEL_PHOTO + LABEL_PHOTO_PAD + LABEL_PHOTO_GAP : 0;
+    const textX = left + offset + (width - offset) / 2;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = this.palette.labelText;
     this.setFont(ctx, 600, 12);
     if (!detail) {
-      ctx.fillText(name, x, y + 0.5);
+      ctx.fillText(name, textX, y + 0.5);
       ctx.restore();
       return;
     }
-    ctx.fillText(name, x, top + 13);
+    const nameY = hasPhoto ? top + height / 2 - 6.5 : top + 13;
+    const detailY = hasPhoto ? top + height / 2 + 6.5 : top + 26;
+    ctx.fillText(name, textX, nameY);
     this.setFont(ctx, 500, 10.5);
     ctx.fillStyle = this.palette.labelMuted;
-    ctx.fillText(detail, x, top + 26);
+    ctx.fillText(detail, textX, detailY);
     ctx.restore();
   }
 
@@ -2929,7 +3044,9 @@ export class MapEngine {
       const name = animal.name || animal.eid || '';
       if (!name) continue;
       const detail = this.state.labelNamesOnly ? '' : `${animal.species || 'Animal'}${animal.withdrawal?.active ? ' · Withdrawal' : ''}`;
-      const metrics = this.measureFeatureLabel(ctx, name, detail);
+      const photos = selected ? this.labelPhotos('animal', animal) : null;
+      const photo = photos ? photos[0] : null;
+      const metrics = this.measureFeatureLabel(ctx, name, detail, Boolean(photo));
       const edge = 6;
       const left = clamp(point.x - metrics.width / 2, edge, Math.max(edge, this.size.w - metrics.width - edge));
       const top = clamp(point.y + 16, edge, Math.max(edge, this.size.h - metrics.height - edge));
@@ -2940,8 +3057,9 @@ export class MapEngine {
         if (always) this.hiddenLabelCount += 1;
         continue;
       }
-      this.drawFeatureLabel(ctx, left + metrics.width / 2, top + metrics.height / 2, name, detail, selected);
+      this.drawFeatureLabel(ctx, left + metrics.width / 2, top + metrics.height / 2, name, detail, selected, photo);
       this.placedLabelRects.push(box);
+      if (photo) this.addLabelPhotoHit('animal', animal, box);
     }
   }
 
@@ -3047,6 +3165,11 @@ export class MapEngine {
 
     if (this.drawMode() && event.button === 0) {
       this.addDraftPoint(this.latLngAt(x, y));
+      return;
+    }
+
+    if (event.button === 0 && !this.gatePreview && !this.placing
+      && !this.state.shapeEditing && this.openLabelPhotoAt(x, y)) {
       return;
     }
 
@@ -3401,6 +3524,9 @@ export class MapEngine {
 
     if (!this.drag) {
       this.pointer = this.latLngAt(x, y);
+      if (!this.drawMode() && !this.state.shapeEditing) {
+        this.canvas.style.cursor = this.labelPhotoAt(x, y) ? 'pointer' : 'grab';
+      }
       if (this.drawMode() && this.draft.length) this.cursor = { x, y };
       // A label that shows on hover follows the item under the pointer.
       if (this.state.labelMode === 'hover' || this.state.labelMode === 'always') this.updateHover();

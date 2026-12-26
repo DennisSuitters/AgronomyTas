@@ -6,7 +6,7 @@ require_once __DIR__ . '/lib/FarmPage.php';
 
 $config = FarmRuntime::loadConfig();
 FarmRuntime::requireInstalled('install');
-$mode = strtolower(trim((string) ($config['auth']['mode'] ?? 'open')));
+$mode = strtolower(trim((string) ($config['auth']['mode'] ?? 'login')));
 $user = null;
 if ($mode === 'login' || $mode === 'cms') {
     [$store, $accounts, $access, $pdo] = FarmRuntime::openApp($config);

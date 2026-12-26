@@ -7,7 +7,8 @@ declare(strict_types=1);
  *
  * It reads the complete seed example, the API examples from sections 5.1 to
  * 5.12 and the browser examples from EMBEDDING.md. It runs them against a
- * temporary database and a temporary API server in open, login and CMS mode.
+ * temporary database and a temporary API server in login and CMS mode, plus
+ * an open-mode read-only API check.
  * It checks the seed rows, the API example rows, roles, errors, API tokens,
  * backup preview and restore, links, example syntax and real browser pages.
  * It never opens the farm database and removes all temporary files.
@@ -437,7 +438,7 @@ $stub = "const createFarmEditor = (mount, options) => {\n"
     . "  globalThis.__seedEditor = { mountId: mount ? mount.id : null, options };\n"
     . "  return { destroy() {} };\n"
     . "};";
-$openJs = '';
+$seedStubJs = '';
 $importCount = 0;
 if ($seedJs !== '') {
     $replaced = preg_replace(
@@ -447,15 +448,15 @@ if ($seedJs !== '') {
         1,
         $importCount
     );
-    $openJs = is_string($replaced) ? $replaced : '';
+    $seedStubJs = is_string($replaced) ? $replaced : '';
 }
 $loginJs = '';
 $signInCount = 0;
-if ($openJs !== '') {
+if ($seedStubJs !== '') {
     $replaced = preg_replace(
         '/^[ \t]*\/\/[ \t]*await\s+signIn\([^\n]*\);[ \t]*$/m',
         "  await signIn('{$loginUser}', '{$loginPassword}');",
-        $openJs,
+        $seedStubJs,
         1,
         $signInCount
     );
@@ -505,9 +506,6 @@ foreach ($exampleSections as $heading) {
 $hostCode = $sectionBlocks('### Host lifecycle example')[0] ?? '';
 $tokenBlocks = $sectionBlocks('### 5.12 Use an API token');
 $tokenCode = implode("\n\n", $tokenBlocks);
-$stateExportOpen = <<<'JS'
-globalThis.__embeddingState = { farm, area, crop, fence, cow, photo, result, check, saved, undo };
-JS;
 $stateExportLogin = <<<'JS'
 globalThis.__embeddingState = { farm, area, crop, fence, cow, photo, result, check, saved, undo, csrfRetryArea };
 JS;
@@ -525,7 +523,6 @@ const csrfRetryArea = await api('features', {
 });
 JS;
 $exampleBody = implode("\n\n", $exampleBlocks);
-$examplesOpenJs = $helperCode . "\n\n" . $exampleBody . "\n\n" . $stateExportOpen;
 $examplesLoginJs = $helperCode . "\n\n  await signIn('{$loginUser}', '{$loginPassword}');\n\n"
     . $exampleBody . "\n\n" . $csrfRetryJs . "\n\n" . $stateExportLogin;
 
@@ -583,7 +580,6 @@ $backupBody = implode("\n\n", array_filter($backupPrepBlocks)) . "\n\n" . $backu
 $backupStateExport = <<<'JS'
 globalThis.__embeddingState = { farm, backup, backupPreview, restored, snapshotRestored };
 JS;
-$backupOpenJs = $helperCode . "\n\n" . $backupBody . "\n\n" . $backupStateExport;
 $backupLoginJs = $helperCode . "\n\n  await signIn('{$loginUser}', '{$loginPassword}');\n\n"
     . $backupBody . "\n\n" . $backupStateExport;
 
@@ -611,7 +607,6 @@ globalThis.__embeddingState = {
   revokedReadStatus: revokedRead.status, revokedBody,
 };
 JS;
-$tokenOpenJs = $helperCode . "\n\n" . $tokenBody . "\n\n" . $tokenStateExport;
 $tokenLoginJs = $helperCode . "\n\n  await signIn('{$loginUser}', '{$loginPassword}');\n\n"
     . $tokenBody . "\n\n" . $tokenStateExport;
 
@@ -2032,9 +2027,7 @@ JS;
             . '<script src="/farm/vendor/aurorabox.min.js"></script><script type="module">' . $rolesModule . '</script></body></html>';
         file_put_contents($farmRoot . '/roles-page.html', $rolesPage);
 
-        $expected = $mode === 'open'
-            ? ['minimal', 'seed', 'csp', 'host', 'roles']
-            : ['seed', 'minimal', 'csp', 'host', 'roles'];
+        $expected = ['seed', 'minimal', 'csp', 'host', 'roles'];
         $pageFiles = [
             'minimal' => '/farm/minimal-embed.html',
             'seed' => '/farm/seed-page.html',
@@ -2160,13 +2153,26 @@ JS;
         }
     };
 
-    /* Open mode. */
+    /* Open mode is read-only: reads work, writes need sign-in or a write token. */
     $base = $startServer('open');
-    $verifySeed($openJs, $base, 'open-mode');
-    $verifyExamples($runModule($examplesOpenJs, $base), 'open-mode');
-    $verifyBackup($runModule($backupOpenJs, $base), 'open-mode');
-    $verifyTokens($runModule($tokenOpenJs, $base), $base, 'open-mode');
-    $verifyBrowser($base, 'open');
+    [$openAuthStatus, $openAuth, $openAuthHeaders] = $apiCall($base, 'open-guest', 'GET', '/farm/api.php?resource=auth');
+    [$openReadStatus, , $openReadHeaders] = $apiCall($base, 'open-guest', 'GET', '/farm/api.php?resource=features&farm=1');
+    $openWrite = $apiCall($base, 'open-guest', 'POST', '/farm/api.php?resource=features&farm=1', [
+        'name' => 'Guest area',
+        'category' => 'pasture',
+        'points' => [[-41.1, 147.1], [-41.1, 147.2], [-41.2, 147.2]],
+    ], ['X-Farm-Request' => '1']);
+    $check(
+        'the open-mode API accepts reads with viewer role and refuses guest writes',
+        $openAuthStatus === 200
+            && ($openAuth['mode'] ?? '') === 'open'
+            && stripos((string) $openAuthHeaders, 'X-Farm-User-Role: viewer') !== false
+            && $openReadStatus === 200
+            && stripos((string) $openReadHeaders, 'X-Farm-User-Role: viewer') !== false
+            && $openWrite[0] === 401
+            && ($openWrite[1]['code'] ?? '') === 'auth_required',
+        json_encode(['auth' => $openAuthStatus, 'read' => $openReadStatus, 'write' => $openWrite[0], 'write_body' => $openWrite[1], 'headers' => $openReadHeaders])
+    );
     $stopServer();
 
     /* Login mode: the API refuses requests without a session, and writes need CSRF. */

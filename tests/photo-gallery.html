@@ -81,6 +81,7 @@ const photos = [
 ];
 let nextPhotoId = 200;
 let failDelete = false;
+let failDeleteId = 0;
 let failPhotoUpload = false;
 const animal = {
   id: 1, farm_id: 1, eid: 'CHECK001', name: 'Check animal', species: 'Cattle', sex: '',
@@ -122,8 +123,8 @@ window.fetch = async (input, init = {}) => {
       return json({ id, caption: photo.caption });
     }
     if (method === 'DELETE') {
-      if (failDelete) return json({ error: 'Could not delete this photo.' }, 500);
       const id = Number(url.searchParams.get('id'));
+      if (failDelete || id === failDeleteId) return json({ error: 'Could not delete this photo.' }, 500);
       const index = photos.findIndex((photo) => photo.id === id);
       if (index >= 0) photos.splice(index, 1);
       return json({ ok: true });
@@ -155,6 +156,10 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     click(document.querySelector('[data-animal-row="1"]'));
     await until(() => document.querySelectorAll('.fe-photo').length === 2, 'two photos');
     check('two thumbnails are shown', document.querySelectorAll('.fe-photo').length === 2);
+    check('photo controls stay above the photo on hover',
+      !document.querySelector('.fe-photo-open')?.hasAttribute('data-tooltip')
+        && Number(getComputedStyle(document.querySelector('.fe-photo-check')).zIndex) > 0
+        && Number(getComputedStyle(document.querySelector('.fe-photo-remove')).zIndex) > 0);
     check(
       'the grid uses the stored thumbnail',
       document.querySelector('.fe-photo img')?.src === firstThumb,
@@ -222,7 +227,7 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     failDelete = false;
     click(ab.querySelector('.fe-photo-view-delete'));
     await until(() => !abOpen(), 'viewer closed after delete');
-    check('delete asks for confirmation', confirmCalls > 0);
+    check('delete does not ask for confirmation', confirmCalls === 0, String(confirmCalls));
     check('viewer closes after deleting', !abOpen());
     await until(() => document.querySelectorAll('.fe-photo').length === 1, 'one photo left');
     check('viewer deletes the shown photo', document.querySelector('.fe-photo-open')?.dataset.openPhoto === '101');
@@ -280,6 +285,35 @@ const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + nam
     dropZone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dropTransfer }));
     await until(() => document.querySelectorAll('.fe-photo').length === 3, 'dropped photo');
     check('drag and drop adds a photo', photos.length === 3);
+
+    const boxes = [...document.querySelectorAll('[data-photo-select]')];
+    const removeSelected = document.querySelector('[data-delete-selected-photos]');
+    check('each photo has a selection checkbox and Remove selected starts disabled',
+      boxes.length === 3 && Boolean(removeSelected) && removeSelected.disabled);
+    boxes[0].checked = true;
+    boxes[0].dispatchEvent(new Event('change', { bubbles: true }));
+    boxes[1].checked = true;
+    boxes[1].dispatchEvent(new Event('change', { bubbles: true }));
+    check('selecting photos enables Remove selected with a count',
+      !removeSelected.disabled && removeSelected.textContent.includes('(2)'), removeSelected.textContent);
+    failDeleteId = Number(boxes[1].dataset.photoSelect);
+    click(removeSelected);
+    await until(() => photos.length === 2 && document.querySelectorAll('.fe-photo').length === 2, 'partial selected removal');
+    const partialText = [...document.querySelectorAll('.aurora-toast')].map((node) => node.textContent || '').join(' ');
+    check('a partial bulk delete reports both counts',
+      partialText.includes('1 photo deleted.') && partialText.includes('1 photo could not be deleted.'), partialText);
+    failDeleteId = 0;
+    const leftBoxes = [...document.querySelectorAll('[data-photo-select]')];
+    leftBoxes.forEach((box) => {
+      box.checked = true;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const removeLeft = document.querySelector('[data-delete-selected-photos]');
+    check('remaining photos can be selected for removal',
+      leftBoxes.length === 2 && Boolean(removeLeft) && !removeLeft.disabled);
+    click(removeLeft);
+    await until(() => photos.length === 0 && document.querySelectorAll('.fe-photo').length === 0, 'selected photos removed');
+    check('Remove selected deletes the selected photos', photos.length === 0 && document.querySelectorAll('.fe-photo').length === 0);
 
     check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (error) {
