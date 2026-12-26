@@ -111,7 +111,7 @@ try {
             throw new RuntimeException('Could not make the temporary folder ' . $folder);
         }
     }
-    foreach (['core/config.php' => $tempRoot . '/core/config.php', 'lib/FarmStore.php' => $tempRoot . '/lib/FarmStore.php', 'lib/geometry.php' => $tempRoot . '/lib/geometry.php', 'bin/migrate.php' => $tempRoot . '/bin/migrate.php'] as $from => $to) {
+    foreach (['core/config.php' => $tempRoot . '/core/config.php', 'lib/FarmStore.php' => $tempRoot . '/lib/FarmStore.php', 'lib/FarmMail.php' => $tempRoot . '/lib/FarmMail.php', 'lib/geometry.php' => $tempRoot . '/lib/geometry.php', 'bin/migrate.php' => $tempRoot . '/bin/migrate.php'] as $from => $to) {
         if (!copy($root . '/' . $from, $to)) {
             throw new RuntimeException('Could not copy ' . $from);
         }

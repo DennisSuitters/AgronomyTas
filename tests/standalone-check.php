@@ -945,6 +945,74 @@ try {
         'enable ' . $enable['status'] . ' login ' . $editorLogin['status'],
     );
 
+    /* Per-farm alert channels and webhook URL on a user account. */
+    $notifyPage = $http('admin', 'GET', '/users/' . $editorId);
+    $check(
+        'the user edit page has per-farm email and webhook alert options',
+        $notifyPage['status'] === 200
+            && str_contains($notifyPage['body'], 'Outside-editor notifications')
+            && str_contains($notifyPage['body'], 'name="notify[1][email]"')
+            && str_contains($notifyPage['body'], 'name="notify[1][webhook]"')
+            && str_contains($notifyPage['body'], 'name="webhook_url"'),
+        'status ' . $notifyPage['status'],
+    );
+    $notifyCsrf = $csrfFrom($notifyPage['body']);
+    $notifySave = $http('admin', 'POST', '/users/' . $editorId, [
+        'csrf_token' => $notifyCsrf,
+        'id' => (string) $editorId,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '1',
+        'webhook_url' => 'https://alerts.example.test/hook',
+        'notify' => ['1' => ['email' => '1']],
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => '',
+        'password_confirm' => '',
+    ]);
+    $notifyRow = $pdo->query("SELECT notify, webhook_url FROM `{$prefix}users` WHERE id = " . $editorId)->fetch();
+    $savedNotify = is_array($notifyRow) ? json_decode((string) $notifyRow['notify'], true) : null;
+    $check(
+        'the user edit page saves the per-farm alert channel and webhook URL',
+        $notifySave['status'] === 303
+            && ($savedNotify['1'] ?? []) === ['email']
+            && is_array($notifyRow) && $notifyRow['webhook_url'] === 'https://alerts.example.test/hook',
+        'status ' . $notifySave['status'] . ' row ' . json_encode($notifyRow),
+    );
+    $notifyPage = $http('admin', 'GET', '/users/' . $editorId);
+    $check(
+        'the saved alert option and webhook URL show on the edit page',
+        $notifyPage['status'] === 200
+            && str_contains($notifyPage['body'], 'name="notify[1][email]" value="1"')
+            && str_contains($notifyPage['body'], 'value="https://alerts.example.test/hook"'),
+        'status ' . $notifyPage['status'],
+    );
+    $noUrl = $http('admin', 'POST', '/users/' . $editorId, [
+        'csrf_token' => $csrfFrom($notifyPage['body']),
+        'id' => (string) $editorId,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '1',
+        'webhook_url' => '',
+        'notify' => ['1' => ['webhook' => '1']],
+        'active' => '1',
+        'two_factor' => '0',
+        'password' => '',
+        'password_confirm' => '',
+    ]);
+    $notifyAfterBad = json_decode((string) $pdo->query("SELECT notify FROM `{$prefix}users` WHERE id = " . $editorId)->fetchColumn(), true);
+    $check(
+        'the user edit page refuses a webhook option without a webhook URL',
+        $noUrl['status'] === 400
+            && str_contains($noUrl['body'], 'Add a webhook URL before you turn on webhook notifications.')
+            && ($notifyAfterBad['1'] ?? []) === ['email'],
+        'status ' . $noUrl['status'] . ' notify ' . json_encode($notifyAfterBad),
+    );
+
     /* A manager without all farms cannot change farm access. */
     $r = $http('admin', 'GET', '/users/add');
     $restrictedAddCssrf = $csrfFrom($r['body']);

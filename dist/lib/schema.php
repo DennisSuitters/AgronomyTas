@@ -55,7 +55,7 @@ final class SchemaTools
             'api_tokens' => ['id', 'farm_id', 'label', 'token_hash', 'created_by', 'scope', 'expires_at', 'last_used_at', 'last_used_ip', 'revoked_at', 'created_at'],
             'webhooks' => ['id', 'farm_id', 'label', 'url', 'secret', 'secret_rotated_at', 'active', 'last_status', 'last_called_at', 'created_at'],
             'notification_deliveries' => ['id', 'farm_id', 'channel', 'status', 'error', 'item_count', 'created_at'],
-            'users' => ['id', 'username', 'name', 'email', 'password_hash', 'role', 'farms', 'active', 'two_factor', 'theme', 'last_login_at', 'created_at', 'updated_at'],
+            'users' => ['id', 'username', 'name', 'email', 'password_hash', 'role', 'farms', 'active', 'two_factor', 'theme', 'webhook_url', 'notify', 'last_login_at', 'created_at', 'updated_at'],
             'password_resets' => ['id', 'user_id', 'token_hash', 'expires_at', 'used_at', 'created_at'],
             'feature_flags' => ['key', 'label', 'description', 'enabled', 'updated_at'],
         ];

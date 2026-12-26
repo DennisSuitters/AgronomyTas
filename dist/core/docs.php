@@ -415,6 +415,7 @@ HTML,
 <h2>Accounts and sign-in</h2>
 <ul>
     <li>A manager creates and edits accounts on the Users page. An account has a username, name, email, password, role, allowed farms, active flag and two-step sign-in flag.</li>
+    <li>On the user edit page, each allowed farm has Email and Webhook options for outside-editor alerts, plus an optional user webhook URL. The email option sends the daily digest to the user email address. The webhook option posts the digest to the user webhook URL. Only active users with access to the farm receive its alerts.</li>
     <li>Allowed farms use a tag field with a dropdown of all farms. Each farm tag has a small × button to remove it. Only a manager with access to all farms can change this list.</li>
     <li>The Settings page holds your theme choice. A manager changes your name, email, password and two-step sign-in on your user edit page.</li>
     <li>Disabling an account blocks sign-in and ends its access. A manager cannot disable their own account or remove their own manager role.</li>

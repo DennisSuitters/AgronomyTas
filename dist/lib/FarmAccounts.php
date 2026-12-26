@@ -217,6 +217,9 @@ final class FarmAccounts
         $password = (string) ($data['password'] ?? '');
         $this->validatePassword($password);
         $farms = self::encodeFarms($data['farms'] ?? '*');
+        $notify = self::filterNotifyToFarms($data['notify'] ?? [], $farms);
+        $webhookUrl = $this->validateWebhookUrl((string) ($data['webhook_url'] ?? ''));
+        self::assertNotifyWebhookReady($notify, $webhookUrl);
         $active = array_key_exists('active', $data) ? (bool) $data['active'] : true;
         $twoFactor = array_key_exists('two_factor', $data) ? (bool) $data['two_factor'] : false;
         if ($this->usernameTaken($username)) {
@@ -229,12 +232,13 @@ final class FarmAccounts
         try {
             $stmt = $this->pdo->prepare(
                 "INSERT INTO `{$this->users}`
-                    (`username`, `name`, `email`, `password_hash`, `role`, `farms`, `active`, `two_factor`)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                    (`username`, `name`, `email`, `password_hash`, `role`, `farms`, `active`, `two_factor`, `webhook_url`, `notify`)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $stmt->execute([
                 $username, $name, $email, $hash, $role, $farms,
                 $active ? 1 : 0, $twoFactor ? 1 : 0,
+                $webhookUrl, self::encodeNotify($notify),
             ]);
         } catch (PDOException $error) {
             throw new RuntimeException('The account could not be saved. Check that the username and email are new.', 0, $error);
@@ -269,6 +273,14 @@ final class FarmAccounts
         } else {
             $farms = $current['farms'] === '*' ? '*' : (string) json_encode($current['farms'], JSON_UNESCAPED_SLASHES);
         }
+        $notify = self::filterNotifyToFarms(
+            array_key_exists('notify', $data) ? $data['notify'] : ($current['notify'] ?? []),
+            $farms
+        );
+        $webhookUrl = array_key_exists('webhook_url', $data)
+            ? $this->validateWebhookUrl((string) $data['webhook_url'])
+            : (string) ($current['webhook_url'] ?? '');
+        self::assertNotifyWebhookReady($notify, $webhookUrl);
         $active = array_key_exists('active', $data) ? (bool) $data['active'] : (bool) $current['active'];
         $twoFactor = array_key_exists('two_factor', $data) ? (bool) $data['two_factor'] : (bool) $current['two_factor'];
         if ($twoFactor && $email === '') {
@@ -281,10 +293,14 @@ final class FarmAccounts
             $hash = farm_password_hash($password);
         }
         $sql = "UPDATE `{$this->users}`
-                SET `name` = ?, `email` = ?, `role` = ?, `farms` = ?, `active` = ?, `two_factor` = ?"
+                SET `name` = ?, `email` = ?, `role` = ?, `farms` = ?, `active` = ?, `two_factor` = ?,
+                    `webhook_url` = ?, `notify` = ?"
             . ($hash !== null ? ', `password_hash` = ?' : '')
             . ' WHERE `id` = ?';
-        $params = [$name, $email, $role, $farms, $active ? 1 : 0, $twoFactor ? 1 : 0];
+        $params = [
+            $name, $email, $role, $farms, $active ? 1 : 0, $twoFactor ? 1 : 0,
+            $webhookUrl, self::encodeNotify($notify),
+        ];
         if ($hash !== null) {
             $params[] = $hash;
         }
@@ -473,6 +489,122 @@ final class FarmAccounts
         return $normalized === [] ? 'No farms' : 'Farm ' . implode(', ', $normalized);
     }
 
+    /** Normalize per-farm alert channels to {farm id: [email, webhook]} in a fixed order. */
+    public static function normalizeNotify(mixed $raw): array
+    {
+        if (is_string($raw)) {
+            $raw = trim($raw) === '' ? [] : json_decode($raw, true);
+        }
+        if (!is_array($raw)) {
+            return [];
+        }
+        $out = [];
+        foreach ($raw as $farmId => $channels) {
+            $id = (int) $farmId;
+            if ($id <= 0) {
+                continue;
+            }
+            if (is_string($channels)) {
+                $channels = preg_split('/[\s,]+/', $channels, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            }
+            if (!is_array($channels)) {
+                continue;
+            }
+            $clean = [];
+            foreach (['email', 'webhook'] as $channel) {
+                if (in_array($channel, $channels, true) || !empty($channels[$channel])) {
+                    $clean[] = $channel;
+                }
+            }
+            if ($clean !== []) {
+                $out[(string) $id] = $clean;
+            }
+        }
+        ksort($out, SORT_NUMERIC);
+        return $out;
+    }
+
+    public static function encodeNotify(mixed $raw): ?string
+    {
+        $map = self::normalizeNotify($raw);
+        return $map === [] ? null : (string) json_encode($map, JSON_UNESCAPED_SLASHES);
+    }
+
+    /** Channels a user chose for one farm. */
+    public static function notifyForFarm(mixed $raw, int $farmId): array
+    {
+        $map = self::normalizeNotify($raw);
+        return $map[(string) $farmId] ?? [];
+    }
+
+    public static function notifyLabel(mixed $raw, array $farmNames = []): string
+    {
+        $map = self::normalizeNotify($raw);
+        if ($map === []) {
+            return 'None';
+        }
+        $parts = [];
+        foreach ($map as $farmId => $channels) {
+            $name = $farmNames[(int) $farmId] ?? ('Farm ' . $farmId);
+            $labels = array_map(static fn (string $channel): string => $channel === 'email' ? 'Email' : 'Webhook', $channels);
+            $parts[] = $name . ': ' . implode(', ', $labels);
+        }
+        return implode('; ', $parts);
+    }
+
+    private static function filterNotifyToFarms(mixed $raw, mixed $farms): array
+    {
+        $map = self::normalizeNotify($raw);
+        if (is_string($farms)) {
+            $trimmed = trim($farms);
+            if ($trimmed !== '' && str_starts_with($trimmed, '[')) {
+                $decoded = json_decode($trimmed, true);
+                if (is_array($decoded)) {
+                    $farms = $decoded;
+                }
+            }
+        }
+        $allowed = self::normalizeFarms($farms);
+        if ($allowed === '*') {
+            return $map;
+        }
+        $out = [];
+        foreach ($map as $farmId => $channels) {
+            if (in_array((int) $farmId, $allowed, true)) {
+                $out[(string) $farmId] = $channels;
+            }
+        }
+        return $out;
+    }
+
+    private static function assertNotifyWebhookReady(array $notify, string $webhookUrl): void
+    {
+        if ($webhookUrl !== '') {
+            return;
+        }
+        foreach ($notify as $channels) {
+            if (in_array('webhook', $channels, true)) {
+                throw new InvalidArgumentException('Add a webhook URL before you turn on webhook notifications.');
+            }
+        }
+    }
+
+    private function validateWebhookUrl(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return '';
+        }
+        if (strlen($url) > 500) {
+            throw new InvalidArgumentException('Enter a webhook URL of 500 characters or fewer.');
+        }
+        if (filter_var($url, FILTER_VALIDATE_URL) === false
+            || !in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+            throw new InvalidArgumentException('Enter a valid webhook URL that starts with http:// or https://.');
+        }
+        return $url;
+    }
+
     private function validateUsername(string $username): string
     {
         $username = trim($username);
@@ -569,6 +701,8 @@ final class FarmAccounts
             'active' => (bool) (int) ($row['active'] ?? 1),
             'two_factor' => (bool) (int) ($row['two_factor'] ?? 0),
             'theme' => self::normalizeTheme($row['theme'] ?? 'light'),
+            'webhook_url' => (string) ($row['webhook_url'] ?? ''),
+            'notify' => self::normalizeNotify($row['notify'] ?? null),
             'last_login_at' => $row['last_login_at'] !== null && $row['last_login_at'] !== '' ? (string) $row['last_login_at'] : '',
             'created_at' => (string) ($row['created_at'] ?? ''),
             'updated_at' => (string) ($row['updated_at'] ?? ''),
