@@ -2269,6 +2269,30 @@ const setDistance = async (unit) => {
         && wq('[data-shared-boundary]').textContent.includes('Shared right'),
       wq('[data-shared-boundary]')?.textContent.replace(/\s+/g, ' ').trim() || 'no shared block',
     );
+    // A point with the same coordinates moves on the adjoining area by default.
+    await workPickPoint(1);
+    const autoLeftBefore = workFeature(9011).points.map((point) => [point[0], point[1]]);
+    const autoRightBefore = workFeature(9012).points.map((point) => [point[0], point[1]]);
+    const autoLat = autoLeftBefore[1][0] - 0.0001;
+    change(wq('[data-point-lat]'), String(autoLat));
+    click(wq('[data-apply-point]'));
+    await until(
+      () => workSynced(9011, (saved) => Math.abs(saved.points[1][0] - autoLat) < 1e-9)
+        && workSynced(9012, (saved) => Math.abs(saved.points[0][0] - autoLat) < 1e-9),
+      'matching shared point moved',
+    );
+    check(
+      'moving a point moves the adjoining area point with the same coordinates',
+      Math.abs(workFeature(9012).points[0][0] - autoLat) < 1e-9
+        && Math.abs(workFeature(9012).points[0][1] - autoRightBefore[0][1]) < 1e-12,
+      `${workFeature(9011).points[1][0].toFixed(6)} / ${workFeature(9012).points[0][0].toFixed(6)}`,
+    );
+    click(wq('[data-undo-shape]'));
+    await until(
+      () => workSynced(9011, (saved) => samePoints(saved.points, autoLeftBefore))
+        && workSynced(9012, (saved) => samePoints(saved.points, autoRightBefore)),
+      'matching shared point undone',
+    );
     click(wq('[data-link-shared]'));
     await until(() => wq('[data-link-shared]')?.getAttribute('aria-pressed') === 'true', 'shared links on');
     await workPickPoint(1);

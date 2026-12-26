@@ -995,7 +995,7 @@ export function createFarmEditor(mount, options = {}) {
         <section class="fe-map-pane" id="fe-map-pane" aria-label="Farm map">
           <button type="button" class="fe-panel-handle fe-panel-handle-left" data-action="toggle-left-panel" aria-controls="fe-left-panel" aria-expanded="true" aria-keyshortcuts="[" aria-label="Hide the areas and livestock list" data-tooltip="right"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
           <button type="button" class="fe-panel-handle fe-panel-handle-right" data-action="toggle-right-panel" aria-controls="fe-right-panel" aria-expanded="true" aria-keyshortcuts="]" aria-label="Hide the details panel" data-tooltip="left"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
-          <div class="fe-canvas-wrap"><canvas data-el="canvas" tabindex="0" role="application" aria-label="Farm map. Arrow keys move the map, plus and minus zoom, and 0 fits the farm. N and Shift+N step through the nearest items. Press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin. Hold Shift and drag a box to select several items, then drag a selected area to move the group. Press L to change the map labels. In the area tool, press P to add a point at the map centre and Enter to finish. In gate placing, Enter places the gate at the map centre."></canvas></div>
+          <div class="fe-canvas-wrap"><canvas data-el="canvas" tabindex="0" role="application" aria-label="Farm map. Arrow keys move the map, plus and minus zoom, and 0 fits the farm. N and Shift+N step through the nearest items. Press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin. Hold Shift and drag a box to select several items, hold Ctrl or Cmd and click an area to add or remove it, then drag a selected area to move the group. Press L to change the map labels. In the area tool, press P to add a point at the map centre and Enter to finish. In gate placing, Enter places the gate at the map centre."></canvas></div>
           <div class="fe-readonly-banner" data-el="readonly-banner" hidden><strong>Read-only view</strong><span>You can look at the map and print it. Changes are off.</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="print">Print map</button></div>
           <div class="fe-readonly-banner fe-worker-banner" data-el="worker-banner" hidden><strong>Worker access</strong><span>You can add records, weights, photos and reminders. Changes to areas, settings and exports are off.</span></div>
 
@@ -5772,6 +5772,7 @@ export function createFarmEditor(mount, options = {}) {
         refreshRemoteShapeNotice();
         renderAll();
       },
+      onToggleFeatureSelection: toggleFeatureSelection,
       onSelectIssue(issueId) {
         const issue = allOpenIssues().find((row) => Number(row.id) === Number(issueId));
         if (!issue) return;
@@ -7251,9 +7252,42 @@ export function createFarmEditor(mount, options = {}) {
     return result;
   }
 
+  /** Move neighbour points that have the same coordinates as a moved point. */
+  function coincidentPointChanges(feature, oldPoints, newPoints) {
+    const map = alignedPointMap(oldPoints, newPoints);
+    if (!map) return [];
+    const moved = [];
+    for (let index = 0; index < oldPoints.length; index += 1) {
+      const next = map.get(index);
+      if (next === undefined) continue;
+      if (samePointCoords(oldPoints[index], newPoints[next])) continue;
+      moved.push({ from: oldPoints[index], to: newPoints[next] });
+    }
+    if (!moved.length) return [];
+    const index = ensureShapeIndex();
+    const changes = [];
+    for (const id of shapeCandidates(feature.id, oldPoints, index)) {
+      const other = index.byId.get(id);
+      if (!other || !Array.isArray(other.points) || other.points.length < 2) continue;
+      let touched = false;
+      const next = other.points.map((point) => {
+        for (const move of moved) {
+          if (samePointCoords(point, move.from)) {
+            touched = true;
+            return [move.to[0], move.to[1]];
+          }
+        }
+        return [point[0], point[1]];
+      });
+      if (!touched) continue;
+      const applied = applyShape(other, next);
+      if (!applied.problem) changes.push({ feature: other, applied });
+    }
+    return changes;
+  }
+
   /** Apply shared boundary edits to linked neighbours and return what changed. */
   function sharedGeometryChanges(feature, oldPoints, newPoints) {
-    if (!state.linkShared) return [];
     const map = alignedPointMap(oldPoints, newPoints);
     if (!map) return [];
     const changes = [];
@@ -7264,6 +7298,13 @@ export function createFarmEditor(mount, options = {}) {
       if (!applied.problem) changes.push({ feature: other, applied });
     }
     return changes;
+  }
+
+  /** Move matching neighbour points, by shared edge or by shared coordinates. */
+  function linkedGeometryChanges(feature, oldPoints, newPoints) {
+    return state.linkShared
+      ? sharedGeometryChanges(feature, oldPoints, newPoints)
+      : coincidentPointChanges(feature, oldPoints, newPoints);
   }
 
   /** Neighbour shapes that this shape crosses, or overlaps like an area. */
@@ -7534,7 +7575,7 @@ export function createFarmEditor(mount, options = {}) {
       };
     }
     if (applied.gatesChanged) pointNudge.gatesChanged = true;
-    const moved = sharedGeometryChanges(feature, oldPoints, feature.points);
+    const moved = linkedGeometryChanges(feature, oldPoints, feature.points);
     const warningsAfter = visibleWarningCount(feature);
     for (const { feature: other, applied: otherApplied } of moved) {
       let item = pointNudge.shared.find((entry) => entry.feature === other);
@@ -7619,7 +7660,7 @@ export function createFarmEditor(mount, options = {}) {
       return false;
     }
     state.shapeRepair = null;
-    const sharedChanges = sharedGeometryChanges(feature, oldPoints, feature.points);
+    const sharedChanges = linkedGeometryChanges(feature, oldPoints, feature.points);
     const warningsAfter = visibleWarningCount(feature);
     const pending = pointNudge && pointNudge.id === id ? pointNudge : null;
     if (pending) {
@@ -12522,7 +12563,7 @@ export function createFarmEditor(mount, options = {}) {
       <div class="fe-tip"><h3>Buildings and roads</h3><p>Draw a polygon, then set its type to Building or Road area. Each one is stored separately.</p></div>
       <div class="fe-tip"><h3>Boundaries</h3><p>Each area boundary is a fence. Choose Electric, Barbed wire, Wallaby mesh, Garden bed or Custom.</p></div>
       <div class="fe-tip"><h3>Livestock</h3><p>Drag one animal to a new area, or select several and drag the group. Every change saves by AJAX.</p></div>
-      <div class="fe-tip"><h3>Select several</h3><p>Hold Shift and drag a box on the map to select areas, fences and animals. Hold Alt as well to take only the areas that are fully inside the box. Press the Select box button to drag a box without Shift, on a touch screen too. Without a mouse, press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin, and Ctrl+Z to undo. The bar and the panel offer Delete, and the panel offers Merge and Move. Drag any selected area to move the group, or hold Shift and press an arrow key.</p></div>
+      <div class="fe-tip"><h3>Select several</h3><p>Hold Shift and drag a box on the map to select areas, fences and animals. Hold Alt as well to take only the areas that are fully inside the box. Press the Select box button to drag a box without Shift, on a touch screen too. Without a mouse, press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin, and Ctrl+Z to undo. The bar and the panel offer Delete, and the panel offers Merge and Move. Hold Ctrl or Cmd and click an area to add or remove it. Drag any selected area to move the group, or hold Shift and press an arrow key.</p></div>
     </div>`;
   }
 
@@ -12564,6 +12605,27 @@ export function createFarmEditor(mount, options = {}) {
     state.remoteShapeNotice = null;
     refreshRemoteShapeNotice();
     renderAll();
+  }
+
+  /** Ctrl-click or Cmd-click on the map or list adds an area to the selection, or takes it out. */
+  function toggleFeatureSelection(id) {
+    if (id === null || id === undefined) return;
+    clearMergePreview();
+    cancelGatePlacing();
+    stopDrawModes();
+    state.leftOpen = false;
+    state.shapeRepair = null;
+    state.groupPick = false;
+    state.linkShared = false;
+    state.remoteShapeNotice = null;
+    refreshRemoteShapeNotice();
+    const current = [...state.selectedFeatureIds];
+    state.selectedFeatureIds = current.includes(id)
+      ? current.filter((item) => item !== id)
+      : [...current, id];
+    state.selectedAnimalIds = [];
+    renderAll();
+    announceSelection();
   }
 
   function selectedFeatureList() {
@@ -12887,7 +12949,7 @@ export function createFarmEditor(mount, options = {}) {
     return `<div class="fe-inspector">
       <span class="fe-eyebrow">Map selection</span>
       <h2>${total} ${total === 1 ? 'item' : 'items'} selected</h2>
-      <p class="fe-muted">Hold Shift and drag on the map to select the areas, fences and animals in a box. Then drag one of the selected areas to move them all.</p>
+      <p class="fe-muted">Hold Shift and drag on the map to select the areas, fences and animals in a box. Hold Ctrl or Cmd and click an area to add or remove it. Then drag one of the selected areas to move them all.</p>
       <div class="fe-selection-list">
         ${features
           .map(
@@ -19164,7 +19226,9 @@ export function createFarmEditor(mount, options = {}) {
 
     const row = event.target.closest('[data-feature-row]');
     if (row) {
-      selectFeature(Number(row.dataset.featureRow));
+      const id = Number(row.dataset.featureRow);
+      if (event.ctrlKey || event.metaKey) toggleFeatureSelection(id);
+      else selectFeature(id);
       return;
     }
 

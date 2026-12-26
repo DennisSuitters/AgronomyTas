@@ -313,14 +313,87 @@ function validSplit(pieces, total, parts, areaFn, checkShape) {
   return areas.every((area) => Math.abs(area - target) <= Math.max(1, target * 0.02));
 }
 
+/** Try angles that follow the existing boundary first, then the fixed steps. */
+function splitAngles(points) {
+  const list = [];
+  const add = (angle) => {
+    if (!list.some((other) => Math.abs(other - angle) < 1e-6)) list.push(angle);
+  };
+  const quarter = Math.PI / 2;
+  const edgeAngles = [];
+  for (let index = 0; index < points.length; index += 1) {
+    const start = points[index];
+    const end = points[(index + 1) % points.length];
+    const dx = end[0] - start[0];
+    const dy = end[1] - start[1];
+    if (Math.hypot(dx, dy) < EPS) continue;
+    const raw = Math.atan2(dy, dx);
+    edgeAngles.push(((raw % quarter) + quarter) % quarter);
+  }
+  edgeAngles.sort((left, right) => left - right).forEach(add);
+  ANGLES.forEach(add);
+  return list;
+}
+
+/** Snap part points on the existing boundary onto the exact boundary lines. */
+function snapToBoundary(pieces, polygon) {
+  const snapDistance = 1e-4;
+  const vertexDistance = 1e-5;
+  return pieces.map((piece) => piece.map((point) => {
+    const cosLat = Math.max(Math.cos((point[0] * Math.PI) / 180), 0.01);
+    const distanceTo = (vertex) => Math.hypot(
+      (vertex[1] - point[1]) * 111320 * cosLat,
+      (vertex[0] - point[0]) * 110574,
+    );
+    let nearestVertex = null;
+    let nearestVertexDistance = vertexDistance;
+    for (const vertex of polygon) {
+      const distance = distanceTo(vertex);
+      if (distance <= nearestVertexDistance) {
+        nearestVertexDistance = distance;
+        nearestVertex = vertex;
+      }
+    }
+    if (nearestVertex) return [nearestVertex[0], nearestVertex[1]];
+
+    let best = null;
+    for (let index = 0; index < polygon.length; index += 1) {
+      const start = polygon[index];
+      const end = polygon[(index + 1) % polygon.length];
+      const ax = (start[1] - point[1]) * 111320 * cosLat;
+      const ay = (start[0] - point[0]) * 110574;
+      const bx = (end[1] - point[1]) * 111320 * cosLat;
+      const by = (end[0] - point[0]) * 110574;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lengthSq = dx * dx + dy * dy;
+      if (lengthSq < EPS) continue;
+      const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSq));
+      const distance = Math.hypot(ax + dx * t, ay + dy * t);
+      if (distance < snapDistance && (!best || distance < best.distance)) {
+        best = { start, end, t, distance };
+      }
+    }
+    if (!best) return [point[0], point[1]];
+    const t = Math.round(best.t * 1e12) / 1e12;
+    return [
+      best.start[0] + (best.end[0] - best.start[0]) * t,
+      best.start[1] + (best.end[1] - best.start[1]) * t,
+    ];
+  }));
+}
+
 function findSplit(points, parts, splitLocal) {
   const frame = localFrame(points);
   const localTotal = localArea(frame.points);
   const total = polygonAreaSqm(points);
-  for (const angle of ANGLES) {
+  for (const angle of splitAngles(frame.points)) {
     const local = splitLocal(rotate(frame.points, angle), parts);
     if (!local.length || !validSplit(local, localTotal, parts, localArea, true)) continue;
-    const pieces = local.map((piece) => toWorld(piece, angle, frame.toLatLng));
+    const pieces = snapToBoundary(
+      local.map((piece) => toWorld(piece, angle, frame.toLatLng)),
+      points,
+    );
     if (validSplit(pieces, total, parts, polygonAreaSqm, false)) return pieces;
   }
   return [];
@@ -356,7 +429,10 @@ export function dividePolygonAlongBearing(points, { parts = 2, bearing = 0 } = {
   const total = polygonAreaSqm(polygon);
   const local = stripPiecesLocal(rotate(frame.points, angle), count, 0);
   if (!local.length || !validSplit(local, localTotal, count, localArea, true)) return [];
-  const pieces = local.map((piece) => toWorld(piece, angle, frame.toLatLng));
+  const pieces = snapToBoundary(
+    local.map((piece) => toWorld(piece, angle, frame.toLatLng)),
+    polygon,
+  );
   return validSplit(pieces, total, count, polygonAreaSqm, false) ? pieces : [];
 }
 

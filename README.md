@@ -482,6 +482,7 @@ default: **On hover**, full labels, and every layer on.
 
 - Search in the item list finds areas, fences and water items by name or type.
 - A reminder due today or overdue shows an alert. A repeating reminder moves to its next date when marked done. The reminder row has **+1d** and **+7d** snooze buttons. **Calendar** or the **Reminder calendar (.ics)** export saves open, dated reminders as a calendar file.
+- **Selecting several items:** hold Shift and drag a box on the map. Hold Ctrl or Cmd and click an area to add it to the selection, or click it again to remove it. The bar and panel offer Delete, Merge and Move. Moving a point also moves adjoining area points that share the same coordinates. When an area is divided, the division lines follow the existing boundary.
 - **Map panels:** click the handle on either map edge to hide or show that panel, or drag the handle to set its width. With the handle in focus, the left and right arrow keys change the width by 16 px (Shift for 64 px), and Home or a double-click resets the panel to its default width. On a window at least 1101 px wide, the **Reset layout** button in the map toolbar shows both panels at their default widths. Hover or focus a handle to see its name and shortcut, and its width while the panel is open. Press **Esc** to close a tip. On a touch screen, press and hold the handle; a quick tap does not leave a tip open. Press **[** for the left panel and **]** for the right panel. Your user name and role sit at the top left of the right panel, with the **Theme** dropdown on the same line. The dropdown switches between Light, Dark and High contrast; the choice is saved on the signed-in user account, or in this browser without an account. The **Map only** button in the map toolbar hides both panels, and a second click shows them. The editor remembers the panel state and widths in this browser, with separate choices for wide and small screens. When the window gets smaller, a panel shrinks if it would leave less than 240 px for the map. If a panel that holds the focus closes, focus moves to its handle. On a narrow screen the left list slides over the map, and the right handle shows from 701 px up.
 - **Global search** sits at the top of the left panel. Press **Ctrl+K** (or **⌘K**) or **/** to focus it. It finds areas and fences, animals, notes, reminders and saved views. Pick a result to open the item, focus the reminder or open the saved view. **Esc** closes the results.
 - **Overlap warnings** list grazing, crop and garden areas that cross or overlap in the **Layers** panel. Pick a warning to open the first area. The list updates after drawing, editing, import or sync.
@@ -1112,8 +1113,7 @@ the hidden-name notice, the animal names, hovered animals and marker clearance,
 labels that wait while the map moves, the label size cache, the farm settings, the **L** key,
 the screen-reader text, the **Read labels** button and the touch long press.
 
-`marquee-select.html` checks the shift drag selection box on the map and the
-"N items selected" panel with its Delete, Merge and Move actions.
+`marquee-select.html` checks the shift drag selection box and Ctrl+click selection on the map, and the "N items selected" panel with its Delete, Merge and Move actions.
 
 `final-followups-api-check.php` checks farm time zones and local dates, backup
 restore drills and warnings, blocked private webhook links, CSV formula

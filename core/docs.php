@@ -223,7 +223,7 @@ HTML,
     <li><strong>Water and irrigation</strong> items can store a type and maintenance records.</li>
     <li><strong>Other</strong> items cover farm assets that do not fit another category.</li>
 </ul>
-<p>Use the draw tools to add a new area or fence. Edit vertices to change a shape. Use <strong>Divide</strong> or <strong>Merge</strong> to split or join areas. Only a manager can delete shapes.</p>
+<p>Use the draw tools to add a new area or fence. Edit vertices to change a shape. Use <strong>Divide</strong> or <strong>Merge</strong> to split or join areas. Division lines follow the existing boundary. Hold <strong>Ctrl</strong> or <strong>Cmd</strong> and click an area to add it to the selection, or click it again to remove it. Moving a point also moves adjoining area points that share the same coordinates. Only a manager can delete shapes.</p>
 
 <h2>Gates</h2>
 <p>Add gates to an area boundary or a fence line. Each gate has a width in metres, a swing direction and a hinge side. Drag a gate on the map to move it. The gate list and map show its width and warn when a gate is wider than the edge under it.</p>
