@@ -42,7 +42,7 @@ cp sw.js manifest.webmanifest schema.sql VERSION LICENSE dist/
 # Standalone pages and API.
 cp api.php config.php index.php login.php logout.php install.php dist/
 cp account.php forgot-password.php reset-password.php login-background.php dist/
-cp admin-users.php admin-user.php admin-features.php reports.php rainfall.php docs.php router.php .htaccess dist/
+cp admin-users.php admin-user.php admin-features.php reports.php rainfall.php photos.php docs.php router.php .htaccess dist/
 
 # These files are all the app needs at run time.
 cp lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \

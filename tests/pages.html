@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <title>Page views check</title>
 <!--
-  Check the separate editor page views (Reports, Rainfall log)
+  Check the separate editor page views (Reports, Rainfall log, Photos)
   with a fake API: the report buttons and a report dialog, the rain list with
-  add and delete, the preferences sections, the back-to-map link, the
-  weather error link to Settings, and the version label.
+  add and delete, the photos page filters, selection, removal and Undo,
+  the preferences sections, the back-to-map link, the weather error link to
+  Settings, and the version label.
   The page reads and writes no farm data.
   Run: bin/check-all.sh browser:pages.html
 -->
@@ -47,6 +48,16 @@ let rainfallRows = [
 let nextRainId = 100;
 const rainPosts = [];
 const rainDeletes = [];
+const initialPhotoRows = () => [
+  { id: 301, entity_type: 'feature', entity_id: 1, entity_name: 'Page paddock', caption: 'North gate', data_url: 'data:image/png;base64,AA==', thumb_url: 'data:image/png;base64,AA==', taken_at: '2026-12-20T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
+  { id: 302, entity_type: 'animal', entity_id: 50, entity_name: 'Daisy', caption: 'Trough photo', data_url: 'data:image/png;base64,AA==', thumb_url: 'data:image/png;base64,AA==', taken_at: '2026-12-21T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
+  { id: 303, entity_type: 'feature', entity_id: 2, entity_name: 'South paddock', caption: 'Dam', data_url: 'data:image/png;base64,AA==', thumb_url: 'data:image/png;base64,AA==', taken_at: '2026-12-22T08:00:00Z', lat: null, lng: null, version: 1, created_at: '' },
+];
+let photoRows = initialPhotoRows();
+let nextPhotoId = 400;
+let failPhotoDeleteId = 0;
+const photoPosts = [];
+const photoDeletes = [];
 let weatherConfigured = false;
 let weatherFailMessage = '';
 let userTheme = 'light';
@@ -73,7 +84,42 @@ installFetch(async ({ resource, method, params, body }) => {
   if (resource === 'farms') return ok(farms);
   if (resource === 'features') return ok(features);
   if (resource === 'livestock' || resource === 'reminders' || resource === 'records'
-    || resource === 'animal-records' || resource === 'photos') return ok([]);
+    || resource === 'animal-records') return ok([]);
+  if (resource === 'photos') {
+    if (method === 'GET') {
+      if (params.all === '1') {
+        const page = Math.max(1, Number(params.page) || 1);
+        const perPage = Math.max(1, Number(params.per_page) || 100);
+        const withImages = params.images === '1';
+        const rows = photoRows.map((row) => {
+          if (withImages) return row;
+          const { data_url, thumb_url, ...rest } = row;
+          return rest;
+        });
+        const total = rows.length;
+        return ok({
+          items: rows.slice((page - 1) * perPage, page * perPage),
+          page, per_page: perPage, total, pages: total ? Math.ceil(total / perPage) : 0,
+        });
+      }
+      const entity = Number(params.entity);
+      return ok(photoRows.filter((row) => row.entity_type === params.entity_type && Number(row.entity_id) === entity));
+    }
+    if (method === 'POST') {
+      const row = { ...body, id: nextPhotoId += 1, version: 1, created_at: '' };
+      photoRows = [row, ...photoRows];
+      photoPosts.push(body);
+      return ok(row, 201);
+    }
+    if (method === 'DELETE') {
+      const id = Number(params.id);
+      photoDeletes.push(id);
+      if (id === failPhotoDeleteId) return ok({ error: 'Could not delete this photo.' }, 500);
+      photoRows = photoRows.filter((row) => Number(row.id) !== id);
+      return ok({ ok: true });
+    }
+    return ok({});
+  }
   if (resource === 'treatment-rules') {
     if (method === 'POST') return ok({ id: 1, ...body }, 201);
     return ok([]);
@@ -111,7 +157,7 @@ installFetch(async ({ resource, method, params, body }) => {
   }
   if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
   if (resource === 'history') return ok({ items: [], total: 0 });
-  if (resource === 'storage') return ok({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 }, tiles: {} });
+  if (resource === 'storage') return ok({ photos: { count: photoRows.length, bytes: photoRows.length * 512, quota_bytes: 52428800 }, tiles: {} });
   if (resource === 'trash') return ok({ features: [], animals: [] });
   if (resource === 'notifications') return ok({ configured: false, count: 0, channels: {} });
   if (resource === 'backup') {
@@ -208,6 +254,122 @@ const backLinkOk = (panel) => {
       rainEditor.destroy();
       rainHost.remove();
       clearKeys('check-pages-rain');
+    }
+
+    /* Photos page view. */
+    photoRows = initialPhotoRows();
+    photoPosts.length = 0;
+    photoDeletes.length = 0;
+    failPhotoDeleteId = 0;
+    const photosHost = makeHost('data-page="photos"', { storageKey: 'check-pages-photos' });
+    const photosEditor = createFarmEditor(photosHost, { storageKey: 'check-pages-photos', page: 'photos' });
+    try {
+      const currentPhotoBox = () => photosHost.querySelector('[data-photo-library-box]');
+      const photoBox = await until(() => {
+        const box = photosHost.querySelector('[data-photo-library-box]');
+        return box && box.querySelectorAll('[data-library-photo]').length === 3 ? box : null;
+      }, 'photos page list');
+      const photoPanel = photoBox.closest('[data-el="layers-panel"]') || photosHost;
+      const photoStorageText = () => currentPhotoBox()?.querySelector('[data-photo-library-storage]')?.textContent || '';
+      check('the photos page lists every farm photo and storage totals',
+        photoBox.querySelectorAll('[data-library-photo]').length === 3
+          && /1\.5 KB of 50\.0 MB used \(3 photos\)/.test(photoStorageText()),
+        photoStorageText());
+      check('the photos page has a back link to the map', backLinkOk(photoPanel));
+      click(photoBox.querySelector('[data-open-library-photo]'));
+      const photoViewer = await until(() => document.querySelector('dialog.aurorabox[open]'), 'photos page AuroraBox viewer');
+      check('a photos page photo opens in AuroraBox',
+        Boolean(photoViewer.querySelector('img.ab-img'))
+          && /1\s*\/\s*3/.test(photoViewer.querySelector('.ab-counter')?.textContent || ''),
+        photoViewer.querySelector('.ab-counter')?.textContent || '');
+      photoViewer.dispatchEvent(new Event('cancel', { cancelable: true }));
+      await until(() => !document.querySelector('dialog.aurorabox[open]'), 'photos page viewer closed');
+      click(photoBox.querySelector('.fe-photo-library-caption'));
+      const captionViewer = await until(() => document.querySelector('dialog.aurorabox[open]'), 'photos caption AuroraBox viewer');
+      check('a photos page caption opens the AuroraBox viewer', Boolean(captionViewer.querySelector('img.ab-img')));
+      captionViewer.dispatchEvent(new Event('cancel', { cancelable: true }));
+      await until(() => !document.querySelector('dialog.aurorabox[open]'), 'photos caption viewer closed');
+      const search = photoBox.querySelector('[data-photo-filter-search]');
+      search.value = 'Trough';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      await until(() => photoBox.querySelectorAll('[data-library-photo]').length === 1, 'caption filter');
+      check('the search filter shows matching captions',
+        /Trough photo/.test(photoBox.querySelector('[data-library-photo]')?.textContent || ''));
+      click(photoBox.querySelector('[data-photo-select-all]'));
+      check('Select all chooses only the shown photos',
+        photoBox.querySelector('[data-delete-library-selected]')?.textContent.includes('(1)')
+          && photoBox.querySelector('[data-library-photo-select]')?.checked);
+      search.value = '';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      await until(() => photoBox.querySelectorAll('[data-library-photo]').length === 3, 'search cleared');
+      check('a filter change clears a hidden selection',
+        photoBox.querySelector('[data-delete-library-selected]')?.disabled
+          && !photoBox.querySelector('[data-library-photo-select]')?.checked);
+      const firstPhotoCheck = photoBox.querySelector('[data-library-photo-select]');
+      firstPhotoCheck.checked = true;
+      firstPhotoCheck.dispatchEvent(new Event('change', { bubbles: true }));
+      check('a checked photo enables Remove selected',
+        photoBox.querySelector('[data-delete-library-selected]')?.textContent.includes('(1)'));
+      click(photoBox.querySelector('[data-photo-clear-selection]'));
+      check('Clear removes the selection',
+        photoBox.querySelector('[data-delete-library-selected]')?.disabled
+          && !photoBox.querySelector('[data-library-photo-select]')?.checked);
+      const typeFilter = photoBox.querySelector('[data-photo-filter-type]');
+      typeFilter.value = 'animal';
+      typeFilter.dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => photoBox.querySelectorAll('[data-library-photo]').length === 1, 'type filter');
+      check('the type filter shows only animal photos',
+        /Daisy/.test(photoBox.querySelector('[data-library-photo]')?.textContent || ''));
+      typeFilter.value = '';
+      typeFilter.dispatchEvent(new Event('change', { bubbles: true }));
+      const itemFilter = photoBox.querySelector('[data-photo-filter-item]');
+      const southValue = [...itemFilter.options].find((option) => option.textContent === 'South paddock')?.value || '';
+      itemFilter.value = southValue;
+      itemFilter.dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => photoBox.querySelectorAll('[data-library-photo]').length === 1, 'item filter');
+      check('the item filter shows only photos for that item',
+        /Dam/.test(photoBox.querySelector('[data-library-photo]')?.textContent || ''));
+      itemFilter.value = '';
+      itemFilter.dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => photoBox.querySelectorAll('[data-library-photo]').length === 3, 'filters cleared');
+      failPhotoDeleteId = 302;
+      click(photoBox.querySelector('[data-photo-select-all]'));
+      check('Select all chooses every shown photo',
+        photoBox.querySelector('[data-delete-library-selected]')?.textContent.includes('(3)'));
+      click(photoBox.querySelector('[data-delete-library-selected]'));
+      await until(() => photoRows.length === 1 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 1, 'partial photos removed');
+      const partialPageText = [...photosHost.querySelectorAll('.aurora-toast')].map((node) => node.textContent || '').join(' ');
+      check('a partial page removal reports both counts and keeps the right total',
+        partialPageText.includes('2 photos deleted.') && partialPageText.includes('1 photo could not be deleted.')
+          && /1 shown · 1 photo/.test(currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || ''),
+        `${partialPageText} :: ${currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || ''}`);
+      check('the photos page shows updated storage totals after partial removal',
+        /512 B of 50\.0 MB used \(1 photo\)/.test(photoStorageText()), photoStorageText());
+      click(await until(() => photosHost.querySelector('.aurora-toast-action'), 'partial photos undo'));
+      await until(() => photoRows.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'partial photos restored');
+      check('Undo restores a partial page removal',
+        photoPosts.length === 2 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3);
+      click(currentPhotoBox()?.querySelector('[data-photo-clear-selection]'));
+      failPhotoDeleteId = 0;
+      photoPosts.length = 0;
+      photoDeletes.length = 0;
+      click(currentPhotoBox()?.querySelector('[data-photo-select-all]'));
+      click(currentPhotoBox()?.querySelector('[data-delete-library-selected]'));
+      await until(() => photoRows.length === 0 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 0, 'photos removed across items');
+      check('Remove selected deletes photos across items',
+        photoDeletes.length === 3 && new Set(photoDeletes).size === 3 && photoRows.length === 0,
+        JSON.stringify(photoDeletes));
+      check('the photos page shows updated storage totals after removal',
+        /0 B of 50\.0 MB used \(0 photos\)/.test(photoStorageText()), photoStorageText());
+      const photoUndo = await until(() => photosHost.querySelector('.aurora-toast-action'), 'photos page undo');
+      click(photoUndo);
+      await until(() => photoRows.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'photos restored');
+      check('Undo restores photos removed across items',
+        photoPosts.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3);
+    } finally {
+      photosEditor.destroy();
+      photosHost.remove();
+      clearKeys('check-pages-photos');
     }
 
     /* Preferences page view. */

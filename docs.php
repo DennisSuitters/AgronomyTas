@@ -99,7 +99,7 @@ $pages = [
 
 <h2>Server routing</h2>
 <p>Serve the folder with <code>router.php</code>, Apache with the included <code>.htaccess</code>, or Nginx. The router and the rewrite rules keep editor files behind sign-in. The sign-in page, install page and documentation stay public.</p>
-<p>Clean URLs use mod_rewrite rules in <code>.htaccess</code> or the same routes in <code>router.php</code>: <code>/login</code>, <code>/install</code>, <code>/account</code>, <code>/users</code>, <code>/users/5</code>, <code>/reports</code>, <code>/rainfall</code>, <code>/docs</code> and <code>/docs/map</code>. Old <code>.php</code> addresses such as <code>/login.php</code>, <code>/account.php</code> and <code>/docs.php?page=map</code> redirect to the clean URL. The old <code>/preferences</code> and <code>/features</code> pages now open the <strong>Site settings</strong> group on the Settings page.</p>
+<p>Clean URLs use mod_rewrite rules in <code>.htaccess</code> or the same routes in <code>router.php</code>: <code>/login</code>, <code>/install</code>, <code>/account</code>, <code>/users</code>, <code>/users/5</code>, <code>/reports</code>, <code>/rainfall</code>, <code>/photos</code>, <code>/docs</code> and <code>/docs/map</code>. Old <code>.php</code> addresses such as <code>/login.php</code>, <code>/account.php</code> and <code>/docs.php?page=map</code> redirect to the clean URL. The old <code>/preferences</code> and <code>/features</code> pages now open the <strong>Site settings</strong> group on the Settings page.</p>
 <p>Unknown addresses and missing pages show a short page-not-found screen with links to the map, sign in and docs.</p>
 <h2>Nginx example</h2>
 <p>Use this <code>server</code> block as a starting point. Set the folder, server name and PHP-FPM socket for your server. The first location blocks hide private files. Static files go through <code>router.php</code> so the sign-in gate still runs. Clean URLs and missing paths also go to <code>router.php</code> with the <code>file</code> query used by the Apache rules.</p>
@@ -204,7 +204,7 @@ HTML,
 <p>Your user name and role sit at the top left of the right panel. The <strong>Theme</strong> dropdown on the same line switches between <strong>Light</strong>, <strong>Dark</strong> and <strong>High contrast</strong>. When you are signed in, the editor remembers your choice on your user account. Without an account, it remembers the choice in this browser.</p>
 <p>The editor remembers each panel's open or closed state and width in this browser. A wide screen and a smaller screen keep separate choices. When the window gets smaller, the editor shrinks a panel that would leave less than 240 px for the map. If a panel that holds the focus closes, focus moves to its handle. On a narrow screen the left list slides over the map, and the right handle is available from 701 px up.</p>
 
-<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. The backup and offline tools open in the <strong>Farm tools</strong> section of the <strong>Settings</strong> page at <code>/account</code>. Manager tools, including feature flags, the weather API key and the login page background, are in the <strong>Site settings</strong> group on that same page. The report buttons on the map toolbar still open reports.</p>
+<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. All farm photos have their own <strong>Photos</strong> page at <code>/photos</code>. The backup and offline tools open in the <strong>Farm tools</strong> section of the <strong>Settings</strong> page at <code>/account</code>. Manager tools, including feature flags, the weather API key and the login page background, are in the <strong>Site settings</strong> group on that same page. The report buttons on the map toolbar still open reports.</p>
 
 <h2>Areas, fences and assets</h2>
 <p>Every shape is an area or a fence line. Categories are pasture, crop, garden, building, road, fence, other, water, structure and irrigator.</p>
@@ -290,6 +290,7 @@ HTML,
     <li>Add photos to an area, fence, animal, record or reminder. Each photo can have a caption, time, latitude and longitude.</li>
     <li><strong>Camera</strong> opens the phone camera. The editor shrinks large photos before upload. The server re-encodes photos, strips metadata and keeps a small preview.</li>
     <li>The photo block shows how much photo storage the farm uses. The server refuses photos over the farm quota.</li>
+    <li>The <strong>Photos</strong> page at <code>/photos</code> lists all farm photos. Filter by caption or item, type or item. Use <strong>Select all</strong> and <strong>Clear</strong> to choose photos, then <strong>Remove selected</strong> to delete photos across items. The page shows storage totals and offers Undo.</li>
 </ul>
 
 <h2>Entry, history and recovery</h2>

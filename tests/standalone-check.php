@@ -112,7 +112,7 @@ try {
     $pageFiles = [
         'api.php', 'config.php', 'index.php', 'login.php', 'logout.php', 'install.php',
         'account.php', 'forgot-password.php', 'reset-password.php', 'login-background.php',
-        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'rainfall.php', 'docs.php', 'router.php', 'VERSION', 'LICENSE',
+        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'rainfall.php', 'photos.php', 'docs.php', 'router.php', 'VERSION', 'LICENSE',
     ];
     foreach ($pageFiles as $file) {
         if (!copy($root . '/' . $file, $tempRoot . '/' . $file)) {
@@ -1070,12 +1070,14 @@ try {
     /* Reports, Rainfall and Preferences are mounted pages, and Layers holds only map content. */
     $reportsPage = $http('admin', 'GET', '/reports');
     $rainfallPage = $http('admin', 'GET', '/rainfall');
+    $photosPage = $http('admin', 'GET', '/photos');
     $check(
-        'reports, rainfall and preferences mount their own editor pages',
+        'reports, rainfall, photos and preferences mount their own editor pages',
         $reportsPage['status'] === 200 && str_contains($reportsPage['body'], 'data-page="reports"')
             && $rainfallPage['status'] === 200 && str_contains($rainfallPage['body'], 'data-page="rainfall"')
+            && $photosPage['status'] === 200 && str_contains($photosPage['body'], 'data-page="photos"')
             && $prefPage['status'] === 200 && str_contains($prefPage['body'], 'data-page="preferences"'),
-        'reports ' . $reportsPage['status'] . ' rainfall ' . $rainfallPage['status'] . ' pref ' . $prefPage['status'],
+        'reports ' . $reportsPage['status'] . ' rainfall ' . $rainfallPage['status'] . ' photos ' . $photosPage['status'] . ' pref ' . $prefPage['status'],
     );
     $check(
         'the map editor Layers panel no longer holds the moved preferences, reports or rainfall sections',
@@ -1644,6 +1646,22 @@ try {
     sort($seedPhotoKinds);
     $demoPhotos = $http('demovis', 'GET', '/api.php?resource=photos&farm=1&all=1');
     $demoPhotoItems = is_array($demoPhotos['json']) ? $demoPhotos['json'] : [];
+    $demoPhotosWithImages = $http('demovis', 'GET', '/api.php?resource=photos&farm=1&all=1&images=1');
+    $demoPhotoImageItems = is_array($demoPhotosWithImages['json']) ? $demoPhotosWithImages['json'] : [];
+    $photoPageApiOk = $demoPhotosWithImages['status'] === 200 && count($demoPhotoImageItems) === 2
+        && !array_key_exists('thumb_url', $demoPhotoItems[0] ?? []);
+    foreach ($demoPhotoImageItems as $photoImageRow) {
+        if (!str_starts_with((string) ($photoImageRow['thumb_url'] ?? ''), 'data:image/')
+            || (string) ($photoImageRow['data_url'] ?? '') === ''
+            || (string) ($photoImageRow['entity_name'] ?? '') === '') {
+            $photoPageApiOk = false;
+        }
+    }
+    $check(
+        'the photos page API list adds images and item names only when asked',
+        $photoPageApiOk,
+        'status ' . $demoPhotosWithImages['status'] . ' items ' . json_encode($demoPhotoImageItems),
+    );
     $seedShareRows = $pdo->query(
         "SELECT label, layers, hide_notes, expires_at, revoked_at FROM `{$prefix}share_links` ORDER BY id"
     )->fetchAll();

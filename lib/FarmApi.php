@@ -1524,7 +1524,8 @@ final class FarmApi
         if ($method === 'GET') {
             [$page, $perPage] = $this->pageArgs();
             if (($_GET['all'] ?? '') === '1') {
-                $this->respond($this->store->allPhotos($page, $perPage));
+                $withImages = ($_GET['images'] ?? '') === '1';
+                $this->respond($this->store->allPhotos($page, $perPage, $withImages));
                 return;
             }
             $type = (string) ($_GET['entity_type'] ?? 'feature');

@@ -577,7 +577,7 @@ export function createFarmEditor(mount, options = {}) {
   const farmName = options.farmName || data.farmName || 'Briar Ridge Farm';
   const storageKey = options.storageKey || data.storageKey || 'farm-editor-theme';
   const pageViewRaw = String(options.page || data.page || '').trim();
-  const pageView = ['preferences', 'reports', 'rainfall'].includes(pageViewRaw) ? pageViewRaw : '';
+  const pageView = ['preferences', 'reports', 'rainfall', 'photos'].includes(pageViewRaw) ? pageViewRaw : '';
   const query = new URLSearchParams(window.location.search);
   const initialShareToken = String(query.get('share') || '').trim();
   const lockedReadOnly = options.readOnly === true
@@ -829,6 +829,7 @@ export function createFarmEditor(mount, options = {}) {
     openIssues: [],
     searchAnimalRecords: [],
     searchPhotos: [],
+    photosLibrary: { items: [], loading: false, error: '', query: '', type: '', item: '', selected: [] },
   };
 
   // The list is the only stored selection. Reading selectedFeatureId gives the id
@@ -1055,6 +1056,7 @@ export function createFarmEditor(mount, options = {}) {
             <span class="fe-user-links">
               <a class="fe-mini" data-el="settings-link" href="account" hidden>Settings</a>
               <a class="fe-mini" data-el="users-link" href="users" hidden>Users</a>
+              <a class="fe-mini" data-el="photos-link" href="photos" hidden>Photos</a>
               <a class="fe-mini" data-el="reports-link" href="reports" hidden>Reports</a>
               <a class="fe-mini" data-el="rainfall-link" href="rainfall" hidden>Rainfall</a>
             </span>
@@ -1537,7 +1539,7 @@ export function createFarmEditor(mount, options = {}) {
     if (pagePanel) {
       pagePanel.hidden = false;
       pagePanel.setAttribute('aria-label', {
-        preferences: 'Farm tools panel', reports: 'Report tools', rainfall: 'Rainfall entries',
+        preferences: 'Farm tools panel', reports: 'Report tools', rainfall: 'Rainfall entries', photos: 'Farm photos',
       }[pageView]);
       pageWrap.appendChild(pagePanel);
     }
@@ -2076,6 +2078,7 @@ export function createFarmEditor(mount, options = {}) {
     if (el['user-role']) el['user-role'].textContent = serverRole ? ` · ${serverRole}` : '';
     if (el['settings-link']) el['settings-link'].hidden = !standaloneLogin || serverRole === 'demo';
     if (el['users-link']) el['users-link'].hidden = !standaloneLogin || serverRole !== 'manager';
+    if (el['photos-link']) el['photos-link'].hidden = !standaloneLogin;
     if (el['reports-link']) el['reports-link'].hidden = !standaloneLogin;
     if (el['rainfall-link']) el['rainfall-link'].hidden = !standaloneLogin;
     if (serverRole === 'demo' && el['readonly-banner']) {
@@ -5076,7 +5079,7 @@ export function createFarmEditor(mount, options = {}) {
       window.setTimeout(() => showToast(message, kind, undo, action), 80);
       return;
     }
-    if (undo && kind !== 'error') addUndo(undo);
+    if (undo) addUndo(undo);
     toastManager.clear();
     const toastAction = action
       ? { label: action.label || 'Undo', onClick: action.onClick }
@@ -5112,6 +5115,8 @@ export function createFarmEditor(mount, options = {}) {
       await undoGates(record);
     } else if (record.kind === 'recreate') {
       await undoRecreate(record);
+    } else if (record.kind === 'recreateMany') {
+      await undoRecreateMany(record);
     } else {
       await restoreDeletedItems(record.items);
     }
@@ -5137,12 +5142,48 @@ export function createFarmEditor(mount, options = {}) {
       await refreshExtras('animal', record.entityId);
       showToast('Animal record restored.');
     } else if (record.resource === 'photos') {
+      rememberRestoredPhoto(record, created);
       await refreshPhotoStorage();
       await refreshExtras(record.entityType, record.entityId);
+      syncMap();
+      if (pageView === 'photos') renderPageView();
       showToast('Photo restored.');
     } else {
       await loadAll();
       showToast('Restored.');
+    }
+  }
+
+  /** Add back a group of photos that were deleted together. */
+  async function undoRecreateMany(record) {
+    const records = Array.isArray(record.records) ? record.records : [];
+    let restored = 0;
+    let firstError = '';
+    for (const item of records) {
+      try {
+        const created = await request(item.resource, { method: 'POST', body: item.body });
+        if (item.resource === 'photos') rememberRestoredPhoto(item, created);
+        restored += 1;
+      } catch (error) {
+        if (!firstError) firstError = error.message;
+      }
+    }
+    const photoRecord = records.find((item) => item.resource === 'photos');
+    if (photoRecord) {
+      await refreshPhotoStorage();
+      if (photoRecord.entityType && photoRecord.entityId) {
+        await refreshExtras(photoRecord.entityType, photoRecord.entityId);
+      }
+      syncMap();
+      if (pageView === 'photos') renderPageView();
+    }
+    const failed = records.length - restored;
+    if (restored && failed) {
+      showToast(`${restored} photos restored. ${failed} could not be restored.`, 'error');
+    } else if (restored) {
+      showToast(restored === 1 ? 'Photo restored.' : `${restored} photos restored.`);
+    } else if (firstError) {
+      throw new Error(firstError);
     }
   }
 
@@ -7971,6 +8012,7 @@ export function createFarmEditor(mount, options = {}) {
       '[data-delete-feature]', '[data-delete-animal]', '[data-delete-reminder]',
       '[data-delete-record]', '[data-delete-photo]', '[data-delete-animal-record]',
       '[data-delete-selected-photos]', '[data-photo-select]',
+      '[data-library-photo-select]', '[data-photo-select-all]', '[data-photo-clear-selection]', '[data-delete-library-selected]',
       '[data-purge]', '[data-selection-delete]', '[data-divide-area]',
     ];
     const bulkSelectors = [
@@ -8277,9 +8319,262 @@ export function createFarmEditor(mount, options = {}) {
       </section>`);
   }
 
+  const PHOTO_ENTITY_LABELS = { feature: 'Area', animal: 'Animal', record: 'Record', reminder: 'Reminder' };
+
+  function photoEntityLabel(type) {
+    const key = String(type || '').toLowerCase();
+    return PHOTO_ENTITY_LABELS[key] || (key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Item');
+  }
+
+  function photoLibraryItemKey(photo) {
+    return `${photo?.entity_type || 'feature'}:${Number(photo?.entity_id) || 0}`;
+  }
+
+  function photoLibraryItemLabel(photo) {
+    const name = String(photo?.entity_name || '').trim();
+    if (name) return name;
+    const id = Number(photo?.entity_id) || 0;
+    if (photo?.entity_type === 'feature') return featureById(id)?.name || `Area ${id}`;
+    if (photo?.entity_type === 'animal') {
+      const animal = animalById(id);
+      return animal?.name || animal?.eid || `Animal ${id}`;
+    }
+    return `${photoEntityLabel(photo?.entity_type)} ${id}`;
+  }
+
+  function photoLibraryVisible() {
+    const lib = state.photosLibrary;
+    const query = String(lib.query || '').trim().toLowerCase();
+    return (lib.items || []).filter((photo) => {
+      if (!photo) return false;
+      if (lib.type && photo.entity_type !== lib.type) return false;
+      if (lib.item && photoLibraryItemKey(photo) !== lib.item) return false;
+      if (!query) return true;
+      return [photo.caption, photoLibraryItemLabel(photo), photoEntityLabel(photo.entity_type), photo.taken_at]
+        .some((value) => String(value || '').toLowerCase().includes(query));
+    });
+  }
+
+  function photosPageHtml() {
+    const lib = state.photosLibrary;
+    const types = [...new Set((lib.items || []).map((photo) => photo?.entity_type).filter(Boolean))].sort();
+    const typeOptions = [`<option value="">All types</option>`, ...types.map((type) => `<option value="${escapeHtml(type)}"${lib.type === type ? ' selected' : ''}>${escapeHtml(photoEntityLabel(type))}</option>`)].join('');
+    const itemMap = new Map();
+    for (const photo of lib.items || []) {
+      if (!photo) continue;
+      const key = photoLibraryItemKey(photo);
+      if (!itemMap.has(key)) itemMap.set(key, photoLibraryItemLabel(photo));
+    }
+    const itemOptions = [`<option value="">All items</option>`, ...[...itemMap.entries()]
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([key, label]) => `<option value="${escapeHtml(key)}"${lib.item === key ? ' selected' : ''}>${escapeHtml(label)}</option>`)].join('');
+    const canDelete = Boolean(state.permissions.delete) && !state.readOnly;
+    return `<section class="fe-layer-box fe-photo-library" data-photo-library-box>
+      <div class="fe-block-head"><h2>Photos</h2><small data-photo-library-count></small></div>
+      <p class="fe-block-hint fe-photo-storage" data-photo-library-storage></p>
+      <div class="fe-photo-library-filters">
+        <label class="fe-field">Search
+          <input type="search" data-photo-filter-search value="${escapeHtml(lib.query || '')}" placeholder="Search captions or items" autocomplete="off" aria-label="Search photos">
+        </label>
+        <label class="fe-field">Type
+          <select data-photo-filter-type aria-label="Filter photos by type">${typeOptions}</select>
+        </label>
+        <label class="fe-field">Item
+          <select data-photo-filter-item aria-label="Filter photos by item">${itemOptions}</select>
+        </label>
+      </div>
+      <div class="fe-photo-library-actions fe-layer-tools">
+        ${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-photo-select-all>Select all</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-photo-clear-selection>Clear</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-delete-library-selected disabled>Remove selected</button>` : ''}
+        <button type="button" class="fe-btn fe-small fe-ghost" data-action="photo-library-refresh">Refresh</button>
+      </div>
+      <p class="fe-block-hint" data-photo-library-selection role="status"></p>
+      <div class="fe-photo-grid fe-photo-library-grid" data-photo-library-list></div>
+    </section>`;
+  }
+
+  function renderPhotoLibraryList() {
+    const panel = el['layers-panel'];
+    if (!panel) return;
+    const box = panel.querySelector('[data-photo-library-box]');
+    if (!box) return;
+    const lib = state.photosLibrary;
+    const visible = photoLibraryVisible();
+    const selected = new Set((lib.selected || []).map((id) => String(id)));
+    const canDelete = Boolean(state.permissions.delete) && !state.readOnly;
+    const countNode = box.querySelector('[data-photo-library-count]');
+    if (countNode) {
+      const total = (lib.items || []).length;
+      countNode.textContent = lib.loading ? 'Loading…'
+        : lib.error ? 'Could not load'
+          : `${visible.length} shown · ${total} ${total === 1 ? 'photo' : 'photos'}`;
+    }
+    const storageNode = box.querySelector('[data-photo-library-storage]');
+    if (storageNode) {
+      const used = state.photoStorage?.photos;
+      storageNode.textContent = used
+        ? `Photo storage: ${formatBytes(used.bytes)} of ${formatBytes(used.quota_bytes)} used (${Number(used.count) || 0} ${Number(used.count) === 1 ? 'photo' : 'photos'}).`
+        : 'Photo storage total is not available.';
+    }
+    const list = box.querySelector('[data-photo-library-list]');
+    if (list) {
+      if (lib.loading && !(lib.items || []).length) {
+        list.innerHTML = '<p class="fe-block-hint">Loading photos…</p>';
+      } else if (lib.error) {
+        list.innerHTML = `<p class="fe-form-error" role="alert">${escapeHtml(lib.error)}</p>`;
+      } else if (!(lib.items || []).length) {
+        list.innerHTML = '<p class="fe-block-hint">No photos yet. Add photos to an area or animal.</p>';
+      } else if (!visible.length) {
+        list.innerHTML = '<p class="fe-block-hint">No photos match these filters.</p>';
+      } else {
+        list.innerHTML = visible.map((photo) => {
+          const id = Number(photo.id);
+          const checked = selected.has(String(id));
+          const label = photoLibraryItemLabel(photo);
+          const caption = photo.caption || `Photo of ${label}`;
+          return `<figure class="fe-photo fe-photo-library-card" data-library-photo="${id}">
+            <button type="button" class="fe-photo-open" data-open-library-photo="${id}" aria-label="View photo ${escapeHtml(caption)} full size">
+              <img src="${escapeHtml(photo.thumb_url || photo.data_url || '')}" alt="${escapeHtml(caption)}" loading="lazy">
+            </button>
+            ${canDelete ? `<label class="fe-photo-check"><input type="checkbox" data-library-photo-select="${id}"${checked ? ' checked' : ''} aria-label="Select this photo for removal"></label>` : ''}
+            ${canDelete ? `<button type="button" class="fe-photo-remove" data-delete-photo="${id}" data-photo-type="${escapeHtml(photo.entity_type || 'feature')}" data-photo-id="${escapeHtml(String(photo.entity_id ?? 0))}" aria-label="Delete this photo">${icon('close')}</button>` : ''}
+            <figcaption class="fe-photo-caption fe-photo-library-caption">${escapeHtml(photo.caption || 'No caption')}</figcaption>
+            <p class="fe-photo-library-meta">${escapeHtml(label)} · ${escapeHtml(photoEntityLabel(photo.entity_type))}${photo.taken_at ? ` · ${escapeHtml(humanTime(photo.taken_at))}` : ''}</p>
+          </figure>`;
+        }).join('');
+      }
+    }
+    syncPhotoLibrarySelectionUi(box, visible);
+  }
+
+  function syncPhotoLibrarySelectionUi(box = el['layers-panel']?.querySelector('[data-photo-library-box]'), visible = photoLibraryVisible()) {
+    if (!box) return;
+    const lib = state.photosLibrary;
+    const selected = new Set((lib.selected || []).map((id) => String(id)));
+    const canDelete = Boolean(state.permissions.delete) && !state.readOnly;
+    const selectAllButton = box.querySelector('[data-photo-select-all]');
+    const clearButton = box.querySelector('[data-photo-clear-selection]');
+    const removeButton = box.querySelector('[data-delete-library-selected]');
+    if (selectAllButton) selectAllButton.disabled = !canDelete || !visible.length || lib.loading;
+    if (clearButton) clearButton.disabled = !canDelete || !(lib.selected || []).length;
+    if (removeButton) {
+      const count = (lib.selected || []).length;
+      removeButton.disabled = !canDelete || !count;
+      removeButton.textContent = count ? `Remove selected (${count})` : 'Remove selected';
+    }
+    const selectionNode = box.querySelector('[data-photo-library-selection]');
+    if (selectionNode) {
+      const count = (lib.selected || []).length;
+      const shownSelected = visible.filter((photo) => selected.has(String(photo.id))).length;
+      selectionNode.textContent = count
+        ? `${count} selected${shownSelected !== count ? ` (${shownSelected} shown by filters)` : ''}${canDelete ? '' : ' · removal is off for this account'}`
+        : `${visible.length} ${visible.length === 1 ? 'photo' : 'photos'} shown.`;
+    }
+  }
+
+  async function loadPhotoLibrary() {
+    const lib = state.photosLibrary;
+    if (lib.loading) return;
+    const farmId = state.farmId;
+    lib.loading = true;
+    lib.error = '';
+    if (pageView === 'photos') renderPhotoLibraryList();
+    try {
+      let page = 1;
+      let pages = 1;
+      let items = [];
+      do {
+        const result = await request('photos', { params: { all: '1', images: '1', page, per_page: 200 } });
+        if (state.farmId !== farmId) return;
+        const chunk = pagedList(result, 200);
+        items = mergeRows(items, chunk.items);
+        pages = Number(chunk.pages) || 0;
+        page += 1;
+      } while (page <= pages);
+      lib.items = items;
+      lib.selected = (lib.selected || []).filter((id) => items.some((photo) => Number(photo.id) === Number(id)));
+      if (lib.item && !items.some((photo) => photoLibraryItemKey(photo) === lib.item)) lib.item = '';
+      if (lib.type && !items.some((photo) => photo.entity_type === lib.type)) lib.type = '';
+    } catch (error) {
+      if (state.farmId === farmId) lib.error = error.message || 'Could not load photos.';
+    }
+    lib.loading = false;
+    if (state.farmId !== farmId) return;
+    if (pageView === 'photos') renderPageView();
+  }
+
+  function selectAllLibraryPhotos() {
+    const ids = photoLibraryVisible().map((photo) => Number(photo.id));
+    state.photosLibrary.selected = ids;
+    renderPhotoLibraryList();
+  }
+
+  function clearLibrarySelection() {
+    state.photosLibrary.selected = [];
+    renderPhotoLibraryList();
+  }
+
+  async function removeSelectedLibraryPhotos(button) {
+    const lib = state.photosLibrary;
+    if (!state.permissions.delete) {
+      showToast('You do not have permission to delete farm data.', 'error');
+      return;
+    }
+    const selected = new Set((lib.selected || []).map((id) => Number(id)));
+    const items = (lib.items || []).filter((photo) => selected.has(Number(photo.id)));
+    if (!items.length) return;
+    button.disabled = true;
+    const batch = await removePhotoBatch(items.map((photo) => ({
+      id: Number(photo.id), entityType: photo.entity_type, entityId: Number(photo.entity_id),
+    })));
+    if (batch.removed) {
+      await refreshPhotoStorage();
+      showToast(batch.message, batch.failed ? 'error' : 'ok', batch.undo);
+    } else if (batch.lastError) {
+      showToast(batch.lastError, 'error');
+    }
+    if (pageView === 'photos') renderPageView();
+  }
+
+  function buildLibraryPhotoRow(record, created) {
+    const body = record?.body && typeof record.body === 'object' ? record.body : {};
+    const type = String(record?.entityType || body.entity_type || created?.entity_type || 'feature');
+    const entityId = Number(record?.entityId ?? body.entity_id ?? created?.entity_id ?? 0);
+    const id = Number(created?.id ?? 0);
+    if (!id) return null;
+    const animal = type === 'animal' ? animalById(entityId) : null;
+    const feature = type === 'feature' ? featureById(entityId) : null;
+    return {
+      ...body,
+      ...(created && typeof created === 'object' ? created : {}),
+      id,
+      entity_type: type,
+      entity_id: entityId,
+      entity_name: (record?.entityName || '') || (animal ? (animal.name || animal.eid || '') : feature ? (feature.name || '') : ''),
+      caption: created?.caption ?? body.caption ?? '',
+      data_url: created?.data_url || body.data_url || '',
+      thumb_url: created?.thumb_url || body.thumb_url || '',
+    };
+  }
+
+  function rememberRestoredPhoto(record, created) {
+    const row = buildLibraryPhotoRow(record, created);
+    if (!row) return;
+    state.photosLibrary.items = [row, ...(state.photosLibrary.items || []).filter((photo) => Number(photo.id) !== row.id)]
+      .sort((a, b) => Number(b.id) - Number(a.id));
+    state.photosLibrary.selected = (state.photosLibrary.selected || []).filter((id) => Number(id) !== row.id);
+    state.searchPhotos = [row, ...(state.searchPhotos || []).filter((photo) => Number(photo.id) !== row.id)];
+  }
+
   function renderPageView() {
     const panel = el['layers-panel'];
     if (!panel) return;
+    if (pageView === 'photos') {
+      panel.innerHTML = pageShellHtml(photosPageHtml());
+      renderPhotoLibraryList();
+      return;
+    }
     if (pageView === 'reports') {
       panel.innerHTML = pageShellHtml(`<section class="fe-layer-box" data-reports-box>
         <div class="fe-block-head"><h2>Reports</h2><small>Date range</small></div>
@@ -8304,6 +8599,7 @@ export function createFarmEditor(mount, options = {}) {
   function loadPageViewData() {
     if (pageView === 'preferences' || pageView === 'rainfall') void loadLayersExtras();
     if (pageView === 'preferences') void loadTrash();
+    if (pageView === 'photos') void loadPhotoLibrary();
   }
 
   function renderLayers() {
@@ -13260,6 +13556,7 @@ export function createFarmEditor(mount, options = {}) {
     state.withholdings = [];
     state.searchAnimalRecords = [];
     state.searchPhotos = [];
+    state.photosLibrary = { items: [], loading: false, error: '', query: '', type: '', item: '', selected: [] };
     state.filters.featureQuery = '';
     state.filters.query = '';
     state.filters.areaId = '';
@@ -14331,7 +14628,9 @@ export function createFarmEditor(mount, options = {}) {
       const photo = photos[index];
       if (!photo) return;
       remove.disabled = true;
-      const result = await removePhoto(photo.id, entityType, entityId, { quiet: true, focus: false });
+      const photoType = photo.entity_type || entityType;
+      const photoId = photo.entity_id ?? entityId;
+      const result = await removePhoto(photo.id, photoType, photoId, { quiet: true, focus: false });
       if (!result.ok) {
         if (result.error) showError(result.error);
         remove.disabled = false;
@@ -14398,6 +14697,14 @@ export function createFarmEditor(mount, options = {}) {
     const index = photos.findIndex((photo) => String(photo.id) === String(photoId));
     if (index < 0) return;
     openPhotoGallery(photos, entityType, entityId, index, trigger);
+  }
+
+  function openLibraryPhoto(photoId, trigger) {
+    const photos = state.photosLibrary.items || [];
+    const index = photos.findIndex((photo) => Number(photo.id) === Number(photoId));
+    if (index < 0) return;
+    const photo = photos[index];
+    openPhotoGallery(photos, photo.entity_type || 'feature', Number(photo.entity_id) || 0, index, trigger);
   }
 
   function focusPhotoBlock() {
@@ -14543,35 +14850,60 @@ export function createFarmEditor(mount, options = {}) {
     }
     const boxes = [...section.querySelectorAll('[data-photo-select]:checked')];
     if (!boxes.length) return;
-    const count = boxes.length;
     button.disabled = true;
     const entityType = section.dataset.photoDrop;
     const entityId = Number(section.dataset.photoId);
-    let removed = 0;
-    let lastError = '';
-    for (const box of boxes) {
-      const result = await removePhoto(Number(box.dataset.photoSelect), entityType, entityId, { quiet: true, focus: false });
-      if (result.ok) removed += 1;
-      else if (result.error) lastError = result.error;
-    }
-    const failed = count - removed;
-    if (removed) {
-      const done = `${removed} photo${removed === 1 ? '' : 's'} deleted.`;
-      const missed = failed ? ` ${failed} photo${failed === 1 ? '' : 's'} could not be deleted.` : '';
-      showToast(done + missed, failed ? 'error' : 'ok');
+    const batch = await removePhotoBatch(boxes.map((box) => ({
+      id: Number(box.dataset.photoSelect), entityType, entityId,
+    })));
+    if (batch.removed) {
+      await refreshPhotoStorage();
+      await refreshExtras(entityType, entityId);
+      syncMap();
+      showToast(batch.message, batch.failed ? 'error' : 'ok', batch.undo);
       window.setTimeout(focusPhotoBlock, 0);
-    } else if (lastError) {
-      showToast(lastError, 'error');
+    } else if (batch.lastError) {
+      showToast(batch.lastError, 'error');
     }
     updatePhotoSelection(el.inspector.querySelector(`[data-photo-drop="${CSS.escape(entityType)}"]`));
   }
 
-  async function removePhoto(id, entityType, entityId, { quiet = false, focus = true } = {}) {
+  async function removePhotoBatch(items) {
+    let removed = 0;
+    let lastError = '';
+    const undos = [];
+    for (const item of items) {
+      const result = await removePhoto(item.id, item.entityType, item.entityId, {
+        quiet: true, focus: false, refresh: false, sync: false, render: false,
+      });
+      if (result.ok) {
+        removed += 1;
+        if (result.undo) undos.push(result.undo);
+      } else if (result.error) {
+        lastError = result.error;
+      }
+    }
+    const failed = items.length - removed;
+    const done = `${removed} photo${removed === 1 ? '' : 's'} deleted.`;
+    const missed = failed ? ` ${failed} photo${failed === 1 ? '' : 's'} could not be deleted.` : '';
+    return {
+      removed,
+      failed,
+      lastError,
+      undo: undos.length ? { kind: 'recreateMany', records: undos } : null,
+      message: removed ? done + missed : '',
+    };
+  }
+
+  async function removePhoto(id, entityType, entityId, { quiet = false, focus = true, refresh = true, sync = true, render = true } = {}) {
     if (!state.permissions.delete) {
       if (!quiet) showToast('You do not have permission to delete farm data.', 'error');
       return { ok: false, error: 'no_permission' };
     }
-    const known = (state.extras.photos || []).find((photo) => photo.id === id) || null;
+    const known = (state.extras.photos || []).find((photo) => Number(photo.id) === Number(id))
+      || (state.photosLibrary.items || []).find((photo) => Number(photo.id) === Number(id))
+      || (state.searchPhotos || []).find((photo) => Number(photo.id) === Number(id))
+      || null;
     const undoBody = await photoUndoBody(known, entityType, entityId);
     try {
       await request('photos', { method: 'DELETE', id });
@@ -14583,21 +14915,30 @@ export function createFarmEditor(mount, options = {}) {
           state.extras.photos = (state.extras.photos || []).filter((photo) => photo.id !== id);
           saveExtrasCache(key, state.extras);
         }
-        await refreshPhotoStorage();
-        await refreshExtras(targetType, targetId);
+        if (refresh) {
+          await refreshPhotoStorage();
+          await refreshExtras(targetType, targetId);
+        }
       }
       state.searchPhotos = (state.searchPhotos || []).filter((photo) => Number(photo.id) !== Number(id));
-      syncMap();
+      const library = state.photosLibrary;
+      library.items = (library.items || []).filter((photo) => Number(photo.id) !== Number(id));
+      library.selected = (library.selected || []).filter((photoId) => Number(photoId) !== Number(id));
+      if (library.item && !library.items.some((photo) => photoLibraryItemKey(photo) === library.item)) library.item = '';
+      if (library.type && !library.items.some((photo) => photo.entity_type === library.type)) library.type = '';
+      if (sync) syncMap();
       const undo = undoBody ? {
         kind: 'recreate',
         resource: 'photos',
         entityType: targetType,
         entityId: targetId,
+        entityName: known?.entity_name || '',
         body: undoBody,
       } : null;
       if (!quiet) showToast('Photo deleted.', 'ok', undo);
       refreshBinIfOpen();
       if (focus) focusPhotoBlock();
+      if (pageView === 'photos' && render) renderPageView();
       return { ok: true, undo };
     } catch (error) {
       if (!quiet) showToast(error.message, 'error');
@@ -18089,6 +18430,31 @@ export function createFarmEditor(mount, options = {}) {
       startPhoto(addCameraButton.dataset.addPhotoCamera, Number(addCameraButton.dataset.photoId), true);
       return;
     }
+    const libraryPhotoOpen = event.target.closest('[data-open-library-photo]');
+    if (libraryPhotoOpen) {
+      openLibraryPhoto(Number(libraryPhotoOpen.dataset.openLibraryPhoto), libraryPhotoOpen);
+      return;
+    }
+    const libraryPhotoCard = event.target.closest('.fe-photo-library-card');
+    if (libraryPhotoCard && !event.target.closest('button, input, label')) {
+      openLibraryPhoto(Number(libraryPhotoCard.dataset.libraryPhoto), libraryPhotoCard.querySelector('.fe-photo-open'));
+      return;
+    }
+    const photoSelectAll = event.target.closest('[data-photo-select-all]');
+    if (photoSelectAll) {
+      selectAllLibraryPhotos();
+      return;
+    }
+    const photoClearSelection = event.target.closest('[data-photo-clear-selection]');
+    if (photoClearSelection) {
+      clearLibrarySelection();
+      return;
+    }
+    const libraryRemove = event.target.closest('[data-delete-library-selected]');
+    if (libraryRemove) {
+      await removeSelectedLibraryPhotos(libraryRemove);
+      return;
+    }
     const photoOpen = event.target.closest('[data-open-photo]');
     if (photoOpen) {
       openPhoto(
@@ -18111,7 +18477,7 @@ export function createFarmEditor(mount, options = {}) {
     }
     const photoRemove = event.target.closest('[data-delete-photo]');
     if (photoRemove) {
-      await removePhoto(Number(photoRemove.dataset.deletePhoto), photoRemove.dataset.photoType, Number(photoRemove.dataset.photoId));
+      await removePhoto(Number(photoRemove.dataset.deletePhoto), photoRemove.dataset.photoType, Number(photoRemove.dataset.photoId), { focus: pageView !== 'photos' });
       return;
     }
     const recordRemove = event.target.closest('[data-delete-record]');
@@ -18484,6 +18850,10 @@ export function createFarmEditor(mount, options = {}) {
       }
       if (action === 'load-more-rainfall') {
         await loadMoreRainfall();
+        return;
+      }
+      if (action === 'photo-library-refresh') {
+        await loadPhotoLibrary();
         return;
       }
       if (action === 'more-search-records') {
@@ -18961,7 +19331,39 @@ export function createFarmEditor(mount, options = {}) {
     renderAnimalList();
   });
 
+  listen(el['layers-panel'], 'input', (event) => {
+    const search = event.target.closest('[data-photo-filter-search]');
+    if (!search) return;
+    state.photosLibrary.query = search.value;
+    state.photosLibrary.selected = [];
+    renderPhotoLibraryList();
+  });
+
   listen(el['layers-panel'], 'change', (event) => {
+    const photoSelect = event.target.closest('[data-library-photo-select]');
+    if (photoSelect) {
+      const id = Number(photoSelect.dataset.libraryPhotoSelect);
+      const selected = new Set((state.photosLibrary.selected || []).map(Number));
+      if (photoSelect.checked) selected.add(id);
+      else selected.delete(id);
+      state.photosLibrary.selected = [...selected];
+      syncPhotoLibrarySelectionUi();
+      return;
+    }
+    const photoType = event.target.closest('[data-photo-filter-type]');
+    if (photoType) {
+      state.photosLibrary.type = photoType.value;
+      state.photosLibrary.selected = [];
+      renderPhotoLibraryList();
+      return;
+    }
+    const photoItem = event.target.closest('[data-photo-filter-item]');
+    if (photoItem) {
+      state.photosLibrary.item = photoItem.value;
+      state.photosLibrary.selected = [];
+      renderPhotoLibraryList();
+      return;
+    }
     const layer = event.target.closest('[data-layer]');
     if (layer) {
       state.layers[layer.dataset.layer] = layer.checked;
@@ -21424,6 +21826,7 @@ export function createFarmEditor(mount, options = {}) {
     const panel = el['layers-panel'];
     if (!panel) return;
     renderWeatherWidget();
+    if (panel.querySelector('[data-photo-library-box]')) renderPhotoLibraryList();
     const activeNode = document.activeElement;
     const focusSelector = activeNode && panel.contains(activeNode)
       ? layersFocusSelector(activeNode, panel) : '';

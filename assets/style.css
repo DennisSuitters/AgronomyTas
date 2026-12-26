@@ -2953,6 +2953,40 @@ body[data-theme="hc"] .fe-record-kind {
   margin-top: 6px;
 }
 
+.fe-photo-library-card {
+  cursor: zoom-in;
+}
+
+.fe-photo-library-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.fe-photo-library-actions {
+  align-items: center;
+}
+
+.fe-photo-library-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.fe-photo-library-caption {
+  min-height: 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fe-photo-library-meta {
+  margin: 0;
+  padding: 0 6px 5px;
+  color: var(--fe-muted);
+  font-size: 0.625rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .fe-photo-remove {
   position: absolute;
   top: 4px;

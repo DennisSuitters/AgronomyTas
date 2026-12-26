@@ -50,7 +50,7 @@ if ($root === false) {
 $allowedPages = [
     '/index.php', '/login.php', '/logout.php', '/install.php', '/account.php',
     '/forgot-password.php', '/reset-password.php', '/admin-users.php',
-    '/admin-user.php', '/admin-features.php', '/reports.php', '/rainfall.php', '/api.php', '/login-background.php',
+    '/admin-user.php', '/admin-features.php', '/reports.php', '/rainfall.php', '/photos.php', '/api.php', '/login-background.php',
     '/docs.php',
 ];
 
@@ -77,6 +77,7 @@ $cleanRoutes = [
     '/preferences' => 'admin-features.php',
     '/reports' => 'reports.php',
     '/rainfall' => 'rainfall.php',
+    '/photos' => 'photos.php',
     '/docs' => 'docs.php',
     '/api' => 'api.php',
 ];
@@ -117,6 +118,7 @@ $legacyRedirects = [
     '/admin-features.php' => '/features',
     '/reports.php' => '/reports',
     '/rainfall.php' => '/rainfall',
+    '/photos.php' => '/photos',
     '/docs.php' => '/docs',
 ];
 $requestMethod = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
