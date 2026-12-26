@@ -17,7 +17,8 @@ GRANT ALL PRIVILEGES ON pasture_editor.* TO 'pasture'@'127.0.0.1';
 FLUSH PRIVILEGES;
 SQL
 
-cat > "$ROOT/config.local.php" <<PHP
+mkdir -p "$ROOT/core"
+cat > "$ROOT/core/config.local.php" <<PHP
 <?php
 return [
     'dsn' => 'mysql:host=127.0.0.1;dbname=pasture_editor;charset=utf8mb4',
@@ -27,6 +28,6 @@ return [
 ];
 PHP
 
-chown "$(id -un):$(id -gn)" "$ROOT/config.local.php" 2>/dev/null || true
-chmod 600 "$ROOT/config.local.php"
+chown "$(id -un):$(id -gn)" "$ROOT/core/config.local.php" 2>/dev/null || true
+chmod 600 "$ROOT/core/config.local.php"
 echo "Created database pasture_editor and local config in $ROOT."

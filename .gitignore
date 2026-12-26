@@ -1,5 +1,6 @@
 # Local settings that hold database logins, secrets and keys.
 config.local.php
+core/config.local.php
 .env
 .env.*
 

@@ -259,7 +259,8 @@ final class FarmUpdater
                 continue;
             }
             $path = $item->getPathname();
-            if (!is_file($path . '/api.php') || !is_file($path . '/index.php')
+            if (!is_file($path . '/index.php') || !is_file($path . '/core/api.php')
+                || !is_file($path . '/core/config.php') || !is_file($path . '/core/router.php')
                 || !is_file($path . '/farm-editor.js') || !is_file($path . '/farm-editor.css')
                 || !is_file($path . '/lib/FarmStore.php') || !is_file($path . '/VERSION')) {
                 continue;
@@ -285,31 +286,116 @@ final class FarmUpdater
 
     private function copyDist(string $source, string $destination): void
     {
+        $items = [];
         $iterator = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::SELF_FIRST
         );
         foreach ($iterator as $item) {
             $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($source) + 1));
-            if ($relative === '' || $relative === 'config.local.php' || str_starts_with($relative, '.git/')
+            if ($relative === '' || $relative === 'core/config.local.php'
+                || str_starts_with($relative, '.git/')
                 || $relative === 'updates' || str_starts_with($relative, 'updates/')) {
                 continue;
             }
-            $target = $destination . '/' . $relative;
-            if ($item->isDir()) {
-                if (!is_dir($target) && !mkdir($target, 0775, true) && !is_dir($target)) {
-                    throw new RuntimeException('Could not create the updated folder: ' . $relative);
+            $items[] = [$relative, $item->isDir(), $item->getPathname()];
+        }
+        usort($items, static fn (array $a, array $b): int => strcmp($a[0], $b[0]));
+
+        $backupDir = $this->updatesDir() . '/rollback-' . bin2hex(random_bytes(8));
+        $backedUp = [];
+        $createdFiles = [];
+        $createdDirs = [];
+        try {
+            if (!mkdir($backupDir, 0775, true) && !is_dir($backupDir)) {
+                throw new RuntimeException('Could not create a rollback folder in updates/.');
+            }
+            foreach ($items as [$relative, $isDir, $pathname]) {
+                $target = $destination . '/' . $relative;
+                if ($isDir) {
+                    $this->ensureDir($target, $createdDirs);
+                    continue;
                 }
+                $this->ensureDir(dirname($target), $createdDirs);
+                if (is_file($target)) {
+                    if (!isset($backedUp[$relative])) {
+                        $backup = $backupDir . '/files/' . $relative;
+                        $backupParents = [];
+                        $this->ensureDir(dirname($backup), $backupParents);
+                        $mode = fileperms($target) & 0777;
+                        if (!copy($target, $backup)) {
+                            throw new RuntimeException('Could not back up the current file: ' . $relative);
+                        }
+                        $backedUp[$relative] = [$backup, $mode];
+                    }
+                } elseif (!is_dir($target)) {
+                    $createdFiles[$relative] = $target;
+                }
+                if (!copy($pathname, $target)) {
+                    throw new RuntimeException('Could not write the updated file: ' . $relative);
+                }
+                @chmod($target, is_executable($pathname) ? 0755 : 0644);
+            }
+        } catch (Throwable $error) {
+            $this->rollbackCopy($destination, $backupDir, $backedUp, $createdFiles, $createdDirs);
+            throw $error;
+        } finally {
+            $this->removeDir($backupDir);
+        }
+    }
+
+    /** Create a folder and remember each new folder, so a rollback can remove it. */
+    private function ensureDir(string $dir, array &$createdDirs): void
+    {
+        $missing = [];
+        while (!is_dir($dir)) {
+            $missing[] = $dir;
+            $parent = dirname($dir);
+            if ($parent === $dir) {
+                break;
+            }
+            $dir = $parent;
+        }
+        foreach (array_reverse($missing) as $path) {
+            if (is_dir($path)) {
                 continue;
             }
-            $parent = dirname($target);
-            if (!is_dir($parent) && !mkdir($parent, 0775, true) && !is_dir($parent)) {
-                throw new RuntimeException('Could not create the updated folder: ' . $relative);
+            if (!mkdir($path, 0775) && !is_dir($path)) {
+                throw new RuntimeException('Could not create the updated folder: ' . $path);
             }
-            if (!copy($item->getPathname(), $target)) {
-                throw new RuntimeException('Could not write the updated file: ' . $relative);
+            $createdDirs[] = $path;
+        }
+    }
+
+    /** Put the old files back and remove the new files after a failed copy. */
+    private function rollbackCopy(
+        string $destination,
+        string $backupDir,
+        array $backedUp,
+        array $createdFiles,
+        array $createdDirs
+    ): void {
+        foreach ($backedUp as [$backup, $mode]) {
+            if (!is_file($backup)) {
+                continue;
             }
-            @chmod($target, is_executable($item->getPathname()) ? 0755 : 0644);
+            $relative = str_replace('\\', '/', substr($backup, strlen($backupDir . '/files/')));
+            $target = $destination . '/' . $relative;
+            @mkdir(dirname($target), 0775, true);
+            if (@copy($backup, $target)) {
+                @chmod($target, $mode);
+            }
+        }
+        foreach ($createdFiles as $target) {
+            if (is_file($target)) {
+                @unlink($target);
+            }
+        }
+        usort($createdDirs, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+        foreach ($createdDirs as $dir) {
+            if (is_dir($dir)) {
+                @rmdir($dir);
+            }
         }
     }
 

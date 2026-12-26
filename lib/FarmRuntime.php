@@ -106,7 +106,7 @@ final class FarmRuntime
 
     public static function loadConfig(): array
     {
-        $file = dirname(__DIR__) . '/config.php';
+        $file = dirname(__DIR__) . '/core/config.php';
         $config = require $file;
         return is_array($config) ? $config : [];
     }
@@ -131,7 +131,7 @@ final class FarmRuntime
 
     public static function hasLocalConfig(): bool
     {
-        return is_file(dirname(__DIR__) . '/config.local.php');
+        return is_file(dirname(__DIR__) . '/core/config.local.php');
     }
 
     /** True when the database is reachable and has at least one active SQL account. */
@@ -212,12 +212,16 @@ final class FarmRuntime
 
     public static function saveLocalConfig(array $local): void
     {
-        $file = dirname(__DIR__) . '/config.local.php';
+        $dir = dirname(__DIR__) . '/core';
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new RuntimeException('Could not create the core folder. Check that the app folder is writable.');
+        }
+        $file = $dir . '/config.local.php';
         $contents = "<?php\n"
             . "// Made by the installer. Keep this file out of version control.\n"
             . 'return ' . var_export($local, true) . ";\n";
         if (@file_put_contents($file, $contents, LOCK_EX) === false) {
-            throw new RuntimeException('Could not write config.local.php. Check that the app folder is writable.');
+            throw new RuntimeException('Could not write core/config.local.php. Check that the core folder is writable.');
         }
         @chmod($file, 0640);
     }

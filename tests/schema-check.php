@@ -20,7 +20,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once dirname(__DIR__) . '/lib/schema.php';
 
-$config = require dirname(__DIR__) . '/config.php';
+$config = require dirname(__DIR__) . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 $schemaFile = dirname(__DIR__) . '/schema.sql';

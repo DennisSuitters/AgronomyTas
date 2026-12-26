@@ -2,46 +2,15 @@ Options -Indexes
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
-  # Private folders and files.
-  RewriteRule ^(?:lib|bin|tests|updates|uploads/login)(?:/|$) - [F,L]
+  # Private folders and files. Only index.php is a public PHP file in the root.
+  RewriteRule ^(?:core|lib|bin|tests|updates|uploads/login)(?:/|$) - [F,L]
   # The source page loads the toast files through the vendor/aurora-toasts
   # link. Other files in that folder stay closed.
   RewriteRule ^vendor/aurora-toasts/(?!(?:auroratoasts|aurora-toastr)\.(?:mjs|js|css)$) - [F,L]
   RewriteRule ^(?:config(?:\.local|\.example)?\.php|schema\.(?:sql|php))$ - [F,L]
 
-  # Clean page URLs. END stops the rewrite pass, so the .php file is not
-  # caught by the old-address redirect below.
-  RewriteRule ^login/?$ login.php [END,QSA]
-  RewriteRule ^logout/?$ logout.php [END,QSA]
-  RewriteRule ^install/?$ install.php [END,QSA]
-  RewriteRule ^account/?$ account.php [END,QSA]
-  RewriteRule ^forgot-password/?$ forgot-password.php [END,QSA]
-  RewriteRule ^reset-password/?$ reset-password.php [END,QSA]
-  RewriteRule ^login-background/?$ login-background.php [END,QSA]
-  RewriteRule ^users/?$ admin-users.php [END,QSA]
-  RewriteRule ^users/add/?$ admin-user.php [END,QSA]
-  RewriteRule ^users/([0-9]+)/?$ admin-user.php?id=$1 [END,QSA]
-  RewriteRule ^features/?$ admin-features.php [END,QSA]
-  RewriteRule ^preferences/?$ admin-features.php [END,QSA]
-  RewriteRule ^reports/?$ reports.php [END,QSA]
-  RewriteRule ^rainfall/?$ rainfall.php [END,QSA]
-  RewriteRule ^photos/?$ photos.php [END,QSA]
-  RewriteRule ^docs/?$ docs.php [END,QSA]
-  RewriteRule ^docs/([A-Za-z0-9-]+)/?$ docs.php?page=$1 [END,QSA]
-  RewriteRule ^api/?$ api.php [END,QSA]
-
-  # Old .php addresses redirect to the clean URL. router.php builds the
-  # target with the right folder prefix, so this works in a subfolder.
-  RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
-  RewriteRule ^(?:login|logout|install|account|forgot-password|reset-password|login-background|admin-users|admin-user|admin-features|docs|reports|rainfall|photos)\.php$ router.php?file=/$0 [L,QSA]
-
-  # Existing static files go through the sign-in gate in router.php.
-  RewriteCond %{REQUEST_FILENAME} -f
-  RewriteCond %{REQUEST_URI} !\.php$
-  RewriteRule ^(.*)$ router.php?file=$1 [QSA,L]
-
-  # Unknown paths go to router.php for a friendly 404 page.
-  RewriteCond %{REQUEST_FILENAME} !-f
-  RewriteCond %{REQUEST_FILENAME} !-d
-  RewriteRule ^(.*)$ router.php?file=$1 [QSA,L]
+  # Pages, the API and static files go through the router. END stops a second
+  # rewrite pass. The router gives clean URLs, old-address redirects, the
+  # sign-in gate and the 404 page.
+  RewriteRule ^(.*)$ core/router.php?file=/$1 [END,QSA]
 </IfModule>

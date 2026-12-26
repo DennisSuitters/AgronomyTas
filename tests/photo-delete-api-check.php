@@ -14,7 +14,9 @@ if (PHP_SAPI !== 'cli') {
     exit("Run this check from the command line.\n");
 }
 
-$config = require dirname(__DIR__) . '/config.php';
+require_once __DIR__ . '/api-login.php';
+
+$config = require dirname(__DIR__) . '/core/config.php';
 $prefix = $config['prefix'] ?? 'farm_';
 $pdo = new PDO($config['dsn'], $config['user'], $config['password'], [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -23,6 +25,15 @@ $pdo = new PDO($config['dsn'], $config['user'], $config['password'], [
 ]);
 $base = rtrim(getenv('FARM_URL') ?: 'http://127.0.0.1:8790', '/');
 $api = $base . '/api.php';
+$authCookie = '';
+$authCsrf = '';
+$checkUser = (string) getenv('FARM_CHECK_USER');
+$checkPassword = (string) getenv('FARM_CHECK_PASSWORD');
+if ($checkUser !== '' && $checkPassword !== '') {
+    $login = farmApiLogin($base, $checkUser, $checkPassword);
+    $authCookie = $login['cookie'];
+    $authCsrf = $login['csrf'];
+}
 $farm = 1;
 
 $checks = [];
@@ -30,11 +41,18 @@ $check = static function (string $name, bool $ok, string $detail = '') use (&$ch
     $checks[] = ($ok ? 'PASS ' : 'FAIL ') . $name . ($ok || $detail === '' ? '' : ' :: ' . $detail);
 };
 
-$request = static function (string $method, string $url, ?array $body = null): array {
+$request = static function (string $method, string $url, ?array $body = null) use (&$authCookie, &$authCsrf): array {
+    $headerText = "Content-Type: application/json\r\nX-Farm-Request: 1\r\n";
+    if ($authCookie !== '') {
+        $headerText .= 'Cookie: ' . $authCookie . "\r\n";
+    }
+    if ($authCsrf !== '') {
+        $headerText .= 'X-Farm-CSRF: ' . $authCsrf . "\r\n";
+    }
     $options = [
         'http' => [
             'method' => $method,
-            'header' => "Content-Type: application/json\r\n",
+            'header' => $headerText,
             'ignore_errors' => true,
             'timeout' => 10,
         ],

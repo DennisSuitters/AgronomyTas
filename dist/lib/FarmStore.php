@@ -9989,7 +9989,7 @@ SQL);
     {
         [$remoteUrl, $token] = $this->remoteBackupConfig();
         if ($remoteUrl === '') {
-            throw new FarmStoreError(400, 'Add a remote backup address in config.php first.');
+            throw new FarmStoreError(400, 'Add a remote backup address in core/config.php first.');
         }
         $headers = [
             'X-Farm-Backup-Request: latest',
@@ -11651,7 +11651,7 @@ SQL);
         $email = trim((string) ($settings['email_to'] ?? ''));
         $webhook = trim((string) ($settings['webhook_url'] ?? ''));
         if ($email === '' && $webhook === '') {
-            throw new FarmStoreError(400, 'Add a notification email or webhook in config.php first.');
+            throw new FarmStoreError(400, 'Add a notification email or webhook in core/config.php first.');
         }
         if ($retryFailed && $channels === null) {
             $channels = $this->failedNotificationChannels();

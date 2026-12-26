@@ -19,7 +19,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $root = dirname(__DIR__, 2);
-$config = require $root . '/config.php';
+$config = require $root . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 preg_match('/dbname=([^;]+)/', $dsn, $match);
@@ -96,11 +96,15 @@ try {
     if (!mkdir($webRoot, 0777, true) && !is_dir($webRoot)) {
         throw new RuntimeException('Could not make the temporary web root.');
     }
+    if (!mkdir($webRoot . '/core', 0777, true) && !is_dir($webRoot . '/core')) {
+        throw new RuntimeException('Could not make the core folder.');
+    }
     foreach (['api.php', 'config.php'] as $file) {
-        if (!copy($root . '/' . $file, $webRoot . '/' . $file)) {
-            throw new RuntimeException('Could not copy ' . $file);
+        if (!copy($root . '/core/' . $file, $webRoot . '/core/' . $file)) {
+            throw new RuntimeException('Could not copy core/' . $file);
         }
     }
+    file_put_contents($webRoot . '/api.php', "<?php\nrequire __DIR__ . '/core/api.php';\n");
     foreach (['assets', 'vendor', 'icons', 'lib'] as $dir) {
         $copyDir($root . '/' . $dir, $webRoot . '/' . $dir);
     }
@@ -137,6 +141,16 @@ try {
     $env['FARM_DB_PASSWORD'] = (string) $config['password'];
     $env['FARM_TABLE_PREFIX'] = $prefix;
     $env['FARM_UPLOAD_DIR'] = $uploadDir;
+    $env['FARM_AUTH_MODE'] = 'login';
+    $env['FARM_AUTH_USERS'] = json_encode([
+        'check-manager' => [
+            'name' => 'Check Manager',
+            'password_hash' => password_hash('check-pass-123', PASSWORD_DEFAULT),
+            'role' => 'manager',
+            'farms' => '*',
+        ],
+    ], JSON_UNESCAPED_SLASHES);
+    $env['FARM_SESSION_NAME'] = 'farm_real_api_check_session';
 
     $proc = proc_open(
         [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $webRoot],
@@ -160,7 +174,7 @@ try {
     $ready = false;
     $context = stream_context_create(['http' => ['timeout' => 1, 'ignore_errors' => true]]);
     for ($attempt = 0; $attempt < 100; $attempt += 1) {
-        $raw = @file_get_contents($base . '/api.php?resource=farms', false, $context);
+        $raw = @file_get_contents($base . '/api.php?resource=auth', false, $context);
         $httpStatus = 0;
         foreach ($http_response_header ?? [] as $line) {
             if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m)) {
@@ -168,7 +182,7 @@ try {
                 break;
             }
         }
-        if ($raw !== false && $httpStatus === 200) {
+        if ($raw !== false && $httpStatus > 0) {
             $ready = true;
             break;
         }

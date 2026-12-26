@@ -28,7 +28,7 @@ require_once dirname(__DIR__) . '/lib/FarmAccounts.php';
 require_once dirname(__DIR__) . '/lib/FarmPage.php';
 require_once dirname(__DIR__) . '/lib/FarmUpdater.php';
 
-$config = require dirname(__DIR__) . '/config.php';
+$config = require dirname(__DIR__) . '/core/config.php';
 $dsn = (string) ($config['dsn'] ?? '');
 $prefix = (string) ($config['prefix'] ?? 'farm_');
 preg_match('/dbname=([^;]+)/', $dsn, $match);
@@ -110,15 +110,27 @@ try {
     if (!mkdir($tempRoot . '/lib', 0777, true) && !is_dir($tempRoot . '/lib')) {
         throw new RuntimeException('Could not make the temporary app folder.');
     }
-    $pageFiles = [
-        'api.php', 'config.php', 'index.php', 'login.php', 'logout.php', 'install.php',
-        'account.php', 'forgot-password.php', 'reset-password.php', 'login-background.php',
-        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'rainfall.php', 'photos.php', 'docs.php', 'router.php', 'VERSION', 'LICENSE',
-    ];
-    foreach ($pageFiles as $file) {
+    if (!mkdir($tempRoot . '/core', 0777, true) && !is_dir($tempRoot . '/core')) {
+        throw new RuntimeException('Could not make the temporary core folder.');
+    }
+    foreach (['index.php', 'VERSION', 'LICENSE'] as $file) {
         if (!copy($root . '/' . $file, $tempRoot . '/' . $file)) {
             throw new RuntimeException('Could not copy ' . $file);
         }
+    }
+    $pageFiles = [
+        'api.php', 'config.php', 'login.php', 'logout.php', 'install.php',
+        'account.php', 'forgot-password.php', 'reset-password.php', 'login-background.php',
+        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'rainfall.php', 'photos.php', 'docs.php', 'router.php',
+    ];
+    foreach ($pageFiles as $file) {
+        if (!copy($root . '/core/' . $file, $tempRoot . '/core/' . $file)) {
+            throw new RuntimeException('Could not copy core/' . $file);
+        }
+    }
+    $rootPhp = array_values(preg_grep('/\.php$/', scandir($tempRoot) ?: []));
+    if ($rootPhp !== ['index.php']) {
+        throw new RuntimeException('Only index.php may be a PHP file in the app root.');
     }
     if (!copy($root . '/manifest.webmanifest', $tempRoot . '/manifest.webmanifest')) {
         throw new RuntimeException('Could not copy manifest.webmanifest');
@@ -149,7 +161,7 @@ try {
 
     /* GitHub release check and dist/ archive apply. */
     $updateApp = $tempRoot . '/updater-app';
-    foreach (['lib', 'uploads', 'backups'] as $dir) {
+    foreach (['core', 'lib', 'uploads', 'backups'] as $dir) {
         if (!mkdir($updateApp . '/' . $dir, 0777, true) && !is_dir($updateApp . '/' . $dir)) {
             throw new RuntimeException('Could not make the updater test folder.');
         }
@@ -157,7 +169,7 @@ try {
     file_put_contents($updateApp . '/VERSION', "1.0.0\n");
     file_put_contents($updateApp . '/index.php', "old index\n");
     file_put_contents($updateApp . '/lib/FarmStore.php', "old store\n");
-    file_put_contents($updateApp . '/config.local.php', "local config\n");
+    file_put_contents($updateApp . '/core/config.local.php', "local config\n");
     file_put_contents($updateApp . '/uploads/keep.txt', "keep upload\n");
     file_put_contents($updateApp . '/backups/keep.txt', "keep backup\n");
     $updater = new FarmUpdater($updateApp);
@@ -181,11 +193,13 @@ try {
     $zip->open($package, ZipArchive::CREATE | ZipArchive::OVERWRITE);
     $zip->addFromString('AgronomyTas-1.2.0/dist/VERSION', "1.2.0\n");
     $zip->addFromString('AgronomyTas-1.2.0/dist/index.php', "new index\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/api.php', "new api\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/core/api.php', "new api\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/core/config.php', "new config\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/core/router.php', "new router\n");
     $zip->addFromString('AgronomyTas-1.2.0/dist/farm-editor.js', "new js\n");
     $zip->addFromString('AgronomyTas-1.2.0/dist/farm-editor.css', "new css\n");
     $zip->addFromString('AgronomyTas-1.2.0/dist/lib/FarmStore.php', "new store\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/config.local.php', "bad local\n");
+    $zip->addFromString('AgronomyTas-1.2.0/dist/core/config.local.php', "bad local\n");
     $zip->close();
     $upgrade = $updater->installArchive($package);
     $leftover = array_values(array_filter(scandir($updateApp . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
@@ -195,7 +209,8 @@ try {
             && file_get_contents($updateApp . '/VERSION') === "1.2.0\n"
             && file_get_contents($updateApp . '/index.php') === "new index\n"
             && file_get_contents($updateApp . '/lib/FarmStore.php') === "new store\n"
-            && file_get_contents($updateApp . '/config.local.php') === "local config\n"
+            && file_get_contents($updateApp . '/core/api.php') === "new api\n"
+            && file_get_contents($updateApp . '/core/config.local.php') === "local config\n"
             && file_get_contents($updateApp . '/uploads/keep.txt') === "keep upload\n"
             && file_get_contents($updateApp . '/backups/keep.txt') === "keep backup\n"
             && !file_exists($package) && $leftover === []
@@ -234,6 +249,50 @@ try {
         $unsafeRefused && !file_exists($unsafePackage) && !file_exists($updateApp . '/escape.txt'),
         'refused ' . (string) $unsafeRefused,
     );
+    $rollbackApp = $tempRoot . '/rollback-app';
+    if (!mkdir($rollbackApp . '/core', 0777, true) || !mkdir($rollbackApp . '/lib', 0777, true)
+        || !mkdir($rollbackApp . '/backups', 0777, true) || !mkdir($rollbackApp . '/updates', 0777, true)) {
+        throw new RuntimeException('Could not make the rollback test folder.');
+    }
+    file_put_contents($rollbackApp . '/VERSION', "1.0.0\n");
+    file_put_contents($rollbackApp . '/index.php', "old index\n");
+    file_put_contents($rollbackApp . '/a.txt', "old a\n");
+    file_put_contents($rollbackApp . '/lib/FarmStore.php', "old store\n");
+    $rollbackPackage = $rollbackApp . '/updates/rollback.zip';
+    $zip->open($rollbackPackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('dist/VERSION', "1.2.0\n");
+    $zip->addFromString('dist/a.txt', "new a\n");
+    $zip->addFromString('dist/index.php', "new index\n");
+    $zip->addFromString('dist/core/api.php', "new api\n");
+    $zip->addFromString('dist/core/config.php', "new config\n");
+    $zip->addFromString('dist/core/router.php', "new router\n");
+    $zip->addFromString('dist/farm-editor.js', "new js\n");
+    $zip->addFromString('dist/farm-editor.css', "new css\n");
+    $zip->addFromString('dist/lib/FarmStore.php', "new store\n");
+    $zip->addFromString('dist/lib/new.php', "new file\n");
+    $zip->addFromString('dist/newdir/new.txt', "new folder file\n");
+    $zip->addFromString('dist/backups', "a file where a folder is\n");
+    $zip->close();
+    $rollbackUpdater = new FarmUpdater($rollbackApp);
+    $rollbackError = '';
+    try {
+        $rollbackUpdater->installArchive($rollbackPackage);
+    } catch (RuntimeException $error) {
+        $rollbackError = $error->getMessage();
+    }
+    $rollbackLeftover = array_values(array_filter(scandir($rollbackApp . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
+    $check(
+        'a failed dist copy restores the previous files and removes new files',
+        str_contains($rollbackError, 'Could not write the updated file: backups')
+            && file_get_contents($rollbackApp . '/VERSION') === "1.0.0\n"
+            && file_get_contents($rollbackApp . '/index.php') === "old index\n"
+            && file_get_contents($rollbackApp . '/a.txt') === "old a\n"
+            && file_get_contents($rollbackApp . '/lib/FarmStore.php') === "old store\n"
+            && !file_exists($rollbackApp . '/lib/new.php')
+            && !file_exists($rollbackApp . '/newdir')
+            && !file_exists($rollbackPackage) && $rollbackLeftover === [],
+        json_encode([$rollbackError, $rollbackLeftover]),
+    );
 
     $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
     if (!$socket) {
@@ -260,7 +319,7 @@ try {
     unset($env['FARM_AUTH_MODE'], $env['FARM_SITE_URL'], $env['FARM_AUTH_USERS']);
 
     $proc = proc_open(
-        [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $tempRoot, $tempRoot . '/router.php'],
+        [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $tempRoot, $tempRoot . '/core/router.php'],
         [
             0 => ['pipe', 'r'],
             1 => ['file', $serverLog, 'a'],
@@ -431,7 +490,7 @@ try {
         $install['status'] === 303
             && parse_url($headerValue($install['headers'], 'Location'), PHP_URL_PATH) === '/login'
             && str_contains($headerValue($install['headers'], 'Location'), 'installed=1')
-            && is_file($tempRoot . '/config.local.php'),
+            && is_file($tempRoot . '/core/config.local.php'),
         'status ' . $install['status'] . ' location ' . $headerValue($install['headers'], 'Location'),
     );
 
@@ -454,6 +513,8 @@ try {
     $check('library PHP files are not served directly', $r['status'] === 404, 'status ' . $r['status']);
     $r = $http('guest', 'GET', '/config.local.php');
     $check('config PHP files are not served directly', $r['status'] === 404, 'status ' . $r['status']);
+    $r = $http('guest', 'GET', '/core/config.local.php');
+    $check('core files are not served directly', $r['status'] === 404, 'status ' . $r['status']);
     mkdir($tempRoot . '/updates', 0777, true);
     file_put_contents($tempRoot . '/updates/release.zip', 'private update package');
     $r = $http('guest', 'GET', '/updates/release.zip');
@@ -472,7 +533,7 @@ try {
     ]);
     $adminRow = $pdo->query("SELECT * FROM `{$prefix}users` WHERE username = 'admin'")->fetch();
     $flagsCount = (int) $pdo->query("SELECT COUNT(*) FROM `{$prefix}feature_flags`")->fetchColumn();
-    $localConfigText = (string) file_get_contents($tempRoot . '/config.local.php');
+    $localConfigText = (string) file_get_contents($tempRoot . '/core/config.local.php');
     $check(
         'the installed administrator is a manager in SQL with a password hash',
         is_array($adminRow)
@@ -1313,10 +1374,8 @@ try {
     $htaccess = (string) file_get_contents($root . '/.htaccess');
     $check(
         'Apache rewrite rules keep clean URLs and mirror the router gate',
-        str_contains($htaccess, 'RewriteRule ^login/?$ login.php')
-            && str_contains($htaccess, 'RewriteRule ^users/([0-9]+)/?$ admin-user.php?id=$1')
-            && str_contains($htaccess, 'RewriteRule ^docs/([A-Za-z0-9-]+)/?$ docs.php?page=$1')
-            && str_contains($htaccess, 'uploads/login')
+        str_contains($htaccess, 'RewriteRule ^(?:core|lib|bin|tests|updates|uploads/login)(?:/|$) - [F,L]')
+            && str_contains($htaccess, 'RewriteRule ^(.*)$ core/router.php?file=/$1 [END,QSA]')
             && is_file($root . '/uploads/login/.htaccess'),
     );
     $_SESSION = [];
