@@ -143,6 +143,12 @@ installFetch(async ({ resource, method, params, body }) => {
     if (method === 'POST') return ok({ id: 1, ...body }, 201);
     return ok([]);
   }
+  if (resource === 'chemicals') {
+    if (method === 'GET') return ok([{ id: 1, farm_id: 1, name: 'Test spray', active_ingredient: 'Glyphosate', batch: 'B1', quantity: 1, unit: 'L', low_level: 2, expiry_on: '2020-01-01', note: '', version: 1, created_at: '' }]);
+    if (method === 'POST') return ok({ id: 2, ...body }, 201);
+    if (method === 'DELETE') return ok({ ok: true });
+    return ok({});
+  }
   if (resource === 'rainfall') {
     if (method === 'POST') {
       rainPosts.push(body);
@@ -520,14 +526,18 @@ const backLinkOk = (panel) => {
     try {
       const prefsPanel = await until(() => {
         const panel = prefsHost.querySelector('[data-el="layers-panel"]');
-        return panel && panel.querySelector('[data-queue-box]') && panel.querySelector('[data-bin-box]') ? panel : null;
+        return panel && panel.querySelector('[data-queue-box]') && panel.querySelector('[data-bin-box]') && panel.querySelector('[data-chemical-row]') ? panel : null;
       }, 'preferences page');
-      const sections = ['[data-safety-box]', '[data-alerts-box]', '[data-rules-box]', '[data-access-box]',
+      const sections = ['[data-safety-box]', '[data-alerts-box]', '[data-rules-box]', '[data-chemicals-box]', '[data-access-box]',
         '[data-map-data-box]', '[data-backup-box]', '[data-storage-box]', '[data-lock-box]',
         '[data-queue-box]', '[data-bin-box]'];
       const missing = sections.filter((selector) => !prefsPanel.querySelector(selector));
-      check('the preferences page shows the backup, rules, access, map data, storage, queue and bin sections',
+      check('the preferences page shows the backup, rules, chemical stock, access, map data, storage, queue and bin sections',
         missing.length === 0, `missing: ${missing.join(', ')}`);
+      check('chemical stock shows low stock and expiry warnings',
+        /Low stock/.test(prefsPanel.querySelector('[data-chemicals-box]')?.textContent || '')
+          && /Expired/.test(prefsPanel.querySelector('[data-chemicals-box]')?.textContent || ''),
+        prefsPanel.querySelector('[data-chemicals-box]')?.textContent || 'missing chemicals box');
       check('the preferences page has a back link to the map', backLinkOk(prefsPanel));
       check('the preferences page has no moved weather controls and no map layers list',
         !prefsPanel.querySelector('[data-weather-box]') && !prefsPanel.querySelector('[data-layer]'));

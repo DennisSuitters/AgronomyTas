@@ -260,12 +260,12 @@ HTML,
 
 <h2>Animals</h2>
 <ul>
-    <li>Each animal has an eID, name, species, sex, date of birth, weight, target weight and health state (healthy, watch, sick or treatment).</li>
+    <li>Each animal has an eID, name, species, sex, date of birth, weight, target weight and health state (healthy, watch, sick or treatment). When you change an eID, the old tag moves to tag history and a scan of an old tag still finds the animal.</li>
     <li>The Livestock panel has an eID scan box. Scan with a USB or Bluetooth reader that acts as a keyboard, or type the eID. A known eID opens that animal. A new eID starts a new animal record with the eID filled in. In the animal form, keep the eID field focused to scan directly into it.</li>
     <li><strong>USB reader</strong> connects a USB serial reader in Chrome or Edge. Choose 9600 or 115200 baud, then select the reader in the browser dialog. Bluetooth readers that use a serial or HID keyboard profile type into the scan box. Other Bluetooth tag readers need their own app.</li>
     <li>Assign an animal to an area. Animals show on the map at their saved position.</li>
     <li>Animals keep a status (active, sold, dead or transferred), a status date, a note, and dam and sire links.</li>
-    <li>Animal movements record birth, purchase, sale, death, transfer and area moves. Editing a movement rebuilds the animal's area, position and status from the remaining movements.</li>
+    <li>Animal movements record birth, purchase, sale, death, transfer and area moves. A movement can also store a waybill or NVD number, truck or trailer and driver or carrier. Editing a movement rebuilds the animal's area, position and status from the remaining movements.</li>
     <li>Use <strong>Saved destinations</strong> in the eID report or the animal Movements block to store sale yards, abattoirs and properties with an optional type, PIC and contact. Saved destinations show as choices in movement note fields. A new destination in the eID report exit form is added to the list.</li>
     <li>Bulk edit changes the selected animals. Bulk treatment adds one record to each selected animal.</li>
 </ul>
@@ -274,11 +274,14 @@ HTML,
 <ul>
     <li>Treatment records keep the medicine, dose and meat and milk withdrawal end dates.</li>
     <li>Store medicine rules by species in <strong>Treatment withdrawal rules</strong>. A new treatment fills withdrawal dates from a matching rule.</li>
+    <li><strong>Chemical stock</strong> stores product name, active ingredient, batch, quantity, unit, low stock level and expiry date. Rows show low and expired stock warnings.</li>
     <li>A treatment with a matching rule adds a <strong>Second dose</strong> reminder and a <strong>Check after withdrawal</strong> reminder.</li>
     <li>Animals in withdrawal show a <strong>Withdrawal until</strong> badge. A sale, death or transfer asks for confirmation before it saves.</li>
 </ul>
 <p>Reports include the herd report, weight and withdrawal report, medicine report and treatment register. Each can be filtered, printed or exported as CSV.</p>
-<p><strong>eID movement &amp; clearance</strong> opens from the reports panel. It works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It has From, To, Animal status and Movement type filters. It prints with the farm PIC and ABN and exports CSV for sale yards, abattoirs and slaughter houses. Use Export full CSV for one row for each movement, treatment and weight. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date and a destination note, such as the sale yard, abattoir or property. The report asks once for all selected animals still in withdrawal. The report updates the animal status to sold or transferred. Saved destinations show as choices in movement note fields.</p>
+<p><strong>eID movement &amp; clearance</strong> opens from the reports panel. It works on the selected animals, or on all active animals when none are selected. Scan an eID in the report, or tick animals in the Livestock list, to add or remove animals. The eID report lists each selected animal with its health, withdrawals, movements and treatments. It has From, To, Animal status and Movement type filters. It prints with the farm PIC and ABN and exports CSV for sale yards, abattoirs and slaughter houses. Use Export full CSV for one row for each movement, treatment and weight. Use Record sale or transfer in the report to add a sale or transfer movement to each selected animal at once. Add the date, a destination note and optional waybill, truck and driver details. The report asks once for all selected animals still in withdrawal. The report updates the animal status to sold or transferred. Saved destinations show as choices in movement note fields.</p>
+<p><strong>Chemical stock</strong> in farm tools stores product name, active ingredient, batch, quantity, unit, low stock level and expiry date. It shows low stock and expiry warnings, and the daily digest includes them. <strong>Weight &amp; withdrawal</strong> includes a withdrawal calendar grouped by end date, and selected animals have a bulk weight record form.</p>
+<p><strong>Spray windows</strong> in the weather widget lists calm 3-hour forecast slots for the next 24 hours with wind up to 16 km/h, gusts up to 29 km/h and low rain risk.</p>
 
 <h2>Area records</h2>
 <p>Areas keep grazing, crop, spray, fertiliser, harvest, maintenance, water, irrigation, issue and other records.</p>
@@ -308,7 +311,7 @@ HTML,
 <h2>Entry, history and recovery</h2>
 <p><strong>Quick entry</strong> adds a weight, treatment, rainfall record, animal area move, reminder completion or photo from one short form. Edits wait in the offline queue when the connection is down and sync when the connection returns.</p>
 <p><strong>Farm history</strong> shows an activity log with type, item, date and user filters. Restore an earlier value, or undo a bulk action or import. Deleted items go to the <strong>Bin</strong>, where they can be restored.</p>
-<p><strong>Data checks</strong> list common problems such as missing shape points, missing crop types, duplicate names or eIDs, bad dates, missing animal places and future record dates. Each row has a link to the item and a quick fix when one is available.</p>
+<p><strong>Data checks</strong> list common problems such as missing shape points, missing crop types, duplicate names or eIDs, bad dates, missing animal places, a missing farm PIC or ABN and future record dates. Each row has a link to the item and a quick fix when one is available.</p>
 HTML,
     ],
 

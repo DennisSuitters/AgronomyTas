@@ -87,7 +87,7 @@ final class FarmApi
                 }
                 $tokenResources = [
                     'features', 'livestock', 'records', 'animal-records', 'reminders', 'photos',
-                    'rainfall', 'animal-movements', 'treatment-rules',
+                    'rainfall', 'animal-movements', 'treatment-rules', 'chemicals',
                 ];
                 if ($method === 'GET' || $method === 'HEAD') {
                     $tokenResources[] = 'farms';
@@ -191,7 +191,7 @@ final class FarmApi
             if ($this->shareMode && in_array($resource, [
                 'auth-log', 'share', 'history', 'history-actors', 'backup', 'export', 'import',
                 'geojson', 'geojson-undo', 'trash', 'sessions', 'calendar',
-                'api-tokens', 'webhooks', 'notifications', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
+                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
                 'weather', 'weather-settings', 'weather-test', 'weather-location-search',
             ], true)) {
                 $this->fail(403, 'This link is read-only.', 'forbidden_role');
@@ -366,6 +366,10 @@ final class FarmApi
 
                 case 'treatment-rules':
                     $this->handleTreatmentRules($method, $id);
+                    return;
+
+                case 'chemicals':
+                    $this->handleChemicals($method, $id);
                     return;
 
                 case 'animal-movements':
@@ -1716,6 +1720,34 @@ final class FarmApi
             return;
         }
 
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleChemicals(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $this->respond($this->store->chemicals());
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->createChemical($this->body()), 201);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Chemical id is required.');
+            }
+            $this->respond($this->store->updateChemical($id, $this->body()));
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Chemical id is required.');
+            }
+            $this->store->deleteChemical($id);
+            $this->noContent();
+            return;
+        }
         $this->fail(405, 'That method is not allowed.');
     }
 

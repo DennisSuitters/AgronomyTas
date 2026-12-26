@@ -350,7 +350,7 @@ window.fetch = async (input, init = {}) => {
           const created = {
             id: nextAnimalRecordId++, animal_id: Number(animalId), animal_eid: animal?.eid || '',
             animal_name: animal?.name || '', kind: body.kind || 'treatment', record_date: body.record_date,
-            weight_kg: null, note: body.note || '', created_at: '',
+            weight_kg: body.weight_kg ?? null, note: body.note || '', created_at: '',
           };
           (animalRecords[created.animal_id] ||= []).unshift(created);
           return created;
@@ -2031,6 +2031,17 @@ const check = (name, ok, detail = '') => {
     check(
       'a bulk treatment adds a record to every selected animal',
       [1, 2].every((animalId) => animalRecords[animalId]?.some((item) => item.kind === 'treatment' && item.note === 'Bulk drench')),
+      JSON.stringify(animalRecords),
+    );
+    const bulkWeight = document.querySelector('form[data-form="bulk-animal-records"] input[name="kind"][value="weight"]')?.closest('form');
+    bulkWeight.querySelector('[name="record_date"]').value = '2026-11-21';
+    bulkWeight.querySelector('[name="weight_kg"]').value = '415.5';
+    bulkWeight.querySelector('[name="note"]').value = 'Weigh day';
+    bulkWeight.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => [1, 2].every((animalId) => animalRecords[animalId]?.some((item) => item.kind === 'weight' && Number(item.weight_kg) === 415.5)), 'bulk weight saved');
+    check(
+      'a bulk weight adds a weight record to every selected animal',
+      [1, 2].every((animalId) => animalRecords[animalId]?.some((item) => item.kind === 'weight' && Number(item.weight_kg) === 415.5 && item.note === 'Weigh day')),
       JSON.stringify(animalRecords),
     );
 

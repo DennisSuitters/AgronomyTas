@@ -773,6 +773,7 @@ export function createFarmEditor(mount, options = {}) {
     photoError: '',
     shareInvalid: false,
     treatmentRules: [],
+    chemicals: [],
     rainfall: [],
     weather: null,
     weatherSettings: null,
@@ -786,7 +787,7 @@ export function createFarmEditor(mount, options = {}) {
     rotatedWebhook: null,
     paging: emptyPagingState(),
     medicineReport: emptyMedicineReport(),
-    eidReport: { loading: false, error: '', movements: [], records: [], message: '', filters: emptyEidFilters(), exit: { kind: 'sale', move_date: '', note: '' } },
+    eidReport: { loading: false, error: '', movements: [], records: [], message: '', filters: emptyEidFilters(), exit: { kind: 'sale', move_date: '', note: '', waybill: '', truck: '', driver: '' } },
     harvestReport: { from: '', to: '', crop: '', season: '', compare: '', loading: false, error: '', data: null },
     rainReport: { from: '', to: '', area: '', loading: false, error: '', data: null },
     issueReport: { from: '', to: '', type: '', severity: '', status: '', area: '', loading: false, error: '', data: null },
@@ -2239,6 +2240,7 @@ export function createFarmEditor(mount, options = {}) {
     state.photoError = '';
     state.shareLinks = [];
     state.treatmentRules = [];
+    state.chemicals = [];
     state.rainfall = [];
     state.backupSafety = null;
     state.alertStatus = null;
@@ -8208,7 +8210,7 @@ export function createFarmEditor(mount, options = {}) {
 
   function layersFocusSelector(node, panel) {
     if (!node) return '';
-    let selector = nodeFocusSelector(node, ['data-layer', 'data-layer-labels', 'data-label-mode', 'data-label-names-only', 'data-layer-toggle', 'data-view-name', 'data-export-type', 'data-revoke-token', 'data-toggle-webhook', 'data-rotate-webhook', 'data-delete-webhook', 'data-delete-rule', 'data-delete-rain', 'data-action']);
+    let selector = nodeFocusSelector(node, ['data-layer', 'data-layer-labels', 'data-label-mode', 'data-label-names-only', 'data-layer-toggle', 'data-view-name', 'data-export-type', 'data-revoke-token', 'data-toggle-webhook', 'data-rotate-webhook', 'data-delete-webhook', 'data-delete-rule', 'data-delete-chemical', 'data-delete-rain', 'data-action']);
     if (!selector) {
       const form = node.closest?.('form[data-form]');
       if (form && node.name) selector = `form[data-form="${CSS.escape(form.dataset.form)}"] [name="${CSS.escape(node.name)}"]`;
@@ -8295,6 +8297,27 @@ export function createFarmEditor(mount, options = {}) {
           <label class="fe-field">Second dose (days after treatment) <input name="dose_days" type="number" min="0" max="3650" inputmode="numeric" placeholder="No second dose"></label>
           <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
           <button type="submit" class="fe-btn fe-small fe-primary">Add rule</button>
+        </form>
+      </section>
+      <section class="fe-layer-box" data-chemicals-box>
+        <div class="fe-block-head"><h2>Chemical stock</h2><small data-chemicals-count></small></div>
+        <div data-chemicals-list class="fe-rules-list"></div>
+        <form class="fe-mini-form" data-form="chemical">
+          <div class="fe-form-row">
+            <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Glyphosate 450"></label>
+            <label class="fe-field">Active ingredient <input name="active_ingredient" maxlength="120" placeholder="Optional"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Batch <input name="batch" maxlength="80" placeholder="Optional"></label>
+            <label class="fe-field">Quantity <input name="quantity" type="number" min="0" step="0.01" inputmode="decimal" required placeholder="0"></label>
+            <label class="fe-field">Unit <select name="unit"><option value="L">L</option><option value="mL">mL</option><option value="kg">kg</option><option value="g">g</option><option value="units">units</option></select></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Low stock level <input name="low_level" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0 = off"></label>
+            <label class="fe-field">Expiry date <input name="expiry_on" type="date"></label>
+          </div>
+          <label class="fe-field">Note <input name="note" maxlength="240" placeholder="Optional note"></label>
+          <button type="submit" class="fe-btn fe-small fe-primary">Add chemical</button>
         </form>
       </section>
       ${manage ? `<section class="fe-layer-box" data-access-box>
@@ -11603,6 +11626,13 @@ export function createFarmEditor(mount, options = {}) {
 
   function dataQualityIssues() {
     const issues = [];
+    const farmInfo = currentFarm() || {};
+    if (!String(farmInfo.pic || '').trim()) {
+      issues.push({ check: 'Farm PIC', item: currentFarmName(), detail: 'Farm PIC is not set. Add it in farm settings for movement records.' });
+    }
+    if (!String(farmInfo.abn || '').trim()) {
+      issues.push({ check: 'Farm ABN', item: currentFarmName(), detail: 'Farm ABN is not set. Add it in farm settings for movement records.' });
+    }
     const nameCount = new Map();
     const nameFirst = new Map();
     for (const feature of state.features) {
@@ -11870,6 +11900,37 @@ export function createFarmEditor(mount, options = {}) {
         <td>${escapeHtml(withdrawalLabel(milk))}</td>
       </tr>`;
     }).join('');
+    const calendar = new Map();
+    for (const record of records) {
+      if (record.kind !== 'treatment') continue;
+      const animal = animalById(Number(record.animal_id));
+      const label = record.animal_name || animal?.name || record.animal_eid || 'Animal';
+      const medicine = record.medicine || 'Treatment';
+      for (const [scope, date] of [['All', record.withdrawal_until], ['Meat', record.meat_withdrawal_until], ['Milk', record.milk_withdrawal_until]]) {
+        if (!date || date < today) continue;
+        if (!calendar.has(date)) calendar.set(date, new Map());
+        const key = `${label}|${medicine}`;
+        const day = calendar.get(date);
+        if (!day.has(key)) day.set(key, { label, medicine, scopes: new Set() });
+        day.get(key).scopes.add(scope);
+      }
+    }
+    const calendarRows = [...calendar.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, entries]) => {
+      const rows = [...entries.values()].map((entry) => {
+        const scopes = [...entry.scopes];
+        const shown = scopes.includes('All') && scopes.length > 1 ? scopes.filter((scope) => scope !== 'All') : scopes;
+        return `${escapeHtml(entry.label)} (${escapeHtml(entry.medicine)} · ${escapeHtml(shown.join(' and '))})`;
+      });
+      return `<tr data-withdrawal-day="${escapeHtml(date)}"><td><strong>${escapeHtml(date)}</strong></td><td>${rows.join('<br>')}</td></tr>`;
+    }).join('');
+    const withdrawalCalendar = calendarRows
+      ? `<section class="fe-report-section" data-withdrawal-calendar><h3>Withdrawal calendar</h3>
+          <div class="fe-report-table-wrap"><table class="fe-report-table">
+            <caption class="fe-sr">Upcoming withdrawal end dates</caption>
+            <thead><tr><th scope="col">Date</th><th scope="col">Animals and products</th></tr></thead>
+            <tbody>${calendarRows}</tbody>
+          </table></div></section>`
+      : '<section class="fe-report-section" data-withdrawal-calendar><h3>Withdrawal calendar</h3><p class="fe-block-hint">No active or upcoming withdrawals.</p></section>';
     const body = data.loading && !animals.length
       ? '<p class="fe-block-hint">Loading livestock records…</p>'
       : animals.length
@@ -11892,6 +11953,7 @@ export function createFarmEditor(mount, options = {}) {
           <button type="button" class="fe-btn fe-ghost" data-report-close data-report-focus="close">Close</button>
         </div>
       </div>
+      ${withdrawalCalendar}
       <section class="fe-report-section">
         <h3>Animals (${animals.length})</h3>
         ${data.loading && animals.length ? '<p class="fe-block-hint">Loading weight and treatment records…</p>' : ''}
@@ -12421,6 +12483,7 @@ export function createFarmEditor(mount, options = {}) {
           </span>
         </label>
         <p class="fe-block-hint" id="fe-eid-field-hint">Keep this field focused when you scan with a USB or Bluetooth keyboard reader.</p>
+        ${!isNew && Array.isArray(animal?.tag_history) && animal.tag_history.length ? `<p class="fe-block-hint" data-tag-history>Old tags: ${animal.tag_history.map((entry) => `${escapeHtml(typeof entry === 'string' ? entry : entry?.eid || '')}${entry?.replaced_on ? ` (replaced ${escapeHtml(entry.replaced_on)})` : ''}`).join(' · ')}</p>` : ''}
         <div class="fe-form-row">
           <label class="fe-field">Name
             <input name="name" value="${escapeHtml(value.name)}" maxlength="80" placeholder="Animal name">
@@ -12547,6 +12610,20 @@ export function createFarmEditor(mount, options = {}) {
             <input name="note" maxlength="2000" required placeholder="e.g. Drench, foot trim">
           </label>
           <button class="fe-btn fe-small fe-primary" type="submit">Add treatment to ${animals.length} ${animals.length === 1 ? 'animal' : 'animals'}</button>
+        </form>
+        <div class="fe-block-head fe-block-sub"><h3>Bulk weight record</h3></div>
+        <form class="fe-bulk-form" data-form="bulk-animal-records">
+          <input type="hidden" name="kind" value="weight">
+          <label class="fe-field">Date
+            <input type="date" name="record_date" value="${todayIso()}" required>
+          </label>
+          <label class="fe-field">Weight (kg)
+            <input name="weight_kg" type="number" min="1" max="10000" step="0.1" inputmode="decimal" required placeholder="e.g. 420">
+          </label>
+          <label class="fe-field">Note (optional)
+            <input name="note" maxlength="240" placeholder="e.g. Weigh day">
+          </label>
+          <button class="fe-btn fe-small fe-primary" type="submit">Add weight to ${animals.length} ${animals.length === 1 ? 'animal' : 'animals'}</button>
         </form>
       </section>`;
   }
@@ -13344,16 +13421,19 @@ export function createFarmEditor(mount, options = {}) {
     const data = new FormData(form);
     const recordDate = String(data.get('record_date') || '');
     const note = String(data.get('note') || '').trim();
-    if (!recordDate) throw new Error('Choose the date for the treatment.');
-    if (!note) throw new Error('Add a note to the treatment record.');
+    const kind = String(data.get('kind') || 'treatment') === 'weight' ? 'weight' : 'treatment';
+    if (!recordDate) throw new Error(`Choose the date for the ${kind}.`);
+    const body = { animal_ids: selected.map((animal) => animal.id), kind, record_date: recordDate, note };
+    if (kind === 'weight') {
+      const weight = Number(data.get('weight_kg'));
+      if (!Number.isFinite(weight) || weight <= 0 || weight > 10000) throw new Error('Enter a weight over 0 up to 10000 kg.');
+      body.weight_kg = weight;
+    } else if (!note) {
+      throw new Error('Add a note to the treatment record.');
+    }
     const result = await request('animal-records', {
       method: 'POST',
-      body: {
-        animal_ids: selected.map((animal) => animal.id),
-        kind: 'treatment',
-        record_date: recordDate,
-        note,
-      },
+      body,
     });
     if (selected.length === 1) {
       const animalId = selected[0].id;
@@ -13365,7 +13445,7 @@ export function createFarmEditor(mount, options = {}) {
       await refreshExtras('animal', animalId);
     }
     renderAll();
-    showToast(`Treatment added to ${selected.length} ${selected.length === 1 ? 'animal' : 'animals'}.`);
+    showToast(`${kind === 'weight' ? 'Weight' : 'Treatment'} added to ${selected.length} ${selected.length === 1 ? 'animal' : 'animals'}.`);
   }
 
   async function bulkEditAnimals(form) {
@@ -13561,7 +13641,7 @@ export function createFarmEditor(mount, options = {}) {
   function syncEidExitField(event) {
     const field = event.target.closest?.('[data-eid-exit-field]');
     if (!field || !state.eidReport.exit) return;
-    if (!['kind', 'move_date', 'note'].includes(field.name)) return;
+    if (!['kind', 'move_date', 'note', 'waybill', 'truck', 'driver'].includes(field.name)) return;
     state.eidReport.exit[field.name] = field.value;
     if (field.name === 'kind' && el.report) {
       const button = el.report.querySelector('form[data-form="eid-exit"] button[type="submit"]');
@@ -13616,7 +13696,10 @@ export function createFarmEditor(mount, options = {}) {
     const kind = String(data.get('kind') || 'sale') === 'transfer' ? 'transfer' : 'sale';
     const moveDate = String(data.get('move_date') || todayIso());
     const note = String(data.get('note') || '').trim();
-    info.exit = { kind, move_date: moveDate, note };
+    const waybill = String(data.get('waybill') || '').trim();
+    const truck = String(data.get('truck') || '').trim();
+    const driver = String(data.get('driver') || '').trim();
+    info.exit = { kind, move_date: moveDate, note, waybill, truck, driver };
     const animals = state.selectedAnimalIds.map(animalById).filter(Boolean);
     if (!animals.length) {
       showToast('Scan or tick at least one animal first.', 'error');
@@ -13629,7 +13712,7 @@ export function createFarmEditor(mount, options = {}) {
     const created = [];
     const failed = [];
     for (const animal of animals) {
-      const body = { animal_id: Number(animal.id), move_date: moveDate, kind, note };
+      const body = { animal_id: Number(animal.id), move_date: moveDate, kind, note, waybill, truck, driver };
       if (animal.withdrawal?.active && WITHDRAWAL_KINDS.includes(kind)) body.confirm_withdrawal = true;
       try {
         const row = await requestMovement('POST', body);
@@ -17314,7 +17397,7 @@ export function createFarmEditor(mount, options = {}) {
   const RESTORE_PREVIEW_ROWS = [
     ['features', 'Areas'], ['animals', 'Animals'], ['records', 'Area records'], ['photos', 'Photos'],
     ['reminders', 'Reminders'], ['animal_records', 'Animal records'], ['animal_movements', 'Movements'],
-    ['rainfall', 'Rainfall records'], ['treatment_rules', 'Treatment rules'], ['saved_views', 'Saved views'],
+    ['rainfall', 'Rainfall records'], ['treatment_rules', 'Treatment rules'], ['chemicals', 'Chemicals'], ['saved_views', 'Saved views'],
     ['history', 'History changes'],
   ];
 
@@ -18572,6 +18655,11 @@ export function createFarmEditor(mount, options = {}) {
       const block = movementDelete.closest('[data-animal-movements]');
       const form = block?.closest('.fe-inspector')?.querySelector('form[data-form="animal-movement"]');
       await deleteAnimalMovement(Number(movementDelete.dataset.deleteMovement), Number(form?.dataset.animalId || state.selectedAnimalIds[0] || 0));
+      return;
+    }
+    const deleteChemicalButton = event.target.closest('[data-delete-chemical]');
+    if (deleteChemicalButton) {
+      await deleteChemical(Number(deleteChemicalButton.dataset.deleteChemical));
       return;
     }
     const deleteRuleButton = event.target.closest('[data-delete-rule]');
@@ -20511,6 +20599,17 @@ export function createFarmEditor(mount, options = {}) {
         <label class="fe-field">Note or destination
           <input name="note" maxlength="240" value="${escapeHtml(row.note || '')}" placeholder="Movement note" list="${escapeHtml(destinationListId)}">
         </label>
+        <div class="fe-form-row">
+          <label class="fe-field">Waybill / NVD number
+            <input name="waybill" maxlength="80" value="${escapeHtml(row.waybill || '')}" placeholder="e.g. NVD 12345">
+          </label>
+          <label class="fe-field">Truck / trailer
+            <input name="truck" maxlength="80" value="${escapeHtml(row.truck || '')}" placeholder="Registration or trailer">
+          </label>
+        </div>
+        <label class="fe-field">Driver / carrier
+          <input name="driver" maxlength="80" value="${escapeHtml(row.driver || '')}" placeholder="Driver or transport company">
+        </label>
         <div class="fe-form-actions">
           <button class="fe-btn fe-small fe-primary" type="submit">Save movement</button>
           <button class="fe-btn fe-small fe-ghost" type="button" data-cancel-movement-edit>Cancel</button>
@@ -20528,7 +20627,7 @@ export function createFarmEditor(mount, options = {}) {
       }
       const label = `${String(row.kind || 'move')} movement on ${row.move_date || ''}`.trim();
       return `<li class="fe-movement-row">
-        <span><strong>${escapeHtml(row.move_date || '')}</strong> · ${escapeHtml(String(row.kind || 'move'))}${row.from_area_id ? ` · from ${escapeHtml(areaName(Number(row.from_area_id)))}` : ''}${row.to_area_id ? ` · to ${escapeHtml(areaName(Number(row.to_area_id)))}` : ''}${row.note ? ` · ${escapeHtml(row.note)}` : ''}</span>
+        <span><strong>${escapeHtml(row.move_date || '')}</strong> · ${escapeHtml(String(row.kind || 'move'))}${row.from_area_id ? ` · from ${escapeHtml(areaName(Number(row.from_area_id)))}` : ''}${row.to_area_id ? ` · to ${escapeHtml(areaName(Number(row.to_area_id)))}` : ''}${row.note ? ` · ${escapeHtml(row.note)}` : ''}${row.waybill ? ` · waybill ${escapeHtml(row.waybill)}` : ''}${row.truck ? ` · truck ${escapeHtml(row.truck)}` : ''}${row.driver ? ` · driver ${escapeHtml(row.driver)}` : ''}</span>
         <span class="fe-movement-actions">
           ${state.permissions.edit ? `<button type="button" class="fe-btn fe-small fe-ghost" data-edit-movement="${row.id}" aria-label="Edit ${escapeHtml(label)}">Edit</button>` : ''}
           ${state.permissions.delete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-movement="${row.id}" aria-label="Delete ${escapeHtml(label)}">Delete</button>` : ''}
@@ -20555,6 +20654,17 @@ export function createFarmEditor(mount, options = {}) {
             <input name="note" maxlength="240" placeholder="Move, birth, purchase, sale, death or transfer note" list="${escapeHtml(destinationListId)}">
           </label>
         </div>
+        <div class="fe-form-row">
+          <label class="fe-field">Waybill / NVD number
+            <input name="waybill" maxlength="80" placeholder="Optional for sales and transfers">
+          </label>
+          <label class="fe-field">Truck / trailer
+            <input name="truck" maxlength="80" placeholder="Optional">
+          </label>
+        </div>
+        <label class="fe-field">Driver / carrier
+          <input name="driver" maxlength="80" placeholder="Optional">
+        </label>
         <button type="submit" class="fe-btn fe-small fe-ghost">Add movement</button>
       </form>` : ''}
       ${movementDestinationDatalist(destinationListId)}
@@ -20574,6 +20684,9 @@ export function createFarmEditor(mount, options = {}) {
       kind: String(data.get('kind') || 'move'),
       to_area_id: toArea === '' ? null : Number(toArea),
       note: String(data.get('note') || '').trim(),
+      waybill: String(data.get('waybill') || '').trim(),
+      truck: String(data.get('truck') || '').trim(),
+      driver: String(data.get('driver') || '').trim(),
     };
   }
 
@@ -21521,7 +21634,7 @@ export function createFarmEditor(mount, options = {}) {
       </div>
       ${filters.from || filters.to || filters.kind || filters.status ? '<button type="button" class="fe-btn fe-small fe-ghost" data-action="eid-filter-clear">Clear filters</button>' : ''}
     </section>`;
-    const exit = info.exit || { kind: 'sale', move_date: '', note: '' };
+    const exit = info.exit || { kind: 'sale', move_date: '', note: '', waybill: '', truck: '', driver: '' };
     const exitKind = exit.kind === 'transfer' ? 'transfer' : 'sale';
     const exitForm = state.permissions.edit && !state.readOnly ? `<section class="fe-report-section fe-eid-exit" data-eid-exit-section>
       <h3>Record sale or transfer</h3>
@@ -21539,6 +21652,17 @@ export function createFarmEditor(mount, options = {}) {
         </div>
         <label class="fe-field">Destination or note (sale yard, abattoir or property)
           <input name="note" data-eid-exit-field data-report-focus="eid-exit-note" list="fe-eid-destination-options" maxlength="240" value="${escapeHtml(exit.note || '')}" placeholder="Sale yard, abattoir or property">
+        </label>
+        <div class="fe-form-row">
+          <label class="fe-field">Waybill / NVD number
+            <input name="waybill" data-eid-exit-field data-report-focus="eid-exit-waybill" maxlength="80" value="${escapeHtml(exit.waybill || '')}" placeholder="e.g. NVD 12345">
+          </label>
+          <label class="fe-field">Truck / trailer
+            <input name="truck" data-eid-exit-field data-report-focus="eid-exit-truck" maxlength="80" value="${escapeHtml(exit.truck || '')}" placeholder="Registration or trailer">
+          </label>
+        </div>
+        <label class="fe-field">Driver / carrier
+          <input name="driver" data-eid-exit-field data-report-focus="eid-exit-driver" maxlength="80" value="${escapeHtml(exit.driver || '')}" placeholder="Driver or transport company">
         </label>
         <button type="submit" class="fe-btn fe-primary fe-eid-exit-submit" data-report-focus="eid-exit-submit"${selectedCount ? '' : ' disabled'}>Record ${exitKind} for selected animals (${selectedCount})</button>
         <p class="fe-block-hint">${selectedCount ? `This adds one movement to each of the ${selectedCount} selected ${selectedCount === 1 ? 'animal' : 'animals'} and updates status.` : 'Scan or tick animals to select them first.'}</p>
@@ -21575,6 +21699,9 @@ export function createFarmEditor(mount, options = {}) {
           <td data-label="From">${escapeHtml(row.from_area_name || '—')}</td>
           <td data-label="To">${escapeHtml(row.to_area_name || '—')}</td>
           <td data-label="Note">${escapeHtml(row.note || '')}</td>
+          <td data-label="Waybill">${escapeHtml(row.waybill || '—')}</td>
+          <td data-label="Truck">${escapeHtml(row.truck || '—')}</td>
+          <td data-label="Driver">${escapeHtml(row.driver || '—')}</td>
         </tr>`).join('');
         const recordRows = entry.records.map((row) => {
           const detail = row.kind === 'weight'
@@ -21600,7 +21727,7 @@ export function createFarmEditor(mount, options = {}) {
           <summary data-report-focus="eid-animal-${index}">${escapeHtml(a.name || 'Unnamed')} · eID ${escapeHtml(a.eid || '—')} · ${escapeHtml(healthLabel(a.health))}${healthNotes}</summary>
           <h4>Movements</h4>
           ${movementRows
-            ? `<div class="fe-report-table-wrap"><table class="fe-report-table"><caption class="fe-sr">Movements for ${escapeHtml(a.name || a.eid || 'animal')}</caption><thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">From area</th><th scope="col">To area</th><th scope="col">Note (property or destination)</th></tr></thead><tbody>${movementRows}</tbody></table></div>`
+            ? `<div class="fe-report-table-wrap"><table class="fe-report-table"><caption class="fe-sr">Movements for ${escapeHtml(a.name || a.eid || 'animal')}</caption><thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">From area</th><th scope="col">To area</th><th scope="col">Note (property or destination)</th><th scope="col">Waybill / NVD</th><th scope="col">Truck</th><th scope="col">Driver</th></tr></thead><tbody>${movementRows}</tbody></table></div>`
             : '<p class="fe-block-hint">No movements recorded.</p>'}
           <h4>Treatments and weights</h4>
           ${recordRows
@@ -21641,6 +21768,7 @@ export function createFarmEditor(mount, options = {}) {
       'eid', 'name', 'species', 'sex', 'status', 'area', 'health', 'health_notes',
       'meat_withdrawal_until', 'milk_withdrawal_until', 'movement_count',
       'last_movement_date', 'last_movement_kind', 'last_movement_from', 'last_movement_to', 'last_movement_note',
+      'last_movement_waybill', 'last_movement_truck', 'last_movement_driver',
       'treatment_count', 'last_treatment_date',
     ].join(',')];
     for (const entry of entries) {
@@ -21654,7 +21782,7 @@ export function createFarmEditor(mount, options = {}) {
         a.withdrawal?.meat_until || (a.withdrawal?.active ? a.withdrawal.until : '') || '',
         a.withdrawal?.milk_until || '',
         entry.movements.length, last.move_date, last.kind ? movementKindLabel(last.kind) : '',
-        last.from_area_name, last.to_area_name, last.note,
+        last.from_area_name, last.to_area_name, last.note, last.waybill, last.truck, last.driver,
         treatmentCount, lastTreatment.record_date || '',
       ].map(csvCell).join(','));
     }
@@ -21667,7 +21795,7 @@ export function createFarmEditor(mount, options = {}) {
     const { entries } = currentEidEntries();
     const lines = [[
       'eid', 'name', 'species', 'sex', 'status', 'area', 'health', 'record_type', 'date', 'kind',
-      'detail', 'from_area', 'to_area', 'note', 'meat_withdrawal_until', 'milk_withdrawal_until',
+      'detail', 'from_area', 'to_area', 'note', 'waybill', 'truck', 'driver', 'meat_withdrawal_until', 'milk_withdrawal_until',
     ].join(',')];
     for (const entry of entries) {
       const a = entry.animal;
@@ -21675,12 +21803,12 @@ export function createFarmEditor(mount, options = {}) {
       const milk = a.withdrawal?.milk_until || '';
       const base = [a.eid, a.name, a.species, eidSexLabel(a.sex), a.status || 'active', areaName(a.area_id), healthLabel(a.health)];
       if (!entry.movements.length && !entry.records.length) {
-        lines.push([...base, '', '', '', '', '', '', '', '', meat, milk].map(csvCell).join(','));
+        lines.push([...base, '', '', '', '', '', '', '', '', '', '', meat, milk].map(csvCell).join(','));
       }
       for (const row of entry.movements) {
         lines.push([
           ...base, 'movement', row.move_date, movementKindLabel(row.kind), '',
-          row.from_area_name || '', row.to_area_name || '', row.note || '', meat, milk,
+          row.from_area_name || '', row.to_area_name || '', row.note || '', row.waybill || '', row.truck || '', row.driver || '', meat, milk,
         ].map(csvCell).join(','));
       }
       for (const row of entry.records) {
@@ -21688,7 +21816,7 @@ export function createFarmEditor(mount, options = {}) {
           ? `${row.weight_kg ?? ''} kg`
           : [row.medicine, row.dose].filter(Boolean).join(' · ');
         lines.push([
-          ...base, 'record', row.record_date, animalRecordKindLabel(row.kind), detail, '', '', row.note || '',
+          ...base, 'record', row.record_date, animalRecordKindLabel(row.kind), detail, '', '', row.note || '', '', '', '',
           row.meat_withdrawal_until || meat, row.milk_withdrawal_until || milk,
         ].map(csvCell).join(','));
       }
@@ -22779,6 +22907,29 @@ export function createFarmEditor(mount, options = {}) {
           <span class="fe-weather-alert-detail">${escapeHtml(alert.detail || '')}</span>
         </li>`;
         }).join('')}</ul>${hiddenAlerts > 0 ? `<p class="fe-weather-alert-more">${hiddenAlerts} more ${hiddenAlerts === 1 ? 'row' : 'rows'} not shown.</p>` : ''}` : '';
+    const now = Date.now();
+    const currentAt = Date.parse(current.at || '');
+    const sprayStart = Number.isFinite(currentAt) ? Math.max(currentAt, now) : now;
+    const sprayWindows = items.filter((item) => {
+      const at = Date.parse(item?.at || '');
+      if (!Number.isFinite(at) || at < sprayStart || at - sprayStart >= 86400000) return false;
+      const wind = Number(item?.wind_kmh);
+      const gust = Number(item?.gust_kmh);
+      const rain = Number(item?.rain_mm);
+      const pop = Number(item?.pop);
+      if (!Number.isFinite(wind) || wind > 16) return false;
+      if (item?.gust_kmh != null && Number.isFinite(gust) && gust > 29) return false;
+      if (Number.isFinite(rain) && rain >= 1) return false;
+      if (Number.isFinite(pop) && pop >= 50) return false;
+      return true;
+    });
+    const sprayList = sprayWindows.length
+      ? `<ul class="fe-weather-spray-list">${sprayWindows.map((item) => `<li>${escapeHtml(weatherTimeLabel(item.at, zone))} · ${escapeHtml(weatherTemp(item.temp_c, ' °C'))} · wind ${escapeHtml(String(Math.round(Number(item.wind_kmh))))} km/h${item.gust_kmh != null ? ` · gust ${escapeHtml(String(Math.round(Number(item.gust_kmh))))} km/h` : ''}${item.pop != null ? ` · rain ${escapeHtml(String(item.pop))}%` : ''}</li>`).join('')}</ul>`
+      : '<p class="fe-block-hint">No calm spray windows in the next 24 hours.</p>';
+    const sprayDetails = `<details class="fe-weather-more fe-weather-spray" data-spray-windows>
+        <summary>Spray windows (${sprayWindows.length})</summary>
+        <div class="fe-weather-more-body"><p class="fe-weather-more-title">Next 24 hours · wind up to 16 km/h, gusts up to 29 km/h, low rain risk</p>${sprayList}</div>
+      </details>`;
     const details = (extra.length || items.length) ? `<details class="fe-weather-more">
         <summary>More forecast</summary>
         <div class="fe-weather-more-body">
@@ -22803,6 +22954,7 @@ export function createFarmEditor(mount, options = {}) {
           ${wind ? `<span class="fe-weather-wind">Wind: ${escapeHtml(wind)}</span>` : ''}
         </div>
         ${alertList}
+        ${sprayDetails}
         <ol class="fe-weather-days" aria-label="${dayLabel}">${dayRows || '<li class="fe-weather-day">No daily forecast.</li>'}</ol>
         ${weatherGraphSvg(current, compact)}
         ${details}
@@ -22956,6 +23108,7 @@ export function createFarmEditor(mount, options = {}) {
       jobs.push(request('api-tokens').then((rows) => { state.apiTokens = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       jobs.push(request('webhooks').then((rows) => { state.webhooks = Array.isArray(rows) ? rows : []; }).catch(() => {}));
     }
+    jobs.push(request('chemicals').then((rows) => { state.chemicals = Array.isArray(rows) ? rows : []; }).catch(() => {}));
     jobs.push(request('weather-settings').then((result) => {
       state.weatherSettings = result || { configured: false };
     }).catch(() => { state.weatherSettings = { configured: false }; }));
@@ -23052,6 +23205,23 @@ export function createFarmEditor(mount, options = {}) {
         }
       }
     }
+    const chemicalsBox = panel.querySelector('[data-chemicals-list]');
+    if (chemicalsBox) {
+      const chemicals = state.chemicals || [];
+      const countNode = panel.querySelector('[data-chemicals-count]');
+      const today = todayIso();
+      const soon = addDays(today, 30);
+      if (countNode) countNode.textContent = `${chemicals.length} ${chemicals.length === 1 ? 'item' : 'items'}`;
+      chemicalsBox.innerHTML = chemicals.length
+        ? chemicals.map((row) => {
+          const low = Number(row.low_level) > 0 && Number(row.quantity) <= Number(row.low_level);
+          const expired = row.expiry_on && String(row.expiry_on) < today;
+          const expiring = row.expiry_on && !expired && String(row.expiry_on) <= soon;
+          const flags = [low ? 'Low stock' : '', expired ? 'Expired' : '', expiring ? `Expires ${row.expiry_on}` : ''].filter(Boolean);
+          return `<div class="fe-rule-row" data-chemical-row="${row.id}"><span><strong>${escapeHtml(row.name)}</strong> · ${escapeHtml(String(Number(row.quantity).toFixed(2)))} ${escapeHtml(row.unit)}${row.active_ingredient ? ` · ${escapeHtml(row.active_ingredient)}` : ''}${row.batch ? ` · batch ${escapeHtml(row.batch)}` : ''}${row.expiry_on ? ` · expiry ${escapeHtml(row.expiry_on)}` : ''}${row.low_level > 0 ? ` · low level ${escapeHtml(String(Number(row.low_level).toFixed(2)))} ${escapeHtml(row.unit)}` : ''}${row.note ? ` · ${escapeHtml(row.note)}` : ''}${flags.length ? ` · <em class="fe-stock-warning">${escapeHtml(flags.join(' · '))}</em>` : ''}</span><button type="button" class="fe-btn fe-small fe-ghost" data-delete-chemical="${row.id}" aria-label="Delete chemical ${escapeHtml(row.name)}">Delete</button></div>`;
+        }).join('')
+        : '<p class="fe-block-hint">No chemicals in stock. Add a product to track quantity, low stock and expiry.</p>';
+    }
     const rulesBox = panel.querySelector('[data-treatment-rules-list]');
     if (rulesBox) {
       const rules = state.treatmentRules || [];
@@ -23132,7 +23302,8 @@ export function createFarmEditor(mount, options = {}) {
             : focusSelector.startsWith('[data-delete-webhook') ? 'form[data-form="webhook"] input[name="label"]'
               : focusSelector.startsWith('[data-delete-rule') ? 'form[data-form="treatment-rule"] input[name="species"]'
                 : focusSelector.startsWith('[data-delete-rain') ? 'form[data-form="rainfall"] input[name="rain_date"]'
-                  : '';
+                  : focusSelector.startsWith('[data-delete-chemical') ? 'form[data-form="chemical"] input[name="name"]'
+                    : '';
       restoreFocusTarget(panel, focusSelector, -1, fallback);
     }
   }
@@ -23265,6 +23436,38 @@ export function createFarmEditor(mount, options = {}) {
       state.treatmentRules = (state.treatmentRules || []).filter((rule) => Number(rule.id) !== Number(id));
       renderLayersExtras();
       showToast('Treatment rule deleted.');
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
+  }
+
+  async function addChemical(form) {
+    const data = new FormData(form);
+    const created = await request('chemicals', {
+      method: 'POST',
+      body: {
+        name: String(data.get('name') || '').trim(),
+        active_ingredient: String(data.get('active_ingredient') || '').trim(),
+        batch: String(data.get('batch') || '').trim(),
+        quantity: Number(data.get('quantity') || 0),
+        unit: String(data.get('unit') || 'L'),
+        low_level: Number(data.get('low_level') || 0),
+        expiry_on: String(data.get('expiry_on') || '').trim() || null,
+        note: String(data.get('note') || '').trim(),
+      },
+    });
+    if (created) state.chemicals = [...(state.chemicals || []), created].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    form.reset();
+    renderLayersExtras();
+    showToast('Chemical added to stock.');
+  }
+
+  async function deleteChemical(id) {
+    try {
+      await request('chemicals', { method: 'DELETE', id });
+      state.chemicals = (state.chemicals || []).filter((row) => Number(row.id) !== Number(id));
+      renderLayersExtras();
+      showToast('Chemical removed from stock.');
     } catch (error) {
       showToast(error.message, 'error');
     }
@@ -23649,6 +23852,7 @@ export function createFarmEditor(mount, options = {}) {
     if (submit) submit.disabled = true;
     try {
       if (form.dataset.form === 'treatment-rule') await addTreatmentRule(form);
+      else if (form.dataset.form === 'chemical') await addChemical(form);
       else if (form.dataset.form === 'rainfall') await addRainfall(form);
       else if (form.dataset.form === 'api-token') await createApiToken(form);
       else if (form.dataset.form === 'webhook') await addWebhook(form);
