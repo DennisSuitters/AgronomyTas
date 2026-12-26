@@ -3,7 +3,7 @@ Options -Indexes
   RewriteEngine On
 
   # Private folders and files.
-  RewriteRule ^(?:lib|bin|tests|uploads/login)(?:/|$) - [F,L]
+  RewriteRule ^(?:lib|bin|tests|updates|uploads/login)(?:/|$) - [F,L]
   # The source page loads the toast files through the vendor/aurora-toasts
   # link. Other files in that folder stay closed.
   RewriteRule ^vendor/aurora-toasts/(?!(?:auroratoasts|aurora-toastr)\.(?:mjs|js|css)$) - [F,L]

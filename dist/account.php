@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/lib/FarmRuntime.php';
 require_once __DIR__ . '/lib/FarmPage.php';
+require_once __DIR__ . '/lib/FarmUpdater.php';
 
 $config = FarmRuntime::loadConfig();
 $base = FarmRuntime::baseUrl($config);
@@ -12,6 +13,8 @@ $user = FarmRuntime::requireLogin($access);
 $account = $accounts->userByUsername((string) $user['username']);
 $isManager = ($user['role'] ?? '') === 'manager';
 $isDemo = ($user['role'] ?? '') === 'demo';
+$updater = new FarmUpdater();
+$updateCheck = is_array($_SESSION['farm_update_check'] ?? null) ? $_SESSION['farm_update_check'] : null;
 $error = '';
 $badBackground = false;
 $ip = FarmRuntime::clientIp();
@@ -173,6 +176,38 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 header('Location: ' . $base . 'account', true, 303);
                 exit;
             }
+            if ($action === 'update_check' || $action === 'update_upload') {
+                if (!$isManager) {
+                    $errorStatus = 403;
+                    throw new RuntimeException('Only a manager can update the app.');
+                }
+                if ($action === 'update_check') {
+                    $result = $updater->check();
+                    $_SESSION['farm_update_check'] = $result;
+                    FarmRuntime::flash(
+                        'ok',
+                        !empty($result['update_available'])
+                            ? 'Update available: v' . $result['latest'] . ' (installed v' . $result['current'] . '). Download the release from GitHub, then upload the archive below.'
+                            : 'This copy is up to date: v' . $result['current'] . '.'
+                    );
+                    header('Location: ' . $base . 'account#updates', true, 303);
+                    exit;
+                }
+                $result = $updater->installUpload(is_array($_FILES['package'] ?? null) ? $_FILES['package'] : []);
+                unset($_SESSION['farm_update_check']);
+                $from = (string) ($result['from'] ?? '');
+                $to = (string) ($result['to'] ?? '');
+                $store->audit(
+                    (string) $user['username'],
+                    'app_update',
+                    'Updated the app from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to,
+                    0,
+                    $ip
+                );
+                FarmRuntime::flash('ok', 'Updated from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to . '. The uploaded archive was removed.');
+                header('Location: ' . $base . 'account#updates', true, 303);
+                exit;
+            }
             throw new RuntimeException('Unknown settings action.');
         } catch (Throwable $exception) {
             $error = $exception->getMessage();
@@ -274,6 +309,36 @@ if ($error !== '') {
             <div class="actions">
                 <button type="submit" class="btn">Save features</button>
                 <a href="<?= $base ?>users">Manage users</a>
+            </div>
+        </form>
+    </section>
+
+    <section class="page-card" id="updates" aria-labelledby="updates-title">
+        <h2 id="updates-title">Updates</h2>
+        <p class="hint">Check the GitHub repository for the latest release. Download the full release archive from GitHub and upload it here. The app uses the files in <code>dist/</code> from the archive to update this copy, then removes the uploaded archive from the <code>updates/</code> folder.</p>
+        <p><strong>Installed version:</strong> v<?= FarmPage::escape($updater->currentVersion()) ?></p>
+        <?php if ($updateCheck !== null): ?>
+        <p role="status"><strong>GitHub check:</strong> latest release v<?= FarmPage::escape((string) ($updateCheck['latest'] ?? '')) ?> ·
+            <?= !empty($updateCheck['update_available']) ? 'Update available.' : 'This copy is up to date.' ?>
+            <a href="<?= FarmPage::escape((string) ($updateCheck['url'] ?? $updater->releasesUrl())) ?>" target="_blank" rel="noopener noreferrer">Open release on GitHub</a></p>
+        <?php endif; ?>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="action" value="update_check">
+            <div class="actions">
+                <button type="submit" class="btn">Check GitHub for updates</button>
+                <a href="<?= FarmPage::escape($updater->releasesUrl()) ?>" target="_blank" rel="noopener noreferrer">Releases on GitHub</a>
+            </div>
+        </form>
+        <form method="post" action="<?= $base ?>account" enctype="multipart/form-data" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="action" value="update_upload">
+            <label class="field">Release archive (.zip)
+                <input name="package" type="file" accept=".zip,application/zip" required>
+                <small>Upload the full ZIP from GitHub. The app keeps <code>config.local.php</code>, uploads, backups and the <code>updates/</code> folder.</small>
+            </label>
+            <div class="actions">
+                <button type="submit" class="btn">Upload and update</button>
             </div>
         </form>
     </section>

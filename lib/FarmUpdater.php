@@ -1,0 +1,334 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Checks GitHub for releases and applies an uploaded release archive.
+ * The archive must hold the built app in a dist/ folder. Only that folder is
+ * copied to the app root. Local config, uploads, backups and updates stay.
+ */
+final class FarmUpdater
+{
+    public const REPOSITORY = 'DennisSuitters/AgronomyTas';
+    private const MAX_ARCHIVE_FILES = 2000;
+    private const MAX_UNPACKED_BYTES = 250 * 1024 * 1024;
+
+    private string $root;
+    private string $repository;
+
+    public function __construct(?string $root = null, string $repository = self::REPOSITORY)
+    {
+        $this->root = rtrim($root !== null ? $root : dirname(__DIR__), '/\\');
+        $repository = trim($repository);
+        $this->repository = preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repository) === 1
+            ? $repository : self::REPOSITORY;
+    }
+
+    public function currentVersion(): string
+    {
+        foreach (['/VERSION', '/dist/VERSION'] as $relative) {
+            $file = $this->root . $relative;
+            if (is_file($file)) {
+                $version = ltrim(trim((string) @file_get_contents($file)), 'vV');
+                if ($version !== '') {
+                    return $version;
+                }
+            }
+        }
+        return '';
+    }
+
+    public function releasesUrl(): string
+    {
+        return 'https://github.com/' . $this->repository . '/releases';
+    }
+
+    /** Check the latest GitHub release for this repository. */
+    public function check(): array
+    {
+        return $this->releaseStatus($this->fetchLatestRelease());
+    }
+
+    /** Compare one GitHub release payload with the installed version. */
+    public function releaseStatus(array $release): array
+    {
+        $tag = ltrim(trim((string) ($release['tag_name'] ?? $release['name'] ?? '')), 'vV');
+        if ($tag === '') {
+            throw new RuntimeException('GitHub did not return a release version.');
+        }
+        $current = $this->currentVersion();
+        $url = trim((string) ($release['html_url'] ?? ''));
+        if ($url === '' || preg_match('#^https://github\.com/#i', $url) !== 1) {
+            $url = $this->releasesUrl();
+        }
+        return [
+            'current' => $current,
+            'latest' => $tag,
+            'update_available' => $current === '' || version_compare($tag, $current, '>'),
+            'url' => $url,
+        ];
+    }
+
+    /** Save an uploaded release ZIP in updates/, apply dist/ and remove the ZIP. */
+    public function installUpload(array $file): array
+    {
+        $error = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($error !== UPLOAD_ERR_OK) {
+            $message = match ($error) {
+                UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'The archive is larger than the server upload limit.',
+                UPLOAD_ERR_NO_FILE => 'Choose a release archive file.',
+                UPLOAD_ERR_PARTIAL => 'The upload did not finish. Try again.',
+                default => 'The archive could not be uploaded.',
+            };
+            throw new RuntimeException($message);
+        }
+        $name = (string) ($file['name'] ?? '');
+        if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== 'zip') {
+            throw new RuntimeException('Upload the release ZIP file from GitHub.');
+        }
+        $temporary = (string) ($file['tmp_name'] ?? '');
+        if ($temporary === '' || !is_uploaded_file($temporary)) {
+            throw new RuntimeException('The archive could not be uploaded.');
+        }
+        $target = $this->updatesDir() . '/package-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(6)) . '.zip';
+        if (!move_uploaded_file($temporary, $target)) {
+            throw new RuntimeException('Could not save the uploaded archive in the updates folder.');
+        }
+        return $this->installArchive($target);
+    }
+
+    /** Apply a release ZIP in updates/ and remove it when done. */
+    public function installArchive(string $archivePath): array
+    {
+        if (!is_file($archivePath)) {
+            throw new RuntimeException('The release archive was not found.');
+        }
+        if (strtolower(pathinfo($archivePath, PATHINFO_EXTENSION)) !== 'zip') {
+            throw new RuntimeException('Upload the release ZIP file from GitHub.');
+        }
+        if (!class_exists('ZipArchive')) {
+            throw new RuntimeException('The PHP Zip extension is needed to open the update archive.');
+        }
+        $updatesDir = $this->updatesDir();
+        $realArchive = realpath($archivePath);
+        if ($realArchive === false || dirname($realArchive) !== realpath($updatesDir)) {
+            throw new RuntimeException('The release archive must be in the updates folder.');
+        }
+        $archivePath = $realArchive;
+        $zip = new ZipArchive();
+        $opened = false;
+        $extractDir = $updatesDir . '/extract-' . bin2hex(random_bytes(8));
+        try {
+            if ($zip->open($archivePath) !== true) {
+                throw new RuntimeException('The file is not a valid ZIP archive.');
+            }
+            $opened = true;
+            $this->validateArchive($zip);
+            if (!mkdir($extractDir, 0775, true) && !is_dir($extractDir)) {
+                throw new RuntimeException('Could not create a temporary folder in updates/.');
+            }
+            if (!$zip->extractTo($extractDir)) {
+                throw new RuntimeException('The update archive could not be unpacked.');
+            }
+            $zip->close();
+            $opened = false;
+            $dist = $this->findDistDir($extractDir);
+            if ($dist === null) {
+                throw new RuntimeException('The archive does not contain a dist folder with the app files.');
+            }
+            $from = $this->currentVersion();
+            $to = $this->versionFromDir($dist);
+            $this->copyDist($dist, $this->root);
+            return ['from' => $from, 'to' => $to];
+        } finally {
+            if ($opened) {
+                @$zip->close();
+            }
+            $this->removeDir($extractDir);
+            @unlink($archivePath);
+        }
+    }
+
+    private function fetchLatestRelease(): array
+    {
+        $url = 'https://api.github.com/repos/' . $this->repository . '/releases/latest';
+        $headers = [
+            'Accept: application/vnd.github+json',
+            'User-Agent: AgronomyTas-Updater',
+            'X-GitHub-Api-Version: 2022-11-28',
+        ];
+        $status = 0;
+        $body = '';
+        if (function_exists('curl_init')) {
+            $curl = curl_init($url);
+            curl_setopt_array($curl, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT => 8,
+                CURLOPT_HTTPHEADER => $headers,
+            ]);
+            $result = curl_exec($curl);
+            $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+            curl_close($curl);
+            if (!is_string($result)) {
+                throw new RuntimeException('Could not reach GitHub. Check the network connection and try again.');
+            }
+            $body = $result;
+        } else {
+            $context = stream_context_create([
+                'http' => [
+                    'method' => 'GET',
+                    'header' => implode("\r\n", $headers),
+                    'timeout' => 8,
+                    'ignore_errors' => true,
+                ],
+            ]);
+            $result = @file_get_contents($url, false, $context);
+            if (!is_string($result)) {
+                throw new RuntimeException('Could not reach GitHub. Check the network connection and try again.');
+            }
+            $body = $result;
+            $responseHeaders = is_array($http_response_header ?? null) ? $http_response_header : [];
+            if (isset($responseHeaders[0]) && preg_match('/\s(\d{3})\s/', (string) $responseHeaders[0], $match)) {
+                $status = (int) $match[1];
+            }
+        }
+        if ($status === 404) {
+            throw new RuntimeException('No GitHub release was found for ' . $this->repository . '.');
+        }
+        if ($status < 200 || $status >= 300) {
+            throw new RuntimeException('GitHub update check failed (HTTP ' . $status . '). Try again later.');
+        }
+        $data = json_decode($body, true);
+        if (!is_array($data) || trim((string) ($data['tag_name'] ?? '')) === '') {
+            throw new RuntimeException('GitHub did not return a release.');
+        }
+        return $data;
+    }
+
+    private function updatesDir(): string
+    {
+        $dir = $this->root . '/updates';
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new RuntimeException('Could not create the updates folder. Check the folder permissions.');
+        }
+        $guard = $dir . '/.htaccess';
+        if (!is_file($guard)) {
+            @file_put_contents($guard, "Require all denied\n");
+        }
+        return $dir;
+    }
+
+    private function validateArchive(ZipArchive $zip): void
+    {
+        if ($zip->numFiles < 1 || $zip->numFiles > self::MAX_ARCHIVE_FILES) {
+            throw new RuntimeException('The update archive has too many files or is empty.');
+        }
+        $total = 0;
+        for ($index = 0; $index < $zip->numFiles; $index++) {
+            $stat = $zip->statIndex($index);
+            $name = str_replace('\\', '/', (string) ($stat['name'] ?? ''));
+            if ($name === '' || str_contains($name, "\0") || str_starts_with($name, '/')
+                || preg_match('#^[A-Za-z]:/#', $name) === 1
+                || preg_match('#(^|/)\.\.(/|$)#', $name) === 1) {
+                throw new RuntimeException('The update archive has an unsafe file path.');
+            }
+            $total += max(0, (int) ($stat['size'] ?? 0));
+            if ($total > self::MAX_UNPACKED_BYTES) {
+                throw new RuntimeException('The update archive is too large to unpack.');
+            }
+            $opsys = 0;
+            $attributes = 0;
+            if ($zip->getExternalAttributesIndex($index, $opsys, $attributes)
+                && $opsys === ZipArchive::OPSYS_UNIX
+                && (($attributes >> 16) & 0170000) === 0120000) {
+                throw new RuntimeException('The update archive contains a symbolic link.');
+            }
+        }
+    }
+
+    private function findDistDir(string $extractDir): ?string
+    {
+        $candidates = [];
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($extractDir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST
+        );
+        foreach ($iterator as $item) {
+            if (!$item->isDir() || $item->getFilename() !== 'dist') {
+                continue;
+            }
+            $path = $item->getPathname();
+            if (!is_file($path . '/api.php') || !is_file($path . '/index.php')
+                || !is_file($path . '/farm-editor.js') || !is_file($path . '/farm-editor.css')
+                || !is_file($path . '/lib/FarmStore.php') || !is_file($path . '/VERSION')) {
+                continue;
+            }
+            $relative = trim(str_replace('\\', '/', substr($path, strlen($extractDir))), '/');
+            $candidates[] = [substr_count($relative, '/'), $path];
+        }
+        if ($candidates === []) {
+            return null;
+        }
+        usort($candidates, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
+        return $candidates[0][1];
+    }
+
+    private function versionFromDir(string $distDir): string
+    {
+        $version = ltrim(trim((string) @file_get_contents($distDir . '/VERSION')), 'vV');
+        if ($version === '' || preg_match('/^[0-9A-Za-z][0-9A-Za-z._-]{0,39}$/', $version) !== 1) {
+            throw new RuntimeException('The archive has no valid VERSION file in dist/.');
+        }
+        return $version;
+    }
+
+    private function copyDist(string $source, string $destination): void
+    {
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST
+        );
+        foreach ($iterator as $item) {
+            $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($source) + 1));
+            if ($relative === '' || $relative === 'config.local.php' || str_starts_with($relative, '.git/')
+                || $relative === 'updates' || str_starts_with($relative, 'updates/')) {
+                continue;
+            }
+            $target = $destination . '/' . $relative;
+            if ($item->isDir()) {
+                if (!is_dir($target) && !mkdir($target, 0775, true) && !is_dir($target)) {
+                    throw new RuntimeException('Could not create the updated folder: ' . $relative);
+                }
+                continue;
+            }
+            $parent = dirname($target);
+            if (!is_dir($parent) && !mkdir($parent, 0775, true) && !is_dir($parent)) {
+                throw new RuntimeException('Could not create the updated folder: ' . $relative);
+            }
+            if (!copy($item->getPathname(), $target)) {
+                throw new RuntimeException('Could not write the updated file: ' . $relative);
+            }
+            @chmod($target, is_executable($item->getPathname()) ? 0755 : 0644);
+        }
+    }
+
+    private function removeDir(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        $items = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($items as $item) {
+            if ($item->isDir()) {
+                @rmdir($item->getPathname());
+            } else {
+                @unlink($item->getPathname());
+            }
+        }
+        @rmdir($dir);
+    }
+}

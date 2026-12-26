@@ -191,8 +191,8 @@ to the install page or the sign-in page when needed. The login page has a
 - **For documentation:** `/docs` and `/docs/{slug}` (`docs.php`) serve public help pages matching the login page style and linked from the login page, guest header, main menu and footer. The `example-farm` page explains the seeded photos, share links, backup snapshot, API token, webhook and alert history. Headings get stable IDs with copy-link anchors, and wide docs tables are focusable scroll regions. The getting-started page includes an Nginx example.
 - **Settings page:** `account.php` lets a user choose a theme (Light, Dark or
   High contrast). Managers also see the **Site settings** group with the feature
-  flags, weather API key, login page background and **Farm tools** editor
-  preferences, backup and offline controls. User details, passwords and email
+  flags, app updates, weather API key, login page background and **Farm tools**
+  editor preferences, backup and offline controls. User details, passwords and email
   two-step sign-in are edited by a manager on the user edit page.
 - **Password reset:** `forgot-password.php` emails a one-time link to
   `reset-password.php`. The link expires after `mail.reset_ttl` seconds, works
@@ -212,6 +212,15 @@ to the install page or the sign-in page when needed. The login page has a
   old `/preferences` and `/features` paths redirect to `/account#site-settings`. The API refuses disabled resources with
   `403 feature_disabled` and sends `X-Farm-Features`; the editor hides those
   controls.
+- **App updates:** managers can check the GitHub repository for the latest
+  release in **Settings → Site settings → Updates** (`/account#updates`), download
+  the release archive from GitHub and upload the ZIP there. `lib/FarmUpdater.php`
+  saves the package in `updates/`, copies the archive `dist/` files over the app
+  files while keeping `config.local.php`, uploads and backups, then deletes the
+  uploaded package and temporary extract files. The `updates/` folder is blocked
+  from web access. Pushing a tag in the form `v1.2.0` that matches `VERSION` runs
+  `.github/workflows/release.yml`. The workflow builds `dist/` and publishes a
+  GitHub release with `AgronomyTas-v1.2.0.zip`, which holds the `dist/` folder.
 - **Login page background:** managers can upload or remove a background image
   in **Settings → Site settings** (`/account#site-settings`), and choose its focal point and a light,
   normal or strong dark overlay. The page shows a live crop and overlay preview.
@@ -296,9 +305,11 @@ login at `GET ?resource=calendar&token=...`.
 
 ### 4. Open the editor
 
-Keep the standalone `AuroraToasts` project next to this folder. The source pages
-use the link `vendor/aurora-toasts` to load its toast files. The built `dist/`
-folder has the toast code bundled, so it does not need that project.
+Keep the standalone `AuroraToasts` project next to this folder for local source
+tests. The runtime files also live in `vendor/aurora-toasts`, so a clean checkout
+can build without the other folder. The source pages use the link
+`vendor/aurora-toasts` to load its toast files. The built `dist/` folder has the
+toast code bundled, so it does not need that project.
 
 The sign-in page is its own page (`login.php`). In login mode, the editor page,
 API, editor scripts, styles, icons, uploads and service worker are closed until
