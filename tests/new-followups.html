@@ -1082,6 +1082,13 @@ async function run() {
       && /2026-12-30 \(active\)/.test(weightText) && /2026-12-20/.test(weightText)
       && calls.some((call) => call.resource === 'animal-records' && call.method === 'GET'),
     JSON.stringify(weightRow.outerHTML || ''));
+  const withdrawalCalendar = rp.root.querySelector('[data-weight-table]')?.closest('.fe-report-sheet')?.querySelector('[data-withdrawal-calendar]');
+  check('Weight and withdrawal report groups upcoming withdrawals by date',
+    Boolean(withdrawalCalendar)
+      && Boolean(withdrawalCalendar.querySelector('[data-withdrawal-day="2026-12-30"]'))
+      && /Daisy/.test(withdrawalCalendar.textContent || '') && /Meat/.test(withdrawalCalendar.textContent || '')
+      && /Penicillin/.test(withdrawalCalendar.textContent || ''),
+    withdrawalCalendar?.textContent || 'missing withdrawal calendar');
   click(rp.root.querySelector('[data-report-close]'));
   await until(() => !rp.state().reportOpen, 'weights report closed');
   const mockDaisy = animals.find((animal) => animal.id === 50);

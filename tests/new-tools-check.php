@@ -1812,6 +1812,51 @@ PHP);
             && $sharedSearch[0] === 403,
         "create {$shareCreate[0]}, weather {$sharedWeather[0]}, search {$sharedSearch[0]}, issue report {$sharedIssueReport[0]}, body {$sharedIssueReport[1]}",
     );
+    $chemical = $store->createChemical([
+        'name' => 'Test spray ' . $suffix, 'active_ingredient' => 'Glyphosate', 'batch' => 'B1',
+        'quantity' => 5, 'unit' => 'L', 'low_level' => 5, 'expiry_on' => '2020-01-01',
+    ]);
+    $updatedChemical = $store->updateChemical((int) $chemical['id'], [
+        'quantity' => 8, 'low_level' => 2, 'expiry_on' => '2030-01-01', 'base_version' => $chemical['version'],
+    ]);
+    $lowChemical = $store->createChemical([
+        'name' => 'Low drench ' . $suffix, 'quantity' => 1, 'unit' => 'L', 'low_level' => 2,
+    ]);
+    $digestItems = $store->notificationDigest();
+    $chemicalDigest = array_filter($digestItems, static fn (array $item): bool => ($item['kind'] ?? '') === 'chemical');
+    $store->deleteChemical((int) $lowChemical['id']);
+    $check(
+        'chemical stock saves, updates, warns and deletes',
+        (float) ($chemical['quantity'] ?? 0) === 5.0 && (float) ($updatedChemical['quantity'] ?? 0) === 8.0
+            && ($updatedChemical['expiry_on'] ?? '') === '2030-01-01' && count($chemicalDigest) >= 1
+            && count($store->chemicals()) === 1,
+        json_encode([$chemical, $updatedChemical, array_values($chemicalDigest)]),
+    );
+    $tagAnimal = $store->createAnimal([
+        'eid' => 'OLD' . $suffix, 'name' => 'Tag test ' . $suffix, 'species' => 'Cattle',
+    ]);
+    $retagged = $store->updateAnimal((int) $tagAnimal['id'], [
+        'eid' => 'NEW' . $suffix, 'base_version' => $tagAnimal['version'],
+    ]);
+    $check(
+        'an eID change keeps the old tag in tag history',
+        count($retagged['tag_history'] ?? []) === 1 && ($retagged['tag_history'][0]['eid'] ?? '') === 'OLD' . $suffix,
+        json_encode($retagged['tag_history'] ?? null),
+    );
+    $transportMove = $store->createAnimalMovement([
+        'animal_id' => $tagAnimal['id'], 'kind' => 'sale', 'move_date' => '2026-12-20',
+        'note' => 'Test sale', 'waybill' => 'NVD-123', 'truck' => 'ABC123', 'driver' => 'Sam',
+    ]);
+    $editedMove = $store->updateAnimalMovement((int) $transportMove['id'], [
+        'waybill' => 'NVD-456', 'truck' => 'XYZ789', 'driver' => 'Alex', 'confirm_withdrawal' => true,
+    ]);
+    $check(
+        'movements save and update waybill, truck and driver',
+        ($transportMove['waybill'] ?? '') === 'NVD-123' && ($transportMove['truck'] ?? '') === 'ABC123'
+            && ($transportMove['driver'] ?? '') === 'Sam' && ($editedMove['waybill'] ?? '') === 'NVD-456'
+            && ($editedMove['truck'] ?? '') === 'XYZ789' && ($editedMove['driver'] ?? '') === 'Alex',
+        json_encode([$transportMove, $editedMove]),
+    );
     $apiWeather = $request('GET', $api . '?resource=weather&farm=1');
     $weatherData = json_decode($apiWeather[1], true);
     $apiAlertTypes = array_map(static fn (array $alert): string => (string) ($alert['type'] ?? ''), $weatherData['alerts'] ?? []);

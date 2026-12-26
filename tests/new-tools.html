@@ -747,6 +747,13 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
         && weatherWidget.querySelectorAll('[data-weather-period]').length === 32,
       `open ${weatherMore.open}, extra height ${moreDays[0]?.getBoundingClientRect().height}`);
     weatherMore.open = false;
+    const sprayDetails = weatherWidget.querySelector('[data-spray-windows]');
+    check('the weather overlay lists spray windows for the next 24 hours',
+      Boolean(sprayDetails) && /Spray windows \(\d+\)/.test(sprayDetails.textContent || '')
+        && sprayDetails.open === false
+        && (sprayDetails.querySelectorAll('.fe-weather-spray-list li').length > 0
+          || /No calm spray windows/.test(sprayDetails.textContent || '')),
+      sprayDetails?.textContent?.slice(0, 180) || 'missing');
 
     const lightWidgetBg = getComputedStyle(weatherWidget).backgroundColor;
     const lightHeadBg = getComputedStyle(weatherWidget.querySelector('.fe-weather-widget-head')).backgroundColor;

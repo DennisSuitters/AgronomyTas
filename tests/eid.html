@@ -143,6 +143,7 @@ window.fetch = async (input, init = {}) => {
         move_date: body.move_date || '2026-12-26', kind: body.kind || 'move',
         from_area_id: animal.area_id ?? null, from_area_name: animal.area_id ? 'North paddock' : null,
         to_area_id: body.to_area_id ?? null, to_area_name: null, note: String(body.note || ''),
+        waybill: String(body.waybill || ''), truck: String(body.truck || ''), driver: String(body.driver || ''),
         created_at: '',
       };
       movements.unshift(row);
@@ -192,6 +193,7 @@ let editor = null;
     check('findAnimalByEid ignores case and outer spaces',
       findAnimalByEid(animals, ' 982000000000111\n')?.id === 11
         && findAnimalByEid([{ id: 1, eid: 'abc-1' }], 'ABC-1')?.id === 1
+        && findAnimalByEid([{ id: 2, eid: 'new-1', tag_history: [{ eid: 'old-1', replaced_on: '2026-01-01' }] }], 'OLD-1')?.id === 2
         && findAnimalByEid(animals, 'missing') === null,
       'lookup by eID failed');
     check('eidReportAnimals uses active animals or the selected animals',
@@ -537,6 +539,18 @@ let editor = null;
     const saleNote = saleForm.querySelector('[name="note"]');
     saleNote.value = 'Bendigo sale yard';
     saleNote.dispatchEvent(new Event('input', { bubbles: true }));
+    const saleWaybill = saleForm.querySelector('[name="waybill"]');
+    const saleTruck = saleForm.querySelector('[name="truck"]');
+    const saleDriver = saleForm.querySelector('[name="driver"]');
+    check('the exit form has waybill, truck and driver fields',
+      Boolean(saleWaybill) && Boolean(saleTruck) && Boolean(saleDriver),
+      saleForm.textContent.slice(0, 180));
+    if (saleWaybill && saleTruck && saleDriver) {
+      saleWaybill.value = 'NVD-77';
+      saleTruck.value = 'TRK-99';
+      saleDriver.value = 'Pat';
+      for (const field of [saleWaybill, saleTruck, saleDriver]) field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     const saleStart = calls.length;
     saleForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await until(() => calls.slice(saleStart).some((call) => call.method === 'POST'
@@ -548,6 +562,7 @@ let editor = null;
     check('a sale from the report saves the date and destination for the selected animal',
       salePost?.body.kind === 'sale' && salePost?.body.move_date === '2026-12-26'
         && salePost?.body.note === 'Bendigo sale yard'
+        && salePost?.body.waybill === 'NVD-77' && salePost?.body.truck === 'TRK-99' && salePost?.body.driver === 'Pat'
         && editor.getState().animals.find((animal) => animal.id === 12)?.status === 'sold'
         && /Recorded sale for 1 animal\./.test(document.querySelector('[data-eid-report-status]')?.textContent || '')
         && /Recorded sale for 1 animal\./.test(document.querySelector('[data-eid-status]')?.textContent || ''),

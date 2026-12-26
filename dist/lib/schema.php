@@ -27,7 +27,7 @@ final class SchemaTools
             'livestock' => [
                 'id', 'farm_id', 'eid', 'name', 'species', 'sex', 'dob', 'weight_kg', 'target_weight_kg', 'health',
                 'health_notes', 'area_id', 'lat', 'lng', 'version', 'area_since', 'move_on',
-                'status', 'status_date', 'status_note', 'dam_id', 'sire_id',
+                'status', 'status_date', 'status_note', 'dam_id', 'sire_id', 'tag_history',
                 'deleted_at', 'created_at', 'updated_at',
             ],
             'records' => ['id', 'farm_id', 'feature_id', 'kind', 'record_date', 'note', 'yield_amount', 'yield_unit', 'product', 'rate', 'reentry_until', 'harvest_withhold_until', 'issue_type', 'severity', 'issue_status', 'lat', 'lng', 'version', 'deleted_at', 'created_at'],
@@ -49,7 +49,8 @@ final class SchemaTools
             ],
             'presence' => ['farm_id', 'client_id', 'user_name', 'item_type', 'item_id', 'seen_at'],
             'treatment_rules' => ['id', 'farm_id', 'species', 'medicine', 'meat_days', 'milk_days', 'dose_days', 'note', 'version', 'created_at'],
-            'animal_movements' => ['id', 'farm_id', 'animal_id', 'move_date', 'kind', 'from_area_id', 'to_area_id', 'note', 'created_at'],
+            'animal_movements' => ['id', 'farm_id', 'animal_id', 'move_date', 'kind', 'from_area_id', 'to_area_id', 'note', 'waybill', 'truck', 'driver', 'created_at'],
+            'chemicals' => ['id', 'farm_id', 'name', 'active_ingredient', 'batch', 'quantity', 'unit', 'low_level', 'expiry_on', 'note', 'version', 'created_at'],
             'rainfall' => ['id', 'farm_id', 'rain_date', 'amount_mm', 'area_id', 'note', 'version', 'created_at'],
             'api_tokens' => ['id', 'farm_id', 'label', 'token_hash', 'created_by', 'scope', 'expires_at', 'last_used_at', 'last_used_ip', 'revoked_at', 'created_at'],
             'webhooks' => ['id', 'farm_id', 'label', 'url', 'secret', 'secret_rotated_at', 'active', 'last_status', 'last_called_at', 'created_at'],

@@ -15,7 +15,10 @@ export function normaliseEid(raw) {
 export function findAnimalByEid(animals, raw) {
   const key = normaliseEid(raw).toLowerCase();
   if (!key) return null;
-  return (animals || []).find((animal) => normaliseEid(animal?.eid).toLowerCase() === key) || null;
+  const direct = (animals || []).find((animal) => normaliseEid(animal?.eid).toLowerCase() === key);
+  if (direct) return direct;
+  return (animals || []).find((animal) => (Array.isArray(animal?.tag_history) ? animal.tag_history : [])
+    .some((entry) => normaliseEid(typeof entry === 'string' ? entry : entry?.eid).toLowerCase() === key)) || null;
 }
 
 /** True when this browser can open a USB serial reader. */

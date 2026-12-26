@@ -5,7 +5,7 @@ require_once __DIR__ . '/geometry.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 31;
+    public const SCHEMA_VERSION = 32;
     public const CATEGORIES = ['pasture', 'crop', 'garden', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
     public const ASSET_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Shed', 'Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
     public const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
@@ -53,6 +53,7 @@ final class FarmStore
     private string $sessions;
     private string $presence;
     private string $treatmentRules;
+    private string $chemicals;
     private string $animalMovements;
     private string $rainfall;
     private string $apiTokens;
@@ -90,6 +91,7 @@ final class FarmStore
         $this->sessions = $prefix . 'sessions';
         $this->presence = $prefix . 'presence';
         $this->treatmentRules = $prefix . 'treatment_rules';
+        $this->chemicals = $prefix . 'chemicals';
         $this->animalMovements = $prefix . 'animal_movements';
         $this->rainfall = $prefix . 'rainfall';
         $this->apiTokens = $prefix . 'api_tokens';
@@ -300,6 +302,7 @@ SQL);
             'status_note' => "ALTER TABLE `$livestock` ADD COLUMN `status_note` VARCHAR(240) NOT NULL DEFAULT '' AFTER `status_date`",
             'dam_id' => "ALTER TABLE `$livestock` ADD COLUMN `dam_id` INT UNSIGNED NULL DEFAULT NULL AFTER `status_note`",
             'sire_id' => "ALTER TABLE `$livestock` ADD COLUMN `sire_id` INT UNSIGNED NULL DEFAULT NULL AFTER `dam_id`",
+            'tag_history' => "ALTER TABLE `$livestock` ADD COLUMN `tag_history` TEXT NULL DEFAULT NULL AFTER `sire_id`",
         ] as $column => $sql) {
             if (!$this->columnExists($livestock, $column)) {
                 $this->pdo->exec($sql);
@@ -721,10 +724,41 @@ CREATE TABLE IF NOT EXISTS `$this->animalMovements` (
     `from_area_id` INT UNSIGNED NULL DEFAULT NULL,
     `to_area_id` INT UNSIGNED NULL DEFAULT NULL,
     `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `waybill` VARCHAR(80) NOT NULL DEFAULT '',
+    `truck` VARCHAR(80) NOT NULL DEFAULT '',
+    `driver` VARCHAR(80) NOT NULL DEFAULT '',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `farm_idx` (`farm_id`),
     KEY `animal_idx` (`animal_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+        foreach ([
+            'waybill' => "ALTER TABLE `$this->animalMovements` ADD COLUMN `waybill` VARCHAR(80) NOT NULL DEFAULT '' AFTER `note`",
+            'truck' => "ALTER TABLE `$this->animalMovements` ADD COLUMN `truck` VARCHAR(80) NOT NULL DEFAULT '' AFTER `waybill`",
+            'driver' => "ALTER TABLE `$this->animalMovements` ADD COLUMN `driver` VARCHAR(80) NOT NULL DEFAULT '' AFTER `truck`",
+        ] as $column => $sql) {
+            if (!$this->columnExists($this->animalMovements, $column)) {
+                $this->pdo->exec($sql);
+            }
+        }
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->chemicals` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL,
+    `active_ingredient` VARCHAR(120) NOT NULL DEFAULT '',
+    `batch` VARCHAR(80) NOT NULL DEFAULT '',
+    `quantity` DOUBLE NOT NULL DEFAULT 0,
+    `unit` VARCHAR(20) NOT NULL DEFAULT 'L',
+    `low_level` DOUBLE NOT NULL DEFAULT 0,
+    `expiry_on` DATE NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
 
@@ -3883,6 +3917,13 @@ SQL);
         $this->assertFresh($existing, $body);
 
         $payload = $this->animalPayload($body, $existing);
+        if ((string) $existing['eid'] !== '' && strcasecmp((string) $existing['eid'], (string) $payload['eid']) !== 0) {
+            $payload['tag_history'][] = [
+                'eid' => mb_substr((string) $existing['eid'], 0, 40),
+                'replaced_on' => $this->farmToday(),
+            ];
+            $payload['tag_history'] = array_slice($payload['tag_history'], -50);
+        }
 
         if (in_array($payload['status'], ['sold', 'dead', 'transferred'], true) && $payload['status'] !== $existing['status']) {
             $kind = match ($payload['status']) {
@@ -3931,7 +3972,7 @@ SQL);
             "UPDATE `{$this->livestock}` SET
                 eid = ?, name = ?, species = ?, sex = ?, dob = ?, weight_kg = ?, target_weight_kg = ?,
                 health = ?, health_notes = ?, area_id = ?, lat = ?, lng = ?, area_since = ?, move_on = ?,
-                status = ?, status_date = ?, status_note = ?, dam_id = ?, sire_id = ?, version = version + 1
+                status = ?, status_date = ?, status_note = ?, dam_id = ?, sire_id = ?, tag_history = ?, version = version + 1
              WHERE id = ? AND farm_id = ?"
         );
         $stmt->execute([
@@ -3954,6 +3995,7 @@ SQL);
             $payload['status_note'],
             $payload['dam_id'],
             $payload['sire_id'],
+            $payload['tag_history'] ? json_encode($payload['tag_history'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null,
             $id,
             $this->farmId,
         ]);
@@ -4154,6 +4196,27 @@ SQL);
             return $parent;
         };
 
+        $rawTagHistory = array_key_exists('tag_history', $body) ? $body['tag_history'] : ($existing['tag_history'] ?? []);
+        $tagHistory = [];
+        foreach (is_array($rawTagHistory) ? $rawTagHistory : [] as $tagEntry) {
+            if (is_string($tagEntry)) {
+                $oldEid = trim($tagEntry);
+                $replacedOn = '';
+            } elseif (is_array($tagEntry)) {
+                $oldEid = trim((string) ($tagEntry['eid'] ?? ''));
+                $replacedOn = trim((string) ($tagEntry['replaced_on'] ?? ''));
+            } else {
+                continue;
+            }
+            if ($oldEid === '') {
+                continue;
+            }
+            $tagHistory[] = ['eid' => mb_substr($oldEid, 0, 40), 'replaced_on' => mb_substr($replacedOn, 0, 10)];
+            if (count($tagHistory) >= 50) {
+                break;
+            }
+        }
+
         return [
             'eid' => $eid,
             'name' => mb_substr($text('name'), 0, 80),
@@ -4172,6 +4235,7 @@ SQL);
             'status_note' => mb_substr($text('status_note'), 0, 240),
             'dam_id' => $parentId('dam_id'),
             'sire_id' => $parentId('sire_id'),
+            'tag_history' => $tagHistory,
         ];
     }
 
@@ -4197,8 +4261,8 @@ SQL);
     {
         $stmt = $this->pdo->prepare(
             "INSERT INTO `{$this->livestock}`
-                (farm_id, eid, name, species, sex, dob, weight_kg, target_weight_kg, health, health_notes, area_id, lat, lng, area_since, move_on, status, status_date, status_note, dam_id, sire_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                (farm_id, eid, name, species, sex, dob, weight_kg, target_weight_kg, health, health_notes, area_id, lat, lng, area_since, move_on, status, status_date, status_note, dam_id, sire_id, tag_history)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $stmt->execute([
             $this->farmId,
@@ -4221,6 +4285,7 @@ SQL);
             $payload['status_note'] ?? '',
             $payload['dam_id'] ?? null,
             $payload['sire_id'] ?? null,
+            !empty($payload['tag_history']) ? json_encode($payload['tag_history'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null,
         ]);
         return (int) $this->pdo->lastInsertId();
     }
@@ -4240,6 +4305,8 @@ SQL);
         $row['status_note'] = (string) ($row['status_note'] ?? '');
         $row['dam_id'] = isset($row['dam_id']) && $row['dam_id'] !== null ? (int) $row['dam_id'] : null;
         $row['sire_id'] = isset($row['sire_id']) && $row['sire_id'] !== null ? (int) $row['sire_id'] : null;
+        $rawTags = json_decode((string) ($row['tag_history'] ?? ''), true);
+        $row['tag_history'] = is_array($rawTags) ? $rawTags : [];
         return $row;
     }
 
@@ -8178,6 +8245,7 @@ SQL);
             'reminders' => $reminders,
             'animal_records' => $animalRecords,
             'treatment_rules' => $this->treatmentRules(),
+            'chemicals' => $this->chemicals(),
             'animal_movements' => $this->animalMovements(),
             'rainfall' => $this->rainfall(),
             'history' => $history,
@@ -8475,6 +8543,7 @@ SQL);
             'animal_movements' => $count($this->animalMovements, false),
             'rainfall' => $count($this->rainfall, false),
             'treatment_rules' => $count($this->treatmentRules, false),
+            'chemicals' => $count($this->chemicals, false),
             'saved_views' => is_array($savedViews) ? count($savedViews) : 0,
             'history' => $count($this->history, false),
         ];
@@ -8505,6 +8574,7 @@ SQL);
             'animal_movements' => is_array($payload['animal_movements'] ?? null) ? count($payload['animal_movements']) : 0,
             'rainfall' => is_array($payload['rainfall'] ?? null) ? count($payload['rainfall']) : 0,
             'treatment_rules' => is_array($payload['treatment_rules'] ?? null) ? count($payload['treatment_rules']) : 0,
+            'chemicals' => is_array($payload['chemicals'] ?? null) ? count($payload['chemicals']) : 0,
             'saved_views' => is_array($farm['saved_views'] ?? null) ? count($farm['saved_views']) : 0,
             'history' => is_array($payload['history'] ?? null) ? count($payload['history']) : 0,
         ];
@@ -8543,6 +8613,7 @@ SQL);
         $reminders = is_array($payload['reminders'] ?? null) ? $payload['reminders'] : [];
         $animalRecords = is_array($payload['animal_records'] ?? null) ? $payload['animal_records'] : [];
         $treatmentRules = is_array($payload['treatment_rules'] ?? null) ? $payload['treatment_rules'] : [];
+        $chemicals = is_array($payload['chemicals'] ?? null) ? $payload['chemicals'] : [];
         $movements = is_array($payload['animal_movements'] ?? null) ? $payload['animal_movements'] : [];
         $rainfall = is_array($payload['rainfall'] ?? null) ? $payload['rainfall'] : [];
         $historyRows = is_array($payload['history'] ?? null) ? $payload['history'] : [];
@@ -8561,7 +8632,7 @@ SQL);
             if ($farmSettings) {
                 $this->updateFarm($this->farmId, $farmSettings);
             }
-            foreach ([$this->animalRecords, $this->treatmentRules, $this->animalMovements, $this->rainfall, $this->notificationDeliveries] as $clearTable) {
+            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->animalMovements, $this->rainfall, $this->notificationDeliveries] as $clearTable) {
                 $clear = $this->pdo->prepare("DELETE FROM `{$clearTable}` WHERE farm_id = ?");
                 $clear->execute([$this->farmId]);
             }
@@ -8667,6 +8738,7 @@ SQL);
                     'status' => $animal['status'] ?? 'active',
                     'status_date' => $animal['status_date'] ?? null,
                     'status_note' => $animal['status_note'] ?? '',
+                    'tag_history' => is_array($animal['tag_history'] ?? null) ? $animal['tag_history'] : [],
                 ]);
                 $newId = $this->insertAnimal([
                     ...$payload,
@@ -8912,6 +8984,18 @@ SQL);
                     continue;
                 }
             }
+            $chemicalCount = 0;
+            foreach ($chemicals as $chemical) {
+                if (!is_array($chemical)) {
+                    continue;
+                }
+                try {
+                    $this->insertChemical($this->chemicalInput($chemical));
+                    $chemicalCount += 1;
+                } catch (Throwable) {
+                    continue;
+                }
+            }
             $rainCount = 0;
             foreach ($rainfall as $rain) {
                 if (!is_array($rain)) {
@@ -8968,6 +9052,9 @@ SQL);
                     'from_area_id' => $fromId,
                     'to_area_id' => $toId,
                     'note' => $move['note'] ?? '',
+                    'waybill' => $move['waybill'] ?? '',
+                    'truck' => $move['truck'] ?? '',
+                    'driver' => $move['driver'] ?? '',
                 ]);
                 $movementCount += 1;
             }
@@ -10387,6 +10474,133 @@ SQL);
         ];
     }
 
+    /* ------------------------------ chemicals ------------------------------ */
+
+    public function chemicals(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT id, farm_id, name, active_ingredient, batch, quantity, unit, low_level, expiry_on, note, version, created_at
+             FROM `{$this->chemicals}` WHERE farm_id = ? ORDER BY name, id"
+        );
+        $stmt->execute([$this->farmId]);
+        return array_map([$this, 'chemicalOut'], $stmt->fetchAll());
+    }
+
+    private function chemicalOut(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'name' => (string) $row['name'],
+            'active_ingredient' => (string) $row['active_ingredient'],
+            'batch' => (string) $row['batch'],
+            'quantity' => (float) $row['quantity'],
+            'unit' => (string) $row['unit'],
+            'low_level' => (float) $row['low_level'],
+            'expiry_on' => $row['expiry_on'] === null ? null : (string) $row['expiry_on'],
+            'note' => (string) $row['note'],
+            'version' => (int) $row['version'],
+            'created_at' => $row['created_at'],
+        ];
+    }
+
+    private function chemicalInput(array $body, ?array $existing = null): array
+    {
+        $name = mb_substr(trim((string) ($body['name'] ?? $existing['name'] ?? '')), 0, 120);
+        if ($name === '') {
+            throw new FarmStoreError(400, 'Add a chemical name.');
+        }
+        $number = static function (string $key, float $default) use ($body, $existing): float {
+            $raw = array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? $default);
+            if ($raw === null || $raw === '') {
+                return 0.0;
+            }
+            if (!is_numeric($raw) || (float) $raw < 0) {
+                throw new FarmStoreError(400, 'Enter a number of 0 or more.');
+            }
+            return round((float) $raw, 3);
+        };
+        $expiryRaw = array_key_exists('expiry_on', $body) ? $body['expiry_on'] : ($existing['expiry_on'] ?? null);
+        $expiry = null;
+        if ($expiryRaw !== null && trim((string) $expiryRaw) !== '') {
+            $expiryText = trim((string) $expiryRaw);
+            $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $expiryText);
+            if (!$parsed || $parsed->format('Y-m-d') !== $expiryText) {
+                throw new FarmStoreError(400, 'Use a valid expiry date.');
+            }
+            $expiry = $expiryText;
+        }
+        return [
+            'name' => $name,
+            'active_ingredient' => mb_substr(trim((string) ($body['active_ingredient'] ?? $existing['active_ingredient'] ?? '')), 0, 120),
+            'batch' => mb_substr(trim((string) ($body['batch'] ?? $existing['batch'] ?? '')), 0, 80),
+            'quantity' => $number('quantity', 0),
+            'unit' => mb_substr(trim((string) ($body['unit'] ?? $existing['unit'] ?? 'L')) ?: 'L', 0, 20),
+            'low_level' => $number('low_level', 0),
+            'expiry_on' => $expiry,
+            'note' => mb_substr(trim((string) ($body['note'] ?? $existing['note'] ?? '')), 0, 240),
+        ];
+    }
+
+    private function insertChemical(array $data): int
+    {
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->chemicals}` (farm_id, name, active_ingredient, batch, quantity, unit, low_level, expiry_on, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $data['name'], $data['active_ingredient'], $data['batch'], $data['quantity'],
+            $data['unit'], $data['low_level'], $data['expiry_on'], $data['note'],
+        ]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    public function createChemical(array $body): array
+    {
+        $data = $this->chemicalInput($body);
+        $id = $this->insertChemical($data);
+        $this->log('farm', $this->farmId, 'create', 'Added chemical ' . $data['name'] . '.');
+        return $this->chemicalById($id);
+    }
+
+    public function updateChemical(int $id, array $body): array
+    {
+        $existing = $this->chemicalById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->chemicalInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->chemicals}` SET name = ?, active_ingredient = ?, batch = ?, quantity = ?, unit = ?, low_level = ?, expiry_on = ?, note = ?, version = version + 1
+             WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['name'], $data['active_ingredient'], $data['batch'], $data['quantity'],
+            $data['unit'], $data['low_level'], $data['expiry_on'], $data['note'], $id, $this->farmId,
+        ]);
+        $this->log('farm', $this->farmId, 'update', 'Changed chemical ' . $data['name'] . '.');
+        return $this->chemicalById($id);
+    }
+
+    public function deleteChemical(int $id): void
+    {
+        $existing = $this->chemicalById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->chemicals}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('farm', $this->farmId, 'delete', 'Removed chemical ' . $existing['name'] . '.');
+    }
+
+    private function chemicalById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT id, farm_id, name, active_ingredient, batch, quantity, unit, low_level, expiry_on, note, version, created_at
+             FROM `{$this->chemicals}` WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Chemical not found.');
+        }
+        return $this->chemicalOut($row);
+    }
+
     /* --------------------------- treatment rules --------------------------- */
 
     public function treatmentRules(): array
@@ -10648,7 +10862,7 @@ SQL);
         }
         $order = ' ORDER BY COALESCE(m.move_date, DATE(m.created_at)) DESC, m.id DESC';
         $window = $this->pageWindow($page, $perPage);
-        $sql = "SELECT m.id, m.farm_id, m.animal_id, m.move_date, m.kind, m.from_area_id, m.to_area_id, m.note, m.created_at,
+        $sql = "SELECT m.id, m.farm_id, m.animal_id, m.move_date, m.kind, m.from_area_id, m.to_area_id, m.note, m.waybill, m.truck, m.driver, m.created_at,
                     a.eid AS animal_eid, a.name AS animal_name, a.status AS animal_status,
                     f1.name AS from_area_name, f2.name AS to_area_name
                 FROM `{$this->animalMovements}` m
@@ -10683,6 +10897,9 @@ SQL);
             'from_area_name' => $row['from_area_name'],
             'to_area_name' => $row['to_area_name'],
             'note' => (string) $row['note'],
+            'waybill' => (string) ($row['waybill'] ?? ''),
+            'truck' => (string) ($row['truck'] ?? ''),
+            'driver' => (string) ($row['driver'] ?? ''),
             'created_at' => $row['created_at'],
         ], $stmt->fetchAll());
         return $window !== null ? $this->pagedFromSql($rows, $total, $window) : $rows;
@@ -10691,7 +10908,7 @@ SQL);
     private function insertMovement(int $animalId, array $data): int
     {
         $stmt = $this->pdo->prepare(
-            "INSERT INTO `{$this->animalMovements}` (farm_id, animal_id, move_date, kind, from_area_id, to_area_id, note) VALUES (?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO `{$this->animalMovements}` (farm_id, animal_id, move_date, kind, from_area_id, to_area_id, note, waybill, truck, driver) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $stmt->execute([
             $this->farmId,
@@ -10701,6 +10918,9 @@ SQL);
             $data['from_area_id'] ?? null,
             $data['to_area_id'] ?? null,
             mb_substr(trim((string) ($data['note'] ?? '')), 0, 240),
+            mb_substr(trim((string) ($data['waybill'] ?? '')), 0, 80),
+            mb_substr(trim((string) ($data['truck'] ?? '')), 0, 80),
+            mb_substr(trim((string) ($data['driver'] ?? '')), 0, 80),
         ]);
         return (int) $this->pdo->lastInsertId();
     }
@@ -10753,12 +10973,16 @@ SQL);
             }
         }
         $note = mb_substr(trim((string) ($body['note'] ?? $existing['note'] ?? '')), 0, 240);
+        $transport = static fn (string $key): string => mb_substr(trim((string) ($body[$key] ?? $existing[$key] ?? '')), 0, 80);
         return [
             'kind' => $kind,
             'move_date' => $date,
             'from_area_id' => $from,
             'to_area_id' => $to,
             'note' => $note,
+            'waybill' => $transport('waybill'),
+            'truck' => $transport('truck'),
+            'driver' => $transport('driver'),
         ];
     }
 
@@ -10869,10 +11093,11 @@ SQL);
         $this->pdo->beginTransaction();
         try {
             $update = $this->pdo->prepare(
-                "UPDATE `{$this->animalMovements}` SET move_date = ?, kind = ?, from_area_id = ?, to_area_id = ?, note = ? WHERE id = ? AND farm_id = ?"
+                "UPDATE `{$this->animalMovements}` SET move_date = ?, kind = ?, from_area_id = ?, to_area_id = ?, note = ?, waybill = ?, truck = ?, driver = ? WHERE id = ? AND farm_id = ?"
             );
             $update->execute([
-                $data['move_date'], $data['kind'], $data['from_area_id'], $data['to_area_id'], $data['note'], $id, $this->farmId,
+                $data['move_date'], $data['kind'], $data['from_area_id'], $data['to_area_id'], $data['note'],
+                $data['waybill'], $data['truck'], $data['driver'], $id, $this->farmId,
             ]);
             $this->recomputeAnimalFromMovements($animalId, $existing);
             $this->log('animal', $animalId, 'movement', 'Changed a movement for ' . $this->animalLabel($animal) . '.', null, 'animal', $animalId);
@@ -11623,6 +11848,34 @@ SQL);
                 'date' => $today,
             ];
         }
+        foreach ($this->openIssues() as $issue) {
+            $date = (string) ($issue['record_date'] ?? $today);
+            $items[] = [
+                'kind' => 'issue',
+                'title' => 'Open issue: ' . (string) ($issue['feature_name'] ?? 'Area'),
+                'detail' => trim(($issue['issue_type'] ?? 'Issue') . ' · ' . ($issue['severity'] ?? '') . ' · ' . ($issue['note'] ?? ''), ' ·'),
+                'date' => $date,
+            ];
+        }
+        foreach ($this->chemicals() as $chemical) {
+            $expiry = $chemical['expiry_on'];
+            if ($expiry !== null && $expiry <= $soon) {
+                $items[] = [
+                    'kind' => 'chemical',
+                    'title' => $chemical['name'] . ($expiry < $today ? ' is expired' : ' expires ' . $expiry),
+                    'detail' => 'Batch ' . ($chemical['batch'] !== '' ? $chemical['batch'] : 'not set') . ' · expiry ' . $expiry,
+                    'date' => max($expiry, $today),
+                ];
+            }
+            if ($chemical['low_level'] > 0 && $chemical['quantity'] <= $chemical['low_level']) {
+                $items[] = [
+                    'kind' => 'chemical',
+                    'title' => $chemical['name'] . ' is low on stock',
+                    'detail' => rtrim(rtrim(number_format($chemical['quantity'], 2, '.', ''), '0'), '.') . ' ' . $chemical['unit'] . ' left · low level ' . rtrim(rtrim(number_format($chemical['low_level'], 2, '.', ''), '0'), '.') . ' ' . $chemical['unit'],
+                    'date' => $today,
+                ];
+            }
+        }
         foreach ($this->weatherNotificationItems($today, $weather) as $item) {
             $items[] = $item;
         }
@@ -11836,7 +12089,7 @@ SQL);
         if (!$lines) {
             $lines[] = '- Test message from ' . $this->farmName();
         }
-        $text = $this->farmName() . " due soon\n\n" . implode("\n", $lines);
+        $text = $this->farmName() . " daily farm digest\n\n" . implode("\n", $lines);
         $errors = [];
         $sentAny = false;
         $results = [
@@ -11888,7 +12141,7 @@ SQL);
                     $from = 'farm-editor@' . (parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? 'localhost'), PHP_URL_HOST) ?: 'localhost');
                 }
                 $headers = ['From: ' . $from, 'Content-Type: text/plain; charset=utf-8'];
-                $ok = @mail($email, $this->farmName() . ' reminders', $text, implode("\r\n", $headers));
+                $ok = @mail($email, $this->farmName() . ' daily farm digest', $text, implode("\r\n", $headers));
                 if ($ok) {
                     $sentAny = true;
                     $results['email'] = ['status' => 'sent', 'error' => ''];
@@ -12017,7 +12270,7 @@ SQL);
                 $this->features, $this->livestock, $this->records, $this->photos, $this->history,
                 $this->reminders, $this->animalRecords, $this->clientOps, $this->authLog,
                 $this->shareLinks, $this->backupSnapshots, $this->presence,
-                $this->treatmentRules, $this->animalMovements, $this->rainfall,
+                $this->treatmentRules, $this->chemicals, $this->animalMovements, $this->rainfall,
                 $this->apiTokens, $this->webhooks, $this->notificationDeliveries,
             ];
             $this->pdo->beginTransaction();
