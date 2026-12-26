@@ -13,8 +13,9 @@ $base = FarmRuntime::baseUrl($config);
 if (($user['role'] ?? '') !== 'manager') {
     http_response_code(403);
     FarmPage::begin('Users', $user, ['base' => $base]);
+    echo '<section class="page-card">';
     FarmPage::alert('error', 'Only a manager can open the users page.');
-    echo '<section class="page-card"><p><a href="' . FarmPage::escape($base) . '">Back to the map</a></p></section>';
+    echo '<p><a href="' . FarmPage::escape($base) . '">Back to the map</a></p></section>';
     FarmPage::end();
     exit;
 }
@@ -40,6 +41,7 @@ FarmPage::begin('Users', $user, ['base' => $base]);
         </div>
         <a class="btn" href="<?= $base ?>users/add">Add user</a>
     </div>
+    <?php FarmPage::sectionFlashes('users'); ?>
     <?php if ($users === []): ?>
         <p>No users found.</p>
     <?php else: ?>

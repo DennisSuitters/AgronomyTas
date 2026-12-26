@@ -405,6 +405,24 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}chemicals` (
     KEY `farm_idx` (`farm_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Feed stock for the farm.
+CREATE TABLE IF NOT EXISTS `{{prefix}}feed_stock` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL,
+    `feed_type` VARCHAR(80) NOT NULL DEFAULT '',
+    `batch` VARCHAR(80) NOT NULL DEFAULT '',
+    `quantity` DOUBLE NOT NULL DEFAULT 0,
+    `unit` VARCHAR(20) NOT NULL DEFAULT 'kg',
+    `low_level` DOUBLE NOT NULL DEFAULT 0,
+    `expiry_on` DATE NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Rain records for the farm or one area.
 CREATE TABLE IF NOT EXISTS `{{prefix}}rainfall` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,

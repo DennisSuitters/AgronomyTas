@@ -16,17 +16,32 @@ $isDemo = ($user['role'] ?? '') === 'demo';
 $updater = new FarmUpdater();
 $updateCheck = is_array($_SESSION['farm_update_check'] ?? null) ? $_SESSION['farm_update_check'] : null;
 $error = '';
+$errorSection = '';
 $badBackground = false;
 $ip = FarmRuntime::clientIp();
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $action = (string) ($_POST['action'] ?? '');
     $preferenceForm = (string) ($_POST['preference_form'] ?? '');
+    $postSection = '';
+    if ($preferenceForm === 'weather' && $isManager) {
+        $postSection = 'weather';
+    } elseif (($preferenceForm === 'features' || ($action === '' && isset($_POST['features']))) && $isManager) {
+        $postSection = 'features';
+    } elseif ($action === 'theme') {
+        $postSection = 'theme';
+    } elseif (($action === 'login_background' || $action === 'login_background_remove') && $isManager) {
+        $postSection = 'login-background';
+    } elseif (($action === 'update_check' || $action === 'update_upload') && $isManager) {
+        $postSection = 'updates';
+    }
     if (!FarmPage::verifyCsrf()) {
         $error = 'The form expired. Reload the page and try again.';
+        $errorSection = $postSection;
         http_response_code(400);
     } elseif ($isDemo && $action !== 'theme') {
         $error = 'The demo account is read-only.';
+        $errorSection = $postSection;
         http_response_code(403);
     } else {
         $errorStatus = 400;
@@ -48,7 +63,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                             $audit('Weather source: ' . ($provider === 'onecall' ? 'One Call 3.0' : '5-day forecast'));
                             FarmRuntime::flash('ok', $provider === 'onecall'
                                 ? 'Forecast source set to One Call 3.0.'
-                                : 'Forecast source set to 5-day forecast.');
+                                : 'Forecast source set to 5-day forecast.', 'weather');
                         } elseif ($weatherAction === 'save-key') {
                             $key = trim((string) ($_POST['api_key'] ?? ''));
                             if ($key === '') {
@@ -59,7 +74,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                             $audit('Weather API key saved');
                             FarmRuntime::flash(
                                 $warning !== '' ? 'error' : 'ok',
-                                $warning !== '' ? $warning : 'Weather API key saved.'
+                                $warning !== '' ? $warning : 'Weather API key saved.',
+                                'weather'
                             );
                         } elseif ($weatherAction === 'test-key') {
                             $key = trim((string) ($_POST['api_key'] ?? ''));
@@ -70,13 +86,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                                 throw $failure;
                             }
                             $store->recordWeatherKeyTest(true, (string) ($result['message'] ?? ''));
-                            FarmRuntime::flash('ok', (string) ($result['message'] ?? 'OpenWeatherMap accepted the key.'));
+                            FarmRuntime::flash('ok', (string) ($result['message'] ?? 'OpenWeatherMap accepted the key.'), 'weather');
                         } elseif ($weatherAction === 'clear-key') {
                             $settings = $store->setWeatherApiKey('');
                             $audit('Weather API key cleared');
                             FarmRuntime::flash('ok', !empty($settings['configured'])
                                 ? 'Saved key cleared. The config key is still in use.'
-                                : 'Weather key cleared.');
+                                : 'Weather key cleared.', 'weather');
                         } elseif ($weatherAction === 'save-location') {
                             $location = trim((string) ($_POST['location'] ?? ''));
                             if ($location === '') {
@@ -84,16 +100,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                             }
                             $store->setWeatherLocation($location);
                             $audit('Weather location saved');
-                            FarmRuntime::flash('ok', 'Weather location saved.');
+                            FarmRuntime::flash('ok', 'Weather location saved.', 'weather');
                         } elseif ($weatherAction === 'clear-location') {
                             $store->setWeatherLocation('');
                             $audit('Weather location cleared');
-                            FarmRuntime::flash('ok', 'Weather now uses the farm centre.');
+                            FarmRuntime::flash('ok', 'Weather now uses the farm centre.', 'weather');
                         } else {
                             throw new FarmStoreError(400, 'Choose a weather action.');
                         }
                     } catch (Throwable $failure) {
-                        FarmRuntime::flash('error', $failure->getMessage());
+                        FarmRuntime::flash('error', $failure->getMessage(), 'weather');
                     }
                 } else {
                     $before = $accounts->featureMap();
@@ -113,12 +129,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                             0,
                             $ip
                         );
-                        FarmRuntime::flash('ok', 'Settings saved: ' . implode(', ', $changes) . '.');
+                        FarmRuntime::flash('ok', 'Settings saved: ' . implode(', ', $changes) . '.', 'features');
                     } else {
-                        FarmRuntime::flash('ok', 'No settings changed.');
+                        FarmRuntime::flash('ok', 'No settings changed.', 'features');
                     }
                 }
-                header('Location: ' . $base . 'account#site-settings', true, 303);
+                $anchor = $preferenceForm === 'weather' ? 'weather-title' : 'features-title';
+                header('Location: ' . $base . 'account#' . $anchor, true, 303);
                 exit;
             }
             if ($action === 'theme') {
@@ -128,8 +145,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 }
                 $access->setUserTheme((string) $user['username'], $theme);
                 $store->audit((string) $user['username'], 'theme_changed', 'Changed theme: ' . $theme, 0, $ip);
-                FarmRuntime::flash('ok', 'Theme saved.');
-                header('Location: ' . $base . 'account', true, 303);
+                FarmRuntime::flash('ok', 'Theme saved.', 'theme');
+                header('Location: ' . $base . 'account#theme-title', true, 303);
                 exit;
             }
             if ($action === 'login_background' || $action === 'login_background_remove') {
@@ -140,7 +157,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 if ($action === 'login_background_remove') {
                     $store->clearLoginBackground();
                     $store->audit((string) $user['username'], 'login_background_removed', 'Removed the login page background', 0, $ip);
-                    FarmRuntime::flash('ok', 'The login page background was removed.');
+                    FarmRuntime::flash('ok', 'The login page background was removed.', 'login-background');
                 } else {
                     $position = trim((string) ($_POST['position'] ?? 'center'));
                     $overlay = trim((string) ($_POST['overlay'] ?? 'normal'));
@@ -160,7 +177,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                             0,
                             $ip
                         );
-                        FarmRuntime::flash('ok', 'The login page preview and overlay were saved.');
+                        FarmRuntime::flash('ok', 'The login page preview and overlay were saved.', 'login-background');
                     } else {
                         $savedName = $store->uploadLoginBackground($file, $position, $overlay);
                         $store->audit(
@@ -170,10 +187,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                             0,
                             $ip
                         );
-                        FarmRuntime::flash('ok', 'The login page background was saved.');
+                        FarmRuntime::flash('ok', 'The login page background was saved.', 'login-background');
                     }
                 }
-                header('Location: ' . $base . 'account', true, 303);
+                header('Location: ' . $base . 'account#login-background-title', true, 303);
                 exit;
             }
             if ($action === 'update_check' || $action === 'update_upload') {
@@ -188,7 +205,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                         'ok',
                         !empty($result['update_available'])
                             ? 'Update available: v' . $result['latest'] . ' (installed v' . $result['current'] . '). Download the release from GitHub, then upload the archive below.'
-                            : 'This copy is up to date: v' . $result['current'] . '.'
+                            : 'This copy is up to date: v' . $result['current'] . '.',
+                        'updates'
                     );
                     header('Location: ' . $base . 'account#updates', true, 303);
                     exit;
@@ -204,13 +222,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     0,
                     $ip
                 );
-                FarmRuntime::flash('ok', 'Updated from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to . '. The uploaded archive was removed.');
+                FarmRuntime::flash('ok', 'Updated from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to . '. The uploaded archive was removed.', 'updates');
                 header('Location: ' . $base . 'account#updates', true, 303);
                 exit;
             }
             throw new RuntimeException('Unknown settings action.');
         } catch (Throwable $exception) {
             $error = $exception->getMessage();
+            $errorSection = $postSection;
             http_response_code($errorStatus);
             $action = (string) ($_POST['action'] ?? '');
             if ($action === 'login_background' || $action === 'login_background_remove') {
@@ -238,8 +257,14 @@ $weatherMode = ($weather['mode'] ?? 'forecast') === 'onecall' ? 'onecall' : 'for
 $weatherTest = $weather['last_test'] ?? null;
 $weatherTestTime = $weatherTest ? gmdate('Y-m-d H:i', (int) strtotime($weatherTest['at'])) . ' UTC' : '';
 
+$renderSectionMessages = static function (string $section) use ($error, $errorSection): void {
+    FarmPage::sectionFlashes($section);
+    if ($error !== '' && $errorSection === $section) {
+        FarmPage::alert('error', $error, 'form-error');
+    }
+};
 FarmPage::begin('Settings', $user, ['base' => $base]);
-if ($error !== '') {
+if ($error !== '' && $errorSection === '') {
     FarmPage::alert('error', $error, 'form-error');
 }
 ?>
@@ -267,6 +292,7 @@ if ($error !== '') {
 
 <section class="page-card" aria-labelledby="theme-title">
     <h2 id="theme-title">Theme</h2>
+    <?php $renderSectionMessages('theme'); ?>
     <p class="hint">Choose how the app looks. Your choice is saved on your user account.</p>
     <form method="post" action="<?= $base ?>account" class="stack">
         <?= FarmPage::csrfField() ?>
@@ -290,6 +316,7 @@ if ($error !== '') {
     <p class="hint">Manager controls for features, weather, the sign-in page and farm tools.</p>
     <section class="page-card" aria-labelledby="features-title">
         <h2 id="features-title">Features</h2>
+        <?php $renderSectionMessages('features'); ?>
         <p class="hint">Turn features on or off for every user. A disabled feature is hidden in the editor
             and its API routes return a “feature disabled” error.</p>
         <form method="post" action="<?= $base ?>account" class="stack">
@@ -315,6 +342,7 @@ if ($error !== '') {
 
     <section class="page-card" id="updates" aria-labelledby="updates-title">
         <h2 id="updates-title">Updates</h2>
+        <?php $renderSectionMessages('updates'); ?>
         <p class="hint">Check the GitHub repository for the latest release. Download the full release archive from GitHub and upload it here. The app uses the files in <code>dist/</code> from the archive to update this copy, then removes the uploaded archive from the <code>updates/</code> folder.</p>
         <p><strong>Installed version:</strong> v<?= FarmPage::escape($updater->currentVersion()) ?></p>
         <?php if ($updateCheck !== null): ?>
@@ -345,6 +373,7 @@ if ($error !== '') {
 
     <section class="page-card" aria-labelledby="weather-title">
         <h2 id="weather-title">Weather API key</h2>
+        <?php $renderSectionMessages('weather'); ?>
         <p class="hint">The forecast shows in the widget on the map. The saved key and forecast source apply to every farm, so the widget shows on all farm locations. Each farm has its own weather location. The key is saved on the server and is never shown again. You can also set the key in core/config.php or the environment.</p>
         <p><strong>Status:</strong> <?= FarmPage::escape($weatherState) ?> ·
             OpenWeatherMap <?= $weatherMode === 'onecall' ? 'One Call 3.0' : '5-day forecast' ?> ·
@@ -395,6 +424,7 @@ if ($error !== '') {
 
     <section class="page-card" aria-labelledby="login-background-title">
         <h2 id="login-background-title">Login page background</h2>
+        <?php $renderSectionMessages('login-background'); ?>
         <p>Add a photo or image behind the sign-in form. Visitors see it on the login page before they sign in.</p>
         <div class="login-bg-stage" id="login-bg-stage" style="--preview-overlay: <?= $overlayAlpha ?>"<?= $background === null ? ' hidden' : '' ?>>
             <img id="login-bg-image" src="<?= FarmPage::escape($bgUrl) ?>"

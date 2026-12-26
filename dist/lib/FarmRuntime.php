@@ -357,18 +357,40 @@ final class FarmRuntime
         return $attrs;
     }
 
-    public static function flash(string $type, string $message): void
+    public static function flash(string $type, string $message, string $section = ''): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
             return;
         }
-        $_SESSION['farm_page_flash'][] = ['type' => $type, 'message' => $message];
+        $_SESSION['farm_page_flash'][] = ['type' => $type, 'message' => $message, 'section' => $section];
     }
 
-    public static function takeFlashes(): array
+    /** Take all flashes, or only flashes for one page section. */
+    public static function takeFlashes(?string $section = null): array
     {
         $flashes = $_SESSION['farm_page_flash'] ?? [];
-        unset($_SESSION['farm_page_flash']);
-        return is_array($flashes) ? $flashes : [];
+        if (!is_array($flashes)) {
+            unset($_SESSION['farm_page_flash']);
+            return [];
+        }
+        if ($section === null) {
+            unset($_SESSION['farm_page_flash']);
+            return $flashes;
+        }
+        $taken = [];
+        $left = [];
+        foreach ($flashes as $flash) {
+            if (is_array($flash) && (string) ($flash['section'] ?? '') === $section) {
+                $taken[] = $flash;
+            } else {
+                $left[] = $flash;
+            }
+        }
+        if ($left === []) {
+            unset($_SESSION['farm_page_flash']);
+        } else {
+            $_SESSION['farm_page_flash'] = $left;
+        }
+        return $taken;
     }
 }

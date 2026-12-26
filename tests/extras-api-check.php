@@ -390,6 +390,120 @@ try {
         "revoke {$revokeStatus}, after {$tokenAfterRevoke}",
     );
 
+    /* ------------------------------ feed stock API -------------------------- */
+    $feedCreateStatus = 0;
+    $feedCreate = null;
+    $feedValidation = [];
+    $feedValidationErrors = [];
+    foreach ([
+        'name' => ['feed_type' => 'Pellets', 'quantity' => 2, 'unit' => 't'],
+        'quantity' => ['name' => 'Bad feed ' . $suffix, 'quantity' => -1],
+        'expiry_on' => ['name' => 'Bad feed ' . $suffix, 'expiry_on' => 'not-a-date'],
+    ] as $case => $payload) {
+        [$feedValidation[$case], $feedValidationErrors[$case]] = $http('manager', 'POST', '/api.php?resource=feed-stock&farm=1', $payload, $write);
+    }
+    $feedNoId = $http('manager', 'PATCH', '/api.php?resource=feed-stock&farm=1', ['quantity' => 3], $write);
+    $feedMissingId = $http('manager', 'PATCH', '/api.php?resource=feed-stock&farm=1&id=999999', ['quantity' => 3], $write);
+    $check(
+        'feed stock validation rejects missing names, bad numbers, bad dates and missing ids',
+        $feedValidation === ['name' => 400, 'quantity' => 400, 'expiry_on' => 400]
+            && ($feedValidationErrors['name']['error'] ?? '') === 'Add a feed name.'
+            && ($feedValidationErrors['quantity']['error'] ?? '') === 'Enter a number of 0 or more.'
+            && ($feedValidationErrors['expiry_on']['error'] ?? '') === 'Use a valid best before date.'
+            && $feedNoId[0] === 400 && ($feedNoId[1]['error'] ?? '') === 'Feed stock id is required.'
+            && $feedMissingId[0] === 404 && ($feedMissingId[1]['error'] ?? '') === 'Feed stock not found.',
+        json_encode([$feedValidation, $feedValidationErrors, $feedNoId, $feedMissingId], JSON_UNESCAPED_SLASHES),
+    );
+    [$feedCreateStatus, $feedCreate] = $http('manager', 'POST', '/api.php?resource=feed-stock&farm=1', [
+        'name' => 'API feed ' . $suffix, 'feed_type' => 'Pellets', 'batch' => 'F1',
+        'quantity' => 2, 'unit' => 't', 'low_level' => 1, 'expiry_on' => '2030-01-01', 'note' => 'First',
+    ], $write);
+    $feedId = (int) ($feedCreate['id'] ?? 0);
+    $feedVersion = (int) ($feedCreate['version'] ?? 0);
+    [$feedPatchStatus, $feedPatch] = $http('manager', 'PATCH', '/api.php?resource=feed-stock&farm=1&id=' . $feedId, [
+        'quantity' => 6, 'note' => 'Changed', 'base_version' => $feedVersion,
+    ], $write);
+    $feedAfterPatchVersion = (int) ($feedPatch['version'] ?? 0);
+    [$feedStaleStatus, $feedStale] = $http('manager', 'PATCH', '/api.php?resource=feed-stock&farm=1&id=' . $feedId, [
+        'quantity' => 9, 'base_version' => $feedVersion,
+    ], $write);
+    [$feedAfterStaleStatus, $feedAfterStale] = $http('manager', 'GET', '/api.php?resource=feed-stock&farm=1');
+    $feedAfterStaleRow = null;
+    foreach (is_array($feedAfterStale) ? $feedAfterStale : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $feedId) { $feedAfterStaleRow = $row; break; }
+    }
+    $check(
+        'feed stock PATCH needs the current base_version and rejects a stale version',
+        $feedCreateStatus === 201 && $feedId > 0 && $feedVersion === 1
+            && $feedPatchStatus === 200 && (float) ($feedPatch['quantity'] ?? 0) === 6.0
+            && ($feedPatch['note'] ?? '') === 'Changed' && $feedAfterPatchVersion === $feedVersion + 1
+            && $feedStaleStatus === 409 && ($feedStale['code'] ?? '') === 'stale_version'
+            && (int) ($feedStale['current']['version'] ?? 0) === $feedAfterPatchVersion
+            && $feedAfterStaleStatus === 200 && is_array($feedAfterStaleRow)
+            && (float) ($feedAfterStaleRow['quantity'] ?? 0) === 6.0
+            && ($feedAfterStaleRow['note'] ?? '') === 'Changed',
+        "create {$feedCreateStatus}, patch {$feedPatchStatus}, stale {$feedStaleStatus} "
+            . json_encode($feedStale, JSON_UNESCAPED_SLASHES) . ', row ' . json_encode($feedAfterStaleRow),
+    );
+    [$shareFeedStatus, $shareFeed] = $http('manager', 'POST', '/api.php?resource=share&farm=1', [
+        'expires_days' => 30, 'label' => 'Feed share ' . $suffix,
+    ], $write);
+    $shareFeedToken = (string) ($shareFeed['token'] ?? '');
+    $sharedFeedRead = $http('sharefeed', 'GET', '/api.php?resource=feed-stock&farm=1&share=' . rawurlencode($shareFeedToken));
+    $sharedFeedWrite = $http('sharefeed', 'POST', '/api.php?resource=feed-stock&farm=1&share=' . rawurlencode($shareFeedToken), [
+        'name' => 'Shared feed ' . $suffix,
+    ], $write);
+    $check(
+        'share links cannot read or write feed stock',
+        $shareFeedStatus === 201 && $shareFeedToken !== ''
+            && $sharedFeedRead[0] === 403 && ($sharedFeedRead[1]['code'] ?? '') === 'forbidden_role'
+            && $sharedFeedWrite[0] === 403,
+        "share {$shareFeedStatus}, read {$sharedFeedRead[0]} " . json_encode($sharedFeedRead[1], JSON_UNESCAPED_SLASHES)
+            . ", write {$sharedFeedWrite[0]} " . json_encode($sharedFeedWrite[1], JSON_UNESCAPED_SLASHES),
+    );
+    [$feedReadTokenStatus, $feedReadTokenData] = $http('manager', 'POST', '/api.php?resource=api-tokens&farm=1', [
+        'label' => 'Feed read ' . $suffix, 'scope' => 'read',
+    ], $write);
+    [$feedWriteTokenStatus, $feedWriteTokenData] = $http('manager', 'POST', '/api.php?resource=api-tokens&farm=1', [
+        'label' => 'Feed write ' . $suffix, 'scope' => 'write',
+    ], $write);
+    $feedReadHeaders = ['Authorization' => 'Bearer ' . (string) ($feedReadTokenData['token'] ?? ''), 'X-Farm-Request' => '1'];
+    $feedWriteHeaders = ['Authorization' => 'Bearer ' . (string) ($feedWriteTokenData['token'] ?? ''), 'X-Farm-Request' => '1'];
+    [$feedTokenReadStatus, $feedTokenRead] = $http('feedreadtoken', 'GET', '/api.php?resource=feed-stock&farm=1', null, $feedReadHeaders);
+    [$feedTokenReadPost] = $http('feedreadtoken', 'POST', '/api.php?resource=feed-stock&farm=1', [
+        'name' => 'Read token feed ' . $suffix,
+    ], $feedReadHeaders);
+    [$feedTokenReadPatch] = $http('feedreadtoken', 'PATCH', '/api.php?resource=feed-stock&farm=1&id=' . $feedId, [
+        'quantity' => 9, 'base_version' => $feedAfterPatchVersion,
+    ], $feedReadHeaders);
+    [$feedTokenReadDelete] = $http('feedreadtoken', 'DELETE', '/api.php?resource=feed-stock&farm=1&id=' . $feedId, null, $feedReadHeaders);
+    [$feedTokenWriteReadStatus] = $http('feedwritetoken', 'GET', '/api.php?resource=feed-stock&farm=1', null, $feedWriteHeaders);
+    [$feedTokenWriteCreateStatus, $feedTokenWriteCreate] = $http('feedwritetoken', 'POST', '/api.php?resource=feed-stock&farm=1', [
+        'name' => 'Write token feed ' . $suffix, 'feed_type' => 'Grain', 'quantity' => 4, 'unit' => 'kg',
+    ], $feedWriteHeaders);
+    $writeFeedId = (int) ($feedTokenWriteCreate['id'] ?? 0);
+    $writeFeedVersion = (int) ($feedTokenWriteCreate['version'] ?? 0);
+    [$feedTokenWritePatchStatus, $feedTokenWritePatch] = $http('feedwritetoken', 'PATCH', '/api.php?resource=feed-stock&farm=1&id=' . $writeFeedId, [
+        'quantity' => 5, 'base_version' => $writeFeedVersion,
+    ], $feedWriteHeaders);
+    [$feedTokenWriteDeleteStatus] = $http('feedwritetoken', 'DELETE', '/api.php?resource=feed-stock&farm=1&id=' . $writeFeedId, null, $feedWriteHeaders);
+    $check(
+        'feed stock API tokens allow read only for a read token and read/write for a write token',
+        $feedReadTokenStatus === 201 && $feedWriteTokenStatus === 201
+            && $feedTokenReadStatus === 200 && is_array($feedTokenRead)
+            && $feedTokenReadPost === 403 && $feedTokenReadPatch === 403 && $feedTokenReadDelete === 403
+            && $feedTokenWriteReadStatus === 200
+            && $feedTokenWriteCreateStatus === 201 && $writeFeedId > 0
+            && $feedTokenWritePatchStatus === 200 && (float) ($feedTokenWritePatch['quantity'] ?? 0) === 5.0
+            && $feedTokenWriteDeleteStatus === 204,
+        "tokens {$feedReadTokenStatus}/{$feedWriteTokenStatus}, read {$feedTokenReadStatus}, "
+            . "read writes {$feedTokenReadPost}/{$feedTokenReadPatch}/{$feedTokenReadDelete}, "
+            . "write read/create/patch/delete {$feedTokenWriteReadStatus}/{$feedTokenWriteCreateStatus}/{$feedTokenWritePatchStatus}/{$feedTokenWriteDeleteStatus}",
+    );
+    $http('manager', 'DELETE', '/api.php?resource=api-tokens&farm=1&id=' . (int) ($feedReadTokenData['id'] ?? 0), null, $write);
+    $http('manager', 'DELETE', '/api.php?resource=api-tokens&farm=1&id=' . (int) ($feedWriteTokenData['id'] ?? 0), null, $write);
+    $http('manager', 'DELETE', '/api.php?resource=feed-stock&farm=1&id=' . $feedId, null, $write);
+
     /* ------------------------------- webhooks ------------------------------- */
     [$hookStatus, $hook] = $http('manager', 'POST', '/api.php?resource=webhooks&farm=1', [
         'label' => 'Extras hook', 'url' => 'http://127.0.0.1:9/hook',

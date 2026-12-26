@@ -121,7 +121,7 @@ try {
     $pageFiles = [
         'api.php', 'config.php', 'login.php', 'logout.php', 'install.php',
         'account.php', 'forgot-password.php', 'reset-password.php', 'login-background.php',
-        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'rainfall.php', 'photos.php', 'docs.php', 'router.php',
+        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'chemical-stock.php', 'feed-stock.php', 'rainfall.php', 'photos.php', 'docs.php', 'router.php',
     ];
     foreach ($pageFiles as $file) {
         if (!copy($root . '/core/' . $file, $tempRoot . '/core/' . $file)) {
@@ -705,6 +705,21 @@ try {
             && str_contains($editorPage['body'], '<link rel="manifest"'),
         'status ' . $editorPage['status'],
     );
+    $docsSigned = $http('admin', 'GET', '/docs');
+    $docsBase = 'http://127.0.0.1:' . $port . '/';
+    $check(
+        'the docs page shows the main menu for a signed-in user',
+        $docsSigned['status'] === 200
+            && str_contains($docsSigned['body'], 'href="' . $docsBase . '">Map</a>')
+            && str_contains($docsSigned['body'], 'href="' . $docsBase . 'photos">Photos</a>')
+            && str_contains($docsSigned['body'], 'href="' . $docsBase . 'chemical-stock">Chemical stock</a>')
+            && str_contains($docsSigned['body'], 'href="' . $docsBase . 'feed-stock">Feed stock</a>')
+            && str_contains($docsSigned['body'], 'href="' . $docsBase . 'reports">Reports</a>')
+            && str_contains($docsSigned['body'], 'href="' . $docsBase . 'rainfall">Rainfall</a>')
+            && str_contains($docsSigned['body'], 'Sign out')
+            && !str_contains($docs['body'], 'href="' . $docsBase . 'photos">Photos</a>'),
+        'status ' . $docsSigned['status'],
+    );
     $versionLabel = trim((string) file_get_contents($root . '/VERSION'));
     $check(
         'the editor page shows the app version from VERSION, not the build date',
@@ -766,7 +781,9 @@ try {
     $check(
         'settings page saves the user theme',
         $themePost['status'] === 303 && $themeRow === 'dark'
-            && str_contains($themePage['body'], '<option value="dark" selected>Dark</option>'),
+            && str_contains($themePage['body'], '<option value="dark" selected>Dark</option>')
+            && strpos($themePage['body'], 'Theme saved.') > strpos($themePage['body'], 'id="theme-title"')
+            && strpos($themePage['body'], 'Theme saved.') < strpos($themePage['body'], 'id="site-settings"'),
         'post ' . $themePost['status'] . ' theme ' . $themeRow,
     );
     $http('admin', 'POST', '/account', [
@@ -826,7 +843,8 @@ try {
         'manager sees the created user page link',
         $usersPage['status'] === 200
             && str_contains($usersPage['body'], 'editor')
-            && str_contains($usersPage['body'], '/users/' . $editorId),
+            && str_contains($usersPage['body'], '/users/' . $editorId)
+            && strpos($usersPage['body'], 'User editor was created.') > strpos($usersPage['body'], 'id="users-title"'),
         'status ' . $usersPage['status'],
     );
 
@@ -846,7 +864,9 @@ try {
             && str_contains($r['body'], 'data-can-edit="1"')
             && str_contains($r['body'], 'data-tag-select')
             && str_contains($r['body'], 'data-tag-remove="1"')
-            && str_contains($r['body'], '>Briar Ridge Farm</option>'),
+            && str_contains($r['body'], '>Briar Ridge Farm</option>')
+            && str_contains($r['body'], 'class="data notify-table"')
+            && str_contains($r['body'], '.field .notify-table input[type="checkbox"]'),
         'status ' . $r['status'],
     );
     $emptyFarms = $http('admin', 'POST', '/users/' . $editorId, [
@@ -1211,6 +1231,7 @@ try {
             && str_contains($centrePage['body'], 'Location: farm centre')
             && $emptyLocationPost['status'] === 303
             && str_contains($emptyLocationPage['body'], 'Enter a town, postcode or lat,lng coordinates.')
+            && strpos($emptyLocationPage['body'], 'Enter a town, postcode or lat,lng coordinates.') > strpos($emptyLocationPage['body'], 'id="weather-title"')
             && str_contains($emptyLocationPage['body'], 'Location: farm centre')
             && $badLocationPost['status'] === 303
             && str_contains($badLocationPage['body'], 'Enter a valid latitude and longitude.')
@@ -1326,23 +1347,40 @@ try {
 
     /* Reports, Rainfall and Preferences are mounted pages, and Layers holds only map content. */
     $reportsPage = $http('admin', 'GET', '/reports');
+    $chemicalStockPage = $http('admin', 'GET', '/chemical-stock');
+    $feedStockPage = $http('admin', 'GET', '/feed-stock');
     $rainfallPage = $http('admin', 'GET', '/rainfall');
     $photosPage = $http('admin', 'GET', '/photos');
     $check(
-        'reports, rainfall, photos and preferences mount their own editor pages',
+        'reports, stock, rainfall, photos and preferences mount their own editor pages',
         $reportsPage['status'] === 200 && str_contains($reportsPage['body'], 'data-page="reports"')
+            && $chemicalStockPage['status'] === 200 && str_contains($chemicalStockPage['body'], 'data-page="chemical-stock"')
+            && $feedStockPage['status'] === 200 && str_contains($feedStockPage['body'], 'data-page="feed-stock"')
             && $rainfallPage['status'] === 200 && str_contains($rainfallPage['body'], 'data-page="rainfall"')
             && $photosPage['status'] === 200 && str_contains($photosPage['body'], 'data-page="photos"')
             && $prefPage['status'] === 200 && str_contains($prefPage['body'], 'data-page="preferences"'),
-        'reports ' . $reportsPage['status'] . ' rainfall ' . $rainfallPage['status'] . ' photos ' . $photosPage['status'] . ' pref ' . $prefPage['status'],
+        'reports ' . $reportsPage['status'] . ' chemicals ' . $chemicalStockPage['status'] . ' feed ' . $feedStockPage['status']
+            . ' rainfall ' . $rainfallPage['status'] . ' photos ' . $photosPage['status'] . ' pref ' . $prefPage['status'],
     );
     $check(
         'the mounted editor pages load the AuroraBox stylesheet',
         str_contains($reportsPage['body'], 'vendor/aurorabox.min.css')
+            && str_contains($chemicalStockPage['body'], 'vendor/aurorabox.min.css')
+            && str_contains($feedStockPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($rainfallPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($photosPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($prefPage['body'], 'vendor/aurorabox.min.css'),
         'missing AuroraBox stylesheet link',
+    );
+    $legacyChemical = $http('guest', 'GET', '/chemical-stock.php');
+    $legacyFeed = $http('guest', 'GET', '/feed-stock.php');
+    $check(
+        'old stock page addresses redirect to the clean routes',
+        $legacyChemical['status'] === 301
+            && parse_url($headerValue($legacyChemical['headers'], 'Location'), PHP_URL_PATH) === '/chemical-stock'
+            && $legacyFeed['status'] === 301
+            && parse_url($headerValue($legacyFeed['headers'], 'Location'), PHP_URL_PATH) === '/feed-stock',
+        'chemical ' . $legacyChemical['status'] . ' feed ' . $legacyFeed['status'],
     );
     $check(
         'the map editor Layers panel no longer holds the moved preferences, reports or rainfall sections',
@@ -2137,7 +2175,7 @@ try {
     $check(
         'read-only style keeps the Sign out control visible',
         str_contains($styleCss, '.fe-app.is-readonly .fe-left .fe-mini:not([data-action="sign-out"])')
-            && str_contains($styleCss, '.fe-app.is-readonly .fe-user-row [data-action="sign-out"]'),
+            && str_contains($styleCss, '.fe-app.is-readonly .fe-theme-row [data-action="sign-out"]'),
     );
     $check(
         'editor script has the demo view text, clean login links and read-only share list',

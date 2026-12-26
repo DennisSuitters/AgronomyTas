@@ -18,6 +18,8 @@ Files
   core/admin-user.php   Manager: create or edit one user
   core/admin-features.php    Redirect old settings paths to /account#site-settings
   core/reports.php      Reports page
+  core/chemical-stock.php   Chemical stock page
+  core/feed-stock.php   Feed stock page
   core/rainfall.php     Rainfall log page
   core/logout.php       Sign out
   .htaccess             Apache mod_rewrite rules for clean URLs and the gate
