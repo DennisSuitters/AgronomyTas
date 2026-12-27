@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Offline stock and rainfall check</title>
+<!--
+  Check that chemical stock, feed stock and rainfall changes (add, edit and
+  delete) wait in the offline queue, survive an offline reload, sync when the
+  connection returns, and go to conflict review when the server copy is newer.
+  The page mocks the API, so it reads no farm data and writes nothing.
+  Run: bin/check-all.sh browser:offline-stock.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<style>html, body { height: 100%; margin: 0; } .test-mount { position: absolute; left: -12000px; top: 0; width: 1200px; height: 800px; }</style>
+</head>
+<body data-theme="light">
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { until, click, json, installFetch, makeHost, clearKeys } from './mock-api.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function square(lat, lng, acres) {
+  const side = Math.sqrt(acres * 4046.8564224);
+  const dLat = side / 110574;
+  const dLng = side / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+const farms = [{
+  id: 1, name: 'Offline farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, saved_views: [], version: 1,
+  feature_count: 1, animal_count: 0, created_at: '',
+}];
+const features = [{
+  id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: '', color: '#8a9a5b', notes: '', points: square(-37.65, 144.75, 1), gates: [],
+  area_sqm: 4046.86, length_m: 0, svg: '', version: 1,
+}];
+
+let chemicals;
+let feeds;
+let rain;
+let mockOffline;
+let calls;
+let nextChemicalId;
+let nextFeedId;
+let nextRainId;
+
+function resetServer() {
+  chemicals = [
+    { id: 1, farm_id: 1, name: 'Copper spray', active_ingredient: 'Copper', batch: 'B1', quantity: 8, unit: 'L', low_level: 2, expiry_on: '', note: '', version: 1, created_at: '' },
+    { id: 2, farm_id: 1, name: 'Glyphosate', active_ingredient: 'Glyphosate', batch: 'B2', quantity: 5, unit: 'L', low_level: 1, expiry_on: '', note: '', version: 1, created_at: '' },
+  ];
+  feeds = [
+    { id: 11, farm_id: 1, name: 'Dairy pellets', feed_type: 'Pellets', batch: 'F1', quantity: 10, unit: 't', low_level: 2, expiry_on: '', note: '', version: 1, created_at: '' },
+    { id: 12, farm_id: 1, name: 'Silage', feed_type: 'Silage', batch: 'F2', quantity: 6, unit: 't', low_level: 1, expiry_on: '', note: '', version: 1, created_at: '' },
+  ];
+  rain = [
+    { id: 21, farm_id: 1, rain_date: '2026-12-20', amount_mm: 10, area_id: null, area_name: null, note: 'Old rain', version: 1 },
+    { id: 22, farm_id: 1, rain_date: '2026-12-19', amount_mm: 4, area_id: null, area_name: null, note: 'Other rain', version: 1 },
+  ];
+  mockOffline = false;
+  calls = [];
+  nextChemicalId = 100;
+  nextFeedId = 200;
+  nextRainId = 300;
+}
+resetServer();
+
+const authHeaders = () => ({
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+  'X-Farm-User-Theme': 'light',
+});
+const ok = (data, status = 200) => json(data, status, authHeaders());
+const listHandler = (getRows, setRows, label, nextId) => ({ resource, method, params, body }) => {
+  let rows = getRows();
+  if (method === 'GET') return ok(rows);
+  const id = Number(params.id || 0);
+  if (method === 'POST') {
+    calls.push({ resource, method, body });
+    const row = { id: nextId(), farm_id: 1, version: 1, created_at: '', ...body };
+    setRows([...rows, row]);
+    return ok(row, 201);
+  }
+  if (method === 'PATCH') {
+    calls.push({ resource, method, id, body });
+    const index = rows.findIndex((row) => Number(row.id) === id);
+    if (index < 0) return ok({ error: `${label} not found.` }, 404);
+    if (Number(body.base_version) !== Number(rows[index].version || 1)) {
+      return ok({
+        error: 'This record changed in another tab or session. Reload it and try again.',
+        code: 'stale_version', current: { ...rows[index] },
+      }, 409);
+    }
+    const { base_version: _baseVersion, ...patch } = body;
+    rows = rows.map((row, at) => (at === index ? { ...row, ...patch, version: Number(row.version || 1) + 1 } : row));
+    setRows(rows);
+    return ok(rows[index]);
+  }
+  if (method === 'DELETE') {
+    calls.push({ resource, method, id });
+    setRows(rows.filter((row) => Number(row.id) !== id));
+    return ok({ ok: true });
+  }
+  return ok({});
+};
+
+installFetch(async ({ resource, method, params, body }) => {
+  if (mockOffline) throw new Error('Failed to fetch');
+  if (resource === 'auth') {
+    return ok({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*', theme: 'light' } });
+  }
+  if (resource === 'farms') return ok(farms);
+  if (resource === 'features') return ok(features);
+  if (resource === 'chemicals') return listHandler(() => chemicals, (next) => { chemicals = next; }, 'Chemical', () => (nextChemicalId += 1))({ resource, method, params, body });
+  if (resource === 'feed-stock') return listHandler(() => feeds, (next) => { feeds = next; }, 'Feed stock', () => (nextFeedId += 1))({ resource, method, params, body });
+  if (resource === 'rainfall') return listHandler(() => rain, (next) => { rain = next; }, 'Rain record', () => (nextRainId += 1))({ resource, method, params, body });
+  if (resource === 'storage') return ok({ photos: { used: 0, limit: 1000000 } });
+  return ok([]);
+});
+
+const storedQueue = (storageKey) => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`${storageKey}-offline-queue`) || 'null');
+    if (saved && Array.isArray(saved.items)) return saved;
+  } catch { /* bad storage */ }
+  return { farmId: null, items: [] };
+};
+
+async function openPage(storageKey, page, ready, label) {
+  const host = makeHost(`data-page="${page}"`, { storageKey });
+  const editor = createFarmEditor(host, { storageKey, page });
+  try {
+    await until(() => ready(host), label);
+  } catch (error) {
+    editor.destroy();
+    host.remove();
+    throw error;
+  }
+  return { host, editor };
+}
+function closePage(handle) {
+  try { handle.editor.destroy(); } catch { /* ignore */ }
+  handle.host.remove();
+}
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, okFlag, detail = '') => {
+  document.body.dataset.lastCheck = name;
+  log.push((okFlag ? 'PASS ' : 'FAIL ') + name + (okFlag || !detail ? '' : ' :: ' + detail));
+};
+
+(async () => {
+  try {
+    /* ----------------------- chemical stock offline ----------------------- */
+    const chemKey = 'check-offline-stock-chem';
+    resetServer();
+    clearKeys(chemKey);
+    let handle = await openPage(chemKey, 'chemical-stock', (host) => host.querySelectorAll('[data-chemical-row]').length === 2, 'chemical page rows');
+    try {
+      mockOffline = true;
+      click(handle.host.querySelector('[data-open-stock-form="chemical"]'));
+      const chemForm = await until(() => {
+        const form = handle.host.querySelector('form[data-form="chemical"]');
+        return form && form.closest('dialog').open ? form : null;
+      }, 'chemical add dialog');
+      chemForm.querySelector('input[name="name"]').value = 'Zinc foliar';
+      chemForm.querySelector('input[name="active_ingredient"]').value = 'Zinc';
+      chemForm.querySelector('input[name="quantity"]').value = '3';
+      chemForm.querySelector('select[name="unit"]').value = 'L';
+      chemForm.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 1
+        && handle.host.querySelectorAll('[data-chemical-row]').length === 3, 'offline chemical add queued');
+
+      click(handle.host.querySelector('[data-edit-chemical="1"]'));
+      const editForm = await until(() => {
+        const form = handle.host.querySelector('form[data-form="chemical"]');
+        return form && form.closest('dialog').open && form.querySelector('input[name="id"]').value === '1' ? form : null;
+      }, 'chemical edit dialog');
+      editForm.querySelector('input[name="quantity"]').value = '6';
+      editForm.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 2
+        && /6\.00 L/.test(handle.host.querySelector('[data-chemical-row="1"]')?.textContent || ''), 'offline chemical edit queued');
+
+      click(handle.host.querySelector('[data-delete-chemical="2"]'));
+      await until(() => handle.editor.getState().offlineQueue.length === 3
+        && handle.host.querySelectorAll('[data-chemical-row]').length === 2, 'offline chemical delete queued');
+      const chemQueue = handle.editor.getState().offlineQueue;
+      check('chemical add, edit and delete wait in the offline queue',
+        chemQueue[0].method === 'POST' && chemQueue[0].body.name === 'Zinc foliar'
+          && chemQueue[1].method === 'PATCH' && chemQueue[1].id === 1 && chemQueue[1].body.base_version === 1
+          && chemQueue[2].method === 'DELETE' && chemQueue[2].id === 2
+          && storedQueue(chemKey).items.length === 3,
+        JSON.stringify(chemQueue));
+      closePage(handle);
+      handle = null;
+    } finally {
+      if (handle) closePage(handle);
+    }
+
+    handle = await openPage(chemKey, 'chemical-stock', (host) => host.querySelectorAll('[data-chemical-row]').length === 2, 'chemical offline reload rows');
+    try {
+      await until(() => handle.editor.getState().offlineQueue.length === 3 && handle.editor.getState().offline === true, 'chemical offline queue reloaded');
+      const chemBox = handle.host.querySelector('[data-chemicals-box]');
+      check('chemical stock changes survive an offline reload',
+        /Zinc foliar/.test(chemBox.textContent) && /Copper spray/.test(chemBox.textContent)
+          && /6\.00 L/.test(chemBox.querySelector('[data-chemical-row="1"]')?.textContent || '')
+          && !/Glyphosate/.test(chemBox.textContent)
+          && handle.host.querySelectorAll('[data-chemical-row]').length === 2,
+        chemBox.textContent.slice(0, 180));
+
+      chemicals = chemicals.map((row) => (row.id === 1 ? { ...row, quantity: 12, version: 2 } : row));
+      mockOffline = false;
+      window.dispatchEvent(new Event('online'));
+      await until(() => handle.editor.getState().offlineQueue.length === 1
+        && handle.editor.getState().offlineQueue[0].state === 'conflict'
+        && chemicals.some((row) => row.name === 'Zinc foliar')
+        && !chemicals.some((row) => row.id === 2), 'chemical queue synced with conflict', 10000);
+      const conflict = handle.editor.getState().offlineQueue[0];
+      check('chemical queue replays adds and deletes and holds a stale edit for review',
+        conflict.resource === 'chemicals' && conflict.method === 'PATCH' && conflict.id === 1
+          && conflict.body.quantity === 6 && conflict.current?.quantity === 12
+          && calls.filter((call) => call.resource === 'chemicals' && call.method === 'POST').length === 1
+          && calls.filter((call) => call.resource === 'chemicals' && call.method === 'DELETE' && call.id === 2).length === 1
+          && chemicals.find((row) => row.id === 1)?.quantity === 12,
+        JSON.stringify({ conflict, calls }));
+      const key = chemKey;
+      closePage(handle);
+      handle = null;
+
+      const mapHost = makeHost('', { storageKey: key });
+      const mapEditor = createFarmEditor(mapHost, { storageKey: key });
+      try {
+        const review = await until(() => mapHost.querySelector('[data-action="review-conflicts"]'), 'chemical conflict review button');
+        click(review);
+        const conflictDialog = mapHost.querySelector('dialog[data-el="conflict-dialog"]');
+        await until(() => conflictDialog.open, 'chemical conflict dialog open');
+        const text = conflictDialog.textContent || '';
+        check('the conflict review names the chemical stock row and its changed fields',
+          /Chemical stock/.test(text) && /Copper spray/.test(text) && /Quantity/.test(text)
+            && /Your change/.test(text) && /Server version/.test(text),
+          text.replace(/\s+/g, ' ').slice(0, 240));
+      } finally {
+        mapEditor.destroy();
+        mapHost.remove();
+      }
+    } finally {
+      if (handle) closePage(handle);
+      clearKeys(chemKey);
+    }
+
+    /* ------------------------- feed stock offline -------------------------- */
+    const feedKey = 'check-offline-stock-feed';
+    resetServer();
+    clearKeys(feedKey);
+    handle = await openPage(feedKey, 'feed-stock', (host) => host.querySelectorAll('[data-feed-row]').length === 2, 'feed page rows');
+    try {
+      mockOffline = true;
+      click(handle.host.querySelector('[data-edit-feed="11"]'));
+      const feedEdit = await until(() => {
+        const form = handle.host.querySelector('form[data-form="feed-stock"]');
+        return form && form.closest('dialog').open ? form : null;
+      }, 'feed edit dialog');
+      feedEdit.querySelector('input[name="quantity"]').value = '20';
+      feedEdit.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 1, 'offline feed edit queued');
+
+      click(handle.host.querySelector('[data-open-stock-form="feed"]'));
+      const feedAdd = await until(() => {
+        const form = handle.host.querySelector('form[data-form="feed-stock"]');
+        return form && form.closest('dialog').open ? form : null;
+      }, 'feed add dialog');
+      feedAdd.querySelector('input[name="name"]').value = 'Hay bales';
+      feedAdd.querySelector('input[name="feed_type"]').value = 'Hay';
+      feedAdd.querySelector('input[name="quantity"]').value = '12';
+      feedAdd.querySelector('select[name="unit"]').value = 'bales';
+      feedAdd.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 2, 'offline feed add queued');
+
+      click(handle.host.querySelector('[data-delete-feed="12"]'));
+      await until(() => handle.editor.getState().offlineQueue.length === 3
+        && handle.host.querySelectorAll('[data-feed-row]').length === 2, 'offline feed delete queued');
+      closePage(handle);
+      handle = null;
+
+      handle = await openPage(feedKey, 'feed-stock', (host) => host.querySelectorAll('[data-feed-row]').length === 2, 'feed offline reload rows');
+      await until(() => handle.editor.getState().offlineQueue.length === 3 && handle.editor.getState().offline === true, 'feed offline queue reloaded');
+      const feedBox = handle.host.querySelector('[data-feed-stock-box]');
+      check('feed stock changes survive an offline reload',
+        /Hay bales/.test(feedBox.textContent) && /Dairy pellets/.test(feedBox.textContent)
+          && /20\.00 t/.test(feedBox.querySelector('[data-feed-row="11"]')?.textContent || '')
+          && !/Silage/.test(feedBox.textContent),
+        feedBox.textContent.slice(0, 180));
+
+      mockOffline = false;
+      window.dispatchEvent(new Event('online'));
+      await until(() => handle.editor.getState().offlineQueue.length === 0
+        && feeds.length === 2 && feeds.some((row) => row.name === 'Hay bales'), 'feed queue synced', 10000);
+      check('feed stock add, edit and delete sync when the connection returns',
+        feeds.find((row) => row.id === 11)?.quantity === 20
+          && feeds.some((row) => row.name === 'Hay bales' && row.quantity === 12 && row.unit === 'bales')
+          && !feeds.some((row) => row.id === 12)
+          && calls.filter((call) => call.resource === 'feed-stock' && call.method === 'PATCH').length === 1
+          && calls.filter((call) => call.resource === 'feed-stock' && call.method === 'POST').length === 1
+          && calls.filter((call) => call.resource === 'feed-stock' && call.method === 'DELETE').length === 1,
+        JSON.stringify({ feeds, calls }));
+    } finally {
+      if (handle) closePage(handle);
+      clearKeys(feedKey);
+    }
+
+    /* ------------------------- rainfall offline ---------------------------- */
+    const rainKey = 'check-offline-stock-rain';
+    resetServer();
+    clearKeys(rainKey);
+    handle = await openPage(rainKey, 'rainfall', (host) => host.querySelectorAll('.fe-rain-row').length === 2, 'rainfall page rows');
+    try {
+      mockOffline = true;
+      click(handle.host.querySelector('[data-edit-rain="21"]'));
+      const rainEdit = await until(() => {
+        const form = handle.host.querySelector('form[data-form="rainfall"]');
+        return form && form.closest('dialog').open && form.querySelector('input[name="id"]').value === '21' ? form : null;
+      }, 'rainfall edit dialog');
+      rainEdit.querySelector('input[name="amount_mm"]').value = '15';
+      rainEdit.querySelector('input[name="note"]').value = 'Edited offline rain';
+      rainEdit.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 1, 'offline rain edit queued');
+
+      click(handle.host.querySelector('[data-open-rain-form]'));
+      const rainAdd = await until(() => {
+        const form = handle.host.querySelector('form[data-form="rainfall"]');
+        return form && form.closest('dialog').open && form.querySelector('input[name="id"]').value === '' ? form : null;
+      }, 'rainfall add dialog');
+      rainAdd.querySelector('input[name="rain_date"]').value = '2026-12-22';
+      rainAdd.querySelector('input[name="amount_mm"]').value = '5.5';
+      rainAdd.querySelector('input[name="note"]').value = 'Offline rain';
+      rainAdd.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 2, 'offline rain add queued');
+
+      click(handle.host.querySelector('[data-delete-rain="22"]'));
+      await until(() => handle.editor.getState().offlineQueue.length === 3
+        && handle.host.querySelectorAll('.fe-rain-row').length === 2, 'offline rain delete queued');
+      closePage(handle);
+      handle = null;
+
+      handle = await openPage(rainKey, 'rainfall', (host) => host.querySelectorAll('.fe-rain-row').length === 2, 'rainfall offline reload rows');
+      await until(() => handle.editor.getState().offlineQueue.length === 3 && handle.editor.getState().offline === true, 'rainfall offline queue reloaded');
+      const rainBox = handle.host.querySelector('[data-rainfall-box]');
+      check('rainfall changes survive an offline reload',
+        /Edited offline rain/.test(rainBox.textContent) && /Offline rain/.test(rainBox.textContent)
+          && !/Other rain/.test(rainBox.textContent)
+          && /20\.5 mm total/.test(rainBox.querySelector('[data-rain-total]')?.textContent || ''),
+        `${rainBox.textContent.slice(0, 160)} :: ${rainBox.querySelector('[data-rain-total]')?.textContent}`);
+
+      mockOffline = false;
+      window.dispatchEvent(new Event('online'));
+      await until(() => handle.editor.getState().offlineQueue.length === 0
+        && rain.length === 2 && rain.some((row) => row.rain_date === '2026-12-22'), 'rainfall queue synced', 10000);
+      check('rainfall add, edit and delete sync when the connection returns',
+        rain.find((row) => row.id === 21)?.amount_mm === 15
+          && rain.find((row) => row.id === 21)?.note === 'Edited offline rain'
+          && rain.some((row) => row.rain_date === '2026-12-22' && row.amount_mm === 5.5)
+          && !rain.some((row) => row.id === 22)
+          && calls.filter((call) => call.resource === 'rainfall' && call.method === 'PATCH').length === 1
+          && calls.filter((call) => call.resource === 'rainfall' && call.method === 'POST').length === 1
+          && calls.filter((call) => call.resource === 'rainfall' && call.method === 'DELETE').length === 1,
+        JSON.stringify({ rain, calls }));
+    } finally {
+      if (handle) closePage(handle);
+      clearKeys(rainKey);
+    }
+
+    check('no page errors happened during the checks', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    check('offline stock check reached the end', false, error?.stack || String(error));
+  }
+  await wait(50);
+  const pre = document.createElement('pre');
+  pre.id = 'test-log';
+  pre.textContent = log.join('\n') + '\n' + (errors.length ? 'ERRORS ' + errors.join(' | ') : '');
+  document.body.appendChild(pre);
+  const failed = log.some((line) => line.startsWith('FAIL')) || errors.length > 0;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  document.title = `OFFLINE STOCK ${failed ? 'FAIL' : 'PASS'}`;
+})();
+</script>
+</body>
+</html>

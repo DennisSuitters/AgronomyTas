@@ -48,6 +48,7 @@ let rainfallRows = [
 ];
 let nextRainId = 100;
 const rainPosts = [];
+const rainPatches = [];
 const rainDeletes = [];
 let chemicalRows = [
   { id: 1, farm_id: 1, name: 'Test spray', active_ingredient: 'Glyphosate', batch: 'B1', quantity: 1, unit: 'L', low_level: 2, expiry_on: '2020-01-01', note: '', version: 1, created_at: '' },
@@ -213,9 +214,20 @@ installFetch(async ({ resource, method, params, body }) => {
   if (resource === 'rainfall') {
     if (method === 'POST') {
       rainPosts.push(body);
-      const row = { id: nextRainId += 1, farm_id: 1, ...body };
+      const row = { id: nextRainId += 1, farm_id: 1, version: 1, ...body };
       rainfallRows = [row, ...rainfallRows];
       return ok(row, 201);
+    }
+    if (method === 'PATCH') {
+      const id = Number(params.id);
+      rainPatches.push({ id, body });
+      const index = rainfallRows.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return ok({ error: 'Rain record not found.' }, 404);
+      if (Number(body.base_version) !== Number(rainfallRows[index].version || 1)) {
+        return ok({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...rainfallRows[index] } }, 409);
+      }
+      rainfallRows[index] = { ...rainfallRows[index], ...body, version: Number(rainfallRows[index].version || 1) + 1 };
+      return ok(rainfallRows[index]);
     }
     if (method === 'DELETE') {
       const id = Number(params.id);
@@ -364,12 +376,52 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
           && rainPosts[0].rain_date === '2026-12-22' && /New rain/.test(rainBox.textContent)
           && !rainDialog.open && !rainAurora(),
         JSON.stringify(rainPosts[0]));
+      click(rainBox.querySelector('[data-edit-rain="101"]'));
+      const rainEditAb = await until(() => rainAurora(), 'rainfall edit modal open');
+      check('editing a rain record opens the modal with its values and save labels',
+        Boolean(rainEditAb) && rainEditAb.contains(rainForm) && !rainDialog.open
+          && rainForm.querySelector('input[name="id"]').value === '101'
+          && rainForm.querySelector('input[name="rain_date"]').value === '2026-12-22'
+          && rainForm.querySelector('input[name="amount_mm"]').value === '7.5'
+          && rainForm.querySelector('select[name="area_id"]').value === '1'
+          && rainForm.querySelector('input[name="note"]').value === 'New rain'
+          && rainForm.closest('.fe-dialog-card').querySelector('[data-rain-dialog-title]').textContent === 'Edit rain'
+          && rainForm.querySelector('button[type="submit"]').textContent === 'Save rain',
+        rainForm.outerHTML.slice(0, 200));
+      rainForm.querySelector('input[name="amount_mm"]').value = '9.5';
+      rainForm.querySelector('input[name="note"]').value = 'Edited rain';
+      rainForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => rainPatches.length === 1 && !rainAurora() && rainDialog.contains(rainForm), 'rain record edited');
+      check('saving a rain edit sends PATCH with the base version, closes and resets the form',
+        rainPatches[0].id === 101 && rainPatches[0].body.amount_mm === 9.5
+          && rainPatches[0].body.note === 'Edited rain' && rainPatches[0].body.base_version === 1
+          && /Edited rain/.test(rainBox.textContent) && !rainDialog.open
+          && rainForm.querySelector('input[name="id"]').value === ''
+          && rainForm.querySelector('button[type="submit"]').textContent === 'Add rain',
+        JSON.stringify(rainPatches[0]));
+      rainAdd.focus();
+      click(rainAdd);
+      await until(() => rainAurora(), 'rainfall escape modal open');
+      rainForm.querySelector('input[name="amount_mm"]').value = '2';
+      rainAurora().dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !rainAurora() && rainDialog.contains(rainForm), 'rainfall escape modal closed');
+      check('Escape closes the rainfall modal, resets the form and returns focus to Add',
+        !rainDialog.open && document.activeElement === rainAdd
+          && rainForm.querySelector('input[name="amount_mm"]').value === ''
+          && rainPosts.length === 1 && rainPatches.length === 1,
+        `${document.activeElement?.textContent?.trim()} / ${rainForm.querySelector('input[name="amount_mm"]').value}`);
       const deleteButton = rainBox.querySelector('[data-delete-rain="101"]') || rainBox.querySelector('[data-delete-rain]');
       click(deleteButton);
       await until(() => rainBox.querySelectorAll('.fe-rain-row').length === 2 && rainDeletes.length === 1, 'rain record deleted');
       check('deleting a rain record on the rainfall page removes its row',
-        rainDeletes.length === 1 && !/New rain/.test(rainBox.textContent),
+        rainDeletes.length === 1 && !/Edited rain/.test(rainBox.textContent),
         JSON.stringify(rainDeletes));
+      click(await until(() => document.querySelector('.aurora-toast-action'), 'rain undo toast'));
+      await until(() => rainPosts.length === 2 && rainBox.querySelectorAll('.fe-rain-row').length === 3, 'rain record restored');
+      check('Undo after a rain delete adds the row back',
+        rainPosts[1].amount_mm === 9.5 && rainPosts[1].note === 'Edited rain'
+          && /Edited rain/.test(rainBox.textContent),
+        JSON.stringify(rainPosts[1]));
     } finally {
       rainEditor.destroy();
       rainHost.remove();
@@ -476,10 +528,28 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
         chemicalPatches[2].body.base_version === 3 && !chemDialog.open && !stockAurora()
           && /8\.00 L/.test(chemBox.querySelector('[data-chemical-row="1"]')?.textContent || ''),
         JSON.stringify(chemicalPatches[2]));
+      chemAdd.focus();
+      click(chemAdd);
+      await until(() => stockAurora(), 'chemical escape modal open');
+      chemForm.querySelector('input[name="name"]').value = 'Not saved';
+      stockAurora().dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !stockAurora() && chemDialog.contains(chemForm), 'chemical escape modal closed');
+      check('Escape closes the chemical modal, resets the form and returns focus to Add',
+        !chemDialog.open && document.activeElement === chemAdd
+          && chemForm.querySelector('input[name="name"]').value === ''
+          && chemForm.querySelector('button[type="submit"]').textContent === 'Add chemical'
+          && chemicalPosts.length === 1,
+        `${document.activeElement?.textContent?.trim()} / ${chemForm.querySelector('input[name="name"]').value}`);
       click(chemBox.querySelector('[data-delete-chemical="1"]'));
       await until(() => chemBox.querySelectorAll('[data-chemical-row]').length === 1 && chemicalDeletes.length === 1, 'chemical stock deleted');
       check('deleting chemical stock on its page removes the row',
         chemicalDeletes[0] === 1 && !/Test spray/.test(chemBox.textContent), JSON.stringify(chemicalDeletes));
+      click(await until(() => document.querySelector('.aurora-toast-action'), 'chemical undo toast'));
+      await until(() => chemicalPosts.length === 2 && chemBox.querySelectorAll('[data-chemical-row]').length === 2, 'chemical stock restored');
+      check('Undo after a chemical delete adds the row back',
+        chemicalPosts[1].name === 'Test spray' && chemicalPosts[1].quantity === 8
+          && /Test spray/.test(chemBox.textContent),
+        JSON.stringify(chemicalPosts[1]));
     } finally {
       chemEditor.destroy();
       chemHost.remove();
@@ -556,6 +626,12 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
       await until(() => feedBox.querySelectorAll('[data-feed-row]').length === 1 && feedDeletes.length === 1, 'feed stock deleted');
       check('deleting feed stock on its page removes the row',
         feedDeletes[0] === 21 && !/Dairy pellets/.test(feedBox.textContent), JSON.stringify(feedDeletes));
+      click(await until(() => document.querySelector('.aurora-toast-action'), 'feed undo toast'));
+      await until(() => feedPosts.length === 2 && feedBox.querySelectorAll('[data-feed-row]').length === 2, 'feed stock restored');
+      check('Undo after a feed delete adds the row back',
+        feedPosts[1].name === 'Dairy pellets' && feedPosts[1].quantity === 5
+          && /Dairy pellets/.test(feedBox.textContent),
+        JSON.stringify(feedPosts[1]));
     } finally {
       feedEditor.destroy();
       feedHost.remove();
