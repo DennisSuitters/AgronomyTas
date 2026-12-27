@@ -1158,3 +1158,14 @@ It also checks the keyboard selection on the map and in the lists:
 - `Shift` and an arrow key moves the group, and `Delete` moves the selection to the bin.
 - `Ctrl+Z` undoes the newest change, and the toast Undo undoes the change before it.
 - The **Select box** button drags a box without the Shift key, which suits a touch screen.
+
+## Release checklist
+
+Before a release:
+
+1. Update `CHANGELOG.md` with the changes for the new version.
+2. Update `VERSION` to the new version, without a leading `v`. The tag must be `v` plus this value, for example `v1.0.1`.
+3. Run `bash bin/build-dist.sh` to rebuild `dist/`.
+4. Run focused checks for the changed parts, then `bash bin/check-all.sh dist:check-dist`. Run the full `bash bin/check-all.sh` when time allows.
+5. Commit the source, test, documentation and rebuilt `dist/` changes.
+6. Tag the release with the matching tag, for example `git tag v1.0.1`, then push the commit and tag. Pushing the tag runs `.github/workflows/release.yml`.
