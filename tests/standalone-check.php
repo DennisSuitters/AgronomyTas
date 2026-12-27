@@ -723,8 +723,8 @@ try {
     $versionLabel = trim((string) file_get_contents($root . '/VERSION'));
     $check(
         'the editor page shows the app version from VERSION, not the build date',
-        $versionLabel === '1.0.0'
-            && str_contains($editorPage['body'], 'data-version="1.0.0"')
+        $versionLabel === '1.0.1'
+            && str_contains($editorPage['body'], 'data-version="1.0.1"')
             && !str_contains($editorPage['body'], 'data-version="20'),
         'status ' . $editorPage['status'] . ' version ' . $versionLabel,
     );

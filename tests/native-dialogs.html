@@ -55,6 +55,8 @@ const feedPatches = [];
 const rainPosts = [];
 const rainPatches = [];
 const farmPatches = [];
+const reminderPosts = [];
+let nextReminderId = 50;
 
 const authHeaders = () => ({
   'X-Farm-User-Role': 'manager',
@@ -142,6 +144,15 @@ installFetch(async ({ resource, method, params, body }) => {
       return ok({ ok: true });
     }
     return ok({});
+  }
+  if (resource === 'reminders') {
+    if (method === 'GET') return ok([]);
+    if (method === 'POST') {
+      reminderPosts.push(body);
+      const row = { id: nextReminderId += 1, farm_id: 1, done: false, version: 1, created_at: '', ...body };
+      return ok(row, 201);
+    }
+    return ok({ ok: true });
   }
   if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
   if (resource === 'notifications') return ok({ configured: false, count: 0, channels: {} });
@@ -444,6 +455,57 @@ const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL 
       check('submitting the farm rename form in the native dialog sends PATCH and closes',
         farmPatches[0].body.name === 'Fallback renamed' && !farmDialog.open,
         JSON.stringify(farmPatches[0]));
+
+      const reminderOpener = mapHost.querySelector('[data-action="add-reminder"]');
+      const reminderDialog = mapHost.querySelector('dialog[data-el="reminder-dialog"]');
+      const reminderForm = reminderDialog.querySelector('form[data-form="reminder"]');
+      check('the reminder dialog starts closed in its native element',
+        Boolean(reminderDialog) && !reminderDialog.open && reminderDialog.contains(reminderForm) && Boolean(reminderOpener));
+      reminderOpener.focus();
+      click(reminderOpener);
+      await until(() => reminderDialog.open, 'native reminder dialog open');
+      const reminderToday = reminderForm.querySelector('input[name="due_on"]').value;
+      check('Add reminder opens the native dialog with an empty form dated today',
+        reminderDialog.open && reminderDialog.contains(reminderForm)
+          && reminderForm.querySelector('input[name="title"]').value === ''
+          && /^\d{4}-\d{2}-\d{2}$/.test(reminderToday)
+          && reminderForm.querySelector('select[name="kind"]').value === 'other'
+          && reminderForm.querySelector('select[name="linked"]').value === '',
+        reminderToday);
+      click(reminderForm.querySelector('[data-cancel-reminder]'));
+      await until(() => !reminderDialog.open && reminderForm.querySelector('input[name="title"]').value === '', 'native reminder dialog closed');
+      check('the reminder Cancel button closes the native dialog, resets the form and saves nothing',
+        !reminderDialog.open && reminderForm.querySelector('input[name="due_on"]').value === reminderToday
+          && reminderForm.querySelector('select[name="linked"]').value === '' && reminderPosts.length === 0);
+      reminderOpener.focus();
+      click(reminderOpener);
+      await until(() => reminderDialog.open, 'native reminder escape dialog open');
+      reminderForm.querySelector('input[name="title"]').value = 'Not saved';
+      reminderDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !reminderDialog.open && reminderForm.querySelector('input[name="title"]').value === '', 'native reminder escape dialog closed');
+      check('Escape closes the reminder native dialog, resets the form and returns focus to Add',
+        !reminderDialog.open && document.activeElement === reminderOpener
+          && reminderForm.querySelector('input[name="due_on"]').value === reminderToday
+          && reminderPosts.length === 0,
+        `${document.activeElement?.textContent?.trim()} / ${reminderForm.querySelector('input[name="title"]').value}`);
+      click(reminderOpener);
+      await until(() => reminderDialog.open, 'native reminder add dialog reopen');
+      reminderForm.querySelector('input[name="title"]').value = 'Native task';
+      reminderForm.querySelector('select[name="kind"]').value = 'drench';
+      reminderForm.querySelector('input[name="due_on"]').value = '2026-12-29';
+      reminderForm.querySelector('select[name="linked"]').value = 'feature:1';
+      reminderForm.querySelector('input[name="assignee"]').value = 'Sam';
+      reminderForm.querySelector('input[name="note"]').value = 'Native note';
+      reminderForm.requestSubmit();
+      await until(() => reminderPosts.length === 1 && !reminderDialog.open
+        && reminderForm.querySelector('input[name="title"]').value === '', 'native reminder submitted');
+      check('submitting the reminder native dialog posts its fields, closes and resets',
+        reminderPosts[0].title === 'Native task' && reminderPosts[0].kind === 'drench'
+          && reminderPosts[0].due_on === '2026-12-29' && reminderPosts[0].entity_type === 'feature'
+          && Number(reminderPosts[0].entity_id) === 1 && reminderPosts[0].assignee === 'Sam'
+          && reminderPosts[0].note === 'Native note' && !reminderDialog.open
+          && /Native task/.test(mapHost.querySelector('[data-el="reminder-list"]')?.textContent || ''),
+        JSON.stringify(reminderPosts[0]));
 
       const archiveOpener = mapHost.querySelector('[data-action="archive-farm"]');
       const archiveDialog = mapHost.querySelector('dialog[data-el="archive-dialog"]');

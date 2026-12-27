@@ -200,7 +200,7 @@ const check = (name, ok, detail = '') => {
     /* ------------------------------- reminder ------------------------------- */
     const reminderTitle = `Real API reminder ${suffix}`;
     click(document.querySelector('[data-action="add-reminder"]'));
-    const reminderForm = await until(() => document.querySelector('form[data-form="reminder"]'), 'reminder form');
+    const reminderForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"] form[data-form="reminder"]'), 'reminder form');
     reminderForm.querySelector('[name="title"]').value = reminderTitle;
     reminderForm.querySelector('[name="kind"]').value = 'other';
     reminderForm.querySelector('[name="due_on"]').value = '2026-12-24';

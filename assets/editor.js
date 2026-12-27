@@ -802,9 +802,6 @@ export function createFarmEditor(mount, options = {}) {
     leftCollapsed: readStore(panelStoreKey('left', 'collapsed')) === '1',
     rightCollapsed: readStore(panelStoreKey('right', 'collapsed')) === '1',
     reminders: [],
-    reminderFormOpen: false,
-    reminderFormLink: '',
-    reminderDraft: null,
     withholdings: [],
     userLocation: null,
     offlineNotice: '',
@@ -968,7 +965,7 @@ export function createFarmEditor(mount, options = {}) {
             <div class="fe-section-head">
               <h2 class="fe-section-title"><button type="button" class="fe-section-toggle" data-panel-toggle="features" aria-expanded="true" aria-controls="fe-features-body"><span class="fe-panel-chevron" aria-hidden="true"></span><span>Areas &amp; features</span></button></h2>
               <div class="fe-section-actions">
-                <button type="button" class="fe-mini" data-action="draw-area" aria-label="Draw a new area on the map" data-tooltip="bottom">${icon('plus')}Draw</button>
+                <button type="button" class="fe-mini" data-action="draw-area" aria-label="Draw a new area on the map" data-tooltip="bottom">${icon('plus')}Area</button>
                 <button type="button" class="fe-mini" data-action="draw-area-coordinates" aria-label="Add an area from a list of coordinates" data-tooltip="bottom">${icon('plus')}By list</button>
               </div>
             </div>
@@ -1552,6 +1549,7 @@ export function createFarmEditor(mount, options = {}) {
       ${stockDialogHtml('chemical')}
       ${stockDialogHtml('feed')}
       ${rainfallDialogHtml()}
+      ${reminderDialogHtml()}
 
       <dialog class="fe-dialog fe-login-dialog" data-el="login-dialog" aria-label="Sign in">
         <div class="fe-dialog-card">
@@ -2272,7 +2270,6 @@ export function createFarmEditor(mount, options = {}) {
     state.rainReport = { from: '', to: '', area: '', loading: false, error: '', data: null };
     state.issueReport = { from: '', to: '', type: '', severity: '', status: '', area: '', loading: false, error: '', data: null };
     state.withholdings = [];
-    state.reminderDraft = null;
     state.offlineMaps = [];
     state.reportRange = { from: '', to: '' };
     state.entityConflict = null;
@@ -6020,6 +6017,7 @@ export function createFarmEditor(mount, options = {}) {
         state.selectedFeatureId = null;
         state.selectedAnimalIds = [];
         state.newAnimal = false;
+        if (state.rightCollapsed) applyPanelCollapsed('right', false);
         renderAll();
         showToast('Area drawn. Add a name, type and boundary fence.');
       },
@@ -8339,6 +8337,31 @@ export function createFarmEditor(mount, options = {}) {
     </section>`;
   }
 
+  function reminderDialogHtml() {
+    return `<dialog class="fe-dialog fe-reminder-dialog" data-el="reminder-dialog" aria-labelledby="fe-reminder-dialog-title">
+      <div class="fe-dialog-card">
+        <span class="fe-eyebrow">Reminders</span>
+        <h2 id="fe-reminder-dialog-title">Add reminder</h2>
+        <form class="fe-mini-form fe-reminder-form" data-form="reminder">
+          <input name="title" maxlength="160" required value="" placeholder="e.g. Drench ewes" aria-label="Reminder title">
+          <div class="fe-reminder-form-row">
+            <select name="kind" aria-label="Reminder type">${REMINDER_KINDS.map(([value, label]) => `<option value="${value}"${value === 'other' ? ' selected' : ''}>${label}</option>`).join('')}</select>
+            <input name="due_on" type="date" value="" aria-label="Reminder due date">
+          </div>
+          <select name="repeat_days" aria-label="Repeat reminder">${REMINDER_REPEATS.map(([value, label]) => `<option value="${value}">${escapeHtml(label)}</option>`).join('')}</select>
+          <select name="linked" aria-label="Linked area or animal"><option value="">No linked item</option></select>
+          <input name="assignee" maxlength="80" list="fe-worker-list" value="" placeholder="Assign to worker (optional)" aria-label="Assign reminder to worker">
+          <datalist id="fe-worker-list"></datalist>
+          <input name="note" maxlength="500" value="" placeholder="Note (optional)" aria-label="Reminder note">
+          <div class="fe-reminder-form-actions">
+            <button class="fe-btn fe-small fe-primary" type="submit">Add reminder</button>
+            <button class="fe-btn fe-small fe-ghost" type="button" data-cancel-reminder>Cancel</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
   function rainfallDialogHtml() {
     return `<dialog class="fe-dialog" data-el="rainfall-dialog" aria-labelledby="rainfall-form-title">
         <div class="fe-dialog-card">
@@ -9540,7 +9563,7 @@ export function createFarmEditor(mount, options = {}) {
     } else if (type === 'reminder') {
       const reminderId = Number(id);
       if (!state.reminders.some((reminder) => reminder.id === reminderId)) return;
-      state.reminderFormOpen = false;
+      closeModal('reminder-dialog');
       applyLeftOpen(true);
       renderAll();
       const row = el['reminder-list']?.querySelector(`[data-reminder-row="${reminderId}"]`);
@@ -9734,48 +9757,71 @@ export function createFarmEditor(mount, options = {}) {
     showToast('Browser reminder notices are on.');
   }
 
+  function fillReminderForm(dialog, draft = {}, link = '') {
+    const form = dialog?.querySelector('form[data-form="reminder"]');
+    if (!form) return null;
+    const setValue = (name, value) => {
+      const field = form.querySelector(`[name="${name}"]`);
+      if (field) field.value = value;
+    };
+    setValue('title', draft.title || '');
+    setValue('kind', draft.kind || 'other');
+    setValue('due_on', draft.due_on || todayIso());
+    setValue('repeat_days', draft.repeat_days ? String(draft.repeat_days) : '');
+    setValue('assignee', draft.assignee || '');
+    setValue('note', draft.note || '');
+    const linkSelect = form.querySelector('select[name="linked"]');
+    if (linkSelect) {
+      const featureOptions = state.features.length
+        ? `<optgroup label="Areas and fences">${state.features.map((feature) => {
+          const value = `feature:${feature.id}`;
+          return `<option value="${value}">${escapeHtml(feature.name)}</option>`;
+        }).join('')}</optgroup>`
+        : '';
+      const animalOptions = state.animals.length
+        ? `<optgroup label="Animals">${state.animals.map((animal) => {
+          const value = `animal:${animal.id}`;
+          return `<option value="${value}">${escapeHtml(animal.name || animal.eid)}</option>`;
+        }).join('')}</optgroup>`
+        : '';
+      linkSelect.innerHTML = `<option value="">No linked item</option>${featureOptions}${animalOptions}`;
+      linkSelect.value = link || '';
+      if (linkSelect.value !== (link || '')) linkSelect.value = '';
+    }
+    const workerList = form.querySelector('#fe-worker-list');
+    if (workerList) {
+      const workers = [...new Set((state.reminders || []).map((reminder) => String(reminder.assignee || '').trim()).filter(Boolean))];
+      workerList.innerHTML = workers.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('');
+    }
+    return form;
+  }
+
+  function prepareReminderDialog(options = {}) {
+    const { draft = null, link = '', focus = 'title' } = options;
+    if (!state.permissions.edit || state.readOnly) return;
+    if (closingSession) {
+      window.setTimeout(() => prepareReminderDialog(options), 80);
+      return;
+    }
+    const dialog = el['reminder-dialog'];
+    if (!dialog) return;
+    const form = fillReminderForm(dialog, draft || {}, link || '');
+    openModal('reminder-dialog');
+    const target = focus === 'due_on'
+      ? form?.querySelector('input[name="due_on"]')
+      : form?.querySelector('input[name="title"]');
+    window.setTimeout(() => target?.focus(), 0);
+  }
+
+  function handleReminderDialogClose(dialog) {
+    fillReminderForm(dialog, {}, '');
+  }
+
   function renderReminders() {
     if (!el['reminder-list']) return;
     const saved = state.reminders || [];
     const crops = cropDateReminders();
     const treatmentReminders = treatmentDateReminders();
-    const draft = state.reminderDraft || {};
-    const workers = [...new Set(saved.map((reminder) => String(reminder.assignee || '').trim()).filter(Boolean))];
-    const linkOptions = state.reminderFormOpen && !state.readOnly
-      ? [
-        '<option value="">No linked item</option>',
-        state.features.length
-          ? `<optgroup label="Areas and fences">${state.features.map((feature) => {
-            const value = `feature:${feature.id}`;
-            return `<option value="${value}"${state.reminderFormLink === value ? ' selected' : ''}>${escapeHtml(feature.name)}</option>`;
-          }).join('')}</optgroup>`
-          : '',
-        state.animals.length
-          ? `<optgroup label="Animals">${state.animals.map((animal) => {
-            const value = `animal:${animal.id}`;
-            return `<option value="${value}"${state.reminderFormLink === value ? ' selected' : ''}>${escapeHtml(animal.name || animal.eid)}</option>`;
-          }).join('')}</optgroup>`
-          : '',
-      ].join('')
-      : '';
-    const form = state.reminderFormOpen && !state.readOnly
-      ? `<form class="fe-reminder-form" data-form="reminder">
-          <input name="title" maxlength="160" required value="${escapeHtml(draft.title || '')}" placeholder="e.g. Drench ewes" aria-label="Reminder title">
-          <div class="fe-reminder-form-row">
-            <select name="kind" aria-label="Reminder type">${REMINDER_KINDS.map(([value, label]) => `<option value="${value}"${value === (draft.kind || 'other') ? ' selected' : ''}>${label}</option>`).join('')}</select>
-            <input name="due_on" type="date" value="${escapeHtml(draft.due_on || todayIso())}" aria-label="Reminder due date">
-          </div>
-          <select name="repeat_days" aria-label="Repeat reminder">${REMINDER_REPEATS.map(([value, label]) => `<option value="${value}">${escapeHtml(label)}</option>`).join('')}</select>
-          <select name="linked" aria-label="Linked area or animal">${linkOptions}</select>
-          <input name="assignee" maxlength="80" list="fe-worker-list" value="${escapeHtml(draft.assignee || '')}" placeholder="Assign to worker (optional)" aria-label="Assign reminder to worker">
-          <datalist id="fe-worker-list">${workers.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('')}</datalist>
-          <input name="note" maxlength="500" value="${escapeHtml(draft.note || '')}" placeholder="Note (optional)" aria-label="Reminder note">
-          <div class="fe-reminder-form-actions">
-            <button class="fe-btn fe-small fe-primary" type="submit">Add reminder</button>
-            <button class="fe-btn fe-small fe-ghost" type="button" data-cancel-reminder>Cancel</button>
-          </div>
-        </form>`
-      : '';
     const savedRows = saved.map((reminder) => {
       const linked = reminderLinkLabel(reminder);
       const linkButton = linked && reminder.entity_type && reminder.entity_id
@@ -9824,7 +9870,7 @@ export function createFarmEditor(mount, options = {}) {
         alert.innerHTML = '';
       }
     }
-    el['reminder-list'].innerHTML = form + savedRows + derivedRows + (!saved.length && !crops.length && !treatmentReminders.length ? '<p class="fe-block-hint">No reminders yet. Add a dose, drench, vet check, planting or harvest date.</p>' : '');
+    el['reminder-list'].innerHTML = savedRows + derivedRows + (!saved.length && !crops.length && !treatmentReminders.length ? '<p class="fe-block-hint">No reminders yet. Add a dose, drench, vet check, planting or harvest date.</p>' : '');
     applyPanelState();
   }
 
@@ -9854,10 +9900,8 @@ export function createFarmEditor(mount, options = {}) {
     const created = await request('reminders', { method: 'POST', body: values });
     state.reminders.push(created);
     sortReminders();
-    state.reminderFormOpen = false;
-    state.reminderFormLink = '';
-    state.reminderDraft = null;
     renderAll();
+    closeModal('reminder-dialog');
     showToast('Reminder added.');
   }
 
@@ -10179,7 +10223,7 @@ export function createFarmEditor(mount, options = {}) {
 
     const drawn = count >= 3 ? formatAreaAuto(polygonAreaSqm(state.draftPoints)) : '';
     el['draw-hint'].innerHTML = `
-      <span>Click the map or press P to add points at the map centre. Double-click or press Enter to finish.</span>
+      <span>Click the map or press P to add points at the map centre. Click the first point, double-click or press Enter to finish.</span>
       <span class="fe-hint-actions">
         <span class="fe-hint-count">${count} ${count === 1 ? 'point' : 'points'}${drawn ? ` · ${drawn}` : ''}</span>
         <button type="button" class="fe-hint-btn" data-finish-draft ${count < 3 ? 'disabled' : ''}>Finish</button>
@@ -12000,7 +12044,7 @@ export function createFarmEditor(mount, options = {}) {
     if (type === 'reminder') {
       const reminder = state.reminders.find((row) => Number(row.id) === id);
       if (!reminder) return;
-      state.reminderFormOpen = false;
+      closeModal('reminder-dialog');
       leaveReportForItem();
       applyLeftOpen(true);
       renderAll();
@@ -12920,7 +12964,7 @@ export function createFarmEditor(mount, options = {}) {
         <h2>${rectangle ? 'Draw a rectangle' : 'Draw a new overlay'}</h2>
         <p class="fe-muted">${rectangle
           ? 'Drag on the map to make a rectangle. Use it for garden beds, buildings and small blocks.'
-          : 'Click each corner of a pasture, crop block, garden, building or road area. Double-click, or press Enter, to finish.'}</p>
+          : 'Click each corner of a pasture, crop block, garden, building or road area. Click the first point, double-click, or press Enter, to finish.'}</p>
         <div class="fe-tip">
           <h3>Tips</h3>
           <p>Zoom in for small garden beds and buildings. Drag the map to move. Press Escape to cancel.</p>
@@ -16007,19 +16051,14 @@ export function createFarmEditor(mount, options = {}) {
     if (!record) return;
     const linked = record.feature_id ? `feature:${record.feature_id}` : '';
     const feature = featureById(record.feature_id);
-    state.reminderDraft = {
+    const draft = {
       title: `Fix ${record.issue_type || 'issue'}: ${record.feature_name || feature?.name || 'area'}`.slice(0, 160),
       kind: 'maintenance',
       due_on: addDays(todayIso(), 3),
       note: record.note || '',
       assignee: '',
     };
-    state.reminderFormOpen = true;
-    state.reminderFormLink = linked;
-    applyLeftOpen(true);
-    renderAll();
-    const form = el['reminder-list']?.querySelector('form[data-form="reminder"]');
-    form?.querySelector('input[name="due_on"]')?.focus();
+    prepareReminderDialog({ draft, link: linked, focus: 'due_on' });
     showToast('Set the due date and worker, then add the task.');
   }
 
@@ -18674,6 +18713,7 @@ export function createFarmEditor(mount, options = {}) {
     restoreModalCard(session);
     if (session.dialog?.dataset.stockDialog) handleStockDialogClose(session.dialog);
     if (session.name === 'rainfall-dialog') handleRainfallDialogClose(session.dialog);
+    if (session.name === 'reminder-dialog') handleReminderDialogClose(session.dialog);
     if (activeSession === session) activeSession = null;
     if (closingSession === session) closingSession = null;
     if (session.name === 'entity-conflict-dialog' && state.entityConflict) {
@@ -18777,6 +18817,7 @@ export function createFarmEditor(mount, options = {}) {
   function nativeCloseCleanup(name, dialog) {
     if (dialog.dataset.stockDialog) handleStockDialogClose(dialog);
     else if (name === 'rainfall-dialog') handleRainfallDialogClose(dialog);
+    else if (name === 'reminder-dialog') handleReminderDialogClose(dialog);
   }
 
   function closeModal(name = null) {
@@ -18790,7 +18831,7 @@ export function createFarmEditor(mount, options = {}) {
       dialog.close();
       // Clean up at once, as AuroraBox does. The close event still resets a
       // native dialog closed with Escape.
-      if (dialog.dataset.stockDialog || name === 'rainfall-dialog') {
+      if (dialog.dataset.stockDialog || name === 'rainfall-dialog' || name === 'reminder-dialog') {
         skipNativeCloseCleanup.add(dialog);
         nativeCloseCleanup(name, dialog);
       }
@@ -19135,21 +19176,16 @@ export function createFarmEditor(mount, options = {}) {
     }
     const cancelReminder = event.target.closest('[data-cancel-reminder]');
     if (cancelReminder) {
-      state.reminderFormOpen = false;
-      state.reminderFormLink = '';
-      state.reminderDraft = null;
-      renderReminders();
+      closeModal('reminder-dialog');
       return;
     }
     const addLinkedReminder = event.target.closest('[data-add-linked-reminder]');
     if (addLinkedReminder) {
       if (!state.permissions.edit) return;
-      state.reminderDraft = null;
-      state.reminderFormLink = `${addLinkedReminder.dataset.addLinkedReminder}:${Number(addLinkedReminder.dataset.linkedId)}`;
-      state.reminderFormOpen = true;
-      applyLeftOpen(true);
-      renderAll();
-      el['reminder-list'].querySelector('input[name="title"]')?.focus();
+      prepareReminderDialog({
+        link: `${addLinkedReminder.dataset.addLinkedReminder}:${Number(addLinkedReminder.dataset.linkedId)}`,
+        focus: 'title',
+      });
       return;
     }
     if (event.target.closest('[data-report-print]')) {
@@ -20163,19 +20199,13 @@ export function createFarmEditor(mount, options = {}) {
       }
       if (action === 'add-reminder') {
         if (!state.permissions.edit || state.readOnly) return;
-        if (!state.reminderFormOpen) {
-          state.reminderFormLink = '';
-          state.reminderDraft = null;
-        }
-        state.reminderFormOpen = true;
         if (state.panels.reminders === false) {
           state.panels.reminders = true;
           savePanelState();
         }
         applyPanelState();
         applyLeftOpen(true);
-        renderReminders();
-        el['reminder-list'].querySelector('input[name="title"]')?.focus();
+        prepareReminderDialog({ focus: 'title' });
         return;
       }
       return;
@@ -20545,18 +20575,6 @@ export function createFarmEditor(mount, options = {}) {
     if (!box) return;
     if (!state.permissions.edit) { renderReminders(); return; }
     toggleReminder(Number(box.dataset.reminderDone), box.checked);
-  });
-
-  listen(el['reminder-list'], 'submit', async (event) => {
-    const form = event.target.closest('form[data-form="reminder"]');
-    if (!form) return;
-    event.preventDefault();
-    if (!state.permissions.edit) return;
-    try {
-      await addReminder(form);
-    } catch (error) {
-      showToast(error.message, 'error');
-    }
   });
 
   listen(el['photo-input'], 'change', () => {
@@ -24196,6 +24214,13 @@ export function createFarmEditor(mount, options = {}) {
       await submitModalForm(rainForm, () => addRainfall(rainForm));
       return;
     }
+    const reminderForm = event.target.closest('form[data-form="reminder"]');
+    if (reminderForm) {
+      event.preventDefault();
+      if (!state.permissions.edit) return;
+      await submitModalForm(reminderForm, () => addReminder(reminderForm));
+      return;
+    }
     const loginForm = event.target.closest('form[data-form="login"]');
     if (loginForm) {
       event.preventDefault();
@@ -24307,6 +24332,7 @@ export function createFarmEditor(mount, options = {}) {
   listen(el['share-passcode-dialog'], 'submit', handleModalSubmit);
   listen(el['share-passcode-dialog'], 'cancel', (event) => event.preventDefault());
   listen(el['quick-dialog'], 'submit', handleModalSubmit);
+  listen(el['reminder-dialog'], 'submit', handleModalSubmit);
   for (const name of ['farm-dialog', 'archive-dialog', 'quick-dialog', 'import-dialog', 'restore-preview-dialog']) {
     const dialog = el[name];
     if (!dialog) continue;
@@ -24327,6 +24353,19 @@ export function createFarmEditor(mount, options = {}) {
       return;
     }
     handleRainfallDialogClose(el['rainfall-dialog']);
+  });
+  listen(el['reminder-dialog'], 'cancel', () => {
+    const dialog = el['reminder-dialog'];
+    skipNativeCloseCleanup.add(dialog);
+    handleReminderDialogClose(dialog);
+    if (dialog.open) dialog.close();
+  });
+  listen(el['reminder-dialog'], 'close', () => {
+    if (skipNativeCloseCleanup.has(el['reminder-dialog'])) {
+      skipNativeCloseCleanup.delete(el['reminder-dialog']);
+      return;
+    }
+    handleReminderDialogClose(el['reminder-dialog']);
   });
   listen(el['lock-screen'], 'submit', async (event) => {
     const form = event.target.closest('form[data-form="unlock-app"]');

@@ -809,8 +809,33 @@ const setDistance = async (unit) => {
       hint.textContent,
     );
     click(document.querySelector('[data-cancel-draft]'));
+    click(document.querySelector('[data-tool="area"]'));
+
+    press(200, 200);
+    press(420, 210);
+    press(430, 430);
+    await until(
+      () => document.querySelector('[data-el="draw-hint"]')?.textContent.includes('3 points'),
+      'three draft points before closing',
+    );
+    press(200, 200);
+    const closedForm = await until(() => document.querySelector('form[data-form="feature"]'), 'area closed by first point');
+    check(
+      'clicking the first point closes a point by point area',
+      closedForm.querySelectorAll('.fe-stats strong')[1]?.textContent === '3'
+        && !document.querySelector('[data-el="draw-hint"]')?.textContent.includes('3 points'),
+      closedForm.querySelectorAll('.fe-stats strong')[1]?.textContent,
+    );
+    click(closedForm.querySelector('[data-cancel-new]'));
+    await wait(60);
 
     // The rectangle tool makes a four corner area with one drag.
+    const rightHandle = document.querySelector('[data-action="toggle-right-panel"]');
+    const appRoot = document.querySelector('.fe-app');
+    if (rightHandle && !appRoot.classList.contains('is-right-collapsed')) {
+      click(rightHandle);
+      await until(() => appRoot.classList.contains('is-right-collapsed'), 'right panel collapsed before drawing');
+    }
     click(await until(() => document.querySelector('[data-tool="rect"]'), 'rectangle tool'));
     await wait(60);
     const rectHint = document.querySelector('[data-el="draw-hint"]');
@@ -831,6 +856,13 @@ const setDistance = async (unit) => {
     rectPointer('pointermove', 330, 400);
     rectPointer('pointerup', 330, 400);
     const rectangleForm = await until(() => document.querySelector('form[data-form="feature"]'), 'rectangle form');
+    check(
+      'finishing a rectangle opens the right panel so the new area options show',
+      !appRoot.classList.contains('is-right-collapsed')
+        && rightHandle.getAttribute('aria-expanded') === 'true'
+        && !document.getElementById('fe-right-panel')?.hidden,
+      `collapsed ${appRoot.classList.contains('is-right-collapsed')}, expanded ${rightHandle.getAttribute('aria-expanded')}`,
+    );
     check(
       'one drag makes a four point area',
       rectangleForm.querySelectorAll('.fe-stats strong')[1]?.textContent === '4',

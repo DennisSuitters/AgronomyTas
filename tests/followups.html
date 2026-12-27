@@ -771,15 +771,21 @@ const check = (name, ok, detail = '') => {
     if (reminderToggle?.getAttribute('aria-expanded') === 'true') click(reminderToggle);
     click(document.querySelector('[data-action="add-reminder"]'));
     const reminderForm = await until(() => {
-      const form = document.querySelector('form[data-form="reminder"]');
+      const form = document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"] form[data-form="reminder"]');
       const body = document.querySelector('[data-panel-body="reminders"]');
       return form && body?.hidden === false ? form : null;
     }, 'reminder form');
+    check('Add reminder opens the reminder form in the modal',
+      Boolean(reminderForm.closest('dialog.aurorabox[open][data-fe-modal="reminder-dialog"]'))
+        && reminderForm.querySelector('[name="title"]').value === ''
+        && reminderForm.querySelector('[name="due_on"]').value.length === 10,
+      reminderForm.closest('dialog')?.className || '');
     reminderForm.querySelector('[name="title"]').value = 'Drench ewes';
     reminderForm.querySelector('[name="kind"]').value = 'drench';
     reminderForm.querySelector('[name="due_on"]').value = '2027-01-05';
     reminderForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await until(() => reminders.some((item) => item.title === 'Drench ewes'), 'reminder added');
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"]'), 'reminder modal closed');
     check('a new reminder saves to the API', reminderCalls.some((call) => call.method === 'POST' && call.body.title === 'Drench ewes' && call.body.kind === 'drench'));
     const createdBox = await until(() => [...document.querySelectorAll('[data-reminder-done]')].find((box) => {
       const row = box.closest('.fe-reminder-row');
@@ -804,7 +810,7 @@ const check = (name, ok, detail = '') => {
     await wait(150);
     check('an area panel has a linked reminder block', linkedBlock.textContent.includes('No reminders for this item'), linkedBlock.textContent.slice(0, 80));
     click(await until(() => document.querySelector('[data-add-linked-reminder]'), 'linked reminder add'));
-    const linkedForm = await until(() => document.querySelector('form[data-form="reminder"]'), 'linked reminder form');
+    const linkedForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"] form[data-form="reminder"]'), 'linked reminder form');
     check(
       'Add reminder from an area preselects the link',
       linkedForm.querySelector('[name="linked"]')?.value === 'feature:1',
@@ -815,6 +821,7 @@ const check = (name, ok, detail = '') => {
     linkedForm.querySelector('[name="due_on"]').value = '2027-02-01';
     linkedForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await until(() => reminders.some((item) => item.title === 'Water Bed One' && item.entity_type === 'feature' && item.entity_id === 1), 'linked reminder saved');
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"]'), 'linked reminder modal closed');
     check(
       'a reminder saves the linked area',
       reminderCalls.some((call) => call.method === 'POST' && call.body.title === 'Water Bed One' && call.body.entity_type === 'feature' && call.body.entity_id === 1),
@@ -938,13 +945,14 @@ const check = (name, ok, detail = '') => {
 
     /* ------------------- due alerts, repeating and undo ---------------------- */
     click(document.querySelector('[data-action="add-reminder"]'));
-    const repeatForm = await until(() => document.querySelector('form[data-form="reminder"]'), 'repeat reminder form');
+    const repeatForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"] form[data-form="reminder"]'), 'repeat reminder form');
     repeatForm.querySelector('[name="title"]').value = 'Repeat water check';
     repeatForm.querySelector('[name="kind"]').value = 'other';
     repeatForm.querySelector('[name="due_on"]').value = new Date().toISOString().slice(0, 10);
     repeatForm.querySelector('[name="repeat_days"]').value = '1';
     repeatForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await until(() => reminders.some((item) => item.title === 'Repeat water check' && item.repeat_days === 1), 'repeat reminder saved');
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"]'), 'repeat reminder modal closed');
     const repeatReminder = reminders.find((item) => item.title === 'Repeat water check');
     await until(() => /due today/.test(document.querySelector('[data-el="due-alert"]')?.textContent || '')
       && [...document.querySelectorAll('.fe-reminder-row')].some((row) => row.textContent.includes('Repeat water check') && row.textContent.includes('Due today')), 'due alert');
@@ -1116,7 +1124,7 @@ const check = (name, ok, detail = '') => {
       await until(() => offlineEditor.getState().animals.find((item) => item.eid === 'OFFLINE-1')?.name === 'Offline calf 2', 'offline animal edited');
       const addLinked = await until(() => offlineMount.querySelector('[data-add-linked-reminder="animal"]'), 'offline linked reminder add');
       click(addLinked);
-      const offlineReminderForm = await until(() => offlineMount.querySelector('form[data-form="reminder"]'), 'offline reminder form');
+      const offlineReminderForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"] form[data-form="reminder"]'), 'offline reminder form');
       offlineReminderForm.querySelector('[name="title"]').value = 'Check calf';
       offlineReminderForm.querySelector('[name="due_on"]').value = '2026-12-24';
       offlineReminderForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
