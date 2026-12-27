@@ -571,24 +571,26 @@ try {
         !str_contains($loginBody, '<link rel="manifest"'),
     );
     $check(
-        'guest login page has no Sign in link in the top bar',
-        !preg_match('#<a href="[^"]*login">Sign in</a>#', $loginBody) === true,
+        'login page has no top title bar or docs navigation and uses the centered login layout',
+        str_contains($loginBody, 'class="page-wrap login-page"')
+            && !str_contains($loginBody, 'class="site-head"')
+            && !str_contains($loginBody, 'class="brand-logo"')
+            && preg_match('#<a href="[^"]*docs">#', $loginBody) === 0,
     );
     $logoPath = '(?:[^"]*\/)?assets\/logo\.svg';
     $check(
-        'login page shows the logo, apple icon and favicon',
-        str_contains($loginBody, 'class="login-logo"')
-            && preg_match('/<img class="login-logo" src="' . $logoPath . '"/', $loginBody) === 1
+        'login page shows the logo and title beside it, the apple icon and the favicon',
+        preg_match('/<div class="login-brand">\s*<img class="login-logo" src="' . $logoPath . '"[^>]*>\s*<span class="login-title">AgronomyTas<\/span>/', $loginBody) === 1
             && preg_match('/<link rel="icon" type="image\/svg\+xml" href="' . $logoPath . '">/', $loginBody) === 1
-            && preg_match('/<link rel="apple-touch-icon" href="[^"]*assets\/apple-touch-icon\.png">/', $loginBody) === 1
-            && preg_match('/<img class="brand-logo" src="' . $logoPath . '"/', $loginBody) === 1,
+            && preg_match('/<link rel="apple-touch-icon" href="[^"]*assets\/apple-touch-icon\.png">/', $loginBody) === 1,
     );
     $check(
-        'login page offers the show-password control and documentation link with no demo hint',
+        'login page offers the show-password control with no docs link and no demo hint',
         stripos($loginBody, 'demo') === false
             && str_contains($loginBody, 'data-show-password')
             && str_contains($loginBody, 'id="login-password"')
-            && str_contains($loginBody, 'href="http://127.0.0.1:' . $port . '/docs"'),
+            && !str_contains($loginBody, 'Documentation')
+            && !str_contains($loginBody, 'MIT License'),
     );
     $icon = $http('guest', 'GET', '/assets/apple-touch-icon.png');
     $manifest = $http('guest', 'GET', '/manifest.webmanifest');
@@ -661,10 +663,10 @@ try {
         $headerValue($r['headers'], 'Cache-Control'),
     );
     $check(
-        'standalone pages show the AgronomyTas name',
+        'standalone pages show the AgronomyTas name and the login footer links to GitHub',
         str_contains($installBody, 'Install AgronomyTas')
-            && str_contains($loginBody, '· AgronomyTas')
-            && preg_match('/AgronomyTas(?: v\d+\.\d+\.\d+)? · standalone/', $loginBody) === 1,
+            && preg_match('#<footer class="site-foot"><a href="https://github\.com/DennisSuitters/AgronomyTas">AgronomyTas(?: v\d+\.\d+\.\d+)?</a></footer>#', $loginBody) === 1
+            && !str_contains($loginBody, '· standalone'),
     );
     $adminLoginCsrf = $csrfFrom($loginBody);
 
@@ -1730,10 +1732,16 @@ try {
     $r = $http('resetguest', 'GET', '/forgot-password');
     $forgotCsrf = $csrfFrom($r['body']);
     $check(
-        'forgot password page matches the centered login card style',
+        'forgot password page has no top title bar, shows the centered login card and links to GitHub',
         $r['status'] === 200
+            && str_contains($r['body'], 'class="page-wrap login-page"')
+            && !str_contains($r['body'], 'class="site-head"')
             && str_contains($r['body'], 'page-card login-card')
-            && str_contains($r['body'], 'class="login-logo"')
+            && preg_match('/<div class="login-brand">\s*<img class="login-logo" src="' . $logoPath . '"[^>]*>\s*<span class="login-title">AgronomyTas<\/span>/', $r['body']) === 1
+            && preg_match('#<footer class="site-foot"><a href="https://github\.com/DennisSuitters/AgronomyTas">AgronomyTas(?: v\d+\.\d+\.\d+)?</a></footer>#', $r['body']) === 1
+            && !str_contains($r['body'], '· standalone')
+            && !str_contains($r['body'], 'Documentation')
+            && !str_contains($r['body'], 'MIT License')
             && str_contains($r['body'], 'action="http://127.0.0.1:' . $port . '/forgot-password"'),
         'status ' . $r['status'],
     );

@@ -47,7 +47,7 @@ def php_config(root):
         "'password' => (string) ($c['password'] ?? ''), 'prefix' => (string) ($c['prefix'] ?? 'farm_')"
         "]);"
     )
-    out = subprocess.check_output(["php", "-r", probe, str(root / "config.php")], text=True)
+    out = subprocess.check_output(["php", "-r", probe, str(root / "core" / "config.php")], text=True)
     return json.loads(out)
 
 
@@ -62,15 +62,17 @@ def php_pdo(dsn, user, password, sql):
 
 def copy_app(root, app):
     app.mkdir(parents=True, exist_ok=True)
+    (app / "core").mkdir()
     pages = [
-        "api.php", "config.php", "index.php", "login.php", "logout.php", "install.php",
+        "api.php", "config.php", "login.php", "logout.php", "install.php",
         "account.php", "forgot-password.php", "reset-password.php", "login-background.php",
         "admin-users.php", "admin-user.php", "admin-features.php", "router.php",
+        "docs.php", "reports.php", "rainfall.php", "photos.php",
+        "chemical-stock.php", "feed-stock.php",
     ]
-    for name in ["docs.php", "reports.php", "rainfall.php", "VERSION", "LICENSE"]:
-        if (root / name).exists():
-            pages.append(name)
     for name in pages:
+        shutil.copy2(root / "core" / name, app / "core" / name)
+    for name in ["index.php", "VERSION", "LICENSE"]:
         shutil.copy2(root / name, app / name)
     (app / "assets").mkdir()
     for source in (root / "assets").glob("*"):
@@ -92,6 +94,10 @@ def copy_app(root, app):
         shutil.copy2(root / "manifest.webmanifest", app / "manifest.webmanifest")
     if (root / "docs").is_dir():
         shutil.copytree(root / "docs", app / "docs")
+    (app / "uploads" / "login").mkdir(parents=True)
+    guard = root / "uploads" / "login" / ".htaccess"
+    if guard.exists():
+        shutil.copy2(guard, app / "uploads" / "login" / ".htaccess")
 
 
 def build_http(base):
@@ -157,7 +163,7 @@ async def run(root):
             env.pop(key, None)
         server_log = open(temp / "server.log", "a")
         proc = subprocess.Popen(
-            ["php", "-S", f"127.0.0.1:{port}", "-t", str(app), str(app / "router.php")],
+            ["php", "-S", f"127.0.0.1:{port}", "-t", str(app), str(app / "core" / "router.php")],
             cwd=str(app), env=env, stdout=server_log, stderr=subprocess.STDOUT,
         )
         base = f"http://127.0.0.1:{port}"
@@ -237,11 +243,69 @@ async def run(root):
             await scan("install", "/install")
             await scan("forgot-password", "/forgot-password")
             await scan("reset-password error", "/reset-password?token=bad")
-            if (root / "docs.php").exists():
+            if (root / "core" / "docs.php").exists():
                 await scan("docs", "/docs")
                 await scan("docs example farm", "/docs/example-farm")
             else:
                 check("docs page not present yet (skipped)", True)
+
+            # Mobile layout and centered panels for login and forgot password.
+            async def panel_metrics():
+                return await cdp.evaluate(
+                    "(() => {"
+                    "const card = document.querySelector('.login-card');"
+                    "if (!card) return null;"
+                    "const r = card.getBoundingClientRect();"
+                    "const d = document.documentElement;"
+                    "return {width: r.width, left: r.left, right: r.right, top: r.top, bottom: r.bottom,"
+                    "cx: r.left + r.width / 2, cy: r.top + r.height / 2, vw: innerWidth, vh: innerHeight,"
+                    "scrollW: d.scrollWidth, scrollH: d.scrollHeight};"
+                    "})()"
+                )
+
+            panel_widths = {}
+            for label, path in [("login", "/login"), ("forgot-password", "/forgot-password")]:
+                await cdp.call("Page.navigate", {"url": base + path})
+                await cdp.wait_for("document.readyState === 'complete'", f"{label} desktop layout load")
+                metrics = await panel_metrics()
+                panel_widths[label] = metrics["width"] if metrics else 0
+                check(f"{label} desktop panel is centered and fits the page",
+                      bool(metrics)
+                      and abs(metrics["cx"] - metrics["vw"] / 2) <= 1
+                      and abs(metrics["cy"] - metrics["vh"] / 2) <= 1
+                      and metrics["left"] >= 0 and metrics["right"] <= metrics["vw"]
+                      and metrics["scrollW"] <= metrics["vw"],
+                      json.dumps(metrics))
+            check("login and forgot-password panels have the same desktop width",
+                  abs(panel_widths["login"] - panel_widths["forgot-password"]) <= 1,
+                  json.dumps(panel_widths))
+            for width, height in [(390, 844), (320, 568)]:
+                await cdp.call("Emulation.setDeviceMetricsOverride", {
+                    "width": width, "height": height, "deviceScaleFactor": 1, "mobile": True,
+                })
+                mobile_widths = {}
+                for label, path in [("login", "/login"), ("forgot-password", "/forgot-password")]:
+                    await scan(f"{label} mobile {width}", path)
+                    metrics = await panel_metrics()
+                    mobile_widths[label] = metrics["width"] if metrics else 0
+                    vertical_ok = bool(metrics) and (
+                        abs(metrics["cy"] - metrics["vh"] / 2) <= 1
+                        if metrics["scrollH"] <= metrics["vh"]
+                        else metrics["top"] >= 0 and metrics["bottom"] <= metrics["scrollH"]
+                    )
+                    check(f"{label} mobile {width} panel is centered and has no horizontal overflow",
+                          bool(metrics)
+                          and abs(metrics["cx"] - metrics["vw"] / 2) <= 1
+                          and vertical_ok
+                          and metrics["left"] >= 0 and metrics["right"] <= metrics["vw"]
+                          and metrics["scrollW"] <= metrics["vw"],
+                          json.dumps(metrics))
+                check(f"login and forgot-password panels have the same width at {width}px",
+                      abs(mobile_widths["login"] - mobile_widths["forgot-password"]) <= 1,
+                      json.dumps(mobile_widths))
+            await cdp.call("Emulation.setDeviceMetricsOverride", {
+                "width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": False,
+            })
 
             # Login error state: fill and submit a wrong password in the browser.
             await cdp.call("Page.navigate", {"url": base + "/login"})
@@ -331,13 +395,13 @@ async def run(root):
             await cdp.call("Page.navigate", {"url": base + "/"})
             await cdp.wait_for("document.readyState === 'complete'", "demo editor load")
             await cdp.wait_for(
-                "!!document.querySelector('.fe-user-row [data-action=\"sign-out\"]')",
+                "!!document.querySelector('.fe-theme-row [data-action=\"sign-out\"]')",
                 "demo editor sign out button",
             )
             await asyncio.sleep(0.5)
             demo_signout_state = await cdp.evaluate(
                 "(() => {"
-                "const btn = document.querySelector('.fe-user-row [data-action=\"sign-out\"]');"
+                "const btn = document.querySelector('.fe-theme-row [data-action=\"sign-out\"]');"
                 "if (!btn) return { ok: false, reason: 'missing' };"
                 "const style = getComputedStyle(btn);"
                 "const rect = btn.getBoundingClientRect();"
@@ -347,7 +411,7 @@ async def run(root):
             check("demo editor keeps Sign out visible and enabled",
                   bool(demo_signout_state and demo_signout_state.get("ok") and demo_signout_state.get("readonly")),
                   json.dumps(demo_signout_state))
-            await cdp.evaluate("document.querySelector('.fe-user-row [data-action=\"sign-out\"]').click()")
+            await cdp.evaluate("document.querySelector('.fe-theme-row [data-action=\"sign-out\"]').click()")
             await cdp.wait_for("location.pathname === '/login'", "demo editor sign out redirect")
             demo_signout_url = await cdp.evaluate("location.href")
             check("demo editor Sign out returns to the login page", "logged_out=1" in demo_signout_url, demo_signout_url)

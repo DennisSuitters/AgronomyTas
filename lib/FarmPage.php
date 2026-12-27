@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/FarmRuntime.php';
+require_once __DIR__ . '/FarmUpdater.php';
 
 /*
  * Shared page shell for the standalone login, install, account and admin pages.
@@ -11,6 +12,7 @@ final class FarmPage
 {
     /** Escaped base URL kept for end(), which writes the footer links. */
     private static string $base = '';
+    private static bool $loginLayout = false;
 
     public static function escape(mixed $value): string
     {
@@ -64,6 +66,8 @@ final class FarmPage
         }
         $bgOverlay = trim((string) ($options['loginBackgroundOverlay'] ?? 'normal'));
         $overlayAlpha = match ($bgOverlay) { 'light' => '.25', 'strong' => '.70', default => '.48' };
+        $loginLayout = !empty($options['loginLayout']);
+        self::$loginLayout = $loginLayout;
         $backgroundStyle = $loginBackground !== ''
             ? ' style="--login-bg: url(\'' . self::escape($loginBackground) . '\'); --login-bg-position: '
                 . self::escape($bgPosition) . '; --login-bg-overlay: ' . $overlayAlpha . '"'
@@ -89,7 +93,8 @@ final class FarmPage
             Turn JavaScript on in your browser to use the map editor and its forms.
         </div>
     </noscript>
-<div class="page-wrap">
+<div class="page-wrap<?= $loginLayout ? ' login-page' : '' ?>">
+    <?php if (!$loginLayout): ?>
     <header class="site-head">
         <a class="brand" href="<?= $base ?><?= $user ? '' : 'login' ?>">
             <img class="brand-logo" src="<?= $base ?>assets/logo.svg" alt="" width="28" height="28">AgronomyTas
@@ -119,6 +124,7 @@ final class FarmPage
         </nav>
         <?php endif; ?>
     </header>
+    <?php endif; ?>
     <main class="page-main">
         <?php foreach (FarmRuntime::takeFlashes('') as $flash): ?>
             <?php $type = in_array($flash['type'] ?? '', ['ok', 'warn', 'error'], true) ? $flash['type'] : 'ok'; ?>
@@ -155,10 +161,14 @@ final class FarmPage
     public static function end(): void
     {
         $base = self::$base;
+        $loginLayout = self::$loginLayout;
         ?>
     </main>
-    <?php $version = FarmRuntime::appVersion(); ?>
-    <footer class="site-foot">AgronomyTas<?= $version !== '' ? ' v' . self::escape($version) : '' ?> · standalone · <a href="<?= $base ?>docs">Documentation</a> · <a href="<?= $base ?>LICENSE">MIT License</a></footer>
+    <?php
+    $version = FarmRuntime::appVersion();
+    $appName = 'AgronomyTas' . ($version !== '' ? ' v' . self::escape($version) : '');
+    ?>
+    <footer class="site-foot"><?php if ($loginLayout): ?><a href="https://github.com/<?= self::escape(FarmUpdater::REPOSITORY) ?>"><?= $appName ?></a><?php else: ?><?= $appName ?> · standalone · <a href="<?= $base ?>docs">Documentation</a> · <a href="<?= $base ?>LICENSE">MIT License</a><?php endif; ?></footer>
 </div>
 <script>
 (function () {
@@ -332,6 +342,12 @@ a { color: var(--brand); }
 a:hover { color: var(--brand-dark); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .page-wrap { width: min(100% - 2 * max(12px, env(safe-area-inset-left)), 1180px); margin: 0 auto; padding: 18px 0 40px; }
+.page-wrap.login-page {
+  position: relative; min-height: 100vh; min-height: 100dvh;
+  display: flex; flex-direction: column; justify-content: center; padding: 64px 0;
+}
+.login-page .page-main { width: 100%; margin-top: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+.login-page .site-foot { position: absolute; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); margin-top: 0; }
 .site-head {
   display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: space-between;
   padding: 10px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
@@ -339,6 +355,9 @@ a:hover { color: var(--brand-dark); }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-size: 1.12rem; font-weight: 700; text-decoration: none; color: var(--ink); }
 .brand-logo { display: block; width: 28px; height: 28px; flex: none; }
 .login-logo { display: block; width: 64px; height: 64px; margin: 0 0 14px; }
+.login-brand { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
+.login-brand .login-logo { width: 48px; height: 48px; margin: 0; flex: none; }
+.login-title { font-size: 1.3rem; font-weight: 700; line-height: 1.2; }
 .site-head nav { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .site-head nav a { font-weight: 600; text-decoration: none; padding: 6px 4px; }
 .site-head nav a:hover { text-decoration: underline; }
@@ -356,8 +375,7 @@ a:hover { color: var(--brand-dark); }
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: clamp(16px, 3vw, 28px);
 }
 .page-card { width: 100%; min-width: 0; }
-.page-card.is-narrow { max-width: 620px; margin-inline: auto; }
-.login-card { width: 100%; margin-inline: auto; }
+.login-card { width: 100%; max-width: 620px; margin-inline: auto; }
 .login-card + .server-check { max-width: 620px; margin-inline: auto; }
 h1 { margin: 0 0 8px; font-size: clamp(1.45rem, 3vw, 1.9rem); line-height: 1.2; }
 h2 { margin: 0 0 10px; font-size: 1.2rem; }
@@ -392,7 +410,6 @@ form.stack { display: grid; gap: 12px; margin: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
 .actions > a { display: inline-flex; align-items: center; min-height: 44px; }
 .form-row { align-items: start; }
-.docs-link { margin-top: 12px; font-size: .92rem; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px;
   border: 1px solid transparent; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer;
@@ -453,6 +470,7 @@ table.data.notify-table th:not(:first-child), table.data.notify-table td:not(:fi
 }
 @media (max-width: 700px) {
   body.has-login-background { background-attachment: scroll; }
+  .page-wrap.login-page { padding: 58px 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 CSS;

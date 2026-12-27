@@ -54,10 +54,14 @@ FarmPage::begin('Forgot password', null, [
     'loginBackground' => (string) ($background['url'] ?? ''),
     'loginBackgroundPosition' => (string) ($background['position'] ?? 'center'),
     'loginBackgroundOverlay' => (string) ($background['overlay'] ?? 'normal'),
+    'loginLayout' => true,
 ]);
 ?>
 <section class="page-card login-card" aria-labelledby="forgot-title">
-    <img class="login-logo" src="<?= $base ?>assets/logo.svg" alt="AgronomyTas" width="64" height="64">
+    <div class="login-brand">
+        <img class="login-logo" src="<?= $base ?>assets/logo.svg" alt="" width="48" height="48">
+        <span class="login-title">AgronomyTas</span>
+    </div>
     <?php if ($error !== ''): ?>
         <?php FarmPage::alert('error', $error, 'form-error'); ?>
     <?php endif; ?>

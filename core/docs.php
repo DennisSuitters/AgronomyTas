@@ -460,7 +460,7 @@ HTML,
 <p>A manager sets or clears the OpenWeatherMap API key in <strong>Settings → Site settings</strong> at <code>/account#site-settings</code>. The saved key and forecast source apply to every farm, so the weather widget shows on all farm locations. On the same page a manager chooses the 5-day forecast or One Call 3.0 source, tests the key, and sets a weather location for the current farm. The key is never shown again. The map widget shows the forecast. The page shows the time and result of the last key test.</p>
 
 <h2>App version and license</h2>
-<p>The app version comes from the <code>VERSION</code> file. It shows in the editor panel and in the page footers. AgronomyTas is free and open source under the MIT License. The page footers and the docs link to the <code>LICENSE</code> file.</p>
+<p>The app version comes from the <code>VERSION</code> file. It shows in the editor panel and in the page footers. AgronomyTas is free and open source under the MIT License. The docs pages link to the <code>LICENSE</code> file. The login and forgot password page footers link to the GitHub repository.</p>
 
 <h2>App updates</h2>
 <p>A manager can check the GitHub repository for the latest release in <strong>Settings → Site settings → Updates</strong> at <code>/account#updates</code>. The page shows the installed version. To update, download the full release archive from GitHub and upload the ZIP there. The app saves the package in its own <code>updates/</code> folder, uses the built files in the archive <code>dist/</code> folder to replace the app files, and removes the uploaded archive when the update finishes. It keeps <code>core/config.local.php</code>, uploads and backups. The <code>updates/</code> folder is not served to the web.</p>

@@ -167,10 +167,14 @@ FarmPage::begin('Sign in', null, [
     'loginBackground' => $backgroundUrl,
     'loginBackgroundPosition' => $backgroundPosition,
     'loginBackgroundOverlay' => $backgroundOverlay,
+    'loginLayout' => true,
 ]);
 ?>
-<section class="page-card login-card is-narrow" aria-labelledby="login-title">
-    <img class="login-logo" src="<?= $base ?>assets/logo.svg" alt="AgronomyTas" width="64" height="64">
+<section class="page-card login-card" aria-labelledby="login-title">
+    <div class="login-brand">
+        <img class="login-logo" src="<?= $base ?>assets/logo.svg" alt="" width="48" height="48">
+        <span class="login-title">AgronomyTas</span>
+    </div>
     <?php if ($info !== ''): ?>
         <?php FarmPage::alert('info', $info); ?>
     <?php endif; ?>
@@ -220,7 +224,6 @@ FarmPage::begin('Sign in', null, [
                 <a href="<?= $base ?>forgot-password">Forgot your password?</a>
             </div>
         </form>
-        <p class="docs-link"><a href="<?= $base ?>docs">Read the documentation</a></p>
     <?php endif; ?>
 </section>
 <?php FarmPage::requirementsBox($requirements); ?>

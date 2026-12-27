@@ -188,7 +188,7 @@ to the install page or the sign-in page when needed. The login page has a
   resend an email 2FA code after a 30 second wait. Login, install, reset and
   user edit forms mark the fields that failed with `aria-invalid`,
   `aria-describedby` and focus, and linked pages share the show-password toggle.
-- **For documentation:** `/docs` and `/docs/{slug}` (`core/docs.php`) serve public help pages matching the login page style and linked from the login page, guest header, main menu and footer. The `example-farm` page explains the seeded photos, share links, backup snapshot, API token, webhook and alert history. Headings get stable IDs with copy-link anchors, and wide docs tables are focusable scroll regions. The getting-started page includes an Nginx example.
+- **For documentation:** `/docs` and `/docs/{slug}` (`core/docs.php`) serve public help pages matching the login page style and linked from the guest header, main menu and footer. The `example-farm` page explains the seeded photos, share links, backup snapshot, API token, webhook and alert history. Headings get stable IDs with copy-link anchors, and wide docs tables are focusable scroll regions. The getting-started page includes an Nginx example.
 - **Settings page:** `core/account.php` lets a user choose a theme (Light, Dark or
   High contrast). Managers also see the **Site settings** group with the feature
   flags, app updates, weather API key, login page background and **Farm tools**
