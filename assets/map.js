@@ -602,11 +602,15 @@ export class MapEngine {
     this.requestDraw();
   }
 
-  /** Add one corner to the area in hand, with the pointer duplicate rule. */
-  addDraftPoint(latLng) {
+  /** Add one corner to the area in hand, or close it on the first point. */
+  addDraftPoint(latLng, closeRadius = 8) {
     if (!this.drawMode() || !Array.isArray(latLng)) return false;
     const point = [Number(latLng[0]), Number(latLng[1])];
     if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) return false;
+    if (this.draft.length >= 3 && this.screenDistance(this.draft[0], point) <= closeRadius) {
+      this.finishDraft();
+      return true;
+    }
     const last = this.draft[this.draft.length - 1];
     if (last && this.screenDistance(last, point) <= 4) return false;
     this.draft.push(point);
@@ -3249,7 +3253,7 @@ export class MapEngine {
     }
 
     if (this.drawMode() && event.button === 0) {
-      this.addDraftPoint(this.latLngAt(x, y));
+      this.addDraftPoint(this.latLngAt(x, y), event.pointerType === 'touch' ? 20 : 8);
       return;
     }
 

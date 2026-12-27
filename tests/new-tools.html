@@ -615,7 +615,7 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
         && /Make task/.test(issueRow.textContent),
       issueRow.textContent.slice(0, 160));
     click(document.querySelector('[data-issue-task="50"]'));
-    const taskForm = await until(() => document.querySelector('form[data-form="reminder"]'), 'issue task form');
+    const taskForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"] form[data-form="reminder"]'), 'issue task form');
     check('Make task opens a prefilled task form with the linked area and note',
       /Fix Pest: North pasture/.test(taskForm.querySelector('[name="title"]').value || '')
         && taskForm.querySelector('[name="kind"]').value === 'maintenance'

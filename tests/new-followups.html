@@ -1251,7 +1251,7 @@ async function run() {
   const northFeature = state().features.find((feature) => feature.id === 1);
   if (northFeature) northFeature.notes = 'Check the north gate.';
   click(root.querySelector('[data-action="add-reminder"]'));
-  const northReminderForm = await until(() => root.querySelector('form[data-form="reminder"]'), 'reminder form for task sheet');
+  const northReminderForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="reminder-dialog"] form[data-form="reminder"]'), 'reminder form for task sheet');
   northReminderForm.querySelector('input[name="title"]').value = 'Fix north trough';
   northReminderForm.querySelector('select[name="kind"]').value = 'maintenance';
   northReminderForm.querySelector('input[name="due_on"]').value = '2026-12-22';
