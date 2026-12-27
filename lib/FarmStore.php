@@ -6,7 +6,7 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 34;
+    public const SCHEMA_VERSION = 35;
     public const CATEGORIES = ['pasture', 'crop', 'garden', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
     public const ASSET_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Shed', 'Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
     public const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
@@ -934,6 +934,7 @@ SQL);
 
         $this->migrateGateIds();
         $this->migrateWeatherSettings();
+        $this->migrateDeletedPhotos();
 
         // Write the version last so a failed migration runs again on the next request.
         $this->metaSet('schema_version', (string) self::SCHEMA_VERSION);
@@ -3620,6 +3621,17 @@ SQL);
         $this->pdo->exec("DELETE FROM `{$this->meta}` WHERE LEFT(name, 14) = 'weather_cache:' OR LEFT(name, 13) = 'weather_rate:'");
     }
 
+    /** Remove photos that an older version soft-deleted, along with their files. */
+    private function migrateDeletedPhotos(): void
+    {
+        $stmt = $this->pdo->query("SELECT data_url, file_path FROM `{$this->photos}` WHERE deleted_at IS NOT NULL");
+        foreach ($stmt->fetchAll() as $row) {
+            $file = trim((string) ($row['file_path'] ?? '')) ?: (string) ($row['data_url'] ?? '');
+            $this->removePhotoFile($file);
+        }
+        $this->pdo->exec("DELETE FROM `{$this->photos}` WHERE deleted_at IS NOT NULL");
+    }
+
     /** Add stable ids to gates saved before gate ids existed. */
     private function migrateGateIds(): void
     {
@@ -4393,16 +4405,6 @@ SQL);
         );
         $reminders->execute([$this->farmId]);
 
-        $photos = $this->pdo->prepare(
-            "SELECT p.id, p.entity_type, p.entity_id, p.caption, p.taken_at, p.lat, p.lng, p.deleted_at,
-                CASE WHEN p.entity_type = 'feature'
-                    THEN (SELECT name FROM `{$this->features}` WHERE id = p.entity_id)
-                    ELSE (SELECT COALESCE(NULLIF(name, ''), eid) FROM `{$this->livestock}` WHERE id = p.entity_id)
-                END AS entity_name
-             FROM `{$this->photos}` p WHERE p.farm_id = ? AND p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC"
-        );
-        $photos->execute([$this->farmId]);
-
         return [
             'features' => array_map(static fn (array $row): array => [
                 'id' => (int) $row['id'],
@@ -4436,13 +4438,6 @@ SQL);
                 'id' => (int) $row['id'], 'title' => $row['title'], 'kind' => $row['kind'],
                 'due_on' => $row['due_on'], 'deleted_at' => $row['deleted_at'],
             ], $reminders->fetchAll()),
-            'photos' => array_map(function (array $row): array {
-                return [
-                    'id' => (int) $row['id'], 'entity_type' => $row['entity_type'],
-                    'entity_id' => (int) $row['entity_id'], 'entity_name' => (string) ($row['entity_name'] ?? ''),
-                    'caption' => (string) $row['caption'], 'deleted_at' => $row['deleted_at'],
-                ] + $this->photoPlaceFields($row);
-            }, $photos->fetchAll()),
         ];
     }
 
@@ -5682,44 +5677,6 @@ SQL);
         ];
     }
 
-    public function restorePhoto(int $id): array
-    {
-        $stmt = $this->pdo->prepare(
-            "SELECT id, entity_type, entity_id, caption, data_url, thumb_url, file_path, taken_at, lat, lng, version, created_at FROM `{$this->photos}`
-             WHERE id = ? AND farm_id = ? AND deleted_at IS NOT NULL"
-        );
-        $stmt->execute([$id, $this->farmId]);
-        $row = $stmt->fetch();
-        if (!$row) {
-            throw new FarmStoreError(404, 'That photo is not in the bin.');
-        }
-        $update = $this->pdo->prepare(
-            "UPDATE `{$this->photos}` SET deleted_at = NULL, version = version + 1 WHERE id = ? AND farm_id = ?"
-        );
-        $update->execute([$id, $this->farmId]);
-        $this->log('photo', $id, 'restore', 'Restored a photo from the bin.', null, (string) $row['entity_type'], (int) $row['entity_id']);
-        return [
-            'id' => $id, 'entity_type' => $row['entity_type'], 'entity_id' => (int) $row['entity_id'],
-            'caption' => $row['caption'], 'version' => (int) $row['version'] + 1, 'created_at' => $row['created_at'],
-        ] + $this->photoPlaceFields($row);
-    }
-
-    public function purgePhoto(int $id): void
-    {
-        $stmt = $this->pdo->prepare(
-            "SELECT data_url, file_path FROM `{$this->photos}` WHERE id = ? AND farm_id = ? AND deleted_at IS NOT NULL"
-        );
-        $stmt->execute([$id, $this->farmId]);
-        $row = $stmt->fetch();
-        if (!is_array($row)) {
-            throw new FarmStoreError(404, 'That photo is not in the bin.');
-        }
-        $file = trim((string) ($row['file_path'] ?? '')) ?: (string) ($row['data_url'] ?? '');
-        $this->removePhotoFile($file);
-        $delete = $this->pdo->prepare("DELETE FROM `{$this->photos}` WHERE id = ? AND farm_id = ?");
-        $delete->execute([$id, $this->farmId]);
-    }
-
     /** One active photo with its full image, for the photo viewer. */
     public function photo(int $id): array
     {
@@ -5803,10 +5760,12 @@ SQL);
         if (!$row) {
             throw new FarmStoreError(404, 'Photo not found.');
         }
-        $update = $this->pdo->prepare(
-            "UPDATE `{$this->photos}` SET deleted_at = NOW(), version = version + 1 WHERE id = ? AND farm_id = ?"
+        $delete = $this->pdo->prepare(
+            "DELETE FROM `{$this->photos}` WHERE id = ? AND farm_id = ?"
         );
-        $update->execute([$id, $this->farmId]);
+        $delete->execute([$id, $this->farmId]);
+        $file = trim((string) ($row['file_path'] ?? '')) ?: (string) ($row['data_url'] ?? '');
+        $this->removePhotoFile($file);
         if ((string) $row['entity_type'] === 'reminder') {
             $clearProof = $this->pdo->prepare(
                 "UPDATE `{$this->reminders}` SET proof_photo_id = NULL WHERE farm_id = ? AND id = ? AND proof_photo_id = ?"
@@ -5815,9 +5774,7 @@ SQL);
         }
         $before = [
             'id' => $id, 'entity_type' => $row['entity_type'], 'entity_id' => (int) $row['entity_id'],
-            'caption' => (string) $row['caption'], 'data_url' => $row['data_url'],
-            'thumb_url' => (string) $row['thumb_url'], 'file_path' => (string) $row['file_path'],
-            'version' => (int) $row['version'],
+            'caption' => (string) $row['caption'], 'version' => (int) $row['version'],
         ] + $this->photoPlaceFields($row);
         $this->log(
             'photo', $id, 'photo-delete', 'Deleted a photo.',
@@ -6369,6 +6326,9 @@ SQL);
         if ($type === 'animal' && $action === 'record-update') {
             return is_array($details) && is_array($details['before'] ?? null);
         }
+        if ($type === 'photo' && $action === 'photo-delete') {
+            return false;
+        }
         return is_array($details) && is_array($details['before'] ?? null);
     }
 
@@ -6606,7 +6566,7 @@ SQL);
                 $out['reason'] = 'That photo is no longer available.';
                 return $out;
             }
-            $current = $photo['deleted_at'] === null ? ['caption' => $photo['caption']] + $this->photoPlaceFields($photo) : null;
+            $current = ['caption' => $photo['caption']] + $this->photoPlaceFields($photo);
             $out['entity_label'] = 'Photo';
             $out['changes'] = $this->historyChanges('photo', $current, $before);
         }
@@ -6814,39 +6774,6 @@ SQL);
             $photo = $stmt->fetch();
             if (!$photo) {
                 throw new FarmStoreError(404, 'That photo is no longer available.');
-            }
-            if ($photo['deleted_at'] !== null) {
-                $caption = (string) ($before['caption'] ?? $photo['caption']);
-                $takenAt = null;
-                try {
-                    $takenAt = $this->normalizePhotoTakenAt($before['taken_at'] ?? $photo['taken_at'] ?? null);
-                } catch (Throwable) {
-                    $takenAt = null;
-                }
-                $oldPlace = $this->photoPlaceFields($photo);
-                $restoreLat = array_key_exists('lat', $before) ? $before['lat'] : $oldPlace['lat'];
-                $restoreLng = array_key_exists('lng', $before) ? $before['lng'] : $oldPlace['lng'];
-                try {
-                    [$restoreLat, $restoreLng] = $this->normalizePhotoPlace($restoreLat, $restoreLng);
-                } catch (Throwable) {
-                    $restoreLat = null;
-                    $restoreLng = null;
-                }
-                $update = $this->pdo->prepare(
-                    "UPDATE `{$this->photos}` SET deleted_at = NULL, caption = ?, taken_at = ?, lat = ?, lng = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
-                );
-                $update->execute([$caption, $takenAt, $restoreLat, $restoreLng, $entityId, $this->farmId]);
-                $entity = [
-                    'id' => $entityId, 'entity_type' => $photo['entity_type'],
-                    'entity_id' => (int) $photo['entity_id'], 'caption' => $caption,
-                    'data_url' => $photo['file_path'] !== '' ? $photo['file_path'] : $photo['data_url'],
-                    'thumb_url' => (string) $photo['thumb_url'], 'version' => (int) $photo['version'] + 1,
-                    'created_at' => $photo['created_at'],
-                    'taken_at' => $this->photoIsoTime($takenAt !== null ? (string) $takenAt : null),
-                    'lat' => $restoreLat,
-                    'lng' => $restoreLng,
-                ];
-                return ['entity_type' => 'photo', 'entity' => $entity, 'undo_entry_id' => 0];
             }
             $currentFields = $this->photoPlaceFields($photo);
             $body = ['base_version' => (int) $photo['version']];

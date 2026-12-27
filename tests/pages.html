@@ -75,8 +75,6 @@ let photoRows = initialPhotoRows();
 let nextPhotoId = 400;
 let failPhotoDeleteId = 0;
 const photoDeletes = [];
-const photoTrashRestores = [];
-let deletedPhotoRows = [];
 const photoListParams = [];
 const photoFullFetches = [];
 let weatherConfigured = false;
@@ -148,7 +146,7 @@ installFetch(async ({ resource, method, params, body }) => {
       photoDeletes.push(id);
       if (id === failPhotoDeleteId) return ok({ error: 'Could not delete this photo.' }, 500);
       const index = photoRows.findIndex((row) => Number(row.id) === id);
-      if (index >= 0) deletedPhotoRows.push({ row: photoRows.splice(index, 1)[0], index });
+      if (index >= 0) photoRows.splice(index, 1);
       return ok({ ok: true });
     }
     return ok({});
@@ -256,25 +254,7 @@ installFetch(async ({ resource, method, params, body }) => {
   if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
   if (resource === 'history') return ok({ items: [], total: 0 });
   if (resource === 'storage') return ok({ photos: { count: photoRows.length, bytes: photoRows.length * 512, quota_bytes: 52428800 }, tiles: {} });
-  if (resource === 'trash') {
-    if (method === 'POST') {
-      if (body?.entity_type === 'photo') {
-        const id = Number(body.id);
-        const index = deletedPhotoRows.findIndex((entry) => Number(entry.row.id) === id);
-        if (index < 0) return ok({ error: 'That photo is not in the bin.' }, 404);
-        const [entry] = deletedPhotoRows.splice(index, 1);
-        photoRows.splice(Math.min(entry.index, photoRows.length), 0, entry.row);
-        photoTrashRestores.push(id);
-        const { data_url, thumb_url, ...rest } = entry.row;
-        return ok(rest);
-      }
-      return ok({});
-    }
-    return ok({
-      features: [], animals: [],
-      photos: deletedPhotoRows.map(({ row: { data_url, thumb_url, ...rest } }) => rest),
-    });
-  }
+  if (resource === 'trash') return ok({ features: [], animals: [] });
   if (resource === 'notifications') return ok({ configured: false, count: 0, channels: {} });
   if (resource === 'backup') {
     return ok({
@@ -667,9 +647,7 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
 
     /* Photos page view. */
     photoRows = initialPhotoRows();
-    deletedPhotoRows = [];
     photoDeletes.length = 0;
-    photoTrashRestores.length = 0;
     photoListParams.length = 0;
     photoFullFetches.length = 0;
     failPhotoDeleteId = 0;
@@ -677,6 +655,11 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
     const photosEditor = createFarmEditor(photosHost, { storageKey: 'check-pages-photos', page: 'photos' });
     try {
       const currentPhotoBox = () => photosHost.querySelector('[data-photo-library-box]');
+      const resetPhotoRows = async () => {
+        photoRows = initialPhotoRows();
+        await photosEditor.refresh();
+        await until(() => currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'photos reloaded');
+      };
       let photoBox = await until(() => {
         const box = photosHost.querySelector('[data-photo-library-box]');
         return box && box.querySelectorAll('[data-library-photo]').length === 3 ? box : null;
@@ -710,16 +693,11 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
         /2 shown · 2 photos/.test(currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || '')
           && /1\.0 KB of 50\.0 MB used \(2 photos\)/.test(photoStorageText()),
         `${currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || ''} :: ${photoStorageText()}`);
-      click(await until(() => photosHost.querySelector('.aurora-toast-action'), 'single-photo undo'));
-      await until(() => photoRows.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'single photo restored');
-      check('Undo restores a single deleted photo from the bin without a full image fetch',
-        photoTrashRestores.length === 1 && photoTrashRestores[0] === 303 && photoFullFetches.length === 0
-          && Boolean(currentPhotoBox()?.querySelector('[data-library-photo="303"]'))
-          && /3 shown · 3 photos/.test(currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || '')
-          && /Dam/.test(currentPhotoBox()?.textContent || ''),
-        `${JSON.stringify(photoTrashRestores)} :: full fetches ${JSON.stringify(photoFullFetches)}`);
+      check('single-photo delete offers no Undo',
+        !photosHost.querySelector('.aurora-toast-action') && photoFullFetches.length === 0,
+        `full fetches ${JSON.stringify(photoFullFetches)}`);
+      await resetPhotoRows();
       photoDeletes.length = 0;
-      photoTrashRestores.length = 0;
       photoBox = currentPhotoBox();
       click(photoBox.querySelector('[data-open-library-photo]'));
       const photoViewer = await until(() => document.querySelector('dialog.aurorabox[open]'), 'photos page AuroraBox viewer');
@@ -818,14 +796,14 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
         `${partialPageText} :: ${currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || ''}`);
       check('the photos page shows updated storage totals after partial removal',
         /512 B of 50\.0 MB used \(1 photo\)/.test(photoStorageText()), photoStorageText());
-      click(await until(() => photosHost.querySelector('.aurora-toast-action'), 'partial photos undo'));
-      await until(() => photoRows.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'partial photos restored');
-      check('Undo restores a partial page removal from the bin',
-        photoTrashRestores.length === 2 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3,
-        JSON.stringify(photoTrashRestores));
+      check('a partial page removal offers no Undo',
+        !photosHost.querySelector('.aurora-toast-action')
+          && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 1,
+        currentPhotoBox()?.querySelector('[data-photo-library-count]')?.textContent || '');
+      await resetPhotoRows();
+      await until(() => currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'partial photos reloaded');
       click(currentPhotoBox()?.querySelector('[data-photo-clear-selection]'));
       failPhotoDeleteId = 0;
-      photoTrashRestores.length = 0;
       photoDeletes.length = 0;
       click(currentPhotoBox()?.querySelector('[data-photo-select-all]'));
       click(currentPhotoBox()?.querySelector('[data-delete-library-selected]'));
@@ -835,13 +813,10 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
         JSON.stringify(photoDeletes));
       check('the photos page shows updated storage totals after removal',
         /0 B of 50\.0 MB used \(0 photos\)/.test(photoStorageText()), photoStorageText());
-      const photoUndo = await until(() => photosHost.querySelector('.aurora-toast-action'), 'photos page undo');
-      click(photoUndo);
-      await until(() => photoRows.length === 3 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3, 'photos restored');
-      check('Undo restores photos removed across items from the bin',
-        photoTrashRestores.length === 3 && new Set(photoTrashRestores).size === 3
-          && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 3,
-        JSON.stringify(photoTrashRestores));
+      check('removing photos across items offers no Undo and keeps them deleted',
+        !photosHost.querySelector('.aurora-toast-action')
+          && photoRows.length === 0 && currentPhotoBox()?.querySelectorAll('[data-library-photo]').length === 0,
+        String(photoRows.length));
     } finally {
       photosEditor.destroy();
       photosHost.remove();
@@ -849,6 +824,7 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
     }
 
     /* Read-only Photos page view. */
+    photoRows = initialPhotoRows();
     const viewerPhotosKey = 'check-pages-photos-viewer';
     clearKeys(viewerPhotosKey);
     const viewerPhotosHost = makeHost('data-page="photos" data-role="viewer"', { storageKey: viewerPhotosKey });

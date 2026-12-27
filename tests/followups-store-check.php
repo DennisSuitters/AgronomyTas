@@ -359,9 +359,10 @@ try {
         json_encode($photoRowAfterStale),
     );
     $store->deletePhoto($photo['id']);
+    $photoRowsLeft = (int) $db->query("SELECT COUNT(*) FROM `{$prefix}photos` WHERE id = " . (int) $photo['id'])->fetchColumn();
     $check(
-        'deleting the photo hides it and keeps the file for history restore',
-        is_file($storedFile) && $store->photos('feature', $pasture['id']) === []
+        'deleting the photo removes the row and file',
+        !is_file($storedFile) && $photoRowsLeft === 0 && $store->photos('feature', $pasture['id']) === []
     );
 
     $gate = ['at' => 0.25, 'width' => 4.5, 'swing' => 'out', 'hinge' => 'right'];
@@ -1168,19 +1169,18 @@ try {
     $store->deletePhoto((int) $restorePhoto['id']);
     $photoDeleteEntry = null;
     foreach ($store->history(20, 'photo', (int) $restorePhoto['id']) as $row) {
-        if ($row['can_restore'] && $row['action'] === 'photo-delete') {
+        if ($row['action'] === 'photo-delete') {
             $photoDeleteEntry = $row;
             break;
         }
     }
-    $photoUndoDelete = $photoDeleteEntry ? $store->restoreHistory((int) $photoDeleteEntry['id']) : [];
     $photoListNow = $store->photos('feature', (int) $historyFeature['id']);
     $check(
-        'photo caption and delete history restore bring the photo back',
+        'photo caption restore works and a deleted photo cannot be restored from history',
         $photoUpdateEntry !== null && ($photoRestored['entity']['caption'] ?? '') === 'First caption'
-            && $photoDeleteEntry !== null && ($photoUndoDelete['entity']['caption'] ?? '') === 'First caption'
-            && count($photoListNow) > 0 && (int) $photoListNow[0]['id'] === (int) $restorePhoto['id'],
-        json_encode([$photoRestored, $photoUndoDelete]),
+            && $photoDeleteEntry !== null && $photoDeleteEntry['can_restore'] === false
+            && $photoListNow === [],
+        json_encode([$photoRestored, $photoDeleteEntry]),
     );
 
     $historyGeoName = 'History geo ' . bin2hex(random_bytes(2));

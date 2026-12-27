@@ -543,11 +543,10 @@ async function selectFeature(id) {
     await selectFeature(1);
     click(await until(() => document.querySelector('[data-delete-photo="11"]'), 'delete photo 11'));
     await until(() => !(photos['feature:1'] || []).some((item) => item.id === 11), 'photo 11 deleted');
-    await clickUndoToast();
-    await until(() => (photos['feature:1'] || []).length === 1
-      && document.querySelector('[data-delete-photo]'), 'photo restored');
-    check('Undo restores a deleted photo',
-      (photos['feature:1'] || []).length === 1 && Boolean(document.querySelector('[data-delete-photo]')));
+    await until(() => [...document.querySelectorAll('.aurora-toast')].some((node) => /Photo deleted/.test(node.textContent || '')), 'photo delete toast');
+    check('Deleting a photo removes it and offers no undo',
+      !(photos['feature:1'] || []).length && !document.querySelector('[data-delete-photo]')
+        && !document.querySelector('.aurora-toast-action'));
 
     /* ------------------- undo does not restore stale data ------------------- */
     click(row(2));

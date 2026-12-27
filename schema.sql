@@ -165,8 +165,8 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}records` (
 
 -- Photos of an area or an animal. The full image is a file in uploads/photos.
 -- data_url keeps its public path, thumb_url keeps the small preview, and
--- file_path is the relative path of the stored file. deleted_at keeps a photo
--- for history restore.
+-- file_path is the relative path of the stored file. Deleting a photo removes
+-- its row and file.
 CREATE TABLE IF NOT EXISTS `{{prefix}}photos` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,

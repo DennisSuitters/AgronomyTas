@@ -129,7 +129,6 @@ let trash = {
   records: [{ id: 102, feature_id: 1, feature_name: 'River Paddock', kind: 'other', record_date: today, note: 'Bin seeded record', version: 1, deleted_at: '2026-12-18 10:00:00' }],
   animal_records: [{ id: 204, animal_id: 1, animal_name: 'Bess', animal_eid: 'TEN-1', kind: 'treatment', record_date: today, weight_kg: null, medicine: 'Bin med', dose: '5 ml', withdrawal_until: '', note: 'Bin seeded animal record', version: 1, deleted_at: '2026-12-18 10:00:00' }],
   reminders: [{ id: 3, farm_id: 1, title: 'Bin seeded reminder', kind: 'other', due_on: addDays(today, 5), note: '', done: false, version: 1, deleted_at: '2026-12-18 10:00:00' }],
-  photos: [{ id: 302, entity_type: 'feature', entity_id: 1, entity_name: 'River Paddock', caption: 'Bin seeded photo', data_url: 'uploads/photos/1/bin.jpg', thumb_url: pixel, version: 1, deleted_at: '2026-12-18 10:00:00' }],
 };
 let shareLinks = [{
   id: 7, farm_id: 1, label: 'Vet visit', view_name: '', layers: [], hide_notes: false,
@@ -232,7 +231,7 @@ const backupPayload = () => ({
 const restoreFromTrash = (type, id) => {
   const key = {
     feature: 'features', animal: 'animals', record: 'records',
-    animal_record: 'animal_records', reminder: 'reminders', photo: 'photos',
+    animal_record: 'animal_records', reminder: 'reminders',
   }[type];
   if (!key) return { error: 'Unknown Bin type.' };
   const list = trash[key];
@@ -260,13 +259,8 @@ const restoreFromTrash = (type, id) => {
     animalRecords.push(restored);
     return { item: restored };
   }
-  if (type === 'reminder') {
-    const restored = { ...item, id: Number(item.id), version: Number(item.version) || 1 };
-    reminders.push(restored);
-    return { item: restored };
-  }
-  const restored = { ...item, id: Number(item.id), version: Number(item.version) || 1, data_url: item.data_url || 'uploads/photos/1/bin.jpg', thumb_url: pixel };
-  photos.push(restored);
+  const restored = { ...item, id: Number(item.id), version: Number(item.version) || 1 };
+  reminders.push(restored);
   return { item: restored };
 };
 
@@ -594,10 +588,7 @@ window.fetch = async (input, init = {}) => {
     if (method === 'DELETE') {
       const index = photos.findIndex((item) => Number(item.id) === id);
       if (index < 0) return json({ error: 'Photo not found.' }, 404);
-      const [removed] = photos.splice(index, 1);
-      removed.deleted_at = '2026-12-19 10:00:00';
-      removed.entity_name = entityName(removed.entity_type, removed.entity_id);
-      trash.photos.push(removed);
+      photos.splice(index, 1);
       return noContent();
     }
   }
@@ -614,7 +605,7 @@ window.fetch = async (input, init = {}) => {
       const targetId = Number(params.id || body.id || url.searchParams.get('entity_id') || 0);
       const key = {
         feature: 'features', animal: 'animals', record: 'records',
-        animal_record: 'animal_records', reminder: 'reminders', photo: 'photos',
+        animal_record: 'animal_records', reminder: 'reminders',
       }[type];
       if (key) {
         trash[key] = trash[key].filter((item) => Number(item.id) !== targetId);
@@ -685,13 +676,13 @@ const check = (name, ok, detail = '') => {
     const reports = await openPage('reports', 'check-ten-followups-reports');
     const prefsPanel = prefs.panel;
     const reportsPanel = reports.panel;
-    await until(() => layers.querySelector('[data-share-id="7"]') && prefsPanel.querySelector('[data-bin-row="photo:302"]'), 'layers lists loaded');
+    await until(() => layers.querySelector('[data-share-id="7"]') && prefsPanel.querySelector('[data-bin-row="reminder:3"]'), 'layers lists loaded');
 
-    const seededBin = ['feature:901', 'animal:902', 'record:102', 'animal_record:204', 'reminder:3', 'photo:302'];
+    const seededBin = ['feature:901', 'animal:902', 'record:102', 'animal_record:204', 'reminder:3'];
     check(
-      'the Bin lists deleted areas, animals, records, animal records, reminders and photos',
+      'the Bin lists deleted areas, animals, records, animal records and reminders',
       seededBin.every((key) => prefsPanel.querySelector(`[data-bin-row="${key}"]`))
-        && /6 items/.test(prefsPanel.querySelector('[data-bin-count]')?.textContent || ''),
+        && /5 items/.test(prefsPanel.querySelector('[data-bin-count]')?.textContent || ''),
       prefsPanel.querySelector('[data-bin-list]')?.textContent?.slice(0, 220) || '',
     );
 
@@ -803,7 +794,6 @@ const check = (name, ok, detail = '') => {
       ['record', 102, null],
       ['animal_record', 204, null],
       ['reminder', 3, null],
-      ['photo', 302, null],
     ]) {
       const button = await until(() => prefsPanel.querySelector(`[data-bin-row="${type}:${id}"] [data-restore]`), `restore button ${type}:${id}`);
       click(button);
@@ -818,7 +808,6 @@ const check = (name, ok, detail = '') => {
         && records.some((item) => Number(item.id) === 102)
         && animalRecords.some((item) => Number(item.id) === 204)
         && reminders.some((item) => Number(item.id) === 3)
-        && photos.some((item) => Number(item.id) === 302)
         && /The bin is empty/.test(prefsPanel.querySelector('[data-bin-list]')?.textContent || ''),
       prefsPanel.querySelector('[data-bin-list]')?.textContent || '',
     );

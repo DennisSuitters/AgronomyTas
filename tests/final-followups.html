@@ -401,13 +401,14 @@ async function run() {
   backupInput.files = archiveFile.files;
   backupInput.dispatchEvent(new Event('change', { bubbles: true }));
   const restoreDialog = await openDialog('restore-preview-dialog');
-  const previewText = restoreDialog.textContent;
+  const restoreBody = restoreDialog.querySelector('[data-el="restore-preview-body"]');
+  const previewText = restoreBody?.textContent || '';
   check(
     'archive restore preview shows time zone and imported history counts',
     previewText.includes('farm-archive.json')
-      && previewText.includes('time zone, units and saved map views')
+      && previewText.includes('replaces the farm name, time zone, PIC, ABN, units, destinations and saved map views')
       && previewText.includes('Saved history changes in this file are imported')
-      && restoreDialog.querySelector('[data-restore-row="history"]')?.textContent.includes(String(historyRows.length)),
+      && restoreBody?.querySelector('[data-restore-row="history"]')?.textContent.includes(String(historyRows.length)),
     previewText.slice(0, 180),
   );
   click(restoreDialog.querySelector('[data-action="close-dialog"]'));

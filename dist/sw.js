@@ -17,6 +17,7 @@ const SHELL = [
   './assets/qr.js',
   './assets/map-import.js',
   './assets/reports.js',
+  './assets/eid.js',
   './assets/style.css',
   './vendor/aurorabox.min.js',
   './vendor/aurorabox.min.css',

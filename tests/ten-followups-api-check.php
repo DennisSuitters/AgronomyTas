@@ -709,9 +709,9 @@ try {
         && $trashHas($trash, 'records', $binRecordId)
         && $trashHas($trash, 'animal_records', $binAnimalRecordId)
         && $trashHas($trash, 'reminders', $binReminderId)
-        && $trashHas($trash, 'photos', $binPhotoId);
+        && !$trashHas($trash, 'photos', $binPhotoId);
     $check(
-        'deleting records, animal records, reminders and photos puts them in the Bin with areas and animals',
+        'deleting records, animal records and reminders puts them in the Bin, and a deleted photo is removed',
         $trashOk,
         "deletes " . json_encode($deletes) . ", trash " . json_encode($trash),
     );
@@ -722,7 +722,6 @@ try {
         ['record', $binRecordId],
         ['animal_record', $binAnimalRecordId],
         ['reminder', $binReminderId],
-        ['photo', $binPhotoId],
     ];
     $restoreStatuses = [];
     foreach ($restorePairs as [$type, $id]) {
@@ -730,6 +729,9 @@ try {
             'entity_type' => $type, 'id' => $id,
         ], $write)[0];
     }
+    $restorePhotoStatus = $http('manager', 'POST', '/api.php?resource=trash&farm=1', [
+        'entity_type' => 'photo', 'id' => $binPhotoId,
+    ], $write)[0];
     [, $liveFeatures] = $http('manager', 'GET', '/api.php?resource=features&farm=1');
     [, $liveAnimals] = $http('manager', 'GET', '/api.php?resource=livestock&farm=1');
     [, $liveRecords] = $http('manager', 'GET', '/api.php?resource=records&farm=1&feature=' . $binFeatureId);
@@ -746,18 +748,18 @@ try {
         return false;
     };
     $check(
-        'the Bin restores every deleted type back to its live list',
-        $restoreStatuses === [200, 200, 200, 200, 200, 200]
+        'the Bin restores deleted types back to their live lists except photos',
+        $restoreStatuses === [200, 200, 200, 200, 200] && $restorePhotoStatus === 400
             && $hasId($liveFeatures, $binFeatureId) && $hasId($liveAnimals, $binAnimalId)
             && $hasId($liveRecords, $binRecordId) && $hasId($liveAnimalRecords, $binAnimalRecordId)
-            && $hasId($liveReminders, $binReminderId) && $hasId($livePhotos, $binPhotoId)
+            && $hasId($liveReminders, $binReminderId) && !$hasId($livePhotos, $binPhotoId)
             && !$trashHas($trashAfter, 'features', $binFeatureId)
             && !$trashHas($trashAfter, 'animals', $binAnimalId)
             && !$trashHas($trashAfter, 'records', $binRecordId)
             && !$trashHas($trashAfter, 'animal_records', $binAnimalRecordId)
             && !$trashHas($trashAfter, 'reminders', $binReminderId)
             && !$trashHas($trashAfter, 'photos', $binPhotoId),
-        "restore " . json_encode($restoreStatuses) . ", trash " . json_encode($trashAfter),
+        "restore " . json_encode($restoreStatuses) . ", photo {$restorePhotoStatus}, trash " . json_encode($trashAfter),
     );
 
     $http('manager', 'DELETE', '/api.php?resource=reminders&farm=1&id=' . $binReminderId, null, $write);

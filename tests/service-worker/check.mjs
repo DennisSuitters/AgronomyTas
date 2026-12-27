@@ -36,7 +36,7 @@ const shellBlock = originalSw.match(/const SHELL = \[([\s\S]*?)\];/)?.[1] || '';
 const shellPaths = [...shellBlock.matchAll(/['"]([^'"]+)['"]/g)]
   .map((match) => new URL(match[1], 'http://check.local/').pathname);
 const requiredShell = [
-  '/index.html', '/assets/editor.js',
+  '/index.html', '/assets/editor.js', '/assets/eid.js',
   '/vendor/aurora-toasts/auroratoasts.mjs', '/vendor/aurora-toasts/auroratoasts.js',
   '/vendor/aurora-toasts/auroratoasts.css', '/farm-editor.js', '/farm-editor.css',
 ];

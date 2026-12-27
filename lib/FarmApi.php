@@ -1331,10 +1331,6 @@ final class FarmApi
                 $this->respond($this->store->restoreReminder($entityId));
                 return;
             }
-            if ($type === 'photo') {
-                $this->respond($this->store->restorePhoto($entityId));
-                return;
-            }
             $this->fail(400, 'Choose a deleted item to restore.');
         }
 
@@ -1365,11 +1361,6 @@ final class FarmApi
             }
             if ($type === 'reminder') {
                 $this->store->purgeReminder($id);
-                $this->noContent();
-                return;
-            }
-            if ($type === 'photo') {
-                $this->store->purgePhoto($id);
                 $this->noContent();
                 return;
             }

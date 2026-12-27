@@ -825,7 +825,7 @@ export function createFarmEditor(mount, options = {}) {
     entityConflict: null,
     featureLimit: 200,
     animalLimit: 200,
-    trash: { features: [], animals: [], records: [], animal_records: [], reminders: [], photos: [] },
+    trash: { features: [], animals: [], records: [], animal_records: [], reminders: [] },
     deletedSnapshots: {},
     editingRecord: null,
     editingMovement: null,
@@ -5367,8 +5367,7 @@ export function createFarmEditor(mount, options = {}) {
     const records = list('records');
     const animalRecords = list('animal_records');
     const reminders = list('reminders');
-    const photos = list('photos');
-    const total = features.length + animals.length + records.length + animalRecords.length + reminders.length + photos.length;
+    const total = features.length + animals.length + records.length + animalRecords.length + reminders.length;
     const count = el['layers-panel']?.querySelector('[data-bin-count]');
     if (count) count.textContent = total ? `${total} ${total === 1 ? 'item' : 'items'}` : 'Empty';
     const rows = [
@@ -5377,7 +5376,6 @@ export function createFarmEditor(mount, options = {}) {
       ...records.map((item) => ({ type: 'record', id: Number(item.id), title: `${item.feature_name || 'Area'} · ${recordKindLabel(item.kind)}`, detail: item.note || item.record_date || 'record' })),
       ...animalRecords.map((item) => ({ type: 'animal_record', id: Number(item.id), title: `${item.animal_name || item.animal_eid || 'Animal'} · ${animalRecordKindLabel(item.kind)}`, detail: [item.medicine, item.dose, item.note].filter(Boolean).join(' · ') || (item.weight_kg ? `${item.weight_kg} kg` : 'animal record') })),
       ...reminders.map((item) => ({ type: 'reminder', id: Number(item.id), title: item.title || `Reminder ${item.id}`, detail: `${reminderKindLabel(item.kind)}${item.due_on ? ` · ${item.due_on}` : ''}` })),
-      ...photos.map((item) => ({ type: 'photo', id: Number(item.id), title: item.caption || 'Photo', detail: item.entity_name || item.entity_type || 'photo' })),
     ];
     box.innerHTML = rows.length
       ? rows.map((row) => `<div class="fe-bin-row" data-bin-row="${row.type}:${row.id}">
@@ -5396,7 +5394,6 @@ export function createFarmEditor(mount, options = {}) {
         records: Array.isArray(data?.records) ? data.records : [],
         animal_records: Array.isArray(data?.animal_records) ? data.animal_records : [],
         reminders: Array.isArray(data?.reminders) ? data.reminders : [],
-        photos: Array.isArray(data?.photos) ? data.photos : [],
       };
     } catch {
       /* offline: keep the last list */
@@ -5411,7 +5408,7 @@ export function createFarmEditor(mount, options = {}) {
   async function restoreTrashItem(type, id) {
     const listKeys = {
       feature: 'features', animal: 'animals', record: 'records',
-      animal_record: 'animal_records', reminder: 'reminders', photo: 'photos',
+      animal_record: 'animal_records', reminder: 'reminders',
     };
     const listKey = listKeys[type];
     if (!state.permissions.edit || !listKey || !id) return;
@@ -5440,46 +5437,13 @@ export function createFarmEditor(mount, options = {}) {
     if (!state.offline) await loadTrash();
   }
 
-  /** Refresh the photo views after photos come back from the bin. */
-  async function refreshRestoredPhotos(photoItems) {
-    await refreshPhotoStorage();
-    const links = new Map();
-    for (const item of photoItems) {
-      if (item.entityType && item.entityId) {
-        links.set(`${item.entityType}:${item.entityId}`, item);
-      }
-    }
-    for (const link of links.values()) {
-      if (state.extras.key === extrasKey(link.entityType, link.entityId)) {
-        await refreshExtras(link.entityType, link.entityId);
-      }
-    }
-    if (pageView === 'photos') await loadPhotoLibrary();
-    syncMap();
-  }
-
-  /** Put deleted items back: one item, or every item of a group delete, returns from the bin. */
+  /** Put deleted areas and animals back: one item, or every item of a group delete. */
   async function restoreDeletedItems(items = []) {
-    const photoItems = items.filter((item) => item.type === 'photo');
-    if (photoItems.length && state.offline) {
-      showToast('Connect to the server to restore photos.', 'error');
-      return;
-    }
     const results = await Promise.allSettled(
       items.map((item) => request('trash', { method: 'POST', body: { entity_type: item.type, id: item.id } })),
     );
     const failed = results.filter((result) => result.status === 'rejected').length;
     for (const item of items) delete state.deletedSnapshots[`${item.type}:${item.id}`];
-    if (photoItems.length && photoItems.length === items.length) {
-      await refreshRestoredPhotos(photoItems);
-      showToast(
-        failed
-          ? 'Not every photo came back. Open the bin to finish.'
-          : photoItems.length === 1 ? 'Photo restored.' : `${photoItems.length} photos restored.`,
-        failed ? 'error' : 'ok',
-      );
-      return;
-    }
     if (state.offline) {
       const restoreFeatures = items
         .filter((item) => item.type === 'feature' && item.data && !featureById(item.id))
@@ -8913,7 +8877,7 @@ export function createFarmEditor(mount, options = {}) {
     })));
     if (batch.removed) {
       await refreshPhotoStorage();
-      showToast(batch.message, batch.failed ? 'error' : 'ok', batch.undo);
+      showToast(batch.message, batch.failed ? 'error' : 'ok');
     } else if (batch.lastError) {
       showToast(batch.lastError, 'error');
     }
@@ -14499,7 +14463,7 @@ export function createFarmEditor(mount, options = {}) {
     state.shareLinks = [];
     state.entityConflict = null;
     state.offlineQueue = [];
-    state.trash = { features: [], animals: [], records: [], animal_records: [], reminders: [], photos: [] };
+    state.trash = { features: [], animals: [], records: [], animal_records: [], reminders: [] };
     state.deletedSnapshots = {};
     state.editingRecord = null;
     state.searchRecords = [];
@@ -15616,7 +15580,7 @@ export function createFarmEditor(mount, options = {}) {
         return;
       }
       auroraBox()?.close();
-      showToast('Photo deleted.', 'ok', result.undo || null);
+      showToast('Photo deleted.', 'ok');
       window.setTimeout(focusPhotoBlock, 350);
     });
 
@@ -15876,7 +15840,7 @@ export function createFarmEditor(mount, options = {}) {
       await refreshPhotoStorage();
       await refreshExtras(entityType, entityId);
       syncMap();
-      showToast(batch.message, batch.failed ? 'error' : 'ok', batch.undo);
+      showToast(batch.message, batch.failed ? 'error' : 'ok');
       window.setTimeout(focusPhotoBlock, 0);
     } else if (batch.lastError) {
       showToast(batch.lastError, 'error');
@@ -15887,14 +15851,12 @@ export function createFarmEditor(mount, options = {}) {
   async function removePhotoBatch(items) {
     let removed = 0;
     let lastError = '';
-    const undoItems = [];
     for (const item of items) {
       const result = await removePhoto(item.id, item.entityType, item.entityId, {
         quiet: true, focus: false, refresh: false, sync: false, render: false,
       });
       if (result.ok) {
         removed += 1;
-        if (result.undo) undoItems.push(...result.undo.items);
       } else if (result.error) {
         lastError = result.error;
       }
@@ -15906,7 +15868,6 @@ export function createFarmEditor(mount, options = {}) {
       removed,
       failed,
       lastError,
-      undo: undoItems.length ? { kind: 'restore', items: undoItems } : null,
       message: removed ? done + missed : '',
     };
   }
@@ -15942,15 +15903,11 @@ export function createFarmEditor(mount, options = {}) {
       if (library.item && !library.items.some((photo) => photoLibraryItemKey(photo) === library.item)) library.item = '';
       if (library.type && !library.items.some((photo) => photo.entity_type === library.type)) library.type = '';
       if (sync) syncMap();
-      const undo = {
-        kind: 'restore',
-        items: [{ type: 'photo', id: Number(id), entityType: targetType, entityId: Number(targetId) || 0 }],
-      };
-      if (!quiet) showToast('Photo deleted.', 'ok', undo);
+      if (!quiet) showToast('Photo deleted.', 'ok');
       refreshBinIfOpen();
       if (focus) focusPhotoBlock();
       if (pageView === 'photos' && render) renderPageView();
-      return { ok: true, undo };
+      return { ok: true };
     } catch (error) {
       if (!quiet) showToast(error.message, 'error');
       return { ok: false, error: error.message };

@@ -165,13 +165,18 @@ try {
         "status {$status}, body {$raw}",
     );
 
+    $storedPath = $pdo->query("SELECT file_path FROM {$photos} WHERE id = {$createdId}")->fetchColumn();
+    $storedFile = is_string($storedPath) && str_starts_with($storedPath, 'uploads/photos/')
+        ? dirname(__DIR__) . '/' . $storedPath : '';
     [$status, $raw] = $request('DELETE', "{$api}?resource=photos&farm={$farm}&id={$createdId}");
     $check('the API deletes the photo', $status === 204, "status {$status}, body {$raw}");
 
-    $stmt = $pdo->prepare("SELECT deleted_at FROM {$photos} WHERE id = ?");
-    $stmt->execute([$createdId]);
-    $deletedRow = $stmt->fetch();
-    $check('the photo row is kept in the bin for history restore', is_array($deletedRow) && $deletedRow['deleted_at'] !== null);
+    $rowCount = (int) $pdo->query("SELECT COUNT(*) FROM {$photos} WHERE id = {$createdId}")->fetchColumn();
+    $check(
+        'deleting the photo removes its row and file',
+        $rowCount === 0 && $storedFile !== '' && !is_file($storedFile),
+        json_encode(['rows' => $rowCount, 'file' => $storedFile, 'exists' => $storedFile !== '' && is_file($storedFile)]),
+    );
 
     $stmt = $pdo->prepare("SELECT summary FROM {$history} WHERE id > ? AND entity_type = 'photo' AND entity_id = ? AND action = 'photo-delete' ORDER BY id DESC LIMIT 1");
     $stmt->execute([$historyWatermark, $createdId]);
