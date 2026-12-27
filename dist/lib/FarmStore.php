@@ -11382,42 +11382,89 @@ SQL);
         return $window !== null ? $this->pagedFromSql($rows, $total, $window) : $rows;
     }
 
-    public function createRainfall(array $body): array
+    private function rainfallById(int $id): array
     {
-        $date = trim((string) ($body['rain_date'] ?? ''));
-        if ($date === '') {
-            $date = $this->farmToday();
+        $stmt = $this->pdo->prepare(
+            "SELECT r.id, r.farm_id, r.rain_date, r.amount_mm, r.area_id, r.note, r.version, r.created_at, f.name AS area_name
+             FROM `{$this->rainfall}` r LEFT JOIN `{$this->features}` f ON f.id = r.area_id
+             WHERE r.id = ? AND r.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Rain record not found.');
         }
-        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
-        if (!$parsed || $parsed->format('Y-m-d') !== $date) {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'rain_date' => $row['rain_date'],
+            'amount_mm' => (float) $row['amount_mm'],
+            'area_id' => $row['area_id'] === null ? null : (int) $row['area_id'],
+            'area_name' => $row['area_name'],
+            'note' => (string) $row['note'],
+            'version' => (int) $row['version'],
+            'created_at' => $row['created_at'],
+        ];
+    }
+
+    private function rainfallInput(array $body, ?array $existing = null): array
+    {
+        $dateRaw = array_key_exists('rain_date', $body)
+            ? trim((string) ($body['rain_date'] ?? '')) : (string) ($existing['rain_date'] ?? '');
+        if ($dateRaw === '') {
+            $dateRaw = $existing === null ? $this->farmToday() : (string) $existing['rain_date'];
+        }
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $dateRaw);
+        if (!$parsed || $parsed->format('Y-m-d') !== $dateRaw) {
             throw new FarmStoreError(400, 'Use a valid rain date.');
         }
-        $amount = $body['amount_mm'] ?? null;
+        $amount = array_key_exists('amount_mm', $body)
+            ? $body['amount_mm'] : ($existing['amount_mm'] ?? null);
         if (!is_numeric($amount) || (float) $amount < 0 || (float) $amount > 2000) {
             throw new FarmStoreError(400, 'Enter rain from 0 to 2000 mm.');
         }
+        $areaRaw = array_key_exists('area_id', $body) ? $body['area_id'] : ($existing['area_id'] ?? null);
         $areaId = null;
-        if (isset($body['area_id']) && $body['area_id'] !== '' && $body['area_id'] !== null) {
-            if (!is_numeric($body['area_id'])) {
+        if ($areaRaw !== null && $areaRaw !== '') {
+            if (!is_numeric($areaRaw)) {
                 throw new FarmStoreError(400, 'Choose a valid area.');
             }
-            $areaId = (int) $body['area_id'];
+            $areaId = (int) $areaRaw;
             if (!$this->feature($areaId)) {
                 throw new FarmStoreError(400, 'Choose an area from this farm.');
             }
         }
-        $note = mb_substr(trim((string) ($body['note'] ?? '')), 0, 240);
+        $note = mb_substr(trim((string) (array_key_exists('note', $body) ? $body['note'] : ($existing['note'] ?? ''))), 0, 240);
+        return [
+            'rain_date' => $dateRaw,
+            'amount_mm' => round((float) $amount, 2),
+            'area_id' => $areaId,
+            'note' => $note,
+        ];
+    }
+
+    public function createRainfall(array $body): array
+    {
+        $data = $this->rainfallInput($body);
         $stmt = $this->pdo->prepare(
             "INSERT INTO `{$this->rainfall}` (farm_id, rain_date, amount_mm, area_id, note) VALUES (?, ?, ?, ?, ?)"
         );
-        $stmt->execute([$this->farmId, $date, round((float) $amount, 2), $areaId, $note]);
+        $stmt->execute([$this->farmId, $data['rain_date'], $data['amount_mm'], $data['area_id'], $data['note']]);
         $id = (int) $this->pdo->lastInsertId();
-        foreach ($this->rainfall() as $row) {
-            if ($row['id'] === $id) {
-                return $row;
-            }
-        }
-        throw new FarmStoreError(500, 'The rain record could not be read back.');
+        return $this->rainfallById($id);
+    }
+
+    public function updateRainfall(int $id, array $body): array
+    {
+        $existing = $this->rainfallById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->rainfallInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->rainfall}` SET rain_date = ?, amount_mm = ?, area_id = ?, note = ?, version = version + 1
+             WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([$data['rain_date'], $data['amount_mm'], $data['area_id'], $data['note'], $id, $this->farmId]);
+        return $this->rainfallById($id);
     }
 
     public function deleteRainfall(int $id): void

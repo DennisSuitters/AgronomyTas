@@ -366,6 +366,28 @@ try {
             && $rainSummaryStatus === 200 && (float) ($rainSummary['mm'] ?? 0) >= 12.5 && (int) ($rainSummary['days'] ?? 0) >= 1,
         "create {$rainStatus}, list {$rainListStatus}, summary {$rainSummaryStatus} " . json_encode($rainSummary),
     );
+    $rainId = (int) ($rain['id'] ?? 0);
+    [$rainPatchStatus, $rainPatched] = $http('manager', 'PATCH', '/api.php?resource=rainfall&farm=1&id=' . $rainId, [
+        'rain_date' => $today, 'amount_mm' => 18.5, 'note' => 'Edited rain ' . $suffix, 'base_version' => (int) ($rain['version'] ?? 1),
+    ], $write);
+    [$rainStaleStatus, $rainStale] = $http('manager', 'PATCH', '/api.php?resource=rainfall&farm=1&id=' . $rainId, [
+        'amount_mm' => 20, 'base_version' => (int) ($rain['version'] ?? 1),
+    ], $write);
+    $check(
+        'rainfall PATCH edits a record, bumps its version and rejects a stale version',
+        $rainPatchStatus === 200 && (float) ($rainPatched['amount_mm'] ?? 0) === 18.5
+            && ($rainPatched['note'] ?? '') === 'Edited rain ' . $suffix
+            && (int) ($rainPatched['version'] ?? 0) === (int) ($rain['version'] ?? 1) + 1
+            && $rainStaleStatus === 409 && ($rainStale['code'] ?? '') === 'stale_version',
+        "patch {$rainPatchStatus}, stale {$rainStaleStatus} " . json_encode($rainStale),
+    );
+    $rainNoIdStatus = $http('manager', 'PATCH', '/api.php?resource=rainfall&farm=1', ['amount_mm' => 1], $write)[0];
+    $rainMissingStatus = $http('manager', 'PATCH', '/api.php?resource=rainfall&farm=1&id=999999', ['amount_mm' => 1], $write)[0];
+    $check(
+        'rainfall PATCH needs an id that exists on the farm',
+        $rainNoIdStatus === 400 && $rainMissingStatus === 404,
+        "no id {$rainNoIdStatus}, missing {$rainMissingStatus}",
+    );
 
     /* ------------------------- read-only token access ----------------------- */
     [$tokenStatus, $tokenData] = $http('manager', 'POST', '/api.php?resource=api-tokens&farm=1', ['label' => 'Extras check'], $write);

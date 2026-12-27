@@ -12,7 +12,7 @@ Use the built files from `dist/` after you run `bin/build-dist.sh`.
 | `farm-editor.js` | The editor script, loaded as an ES module. |
 | `farm-editor.css` | The editor styles and the AuroraBox styles. |
 | `icons/` | The SVG icons the editor loads by name. |
-| `vendor/aurorabox.min.js` | The dialog and menu script. Load it before the module. |
+| `vendor/aurorabox.min.js` | The dialog and menu script. Load it before the module for AuroraBox dialogs. It is optional: without it, dialogs still work in the browser's native `<dialog>` element. |
 | `core/api.php`, `lib/` | The PHP API, SQL accounts and feature flags. Keep the folder structure. |
 | `core/config.php`, `core/config.local.php` | The API settings. Copy `core/config.example.php` to `core/config.local.php` and set the database login, or open `/install` to create both. |
 | `index.php`, `core/` | `index.php` is the only PHP file in the app root. `core/` holds the optional standalone pages, the router, the API and the config files. Keep it when you want the app to run by itself. |
@@ -78,6 +78,9 @@ Notes:
 - Use the same page origin for the editor and the API. Login sessions and CSRF
   tokens use same-origin cookies.
 - Do not open real farm data on a test page. Use a test farm.
+- The AuroraBox script is optional. When it is not loaded, dialogs use the
+  browser's native `<dialog>` element. Submit, Cancel, Escape and focus return
+  still work.
 
 ## 3. Invoke the editor
 
@@ -183,7 +186,7 @@ JavaScript option wins.
 | `iconsUrl` | `data-icons` | string | `'icons'` | Base URL of the icon folder. The editor loads `<iconsUrl>/<name>.svg`. Use this when the icons are not under `icons/` next to the page. |
 | `logoUrl` | `data-logo` | string | `'assets/logo.svg'` | URL of the logo shown next to the title at the top of the left panel. |
 | `version` | `data-version` | string | `''` | App version shown next to the title at the top of the left panel. Empty shows no version. |
-| `page` | `data-page` | string | `''` | Standalone page view: `'preferences'`, `'reports'`, `'rainfall'` or `'photos'`. Any other value shows the map editor. |
+| `page` | `data-page` | string | `''` | Standalone page view: `'preferences'`, `'reports'`, `'rainfall'`, `'photos'`, `'chemical-stock'` or `'feed-stock'`. Any other value shows the map editor. |
 | `farmName` | `data-farm-name` | string | `'Briar Ridge Farm'` | Fallback farm name. It shows only before the farm list loads, when the API is not ready, or when there are no farms. The API farm name replaces it. |
 | `storageKey` | `data-storage-key` | string | `'farm-editor-theme'` | Prefix for browser storage: theme, map style, area and distance units, labels, saved shapes, side panel state and widths, last farm, offline cache and queue. Use a different key for each independent editor on the same origin. |
 | `role` | `data-role` | string | `''` (manager) | Host role: `'viewer'`, `'worker'`, `'editor'` or `'manager'`. An empty value or no role means manager. An unknown value falls back to viewer and becomes read-only. See the role table below. |
@@ -295,8 +298,8 @@ Valid values: `area_unit` is `acres`, `hectares` or `sqm`; `distance_unit` is
 ### 4.5 Page views
 
 Set the `page` option to mount the editor in a full page view instead of the
-map. The three values are `preferences`, `reports` and `rainfall`. The mount
-must fill the page height.
+map. The values are `preferences`, `reports`, `rainfall`, `photos`,
+`chemical-stock` and `feed-stock`. The mount must fill the page height.
 
 ```html
 <style>html, body, #rainfall { height: 100%; margin: 0; }</style>
@@ -308,11 +311,14 @@ must fill the page height.
 </script>
 ```
 
-Use the same pattern for `preferences` and `reports`. Each page view has a
-**Back to map** link to `./`. The standalone app serves `preferences` as the
-**Farm tools** section of the Settings page at `core/account.php` (`/account`), and
-serves reports and rainfall at `core/reports.php` and `core/rainfall.php` (`/reports` and
-`/rainfall`). The **Site settings** group on `/account` holds the manager forms,
+Use the same pattern for `preferences`, `reports`, `rainfall`, `photos`,
+`chemical-stock` and `feed-stock`. Each page view has a **Back to map** link to
+`./`. The standalone app serves `preferences` as the **Farm tools** section of
+the Settings page at `core/account.php` (`/account`), serves reports and rainfall
+at `core/reports.php` and `core/rainfall.php` (`/reports` and `/rainfall`), serves
+chemical stock and feed stock at `core/chemical-stock.php` and
+`core/feed-stock.php` (`/chemical-stock` and `/feed-stock`), and serves photos at
+`core/photos.php` (`/photos`). The **Site settings** group on `/account` holds the manager forms,
 including the feature flags and the weather API key; `core/account.php` handles
 their posts. `core/admin-features.php` is the old route and redirects to
 `/account#site-settings`. A host page that wants those manager forms must link
@@ -582,6 +588,13 @@ Update an item with `PATCH ?resource=features&id=ID&farm=FARM_ID`. Send only
 the fields to change, plus `base_version` from the item to reject stale edits.
 `pasture_cover` and `cover_date` are saved on create only; `PATCH` ignores them.
 Delete with `DELETE ?resource=features&id=ID&farm=FARM_ID`.
+
+The API also has `chemicals` and `feed-stock` resources for chemical and feed
+stock, using `GET`, `POST`, `PATCH` and `DELETE`. Rainfall uses `GET`, `POST`,
+`PATCH` and `DELETE` on `?resource=rainfall`. To update a rain record, send
+`rain_date`, `amount_mm`, `area_id`, `note` and `base_version` with
+`PATCH ?resource=rainfall&id=ID&farm=FARM_ID`. A stale version returns
+`409 stale_version` with the current row.
 
 ### 5.4 Add animals
 

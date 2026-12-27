@@ -1857,6 +1857,13 @@ final class FarmApi
             $this->respond($this->store->createRainfall($this->body()), 201);
             return;
         }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Rain record id is required.');
+            }
+            $this->respond($this->store->updateRainfall($id, $this->body()));
+            return;
+        }
         if ($method === 'DELETE') {
             if ($id <= 0) {
                 $this->fail(400, 'Rain record id is required.');

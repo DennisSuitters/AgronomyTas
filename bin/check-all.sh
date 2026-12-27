@@ -71,10 +71,12 @@ BROWSER_PAGES=(
   large-farm.html
   marquee-select.html
   mobile-panels.html
+  native-dialogs.html
   next-followups.html
   new-followups.html
   new-tools.html
   offline-persistence.html
+  offline-stock.html
   pages.html
   panel-handles.html
   performance.html

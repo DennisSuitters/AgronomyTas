@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Native dialog fallback check</title>
+<!--
+  Check the stock (chemical and feed) and rainfall forms when AuroraBox is
+  not loaded. Each Add button must open its native <dialog>, Cancel must close
+  it and reset the form, and Submit must save the record and close the dialog.
+  The page reads and writes no farm data.
+  Run: bin/check-all.sh browser:native-dialogs.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<style>html,body{height:100%;margin:0}#farm{height:900px}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Fallback farm" data-storage-key="check-native-dialogs"></div>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { until, click, json, installFetch, makeHost, clearKeys } from './mock-api.js';
+
+function square(lat, lng, acres) {
+  const side = Math.sqrt(acres * 4046.8564224);
+  const dLat = side / 110574;
+  const dLng = side / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+const points = square(-37.65, 144.75, 1);
+const farms = [{
+  id: 1, name: 'Fallback farm', area_unit: 'acres', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, saved_views: [], version: 1,
+  feature_count: 1, animal_count: 0, created_at: '',
+}];
+const features = [{
+  id: 1, farm_id: 1, name: 'North paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: '', color: '#8a9a5b', notes: '', points, gates: [],
+  area_sqm: 4046.86, length_m: 0, svg: '', version: 1,
+}];
+let chemicalRows = [
+  { id: 1, farm_id: 1, name: 'Test spray', active_ingredient: 'Glyphosate', batch: 'B1', quantity: 1, unit: 'L', low_level: 2, expiry_on: '', note: '', version: 1, created_at: '' },
+];
+let feedRows = [
+  { id: 21, farm_id: 1, name: 'Dairy pellets', feed_type: 'Pellets', batch: 'F1', quantity: 1, unit: 't', low_level: 2, expiry_on: '', note: '', version: 1, created_at: '' },
+];
+let nextFeedId = 200;
+let rainfallRows = [
+  { id: 11, farm_id: 1, rain_date: '2026-12-20', amount_mm: 12.5, area_id: null, note: 'Seed rain', version: 1 },
+];
+let nextRainId = 100;
+const chemicalPosts = [];
+const chemicalPatches = [];
+const feedPosts = [];
+const feedPatches = [];
+const rainPosts = [];
+const rainPatches = [];
+const farmPatches = [];
+
+const authHeaders = () => ({
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+  'X-Farm-User-Theme': 'light',
+});
+const ok = (data, status = 200) => json(data, status, authHeaders());
+
+installFetch(async ({ resource, method, params, body }) => {
+  if (resource === 'auth') {
+    return ok({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*', theme: 'light' } });
+  }
+  if (resource === 'farms') {
+    if (method === 'PATCH') {
+      farmPatches.push({ id: Number(params.id), body });
+      farms[0] = { ...farms[0], ...body, version: (farms[0].version || 1) + 1 };
+      return ok(farms[0]);
+    }
+    return ok(farms);
+  }
+  if (resource === 'features') return ok(features);
+  if (resource === 'chemicals') {
+    if (method === 'GET') return ok(chemicalRows);
+    if (method === 'POST') {
+      chemicalPosts.push(body);
+      const row = { id: 2, farm_id: 1, version: 1, created_at: '', ...body };
+      chemicalRows = [...chemicalRows, row];
+      return ok(row, 201);
+    }
+    if (method === 'PATCH') {
+      chemicalPatches.push({ id: Number(params.id), body });
+      const index = chemicalRows.findIndex((row) => Number(row.id) === Number(params.id));
+      if (index < 0) return ok({ error: 'Chemical not found.' }, 404);
+      chemicalRows[index] = { ...chemicalRows[index], ...body, version: Number(chemicalRows[index].version || 1) + 1 };
+      return ok(chemicalRows[index]);
+    }
+    if (method === 'DELETE') {
+      chemicalRows = chemicalRows.filter((row) => Number(row.id) !== Number(params.id));
+      return ok({ ok: true });
+    }
+    return ok({});
+  }
+  if (resource === 'feed-stock') {
+    if (method === 'GET') return ok(feedRows);
+    if (method === 'POST') {
+      feedPosts.push(body);
+      const row = { id: nextFeedId += 1, farm_id: 1, version: 1, created_at: '', ...body };
+      feedRows = [...feedRows, row];
+      return ok(row, 201);
+    }
+    if (method === 'PATCH') {
+      feedPatches.push({ id: Number(params.id), body });
+      const index = feedRows.findIndex((row) => Number(row.id) === Number(params.id));
+      if (index < 0) return ok({ error: 'Feed stock not found.' }, 404);
+      feedRows[index] = { ...feedRows[index], ...body, version: Number(feedRows[index].version || 1) + 1 };
+      return ok(feedRows[index]);
+    }
+    if (method === 'DELETE') {
+      feedRows = feedRows.filter((row) => Number(row.id) !== Number(params.id));
+      return ok({ ok: true });
+    }
+    return ok({});
+  }
+  if (resource === 'rainfall') {
+    if (method === 'GET') return ok(rainfallRows);
+    if (method === 'POST') {
+      rainPosts.push(body);
+      const row = { id: nextRainId += 1, farm_id: 1, version: 1, ...body };
+      rainfallRows = [row, ...rainfallRows];
+      return ok(row, 201);
+    }
+    if (method === 'PATCH') {
+      const id = Number(params.id);
+      rainPatches.push({ id, body });
+      const index = rainfallRows.findIndex((row) => Number(row.id) === id);
+      if (index < 0) return ok({ error: 'Rain record not found.' }, 404);
+      if (Number(body.base_version) !== Number(rainfallRows[index].version || 1)) {
+        return ok({ error: 'This record changed in another tab or session. Reload it and try again.', code: 'stale_version', current: { ...rainfallRows[index] } }, 409);
+      }
+      rainfallRows[index] = { ...rainfallRows[index], ...body, version: Number(rainfallRows[index].version || 1) + 1 };
+      return ok(rainfallRows[index]);
+    }
+    if (method === 'DELETE') {
+      rainfallRows = rainfallRows.filter((row) => Number(row.id) !== Number(params.id));
+      return ok({ ok: true });
+    }
+    return ok({});
+  }
+  if (resource === 'changes') return ok({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
+  if (resource === 'notifications') return ok({ configured: false, count: 0, channels: {} });
+  if (resource === 'storage') return ok({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 }, tiles: {} });
+  if (resource === 'backup') {
+    if (method === 'POST' && params.preview === '1') {
+      return ok({
+        features: 1, animals: 0, records: 0, photos: 0, reminders: 0, animal_records: 0,
+        animal_movements: 0, rainfall: 0, treatment_rules: 0, chemicals: 0, feed_stock: 0,
+        saved_views: 0, history: 0, changes: {}, current: {}, name: 'Fallback farm',
+        has_farm_settings: false, removed: {},
+      });
+    }
+    if (method === 'POST') return ok({ features: [], animals: [] });
+    return ok({
+      snapshots: [], automatic: { available: true, last_verified_at: '2026-12-20T00:00:00Z' },
+      migration: { schema_version: 27, target_version: 27 },
+    });
+  }
+  return ok([]);
+});
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL ') + name + (okFlag || !detail ? '' : ' :: ' + detail));
+
+(async () => {
+  try {
+    check('AuroraBox is not loaded for this check', typeof window.AuroraBox === 'undefined');
+
+    /* Chemical stock page with native dialogs. */
+    const chemHost = makeHost('data-page="chemical-stock"', { storageKey: 'check-native-chem' });
+    const chemEditor = createFarmEditor(chemHost, { storageKey: 'check-native-chem', page: 'chemical-stock' });
+    try {
+      const chemBox = await until(() => {
+        const box = chemHost.querySelector('[data-chemicals-box]');
+        return box && box.querySelectorAll('[data-chemical-row]').length === 1 ? box : null;
+      }, 'chemical stock page rows');
+      const chemDialog = chemHost.querySelector('dialog[data-stock-dialog="chemical"]');
+      const chemForm = chemDialog.querySelector('form[data-form="chemical"]');
+      const chemAdd = chemBox.querySelector('[data-open-stock-form="chemical"]');
+      check('the chemical stock page starts with its native dialog closed and packed in its card',
+        Boolean(chemDialog) && !chemDialog.open && chemDialog.contains(chemForm) && Boolean(chemAdd));
+
+      click(chemAdd);
+      await until(() => chemDialog.open, 'chemical native add dialog open');
+      check('the chemical Add button opens the native dialog with an empty add form',
+        chemDialog.open && chemDialog.contains(chemForm)
+          && chemForm.querySelector('input[name="name"]').value === ''
+          && chemForm.closest('.fe-dialog-card').querySelector('[data-stock-dialog-title]').textContent === 'Add chemical'
+          && chemForm.querySelector('button[type="submit"]').textContent === 'Add chemical');
+
+      click(chemForm.querySelector('[data-cancel-edit-chemical]'));
+      await until(() => !chemDialog.open && chemForm.querySelector('input[name="name"]').value === '', 'chemical native add dialog closed');
+      check('the chemical Cancel button closes the native dialog and saves nothing',
+        !chemDialog.open && chemForm.querySelector('input[name="id"]').value === ''
+          && chemicalPosts.length === 0 && chemicalPatches.length === 0);
+
+      chemAdd.focus();
+      click(chemAdd);
+      await until(() => chemDialog.open, 'chemical native escape dialog open');
+      chemForm.querySelector('input[name="name"]').value = 'Not saved';
+      chemDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !chemDialog.open && chemForm.querySelector('input[name="name"]').value === '', 'chemical native escape dialog closed');
+      check('Escape closes the chemical native dialog, resets the form and returns focus to Add',
+        !chemDialog.open && document.activeElement === chemAdd
+          && chemForm.querySelector('input[name="name"]').value === ''
+          && chemicalPosts.length === 0,
+        `${document.activeElement?.textContent?.trim()} / ${chemForm.querySelector('input[name="name"]').value}`);
+
+      click(chemAdd);
+      await until(() => chemDialog.open, 'chemical native add dialog reopen');
+      chemForm.querySelector('input[name="name"]').value = 'Fallback spray';
+      chemForm.querySelector('input[name="quantity"]').value = '4';
+      chemForm.requestSubmit();
+      await until(() => chemicalPosts.length === 1 && chemBox.querySelectorAll('[data-chemical-row]').length === 2
+        && !chemDialog.open, 'chemical native add submitted');
+      await until(() => chemForm.querySelector('input[name="name"]').value === '', 'chemical native add form reset');
+      check('submitting the chemical add form in the native dialog posts its fields, closes and resets',
+        chemicalPosts[0].name === 'Fallback spray' && chemicalPosts[0].quantity === 4
+          && !chemDialog.open && /Fallback spray/.test(chemBox.textContent)
+          && chemForm.querySelector('input[name="id"]').value === ''
+          && chemForm.querySelector('button[type="submit"]').textContent === 'Add chemical',
+        JSON.stringify(chemicalPosts[0]));
+
+      click(chemBox.querySelector('[data-edit-chemical="1"]'));
+      await until(() => chemDialog.open, 'chemical native edit dialog open');
+      check('editing chemical stock opens the native dialog with the row values and save labels',
+        chemForm.querySelector('input[name="id"]').value === '1'
+          && chemForm.querySelector('input[name="name"]').value === 'Test spray'
+          && chemForm.querySelector('input[name="quantity"]').value === '1'
+          && chemForm.closest('.fe-dialog-card').querySelector('[data-stock-dialog-title]').textContent === 'Edit chemical'
+          && chemForm.querySelector('button[type="submit"]').textContent === 'Save chemical');
+      chemForm.querySelector('input[name="quantity"]').value = '6';
+      chemForm.requestSubmit();
+      await until(() => chemicalPatches.length === 1 && !chemDialog.open
+        && /6\.00 L/.test(chemBox.querySelector('[data-chemical-row="1"]')?.textContent || ''), 'chemical native edit submitted');
+      await until(() => chemForm.querySelector('input[name="id"]').value === '', 'chemical native edit form reset');
+      check('submitting the chemical edit form in the native dialog sends PATCH, closes and restores add labels',
+        chemicalPatches[0].id === 1 && chemicalPatches[0].body.quantity === 6
+          && chemicalPatches[0].body.base_version === 1 && !chemDialog.open
+          && chemForm.querySelector('input[name="name"]').value === ''
+          && chemForm.querySelector('button[type="submit"]').textContent === 'Add chemical',
+        JSON.stringify(chemicalPatches[0]));
+    } finally {
+      chemEditor.destroy();
+      chemHost.remove();
+      clearKeys('check-native-chem');
+    }
+
+    /* Feed stock page with native dialogs. */
+    const feedHost = makeHost('data-page="feed-stock"', { storageKey: 'check-native-feed' });
+    const feedEditor = createFarmEditor(feedHost, { storageKey: 'check-native-feed', page: 'feed-stock' });
+    try {
+      const feedBox = await until(() => {
+        const box = feedHost.querySelector('[data-feed-stock-box]');
+        return box && box.querySelectorAll('[data-feed-row]').length === 1 ? box : null;
+      }, 'feed stock page rows');
+      const feedDialog = feedHost.querySelector('dialog[data-stock-dialog="feed"]');
+      const feedForm = feedDialog.querySelector('form[data-form="feed-stock"]');
+      const feedAdd = feedBox.querySelector('[data-open-stock-form="feed"]');
+      check('the feed stock page starts with its native dialog closed and packed in its card',
+        Boolean(feedDialog) && !feedDialog.open && feedDialog.contains(feedForm) && Boolean(feedAdd));
+
+      click(feedAdd);
+      await until(() => feedDialog.open, 'feed native add dialog open');
+      check('the feed Add button opens the native dialog with an empty add form',
+        feedDialog.open && feedDialog.contains(feedForm)
+          && feedForm.querySelector('input[name="name"]').value === ''
+          && feedForm.closest('.fe-dialog-card').querySelector('[data-stock-dialog-title]').textContent === 'Add feed'
+          && feedForm.querySelector('button[type="submit"]').textContent === 'Add feed');
+      click(feedForm.querySelector('[data-cancel-edit-feed]'));
+      await until(() => !feedDialog.open && feedForm.querySelector('input[name="name"]').value === '', 'feed native add dialog closed');
+      check('the feed Cancel button closes the native dialog and saves nothing',
+        !feedDialog.open && feedForm.querySelector('input[name="id"]').value === ''
+          && feedPosts.length === 0 && feedPatches.length === 0);
+
+      feedAdd.focus();
+      click(feedAdd);
+      await until(() => feedDialog.open, 'feed native escape dialog open');
+      feedForm.querySelector('input[name="name"]').value = 'Not saved';
+      feedDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !feedDialog.open && feedForm.querySelector('input[name="name"]').value === '', 'feed native escape dialog closed');
+      check('Escape closes the feed native dialog, resets the form and returns focus to Add',
+        !feedDialog.open && document.activeElement === feedAdd
+          && feedForm.querySelector('input[name="name"]').value === ''
+          && feedPosts.length === 0,
+        `${document.activeElement?.textContent?.trim()} / ${feedForm.querySelector('input[name="name"]').value}`);
+
+      click(feedAdd);
+      await until(() => feedDialog.open, 'feed native add dialog reopen');
+      feedForm.querySelector('input[name="name"]').value = 'Lucerne hay';
+      feedForm.querySelector('input[name="feed_type"]').value = 'Hay';
+      feedForm.querySelector('input[name="quantity"]').value = '12';
+      feedForm.querySelector('select[name="unit"]').value = 'bales';
+      feedForm.requestSubmit();
+      await until(() => feedPosts.length === 1 && feedBox.querySelectorAll('[data-feed-row]').length === 2
+        && !feedDialog.open, 'feed native add submitted');
+      check('submitting the feed add form in the native dialog posts its fields, closes and resets',
+        feedPosts[0].name === 'Lucerne hay' && feedPosts[0].feed_type === 'Hay'
+          && feedPosts[0].quantity === 12 && feedPosts[0].unit === 'bales'
+          && !feedDialog.open && /Lucerne hay/.test(feedBox.textContent)
+          && feedForm.querySelector('input[name="name"]').value === ''
+          && feedForm.querySelector('input[name="id"]').value === ''
+          && feedForm.querySelector('button[type="submit"]').textContent === 'Add feed',
+        JSON.stringify(feedPosts[0]));
+
+      click(feedBox.querySelector('[data-edit-feed="21"]'));
+      await until(() => feedDialog.open, 'feed native edit dialog open');
+      check('editing feed stock opens the native dialog with the row values and save labels',
+        feedForm.querySelector('input[name="id"]').value === '21'
+          && feedForm.querySelector('input[name="name"]').value === 'Dairy pellets'
+          && feedForm.querySelector('input[name="feed_type"]').value === 'Pellets'
+          && feedForm.querySelector('input[name="quantity"]').value === '1'
+          && feedForm.querySelector('select[name="unit"]').value === 't'
+          && feedForm.closest('.fe-dialog-card').querySelector('[data-stock-dialog-title]').textContent === 'Edit feed'
+          && feedForm.querySelector('button[type="submit"]').textContent === 'Save feed');
+      feedForm.querySelector('input[name="quantity"]').value = '5';
+      feedForm.requestSubmit();
+      await until(() => feedPatches.length === 1 && !feedDialog.open
+        && /5\.00 t/.test(feedBox.querySelector('[data-feed-row="21"]')?.textContent || ''), 'feed native edit submitted');
+      check('submitting the feed edit form in the native dialog sends PATCH, closes and restores add labels',
+        feedPatches[0].id === 21 && feedPatches[0].body.quantity === 5
+          && feedPatches[0].body.base_version === 1 && !feedDialog.open
+          && feedForm.querySelector('input[name="name"]').value === ''
+          && feedForm.querySelector('button[type="submit"]').textContent === 'Add feed',
+        JSON.stringify(feedPatches[0]));
+    } finally {
+      feedEditor.destroy();
+      feedHost.remove();
+      clearKeys('check-native-feed');
+    }
+
+    /* Rainfall page with native dialogs. */
+    const rainHost = makeHost('data-page="rainfall"', { storageKey: 'check-native-rain' });
+    const rainEditor = createFarmEditor(rainHost, { storageKey: 'check-native-rain', page: 'rainfall' });
+    try {
+      const rainBox = await until(() => {
+        const box = rainHost.querySelector('[data-rainfall-box]');
+        return box && box.querySelectorAll('.fe-rain-row').length === 1 ? box : null;
+      }, 'rainfall page rows');
+      const rainDialog = rainHost.querySelector('dialog[data-el="rainfall-dialog"]');
+      const rainForm = rainDialog.querySelector('form[data-form="rainfall"]');
+      const rainAdd = rainBox.querySelector('[data-open-rain-form]');
+      let rainToday = '';
+      check('the rainfall page starts with its native dialog closed and packed in its card',
+        Boolean(rainDialog) && !rainDialog.open && rainDialog.contains(rainForm) && Boolean(rainAdd));
+
+      click(rainAdd);
+      await until(() => rainDialog.open, 'rainfall native add dialog open');
+      rainToday = rainForm.querySelector('input[name="rain_date"]').value;
+      check('the rainfall Add button opens the native dialog with an empty form dated today',
+        rainDialog.open && rainDialog.contains(rainForm)
+          && rainForm.querySelector('input[name="amount_mm"]').value === ''
+          && /^\d{4}-\d{2}-\d{2}$/.test(rainToday), rainToday);
+
+      click(rainForm.querySelector('[data-cancel-rain]'));
+      await until(() => !rainDialog.open && rainForm.querySelector('input[name="amount_mm"]').value === '', 'rainfall native add dialog closed');
+      check('the rainfall Cancel button closes the native dialog, resets the form and saves nothing',
+        !rainDialog.open && rainForm.querySelector('input[name="rain_date"]').value === rainToday
+          && rainForm.querySelector('select[name="area_id"]').value === ''
+          && rainPosts.length === 0, rainForm.querySelector('input[name="rain_date"]').value);
+
+      rainAdd.focus();
+      click(rainAdd);
+      await until(() => rainDialog.open, 'rainfall native escape dialog open');
+      rainForm.querySelector('input[name="amount_mm"]').value = '3';
+      rainDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !rainDialog.open && rainForm.querySelector('input[name="amount_mm"]').value === '', 'rainfall native escape dialog closed');
+      check('Escape closes the rainfall native dialog, resets the form and returns focus to Add',
+        !rainDialog.open && document.activeElement === rainAdd
+          && rainForm.querySelector('input[name="rain_date"]').value === rainToday
+          && rainPosts.length === 0,
+        `${document.activeElement?.textContent?.trim()} / ${rainForm.querySelector('input[name="amount_mm"]').value}`);
+
+      click(rainAdd);
+      await until(() => rainDialog.open, 'rainfall native add dialog reopen');
+      rainForm.querySelector('input[name="rain_date"]').value = '2026-12-22';
+      rainForm.querySelector('input[name="amount_mm"]').value = '7.5';
+      rainForm.querySelector('select[name="area_id"]').value = '1';
+      rainForm.querySelector('input[name="note"]').value = 'Fallback rain';
+      rainForm.requestSubmit();
+      await until(() => rainPosts.length === 1 && rainBox.querySelectorAll('.fe-rain-row').length === 2
+        && !rainDialog.open, 'rainfall native add submitted');
+      check('submitting the rainfall add form in the native dialog posts its fields, closes and resets',
+        rainPosts[0].rain_date === '2026-12-22' && rainPosts[0].amount_mm === 7.5
+          && rainPosts[0].area_id === 1 && rainPosts[0].note === 'Fallback rain'
+          && !rainDialog.open && /Fallback rain/.test(rainBox.textContent)
+          && /20\.0 mm total/.test(rainBox.querySelector('[data-rain-total]')?.textContent || '')
+          && rainForm.querySelector('input[name="amount_mm"]').value === ''
+          && rainForm.querySelector('input[name="rain_date"]').value === rainToday,
+        `${JSON.stringify(rainPosts[0])} :: ${rainBox.querySelector('[data-rain-total]')?.textContent}`);
+
+      click(rainBox.querySelector('[data-edit-rain="101"]'));
+      await until(() => rainDialog.open, 'rainfall native edit dialog open');
+      check('editing a rain record opens the native dialog with its values and save labels',
+        rainForm.querySelector('input[name="id"]').value === '101'
+          && rainForm.querySelector('input[name="amount_mm"]').value === '7.5'
+          && rainForm.querySelector('select[name="area_id"]').value === '1'
+          && rainForm.querySelector('input[name="note"]').value === 'Fallback rain'
+          && rainForm.closest('.fe-dialog-card').querySelector('[data-rain-dialog-title]').textContent === 'Edit rain'
+          && rainForm.querySelector('button[type="submit"]').textContent === 'Save rain');
+      rainForm.querySelector('input[name="amount_mm"]').value = '9.5';
+      rainForm.querySelector('input[name="note"]').value = 'Edited native rain';
+      rainForm.requestSubmit();
+      await until(() => rainPatches.length === 1 && !rainDialog.open
+        && /Edited native rain/.test(rainBox.textContent), 'rainfall native edit submitted');
+      await until(() => rainForm.querySelector('input[name="id"]').value === '', 'rainfall native edit form reset');
+      check('submitting the rainfall edit form in the native dialog sends PATCH, closes and restores add labels',
+        rainPatches[0].id === 101 && rainPatches[0].body.amount_mm === 9.5
+          && rainPatches[0].body.base_version === 1 && !rainDialog.open
+          && rainForm.querySelector('button[type="submit"]').textContent === 'Add rain',
+        JSON.stringify(rainPatches[0]));
+    } finally {
+      rainEditor.destroy();
+      rainHost.remove();
+      clearKeys('check-native-rain');
+    }
+
+    /* Other dialogs with native fallback. */
+    const mapHost = makeHost('', { storageKey: 'check-native-map', farmName: 'Fallback farm' });
+    const mapEditor = createFarmEditor(mapHost, { storageKey: 'check-native-map' });
+    try {
+      await until(() => mapHost.querySelector('[data-feature-row="1"]'), 'native map loaded');
+      const renameOpener = await until(() => mapHost.querySelector('[data-action="rename-farm"]'), 'native rename button');
+      const farmDialog = mapHost.querySelector('dialog[data-el="farm-dialog"]');
+      const farmForm = farmDialog.querySelector('form[data-form="new-farm"]');
+      renameOpener.focus();
+      click(renameOpener);
+      await until(() => farmDialog.open, 'native farm dialog open');
+      check('the farm rename dialog opens in the native element and fills its form',
+        farmDialog.open && farmDialog.contains(document.activeElement)
+          && farmForm.querySelector('input[name="name"]').value === 'Fallback farm'
+          && farmDialog.querySelector('[data-el="farm-dialog-title"]').textContent === 'Rename farm');
+      farmForm.querySelector('input[name="name"]').value = 'Fallback renamed';
+      farmForm.requestSubmit();
+      await until(() => farmPatches.length === 1 && !farmDialog.open, 'native farm dialog submitted ' + (farmDialog.querySelector('[data-el="farm-error"]')?.textContent || '') + ' ' + JSON.stringify(farmPatches));
+      check('submitting the farm rename form in the native dialog sends PATCH and closes',
+        farmPatches[0].body.name === 'Fallback renamed' && !farmDialog.open,
+        JSON.stringify(farmPatches[0]));
+
+      const archiveOpener = mapHost.querySelector('[data-action="archive-farm"]');
+      const archiveDialog = mapHost.querySelector('dialog[data-el="archive-dialog"]');
+      archiveOpener.focus();
+      click(archiveOpener);
+      await until(() => archiveDialog.open, 'native archive dialog open');
+      archiveDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !archiveDialog.open, 'native archive dialog closed');
+      check('Escape closes the archive native dialog and leaves focus outside it',
+        !archiveDialog.open && !archiveDialog.contains(document.activeElement),
+        document.activeElement?.tagName + ' / ' + document.activeElement?.textContent?.trim()?.slice(0, 60));
+
+      const quickOpener = mapHost.querySelector('[data-action="quick-capture"]');
+      const quickDialog = mapHost.querySelector('dialog[data-el="quick-dialog"]');
+      quickOpener.focus();
+      click(quickOpener);
+      await until(() => quickDialog.open, 'native quick entry dialog open');
+      quickDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !quickDialog.open, 'native quick entry dialog closed');
+      check('Escape closes the quick entry native dialog and returns focus to Quick entry',
+        !quickDialog.open && document.activeElement === quickOpener
+          && !quickDialog.querySelector('input[name="weight_kg"]').value,
+        document.activeElement?.textContent?.trim());
+
+      const importInput = mapHost.querySelector('[data-el="import-input"]');
+      const importDialog = mapHost.querySelector('dialog[data-el="import-dialog"]');
+      const csv = 'name,points\n"South paddock","[[-37.66,144.75],[-37.66,144.751],[-37.661,144.751]]"\n';
+      const csvTransfer = new DataTransfer();
+      csvTransfer.items.add(new File([csv], 'areas.csv', { type: 'text/csv' }));
+      importInput.files = csvTransfer.files;
+      importInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => importDialog.open, 'native import dialog open');
+      check('the CSV import preview opens in the native dialog',
+        importDialog.open && /areas\.csv/.test(importDialog.textContent || '')
+          && importDialog.querySelector('[data-el="import-submit"]').textContent === 'Import 1 row');
+      importDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !importDialog.open, 'native import dialog closed');
+      check('Escape closes the CSV import native dialog', !importDialog.open);
+
+      const backupInput = mapHost.querySelector('[data-el="backup-input"]');
+      const restoreDialog = mapHost.querySelector('dialog[data-el="restore-preview-dialog"]');
+      const backupPayload = {
+        version: 4, farm: { ...farms[0] }, features: [features[0]], animals: [],
+        records: [], photos: [], reminders: [], animal_records: [], history: [],
+      };
+      const backupTransfer = new DataTransfer();
+      backupTransfer.items.add(new File([JSON.stringify(backupPayload)], 'fallback-backup.json', { type: 'application/json' }));
+      backupInput.files = backupTransfer.files;
+      backupInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => restoreDialog.open, 'native restore preview dialog open');
+      check('the restore preview opens in the native dialog with the backup name',
+        restoreDialog.open && /fallback-backup\.json/.test(restoreDialog.textContent || '')
+          && restoreDialog.querySelector('[data-restore-row="features"]').textContent.includes('1'));
+      restoreDialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+      await until(() => !restoreDialog.open, 'native restore preview dialog closed');
+      check('Escape closes the restore preview native dialog', !restoreDialog.open);
+    } finally {
+      mapEditor.destroy();
+      mapHost.remove();
+      clearKeys('check-native-map');
+    }
+
+    check('no page errors happened during the checks', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    check('the check ran to the end', false, error?.message || String(error));
+  }
+  const failed = log.filter((line) => line.startsWith('FAIL ')).length;
+  const output = document.createElement('pre');
+  output.id = 'check-output';
+  output.textContent = log.join('\n') + `\nNATIVE DIALOGS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.appendChild(output);
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  document.title = `NATIVE DIALOGS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+})();
+</script>
+</body>
+</html>

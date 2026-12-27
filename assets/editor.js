@@ -832,6 +832,7 @@ export function createFarmEditor(mount, options = {}) {
     deletedSnapshots: {},
     editingRecord: null,
     editingMovement: null,
+    rainEditId: 0,
     reportOpener: null,
     quickPhotoFile: null,
     offlineAreaJob: null,
@@ -2049,7 +2050,7 @@ export function createFarmEditor(mount, options = {}) {
     }
     renderQueueList();
   }
-  const offlineResources = new Set(['features', 'livestock', 'reminders', 'records', 'animal-records', 'animal-movements', 'rainfall', 'photos', 'farms', 'divide', 'merge', 'trash']);
+  const offlineResources = new Set(['features', 'livestock', 'reminders', 'records', 'animal-records', 'animal-movements', 'rainfall', 'chemicals', 'feed-stock', 'photos', 'farms', 'divide', 'merge', 'trash']);
   let tempIdCounter = 0;
   let lastDataCache = '';
   let queueSyncPromise = null;
@@ -2244,6 +2245,7 @@ export function createFarmEditor(mount, options = {}) {
     loadSequence += 1;
     historyLoadSequence += 1;
     state.farmId = null;
+    state.rainEditId = 0;
     state.farms = [];
     state.features = [];
     state.animals = [];
@@ -2714,11 +2716,39 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   /** Apply queued changes that another editor saved to the shared storage. */
+  const OFFLINE_SIMPLE_LISTS = {
+    chemicals: 'chemicals', 'feed-stock': 'feedStock', rainfall: 'rainfall',
+  };
+
+  function replaySimpleListChange(item, body, id) {
+    const key = OFFLINE_SIMPLE_LISTS[item.resource];
+    if (!key) return false;
+    const rows = state[key] || [];
+    if (item.method === 'PATCH') {
+      const target = rows.find((row) => Number(row.id) === id);
+      if (!target || patchMatches(target, body)) return false;
+      const updated = syntheticOfflineResult(item.resource, { method: 'PATCH', id, body });
+      state[key] = rows.map((row) => (Number(row.id) === id ? updated : row));
+      return true;
+    }
+    if (item.method === 'DELETE') {
+      state[key] = rows.filter((row) => Number(row.id) !== id);
+      return true;
+    }
+    if (item.method === 'POST' && id < 0) {
+      if (rows.some((row) => Number(row.id) === id)) return false;
+      state[key] = [syntheticOfflineResult(item.resource, { method: 'POST', id, body }), ...rows];
+      return true;
+    }
+    return false;
+  }
+
   function replayQueuedChanges(items, skipOpId = '') {
     for (const item of items) {
       if (!item || item.opId === skipOpId) continue;
       const body = item.body && typeof item.body === 'object' ? item.body : {};
       const id = Number(item.id);
+      if (replaySimpleListChange(item, body, id)) continue;
       if (item.method === 'PATCH') {
         if (item.resource === 'features') {
           const target = featureById(id);
@@ -2917,6 +2947,9 @@ export function createFarmEditor(mount, options = {}) {
       animals: state.animals,
       reminders: state.reminders,
       withholdings: state.withholdings,
+      chemicals: state.chemicals,
+      feedStock: state.feedStock,
+      rainfall: state.rainfall,
       savedAt: new Date().toISOString(),
     };
     const text = JSON.stringify(data);
@@ -2974,7 +3007,14 @@ export function createFarmEditor(mount, options = {}) {
       }
       if (resource === 'rainfall') {
         const item = (state.rainfall || []).find((row) => Number(row.id) === Number(id)) || { id };
-        return { ...item, ...patch, id };
+        const next = { ...item, ...patch, id, version: (item.version || 0) + 1 };
+        if ('area_id' in patch) next.area_name = next.area_id ? areaName(Number(next.area_id)) : null;
+        return next;
+      }
+      if (resource === 'chemicals' || resource === 'feed-stock') {
+        const list = resource === 'chemicals' ? 'chemicals' : 'feedStock';
+        const item = (state[list] || []).find((row) => Number(row.id) === Number(id)) || { id };
+        return { ...item, ...patch, id, version: (item.version || 0) + 1 };
       }
       if (resource === 'farms') {
         const item = currentFarm() || { id };
@@ -3083,6 +3123,21 @@ export function createFarmEditor(mount, options = {}) {
         amount_mm: Number(body.amount_mm) || 0, area_id: areaId,
         area_name: areaId ? areaName(areaId) : null,
         note: String(body.note || ''), version: 1, created_at: now,
+      };
+    }
+    if (resource === 'chemicals' || resource === 'feed-stock') {
+      const chemical = resource === 'chemicals';
+      const alt = chemical ? 'active_ingredient' : 'feed_type';
+      return {
+        id, farm_id: state.farmId || 1,
+        name: String(body.name || ''), [alt]: String(body[alt] || ''),
+        batch: String(body.batch || ''),
+        quantity: Number(body.quantity) || 0,
+        unit: String(body.unit || (chemical ? 'L' : 'kg')),
+        low_level: Number(body.low_level) || 0,
+        expiry_on: body.expiry_on ?? null,
+        note: String(body.note || ''),
+        version: 1, created_at: now,
       };
     }
     if (resource === 'photos') {
@@ -3398,6 +3453,7 @@ export function createFarmEditor(mount, options = {}) {
   const QUEUE_RESOURCE_LABELS = {
     features: 'Area / fence', livestock: 'Animal', reminders: 'Reminder', records: 'Area record',
     'animal-records': 'Animal record', 'animal-movements': 'Animal movement', rainfall: 'Rain record',
+    chemicals: 'Chemical stock', 'feed-stock': 'Feed stock',
     photos: 'Photo', farms: 'Farm settings',
     trash: 'Bin', divide: 'Divide area', merge: 'Merge area',
   };
@@ -3406,6 +3462,7 @@ export function createFarmEditor(mount, options = {}) {
     const body = item.body && typeof item.body === 'object' ? item.body : {};
     const name = body.name || body.title || body.caption || body.eid || body.text;
     if (name) return String(name).slice(0, 40);
+    if (item.resource === 'rainfall' && body.rain_date) return String(body.rain_date).slice(0, 40);
     if (item.resource === 'farms') return 'Farm settings';
     if (item.resource === 'photos') return 'Photo';
     return `#${Math.abs(Number(item.id) || 0)}`;
@@ -3538,6 +3595,9 @@ export function createFarmEditor(mount, options = {}) {
     irrigation_type: 'Irrigation type', water_supply_type: 'Water supply type', color: 'Color',
     planted_on: 'Planted on', harvest_on: 'Harvest on',
     yield_amount: 'Yield amount', yield_unit: 'Yield unit',
+    active_ingredient: 'Active ingredient', feed_type: 'Feed type', batch: 'Batch',
+    quantity: 'Quantity', unit: 'Unit', low_level: 'Low stock level',
+    expiry_on: 'Expiry or best before', rain_date: 'Rain date', amount_mm: 'Rain (mm)',
   };
 
   function conflictValue(value) {
@@ -3892,6 +3952,9 @@ export function createFarmEditor(mount, options = {}) {
       const photo = (state.extras.photos || []).find((entry) => entry.id === current.id);
       if (photo) Object.assign(photo, current);
       saveExtrasCache(state.extras.key, state.extras);
+    } else if (OFFLINE_SIMPLE_LISTS[item.resource]) {
+      const key = OFFLINE_SIMPLE_LISTS[item.resource];
+      state[key] = (state[key] || []).map((row) => (Number(row.id) === Number(current.id) ? { ...row, ...current } : row));
     }
   }
 
@@ -5138,11 +5201,15 @@ export function createFarmEditor(mount, options = {}) {
     showToast(`All unsaved shape edits discarded. ${draftCountText()}`);
   }
 
+  let toastCallSeq = 0;
   function showToast(message, kind = 'ok', undo = null, action = null) {
+    const seq = ++toastCallSeq;
     // A toast shown while a dialog is closing must wait: the toast layer moves into an open
-    // dialog, and it would leave with the dialog.
+    // dialog, and it would leave with the dialog. Skip the wait if a newer toast replaced it.
     if (closingSession) {
-      window.setTimeout(() => showToast(message, kind, undo, action), 80);
+      window.setTimeout(() => {
+        if (seq === toastCallSeq) showToast(message, kind, undo, action);
+      }, 80);
       return;
     }
     if (undo) addUndo(undo);
@@ -5205,6 +5272,20 @@ export function createFarmEditor(mount, options = {}) {
     } else if (record.resource === 'animal-records') {
       await refreshExtras('animal', record.entityId);
       showToast('Animal record restored.');
+    } else if (OFFLINE_SIMPLE_LISTS[record.resource]) {
+      const key = OFFLINE_SIMPLE_LISTS[record.resource];
+      const restored = created || syntheticOfflineResult(record.resource, { method: 'POST', id: 0, body: record.body || {} });
+      if (record.resource === 'rainfall') {
+        state.rainfall = [restored, ...(state.rainfall || [])];
+        renderLayersExtras();
+        renderFeatureRainHints();
+        showToast('Rain record restored.');
+      } else {
+        state[key] = [...(state[key] || []), restored].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        renderLayersExtras();
+        showToast(record.resource === 'chemicals' ? 'Chemical restored to stock.' : 'Feed restored to stock.');
+      }
+      saveDataCache();
     } else {
       await loadAll();
       showToast('Restored.');
@@ -6512,6 +6593,9 @@ export function createFarmEditor(mount, options = {}) {
         state.searchRecords = [];
         state.openIssues = [];
         state.withholdings = Array.isArray(cached.withholdings) ? cached.withholdings : [];
+        state.chemicals = Array.isArray(cached.chemicals) ? cached.chemicals : [];
+        state.feedStock = Array.isArray(cached.feedStock) ? cached.feedStock : [];
+        state.rainfall = Array.isArray(cached.rainfall) ? cached.rainfall : [];
         state.searchAnimalRecords = [];
         state.searchPhotos = [];
         loadHistoryForFarm();
@@ -8227,7 +8311,7 @@ export function createFarmEditor(mount, options = {}) {
 
   function layersFocusSelector(node, panel) {
     if (!node) return '';
-    let selector = nodeFocusSelector(node, ['data-layer', 'data-layer-labels', 'data-label-mode', 'data-label-names-only', 'data-layer-toggle', 'data-view-name', 'data-export-type', 'data-revoke-token', 'data-toggle-webhook', 'data-rotate-webhook', 'data-delete-webhook', 'data-delete-rule', 'data-delete-chemical', 'data-edit-chemical', 'data-delete-feed', 'data-edit-feed', 'data-delete-rain', 'data-action']);
+    let selector = nodeFocusSelector(node, ['data-layer', 'data-layer-labels', 'data-label-mode', 'data-label-names-only', 'data-layer-toggle', 'data-view-name', 'data-export-type', 'data-revoke-token', 'data-toggle-webhook', 'data-rotate-webhook', 'data-delete-webhook', 'data-delete-rule', 'data-delete-chemical', 'data-edit-chemical', 'data-delete-feed', 'data-edit-feed', 'data-delete-rain', 'data-edit-rain', 'data-action']);
     if (!selector) {
       const form = node.closest?.('form[data-form]');
       if (form && node.name) selector = `form[data-form="${CSS.escape(form.dataset.form)}"] [name="${CSS.escape(node.name)}"]`;
@@ -8258,8 +8342,9 @@ export function createFarmEditor(mount, options = {}) {
   function rainfallDialogHtml() {
     return `<dialog class="fe-dialog" data-el="rainfall-dialog" aria-labelledby="rainfall-form-title">
         <div class="fe-dialog-card">
-          <h2 id="rainfall-form-title">Add rain</h2>
+          <h2 id="rainfall-form-title" data-rain-dialog-title>Add rain</h2>
           <form class="fe-mini-form" data-form="rainfall">
+            <input type="hidden" name="id" value="">
             <div class="fe-form-row">
               <label class="fe-field">Date <input type="date" name="rain_date"></label>
               <label class="fe-field">Rain (mm) <input name="amount_mm" type="number" min="0" max="2000" step="0.1" inputmode="decimal" placeholder="0.0" required></label>
@@ -8271,36 +8356,73 @@ export function createFarmEditor(mount, options = {}) {
             <p class="fe-form-error" data-rain-error role="alert" hidden></p>
             <div class="fe-dialog-actions">
               <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-rain>Cancel</button>
-              <button type="submit" class="fe-btn fe-small fe-primary">Add rain</button>
+              <button type="submit" class="fe-btn fe-small fe-primary" data-rain-submit>Add rain</button>
             </div>
           </form>
         </div>
       </dialog>`;
   }
 
-  function prepareRainfallDialog() {
+  function rainfallFormLabels(dialog, editing) {
+    const title = dialog?.querySelector('[data-rain-dialog-title]');
+    if (title) title.textContent = editing ? 'Edit rain' : 'Add rain';
+    const submit = dialog?.querySelector('[data-rain-submit]');
+    if (submit) submit.textContent = editing ? 'Save rain' : 'Add rain';
+  }
+
+  function prepareRainfallDialog(row = null) {
     if (!state.permissions.edit || state.readOnly) return;
     const dialog = el['rainfall-dialog'];
     const form = dialog?.querySelector('form[data-form="rainfall"]');
     if (!form) return;
+    state.rainEditId = row ? Number(row.id) : 0;
     const select = form.querySelector('select[name="area_id"]');
     if (select) select.innerHTML = `<option value="">Whole farm</option>${rainfallAreaOptionsHtml()}`;
     form.reset();
+    const idInput = form.querySelector('input[name="id"]');
+    if (idInput) idInput.value = row ? String(row.id) : '';
     const areaSelect = form.querySelector('select[name="area_id"]');
-    if (areaSelect) areaSelect.value = '';
-    const dateInput = form.querySelector('input[name="rain_date"]');
-    if (dateInput) dateInput.value = todayIso();
+    if (row) {
+      const dateInput = form.querySelector('input[name="rain_date"]');
+      if (dateInput) dateInput.value = String(row.rain_date || todayIso());
+      const amountInput = form.querySelector('input[name="amount_mm"]');
+      if (amountInput) amountInput.value = row.amount_mm === null || row.amount_mm === undefined ? '' : String(row.amount_mm);
+      const areaValue = row.area_id === null || row.area_id === undefined ? '' : String(row.area_id);
+      if (areaSelect && areaValue && !Array.from(areaSelect.options).some((option) => option.value === areaValue)) {
+        const option = document.createElement('option');
+        option.value = areaValue;
+        option.textContent = row.area_name || `Area ${areaValue}`;
+        areaSelect.appendChild(option);
+      }
+      if (areaSelect) areaSelect.value = areaValue;
+      const noteInput = form.querySelector('input[name="note"]');
+      if (noteInput) noteInput.value = String(row.note || '');
+    } else {
+      if (areaSelect) areaSelect.value = '';
+      const dateInput = form.querySelector('input[name="rain_date"]');
+      if (dateInput) dateInput.value = todayIso();
+    }
+    rainfallFormLabels(dialog, Boolean(row));
     clearFormError(form, form.querySelector('.fe-form-error'));
     openModal('rainfall-dialog');
     window.setTimeout(() => form.querySelector('input[name="amount_mm"]')?.focus(), 0);
   }
 
+  function startRainEdit(id) {
+    const row = (state.rainfall || []).find((item) => Number(item.id) === Number(id));
+    if (row) prepareRainfallDialog(row);
+  }
+
   function handleRainfallDialogClose(dialog) {
+    state.rainEditId = 0;
     const form = dialog?.querySelector('form[data-form="rainfall"]');
     if (!form) return;
     form.reset();
+    const idInput = form.querySelector('input[name="id"]');
+    if (idInput) idInput.value = '';
     const dateInput = form.querySelector('input[name="rain_date"]');
     if (dateInput) dateInput.value = todayIso();
+    rainfallFormLabels(dialog, false);
     clearFormError(form, form.querySelector('.fe-form-error'));
   }
 
@@ -18503,6 +18625,7 @@ export function createFarmEditor(mount, options = {}) {
   let closingSession = null;
   let pendingModalOpen = null;
   let conflictDialogOpener = null;
+  const skipNativeCloseCleanup = new WeakSet();
 
   const auroraBox = () =>
     window.AuroraBox && typeof window.AuroraBox.open === 'function' ? window.AuroraBox : null;
@@ -18651,13 +18774,27 @@ export function createFarmEditor(mount, options = {}) {
     activeSession = { name, card, placeholder, dialog, abDialog, opener };
   }
 
+  function nativeCloseCleanup(name, dialog) {
+    if (dialog.dataset.stockDialog) handleStockDialogClose(dialog);
+    else if (name === 'rainfall-dialog') handleRainfallDialogClose(dialog);
+  }
+
   function closeModal(name = null) {
     if (closingSession) return;
     if (activeSession) {
       if (!name || name === activeSession.name) closeAuroraSession(activeSession);
       return;
     }
-    if (name && el[name]?.open) el[name].close();
+    if (name && el[name]?.open) {
+      const dialog = el[name];
+      dialog.close();
+      // Clean up at once, as AuroraBox does. The close event still resets a
+      // native dialog closed with Escape.
+      if (dialog.dataset.stockDialog || name === 'rainfall-dialog') {
+        skipNativeCloseCleanup.add(dialog);
+        nativeCloseCleanup(name, dialog);
+      }
+    }
   }
 
   function closeClickedDialog(event) {
@@ -18789,6 +18926,11 @@ export function createFarmEditor(mount, options = {}) {
     }
     if (event.target.closest('[data-open-rain-form]')) {
       prepareRainfallDialog();
+      return;
+    }
+    const editRainButton = event.target.closest('[data-edit-rain]');
+    if (editRainButton) {
+      startRainEdit(Number(editRainButton.dataset.editRain));
       return;
     }
     if (event.target.closest('[data-cancel-rain]')) {
@@ -23442,7 +23584,7 @@ export function createFarmEditor(mount, options = {}) {
         ? `<button type="button" class="fe-btn fe-small fe-ghost" data-action="load-more-rainfall">Load more rain records (${state.rainfall.length} of ${rainPage.total})</button>`
         : '';
       rainBox.innerHTML = (rows.length
-        ? rows.slice(0, 60).map((row) => `<div class="fe-rain-row"><span><strong>${escapeHtml(row.rain_date || '')}</strong> · ${escapeHtml(String(Number(row.amount_mm).toFixed(1)))} mm${row.area_id ? ` · ${escapeHtml(areaName(Number(row.area_id)))}` : ''}${row.note ? ` · ${escapeHtml(row.note)}` : ''}</span><button type="button" class="fe-btn fe-small fe-ghost" data-delete-rain="${row.id}" aria-label="Delete rain record for ${escapeHtml(row.rain_date || '')}">Delete</button></div>`).join('')
+        ? rows.slice(0, 60).map((row) => `<div class="fe-rain-row"><span><strong>${escapeHtml(row.rain_date || '')}</strong> · ${escapeHtml(String(Number(row.amount_mm).toFixed(1)))} mm${row.area_id ? ` · ${escapeHtml(areaName(Number(row.area_id)))}` : ''}${row.note ? ` · ${escapeHtml(row.note)}` : ''}</span><span class="fe-rain-actions">${canEditStock ? `<button type="button" class="fe-btn fe-small fe-ghost" data-edit-rain="${row.id}" aria-label="Edit rain record for ${escapeHtml(row.rain_date || '')}">Edit</button>` : ''}<button type="button" class="fe-btn fe-small fe-ghost" data-delete-rain="${row.id}" aria-label="Delete rain record for ${escapeHtml(row.rain_date || '')}">Delete</button></span></div>`).join('')
         : '<p class="fe-block-hint">No rain records yet.</p>') + moreRain;
     }
     const tokenBox = panel.querySelector('[data-api-token-list]');
@@ -23501,7 +23643,7 @@ export function createFarmEditor(mount, options = {}) {
           : focusSelector.startsWith('[data-revoke-token') ? 'form[data-form="api-token"] input[name="label"]'
             : focusSelector.startsWith('[data-delete-webhook') ? 'form[data-form="webhook"] input[name="label"]'
               : focusSelector.startsWith('[data-delete-rule') ? 'form[data-form="treatment-rule"] input[name="species"]'
-                : focusSelector.startsWith('[data-delete-rain') ? '[data-open-rain-form]'
+                : focusSelector.startsWith('[data-delete-rain') || focusSelector.startsWith('[data-edit-rain') ? '[data-open-rain-form]'
                   : focusSelector.startsWith('[data-delete-chemical') ? '[data-open-stock-form="chemical"]'
                     : focusSelector.startsWith('[data-delete-feed') ? '[data-open-stock-form="feed"]'
                       : '';
@@ -23788,6 +23930,7 @@ export function createFarmEditor(mount, options = {}) {
       state[config.editKey] = 0;
       closeStockDialog(config);
       renderLayersExtras();
+      saveDataCache();
       showToast(config.updatedToast);
       return;
     }
@@ -23795,20 +23938,35 @@ export function createFarmEditor(mount, options = {}) {
     if (created) state[config.listKey] = [...rows, created].sort((a, b) => String(a.name).localeCompare(String(b.name)));
     closeStockDialog(config);
     renderLayersExtras();
+    saveDataCache();
     showToast(config.addedToast);
   }
 
   async function deleteStock(kind, id) {
     const config = STOCK_KINDS[kind];
+    const row = (state[config.listKey] || []).find((item) => Number(item.id) === Number(id));
+    // Keep the row body for the Undo action after delete.
     try {
       await request(config.resource, { method: 'DELETE', id });
-      state[config.listKey] = (state[config.listKey] || []).filter((row) => Number(row.id) !== Number(id));
+      state[config.listKey] = (state[config.listKey] || []).filter((item) => Number(item.id) !== Number(id));
       if (Number(state[config.editKey]) === Number(id)) {
         state[config.editKey] = 0;
         closeStockDialog(config);
       }
       renderLayersExtras();
-      showToast(config.deletedToast);
+      saveDataCache();
+      const undo = row
+        ? {
+          kind: 'recreate',
+          resource: config.resource,
+          body: {
+            name: row.name, [config.altField]: row[config.altField] || '', batch: row.batch || '',
+            quantity: Number(row.quantity) || 0, unit: row.unit || config.defaultUnit,
+            low_level: Number(row.low_level) || 0, expiry_on: row.expiry_on ?? null, note: row.note || '',
+          },
+        }
+        : null;
+      showToast(config.deletedToast, 'ok', undo);
     } catch (error) {
       showToast(error.message, 'error');
     }
@@ -23817,29 +23975,63 @@ export function createFarmEditor(mount, options = {}) {
   async function addRainfall(form) {
     const data = new FormData(form);
     const area = String(data.get('area_id') || '');
-    const created = await request('rainfall', {
-      method: 'POST',
-      body: {
-        rain_date: String(data.get('rain_date') || todayIso()),
-        amount_mm: Number(data.get('amount_mm')),
-        area_id: area === '' ? null : Number(area),
-        note: String(data.get('note') || '').trim(),
-      },
-    });
+    const body = {
+      rain_date: String(data.get('rain_date') || todayIso()),
+      amount_mm: Number(data.get('amount_mm')),
+      area_id: area === '' ? null : Number(area),
+      note: String(data.get('note') || '').trim(),
+    };
+    const id = Number(data.get('id') || 0);
+    if (id > 0) {
+      const rows = state.rainfall || [];
+      const existing = rows.find((row) => Number(row.id) === id);
+      const patch = existing ? { ...body, base_version: Number(existing.version || 0) } : body;
+      let updated;
+      try {
+        updated = await request('rainfall', { method: 'PATCH', id, body: patch });
+      } catch (error) {
+        if (error?.status === 409 && error.code === 'stale_version' && error.current) {
+          state.rainfall = rows.map((row) => Number(row.id) === id ? { ...row, ...error.current } : row);
+          renderLayersExtras();
+        }
+        throw error;
+      }
+      state.rainfall = rows.map((row) => Number(row.id) === id ? (updated || { ...row, ...body }) : row);
+      renderLayersExtras();
+      renderFeatureRainHints();
+      saveDataCache();
+      closeModal('rainfall-dialog');
+      showToast('Rain record updated.');
+      return;
+    }
+    const created = await request('rainfall', { method: 'POST', body });
     if (created) state.rainfall = [created, ...(state.rainfall || [])];
     renderLayersExtras();
     renderFeatureRainHints();
+    saveDataCache();
     closeModal('rainfall-dialog');
     showToast('Rainfall saved.');
   }
 
   async function deleteRainfall(id) {
+    const row = (state.rainfall || []).find((item) => Number(item.id) === Number(id));
     try {
       await request('rainfall', { method: 'DELETE', id });
-      state.rainfall = (state.rainfall || []).filter((row) => Number(row.id) !== Number(id));
+      state.rainfall = (state.rainfall || []).filter((item) => Number(item.id) !== Number(id));
       renderLayersExtras();
       renderFeatureRainHints();
-      showToast('Rain record deleted.');
+      saveDataCache();
+      const undo = row
+        ? {
+          kind: 'recreate',
+          resource: 'rainfall',
+          body: {
+            rain_date: row.rain_date, amount_mm: Number(row.amount_mm) || 0,
+            area_id: row.area_id === undefined ? null : row.area_id, note: String(row.note || ''),
+          },
+        }
+        : null;
+      showToast('Rain record deleted.', 'ok', undo);
     } catch (error) {
       showToast(error.message, 'error');
     }
@@ -24115,8 +24307,27 @@ export function createFarmEditor(mount, options = {}) {
   listen(el['share-passcode-dialog'], 'submit', handleModalSubmit);
   listen(el['share-passcode-dialog'], 'cancel', (event) => event.preventDefault());
   listen(el['quick-dialog'], 'submit', handleModalSubmit);
+  for (const name of ['farm-dialog', 'archive-dialog', 'quick-dialog', 'import-dialog', 'restore-preview-dialog']) {
+    const dialog = el[name];
+    if (!dialog) continue;
+    listen(dialog, 'cancel', () => {
+      if (dialog.open) dialog.close();
+    });
+  }
   listen(el['rainfall-dialog'], 'submit', handleModalSubmit);
-  listen(el['rainfall-dialog'], 'close', () => handleRainfallDialogClose(el['rainfall-dialog']));
+  listen(el['rainfall-dialog'], 'cancel', () => {
+    const dialog = el['rainfall-dialog'];
+    skipNativeCloseCleanup.add(dialog);
+    handleRainfallDialogClose(dialog);
+    if (dialog.open) dialog.close();
+  });
+  listen(el['rainfall-dialog'], 'close', () => {
+    if (skipNativeCloseCleanup.has(el['rainfall-dialog'])) {
+      skipNativeCloseCleanup.delete(el['rainfall-dialog']);
+      return;
+    }
+    handleRainfallDialogClose(el['rainfall-dialog']);
+  });
   listen(el['lock-screen'], 'submit', async (event) => {
     const form = event.target.closest('form[data-form="unlock-app"]');
     if (!form) return;
@@ -24198,7 +24409,18 @@ export function createFarmEditor(mount, options = {}) {
     const dialog = el[config.modalName];
     if (!dialog) continue;
     listen(dialog, 'submit', handleModalSubmit);
-    listen(dialog, 'close', () => handleStockDialogClose(dialog));
+    listen(dialog, 'cancel', () => {
+      skipNativeCloseCleanup.add(dialog);
+      handleStockDialogClose(dialog);
+      if (dialog.open) dialog.close();
+    });
+    listen(dialog, 'close', () => {
+      if (skipNativeCloseCleanup.has(dialog)) {
+        skipNativeCloseCleanup.delete(dialog);
+        return;
+      }
+      handleStockDialogClose(dialog);
+    });
   }
 
   listen(window, 'beforeinstallprompt', (event) => {
