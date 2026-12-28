@@ -81,6 +81,7 @@ $assetJs = is_file(__DIR__ . '/farm-editor.js') ? 'farm-editor.js' : 'assets/edi
         data-farm-editor
         data-api="api.php"
         data-icons="icons"
+        data-assets="assets"
         data-farm-name="Briar Ridge Farm"
         data-map-style="satellite"
         data-storage-key="farm-editor-theme"

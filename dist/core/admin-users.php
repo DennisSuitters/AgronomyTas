@@ -21,7 +21,10 @@ if (($user['role'] ?? '') !== 'manager') {
 }
 
 $currentAccount = $accounts->userByUsername((string) $user['username']);
-$users = $accounts->listUsers();
+$users = array_values(array_filter(
+    $accounts->listUsers(),
+    static fn (array $row): bool => FarmAccess::canManageUser($user, $row)
+));
 $farmNames = [];
 try {
     foreach ($store->farms() as $farm) {

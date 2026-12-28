@@ -89,6 +89,16 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}features` (
     `rest_since` DATE NULL DEFAULT NULL,
     `pasture_cover` DOUBLE NULL DEFAULT NULL,
     `cover_date` DATE NULL DEFAULT NULL,
+    `garden_status` VARCHAR(20) NOT NULL DEFAULT '',
+    `bed_type` VARCHAR(40) NOT NULL DEFAULT '',
+    `bed_height_cm` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `bed_material` VARCHAR(40) NOT NULL DEFAULT '',
+    `sun_exposure` VARCHAR(40) NOT NULL DEFAULT '',
+    `soil_type` VARCHAR(60) NOT NULL DEFAULT '',
+    `soil_ph` DECIMAL(4,2) NULL DEFAULT NULL,
+    `mulch` VARCHAR(60) NOT NULL DEFAULT '',
+    `enclosure_type` VARCHAR(60) NOT NULL DEFAULT '',
+    `frost_protection` VARCHAR(60) NOT NULL DEFAULT '',
     `deleted_at` DATETIME NULL DEFAULT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -438,7 +448,71 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}rainfall` (
     KEY `date_idx` (`rain_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- API tokens for one farm. scope is read (GET only) or write (GET and edits).
+-- One planting of a crop or plant in a garden or crop area.
+CREATE TABLE IF NOT EXISTS `{{prefix}}garden_plantings` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `crop_type` VARCHAR(60) NOT NULL DEFAULT '',
+    `variety` VARCHAR(80) NOT NULL DEFAULT '',
+    `quantity` INT UNSIGNED NULL DEFAULT NULL,
+    `planted_on` DATE NULL DEFAULT NULL,
+    `expected_harvest_on` DATE NULL DEFAULT NULL,
+    `harvested_on` DATE NULL DEFAULT NULL,
+    `status` VARCHAR(16) NOT NULL DEFAULT 'planted',
+    `spacing_cm` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `harvest_interval_days` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One harvest or pick from a garden or crop planting.
+CREATE TABLE IF NOT EXISTS `{{prefix}}garden_harvests` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `planting_id` INT UNSIGNED NOT NULL,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `harvested_on` DATE NOT NULL,
+    `quantity` INT UNSIGNED NULL DEFAULT NULL,
+    `weight_kg` DECIMAL(10,2) NULL DEFAULT NULL,
+    `notes` VARCHAR(240) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `planting_idx` (`planting_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One irrigation zone, with an optional bed or crop area and water asset.
+CREATE TABLE IF NOT EXISTS `{{prefix}}irrigation_zones` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL DEFAULT '',
+    `feature_id` INT UNSIGNED NULL DEFAULT NULL,
+    `water_asset_id` INT UNSIGNED NULL DEFAULT NULL,
+    `irrigation_type` VARCHAR(40) NOT NULL DEFAULT '',
+    `emitter_rate_lph` DOUBLE NULL DEFAULT NULL,
+    `run_minutes` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `interval_days` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `start_time` VARCHAR(5) NOT NULL DEFAULT '',
+    `active` TINYINT(1) NOT NULL DEFAULT 1,
+    `last_run_on` DATE NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Plants for garden, crop, tree and shrub plant types on one farm.
 CREATE TABLE IF NOT EXISTS `{{prefix}}plant_types` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -459,6 +533,13 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}plant_types` (
     `companions` VARCHAR(500) NOT NULL DEFAULT '',
     `avoid_plants` VARCHAR(500) NOT NULL DEFAULT '',
     `notes` VARCHAR(1000) NOT NULL DEFAULT '',
+    `image_url` MEDIUMTEXT NULL DEFAULT NULL,
+    `mature_height_m` DOUBLE NULL DEFAULT NULL,
+    `years_to_fruit` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `years_to_maturity` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `lifespan_years` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `cut_and_come_again` TINYINT(1) NOT NULL DEFAULT 0,
+    `harvest_interval_days` SMALLINT UNSIGNED NULL DEFAULT NULL,
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

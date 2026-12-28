@@ -13,7 +13,11 @@ $user = FarmRuntime::requireLogin($access);
 $account = $accounts->userByUsername((string) $user['username']);
 $isManager = ($user['role'] ?? '') === 'manager';
 $isDemo = ($user['role'] ?? '') === 'demo';
-$updater = new FarmUpdater();
+$updater = new FarmUpdater(
+    null,
+    FarmUpdater::REPOSITORY,
+    (string) ($config['update_public_key'] ?? '')
+);
 $updateCheck = is_array($_SESSION['farm_update_check'] ?? null) ? $_SESSION['farm_update_check'] : null;
 $error = '';
 $errorSection = '';

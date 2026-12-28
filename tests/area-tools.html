@@ -704,7 +704,7 @@ function chooseDivideStyle(dialog, style) {
     const vertexEvents = [];
     const bedEngine = new MapEngine(bedCanvas, {}, {
       onFeaturesMoved: (event) => movedEvents.push(event),
-      onFeatureGeometry: (id, points) => geometryEvents.push({ id, points }),
+      onFeatureGeometry: (id, points, source) => geometryEvents.push({ id, points, source }),
       onVertexSelected: (index) => vertexEvents.push(index),
       onDraftFinished: (event) => draftEvents.push(event),
     });
@@ -760,6 +760,106 @@ function chooseDivideStyle(dialog, style) {
         && Math.abs(moved.deltaLng - wanted[1]) < 1e-9
         && geometryEvents.length === 0,
       moved ? `${moved.ids.join(',')} ${moved.deltaLat}, ${moved.deltaLng}` : 'no move',
+    );
+
+    // A selected tree handle follows the canopy while the canopy moves.
+    const treeHandleFeature = {
+      id: 904,
+      name: 'Tree 904',
+      category: 'tree',
+      geometry_type: 'polygon',
+      color: '#4f8a4b',
+      points: rectangle(-37.65, 144.75, 0.5, 2),
+    };
+    bedEngine.setState({
+      features: [treeHandleFeature],
+      selectedFeatureId: 904,
+      selectedFeatureIds: [904],
+      tool: 'edit',
+      shapeEditing: false,
+      groupPick: false,
+      selectedVertices: [],
+    });
+    bedEngine.fitFeature(treeHandleFeature);
+    const treeHandleStart = bedEngine.treeResizeHandle(treeHandleFeature.points);
+    const treeCentreScreen = treeHandleStart.centreScreen;
+    bedPointer('pointerdown', treeCentreScreen.x, treeCentreScreen.y);
+    bedPointer('pointermove', treeCentreScreen.x + 60, treeCentreScreen.y + 40);
+    const treeTarget = bedEngine.treeResizeTarget();
+    const treeHandleLive = treeTarget ? bedEngine.treeResizeHandle(treeTarget.points) : null;
+    check(
+      'the tree resize handle follows the canopy while it moves',
+      Boolean(treeHandleLive)
+        && Math.abs(treeHandleLive.x - (treeHandleStart.x + 60)) < 0.01
+        && Math.abs(treeHandleLive.y - (treeHandleStart.y + 40)) < 0.01,
+      treeHandleLive
+        ? `${treeHandleLive.x.toFixed(1)},${treeHandleLive.y.toFixed(1)} from ${treeHandleStart.x.toFixed(1)},${treeHandleStart.y.toFixed(1)}`
+        : 'no tree handle',
+    );
+    bedPointer('pointerup', treeCentreScreen.x + 60, treeCentreScreen.y + 40);
+
+    // At normal zoom a placed tree is small, so check its touch targets near the handle and centre.
+    const normalTreePoints = rectangle(-37.65, 144.75, 0.00175, 1);
+    const normalTreeFeature = {
+      id: 905,
+      name: 'Tree 905',
+      category: 'tree',
+      geometry_type: 'polygon',
+      color: '#4f8a4b',
+      points: normalTreePoints,
+    };
+    bedEngine.setState({
+      features: [normalTreeFeature],
+      selectedFeatureId: 905,
+      selectedFeatureIds: [905],
+      tool: 'edit',
+      shapeEditing: false,
+      groupPick: false,
+      selectedVertices: [],
+    });
+    bedEngine.view.zoom = 19;
+    bedEngine.view.lat = (normalTreePoints[0][0] + normalTreePoints[2][0]) / 2;
+    bedEngine.view.lng = (normalTreePoints[0][1] + normalTreePoints[2][1]) / 2;
+    bedEngine.requestDraw();
+    const normalHandle = bedEngine.treeResizeHandle(normalTreePoints);
+    const normalCentre = normalHandle.centreScreen;
+    const normalRadius = Math.hypot(normalHandle.x - normalCentre.x, normalHandle.y - normalCentre.y);
+    const normalTouchResize = bedEngine.treeResizeHandleAt(normalHandle.x + 18, normalHandle.y, true);
+    check(
+      'a small tree at normal zoom has separate touch targets for resize and move',
+      Boolean(normalTouchResize)
+        && normalTouchResize.featureId === 905
+        && bedEngine.treeResizeHandleAt(normalCentre.x, normalCentre.y, true) === null
+        && Boolean(bedEngine.treeMoveAt(normalCentre.x, normalCentre.y, true))
+        && Boolean(bedEngine.treeMoveAt(normalCentre.x - normalRadius - 8, normalCentre.y, true)),
+      `radius ${normalRadius.toFixed(1)} px, handle ${Boolean(normalTouchResize)}`,
+    );
+
+    // The rotate handle above the selected area turns every point around the centre.
+    resetBed();
+    const rotateHandle = bedEngine.rotateHandle(bedPoints);
+    const rotateCentre = rotateHandle.centreScreen;
+    const rotateRadius = Math.hypot(rotateHandle.x - rotateCentre.x, rotateHandle.y - rotateCentre.y);
+    const rotateStart = Math.atan2(rotateHandle.y - rotateCentre.y, rotateHandle.x - rotateCentre.x);
+    const rotateEnd = rotateStart + Math.PI / 2;
+    const rotateEndX = rotateCentre.x + Math.cos(rotateEnd) * rotateRadius;
+    const rotateEndY = rotateCentre.y + Math.sin(rotateEnd) * rotateRadius;
+    const handleHit = bedEngine.rotateHandleAt(rotateHandle.x, rotateHandle.y, 14);
+    bedPointer('pointerdown', rotateHandle.x, rotateHandle.y);
+    bedPointer('pointermove', rotateEndX, rotateEndY);
+    bedPointer('pointerup', rotateEndX, rotateEndY);
+    const turned = geometryEvents[0];
+    const turnedPoints = turned?.points || [];
+    const turnedArea = turnedPoints.length ? polygonAreaSqm(turnedPoints) : 0;
+    const areaBefore = polygonAreaSqm(bedPoints);
+    check(
+      'a drag on the rotate handle above the area turns the whole shape',
+      Boolean(handleHit) && turned?.id === 901 && turned?.source === 'turn'
+        && turnedPoints.length === bedPoints.length
+        && movedEvents.length === 0
+        && turnedPoints.every((point, index) => Math.hypot(point[0] - bedPoints[index][0], point[1] - bedPoints[index][1]) > 1e-7)
+        && areaBefore > 0 && Math.abs(turnedArea - areaBefore) / areaBefore < 1e-6,
+      turned ? `${turned.source} area ${turnedArea.toFixed(4)} was ${areaBefore.toFixed(4)}` : 'no turn',
     );
 
     const edgeScreen = resetBed();

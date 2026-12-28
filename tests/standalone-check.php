@@ -172,7 +172,24 @@ try {
     file_put_contents($updateApp . '/core/config.local.php', "local config\n");
     file_put_contents($updateApp . '/uploads/keep.txt', "keep upload\n");
     file_put_contents($updateApp . '/backups/keep.txt', "keep backup\n");
-    $updater = new FarmUpdater($updateApp);
+    $signKeyPair = sodium_crypto_sign_keypair();
+    $signPublic = base64_encode(sodium_crypto_sign_publickey($signKeyPair));
+    $signSecret = sodium_crypto_sign_secretkey($signKeyPair);
+    $signedDist = static function (array $files, string $top = 'dist') use ($signSecret): array {
+        ksort($files, SORT_STRING);
+        $manifest = '';
+        foreach ($files as $path => $content) {
+            $manifest .= hash('sha256', $content) . '  ' . $path . "\n";
+        }
+        $result = [];
+        foreach ($files as $path => $content) {
+            $result[$top . '/' . $path] = $content;
+        }
+        $result[$top . '/SHA256SUMS'] = $manifest;
+        $result[$top . '/SHA256SUMS.sig'] = base64_encode(sodium_crypto_sign_detached($manifest, $signSecret)) . "\n";
+        return $result;
+    };
+    $updater = new FarmUpdater($updateApp, FarmUpdater::REPOSITORY, $signPublic);
     $newerRelease = $updater->releaseStatus([
         'tag_name' => 'v1.2.0',
         'html_url' => 'https://github.com/DennisSuitters/AgronomyTas/releases/tag/v1.2.0',
@@ -191,15 +208,20 @@ try {
     $package = $updateApp . '/updates/release.zip';
     $zip = new ZipArchive();
     $zip->open($package, ZipArchive::CREATE | ZipArchive::OVERWRITE);
-    $zip->addFromString('AgronomyTas-1.2.0/dist/VERSION', "1.2.0\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/index.php', "new index\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/core/api.php', "new api\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/core/config.php', "new config\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/core/router.php', "new router\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/farm-editor.js', "new js\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/farm-editor.css', "new css\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/lib/FarmStore.php', "new store\n");
-    $zip->addFromString('AgronomyTas-1.2.0/dist/core/config.local.php', "bad local\n");
+    $releaseFiles = [
+        'VERSION' => "1.2.0\n",
+        'index.php' => "new index\n",
+        'core/api.php' => "new api\n",
+        'core/config.php' => "new config\n",
+        'core/router.php' => "new router\n",
+        'farm-editor.js' => "new js\n",
+        'farm-editor.css' => "new css\n",
+        'lib/FarmStore.php' => "new store\n",
+        'core/config.local.php' => "bad local\n",
+    ];
+    foreach ($signedDist($releaseFiles, 'AgronomyTas-1.2.0/dist') as $path => $content) {
+        $zip->addFromString($path, $content);
+    }
     $zip->close();
     $upgrade = $updater->installArchive($package);
     $leftover = array_values(array_filter(scandir($updateApp . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
@@ -234,6 +256,45 @@ try {
             && file_get_contents($updateApp . '/VERSION') === "1.2.0\n",
         'refused ' . (string) $badUpdateRefused,
     );
+    $unsignedPackage = $updateApp . '/updates/unsigned.zip';
+    $zip->open($unsignedPackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    foreach ($releaseFiles as $path => $content) {
+        $zip->addFromString('AgronomyTas-1.2.0/dist/' . $path, $content);
+    }
+    $zip->close();
+    $unsignedRefused = false;
+    try {
+        $updater->installArchive($unsignedPackage);
+    } catch (RuntimeException $error) {
+        $unsignedRefused = str_contains($error->getMessage(), 'not signed');
+    }
+    // A valid signature for the original files must not accept a changed file.
+    $tamperedPackage = $updateApp . '/updates/tampered.zip';
+    $zip->open($tamperedPackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $signedOriginal = $signedDist($releaseFiles, 'AgronomyTas-1.2.0/dist');
+    foreach ($signedOriginal as $path => $content) {
+        if ($path === 'AgronomyTas-1.2.0/dist/index.php') {
+            $content = "evil index\n";
+        }
+        if ($path === 'AgronomyTas-1.2.0/dist/SHA256SUMS') {
+            $content = str_replace(hash('sha256', "new index\n"), hash('sha256', "evil index\n"), $content);
+        }
+        $zip->addFromString($path, $content);
+    }
+    $zip->close();
+    $tamperedRefused = false;
+    try {
+        $updater->installArchive($tamperedPackage);
+    } catch (RuntimeException $error) {
+        $tamperedRefused = str_contains($error->getMessage(), 'signature');
+    }
+    $check(
+        'unsigned and tampered update archives are refused',
+        $unsignedRefused && $tamperedRefused
+            && file_get_contents($updateApp . '/index.php') === "new index\n"
+            && !file_exists($unsignedPackage) && !file_exists($tamperedPackage),
+        'unsigned ' . (string) $unsignedRefused . ' tampered ' . (string) $tamperedRefused,
+    );
     $unsafePackage = $updateApp . '/updates/unsafe.zip';
     $zip->open($unsafePackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
     $zip->addFromString('../escape.txt', 'bad path');
@@ -260,20 +321,25 @@ try {
     file_put_contents($rollbackApp . '/lib/FarmStore.php', "old store\n");
     $rollbackPackage = $rollbackApp . '/updates/rollback.zip';
     $zip->open($rollbackPackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
-    $zip->addFromString('dist/VERSION', "1.2.0\n");
-    $zip->addFromString('dist/a.txt', "new a\n");
-    $zip->addFromString('dist/index.php', "new index\n");
-    $zip->addFromString('dist/core/api.php', "new api\n");
-    $zip->addFromString('dist/core/config.php', "new config\n");
-    $zip->addFromString('dist/core/router.php', "new router\n");
-    $zip->addFromString('dist/farm-editor.js', "new js\n");
-    $zip->addFromString('dist/farm-editor.css', "new css\n");
-    $zip->addFromString('dist/lib/FarmStore.php', "new store\n");
-    $zip->addFromString('dist/lib/new.php', "new file\n");
-    $zip->addFromString('dist/newdir/new.txt', "new folder file\n");
-    $zip->addFromString('dist/backups', "a file where a folder is\n");
+    $rollbackFiles = [
+        'VERSION' => "1.2.0\n",
+        'a.txt' => "new a\n",
+        'index.php' => "new index\n",
+        'core/api.php' => "new api\n",
+        'core/config.php' => "new config\n",
+        'core/router.php' => "new router\n",
+        'farm-editor.js' => "new js\n",
+        'farm-editor.css' => "new css\n",
+        'lib/FarmStore.php' => "new store\n",
+        'lib/new.php' => "new file\n",
+        'newdir/new.txt' => "new folder file\n",
+        'backups' => "a file where a folder is\n",
+    ];
+    foreach ($signedDist($rollbackFiles) as $path => $content) {
+        $zip->addFromString($path, $content);
+    }
     $zip->close();
-    $rollbackUpdater = new FarmUpdater($rollbackApp);
+    $rollbackUpdater = new FarmUpdater($rollbackApp, FarmUpdater::REPOSITORY, $signPublic);
     $rollbackError = '';
     try {
         $rollbackUpdater->installArchive($rollbackPackage);

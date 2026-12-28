@@ -348,6 +348,118 @@ function build_feature_svg(
 SVG;
 }
 
+/** True when two flat segments touch or cross, within a small tolerance. */
+function segments_touch_xy(array $a, array $b, array $c, array $d): bool
+{
+    $eps = 1e-9;
+    $cross = static fn (array $p, array $q, array $r): float => ($q[0] - $p[0]) * ($r[1] - $p[1]) - ($q[1] - $p[1]) * ($r[0] - $p[0]);
+    $onSegment = static fn (array $p, array $q, array $r): bool => $r[0] >= min($p[0], $q[0]) - $eps && $r[0] <= max($p[0], $q[0]) + $eps
+        && $r[1] >= min($p[1], $q[1]) - $eps && $r[1] <= max($p[1], $q[1]) + $eps;
+    $d1 = $cross($a, $b, $c);
+    $d2 = $cross($a, $b, $d);
+    $d3 = $cross($c, $d, $a);
+    $d4 = $cross($c, $d, $b);
+    if ((($d1 > $eps && $d2 < -$eps) || ($d1 < -$eps && $d2 > $eps))
+        && (($d3 > $eps && $d4 < -$eps) || ($d3 < -$eps && $d4 > $eps))) {
+        return true;
+    }
+    return (abs($d1) <= $eps && $onSegment($a, $b, $c))
+        || (abs($d2) <= $eps && $onSegment($a, $b, $d))
+        || (abs($d3) <= $eps && $onSegment($c, $d, $a))
+        || (abs($d4) <= $eps && $onSegment($c, $d, $b));
+}
+
+/** The closest distance in metres from a point to the edges of a polygon. */
+function point_polygon_distance_m(float $lat, float $lng, array $points): float
+{
+    $count = count($points);
+    if ($count < 2) {
+        return INF;
+    }
+    [$lat0, $lng0] = $points[0];
+    $perLng = 111320 * max(cos(deg2rad((float) $lat0)), 0.01);
+    $perLat = 110574.0;
+    $px = ((float) $lng - (float) $lng0) * $perLng;
+    $py = ((float) $lat - (float) $lat0) * $perLat;
+    $best = INF;
+    $edges = $count;
+    for ($i = 0; $i < $edges; $i += 1) {
+        $a = $points[$i];
+        $b = $points[($i + 1) % $count];
+        $ax = ((float) $a[1] - (float) $lng0) * $perLng;
+        $ay = ((float) $a[0] - (float) $lat0) * $perLat;
+        $bx = ((float) $b[1] - (float) $lng0) * $perLng;
+        $by = ((float) $b[0] - (float) $lat0) * $perLat;
+        $dx = $bx - $ax;
+        $dy = $by - $ay;
+        $lengthSq = $dx * $dx + $dy * $dy;
+        $t = $lengthSq > 0 ? max(0.0, min(1.0, (($px - $ax) * $dx + ($py - $ay) * $dy) / $lengthSq)) : 0.0;
+        $distance = hypot($px - ($ax + $dx * $t), $py - ($ay + $dy * $t));
+        if ($distance < $best) {
+            $best = $distance;
+        }
+    }
+    return $best;
+}
+
+/**
+ * The reason a shape cannot be saved, or null when it is sound.
+ * The shape needs enough points, points that are not too close, no crossing
+ * edges and, for an area, some surface size. Points are [lat, lng].
+ */
+function shape_problem(array $points, bool $ring = true): ?string
+{
+    $minimum = $ring ? 3 : 2;
+    if (count($points) < $minimum) {
+        return $ring ? 'An area needs at least 3 points.' : 'A fence needs at least 2 points.';
+    }
+    $lat0 = null;
+    $lng0 = null;
+    foreach ($points as $point) {
+        if (!is_array($point) || count($point) < 2 || !is_numeric($point[0]) || !is_numeric($point[1])) {
+            return 'A point has no place on the map.';
+        }
+        if ($lat0 === null) {
+            $lat0 = (float) $point[0];
+            $lng0 = (float) $point[1];
+        }
+    }
+    $perLng = 111320 * max(cos(deg2rad((float) $lat0)), 0.01);
+    $perLat = 110574.0;
+    $xy = [];
+    foreach ($points as $point) {
+        $xy[] = [((float) $point[1] - (float) $lng0) * $perLng, ((float) $point[0] - (float) $lat0) * $perLat];
+    }
+    $count = count($xy);
+    for ($i = 0; $i < $count; $i += 1) {
+        for ($j = $i + 1; $j < $count; $j += 1) {
+            if (hypot($xy[$j][0] - $xy[$i][0], $xy[$j][1] - $xy[$i][1]) <= 0.05) {
+                return 'Two points are too close together. Move them apart or remove one.';
+            }
+        }
+    }
+    $edges = $ring ? $count : $count - 1;
+    for ($i = 0; $i < $edges; $i += 1) {
+        $a = $xy[$i];
+        $b = $xy[($i + 1) % $count];
+        for ($j = $i + 1; $j < $edges; $j += 1) {
+            $adjacent = $ring ? ($j === $i + 1 || ($i === 0 && $j === $edges - 1)) : ($j === $i + 1);
+            if ($adjacent) {
+                continue;
+            }
+            if (segments_touch_xy($a, $b, $xy[$j], $xy[($j + 1) % $count])) {
+                return $ring
+                    ? 'Two edges cross. Move a point to fix the shape.'
+                    : 'The fence line crosses itself. Move a point to fix the line.';
+            }
+        }
+    }
+    if ($ring && polygon_area_sqm($points) < 0.01) {
+        return 'The area has no size. Move a point to make a shape.';
+    }
+    return null;
+}
+
 /** Small ring of positions around a centroid, so markers do not stack. */
 function spread_position(array $center, int $index, int $total, float $radiusMetres = 22.0): array
 {

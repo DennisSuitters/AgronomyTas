@@ -157,7 +157,8 @@ final class FarmAccess
             'path' => '/',
             'httponly' => true,
             'samesite' => 'Lax',
-            'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),
+            'secure' => (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+                || strtolower(trim((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))) === 'https',
         ]);
         @session_start();
     }
@@ -204,6 +205,11 @@ final class FarmAccess
                 $raw['farms'] = $account['farms'];
                 $raw['can_manage_plants'] = !empty($account['can_manage_plants']);
                 $raw['theme'] = $account['theme'];
+            } elseif (!isset($this->users[$username])) {
+                // The account was deleted. End the session at once.
+                $this->expiredReason = 'Your account no longer exists. Sign in again.';
+                unset($_SESSION['farm_user']);
+                return null;
             }
         }
         if ($authAt === 0) {
@@ -495,6 +501,40 @@ final class FarmAccess
     public static function allFarms(array $user): bool
     {
         return ($user['farms'] ?? []) === '*';
+    }
+
+    /**
+     * True when a manager may view or edit this account.
+     * A manager with all farms may manage every account. A manager with some
+     * farms may manage only non-manager accounts whose farms are all allowed,
+     * and the manager's own account.
+     */
+    public static function canManageUser(array $manager, array $target): bool
+    {
+        if (($manager['role'] ?? '') !== 'manager') {
+            return false;
+        }
+        if (self::allFarms($manager)) {
+            return true;
+        }
+        $managerName = trim((string) ($manager['username'] ?? ''));
+        if ($managerName !== '' && $managerName === trim((string) ($target['username'] ?? ''))) {
+            return true;
+        }
+        if (($target['role'] ?? '') === 'manager') {
+            return false;
+        }
+        $targetFarms = $target['farms'] ?? [];
+        if (!is_array($targetFarms) || $targetFarms === []) {
+            return false;
+        }
+        $own = is_array($manager['farms'] ?? null) ? $manager['farms'] : [];
+        foreach ($targetFarms as $farmId) {
+            if (!in_array((int) $farmId, $own, true)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private function recordFromAccount(array $account): array

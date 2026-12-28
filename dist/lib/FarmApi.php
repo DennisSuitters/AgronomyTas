@@ -88,7 +88,7 @@ final class FarmApi
                 $tokenResources = [
                     'features', 'livestock', 'records', 'animal-records', 'reminders', 'photos',
                     'rainfall', 'animal-movements', 'treatment-rules', 'chemicals', 'feed-stock',
-                    'plant-types', 'plant-groups',
+                    'garden-plantings', 'garden-harvests', 'irrigation-zones', 'plant-types', 'plant-groups',
                 ];
                 if ($method === 'GET' || $method === 'HEAD') {
                     $tokenResources[] = 'farms';
@@ -387,6 +387,18 @@ final class FarmApi
                     $this->handleRainfall($method, $id);
                     return;
 
+                case 'garden-plantings':
+                    $this->handleGardenPlantings($method, $id);
+                    return;
+
+                case 'garden-harvests':
+                    $this->handleGardenHarvests($method, $id);
+                    return;
+
+                case 'irrigation-zones':
+                    $this->handleIrrigationZones($method, $id);
+                    return;
+
                 case 'plant-types':
                     $this->handlePlantTypes($method, $id);
                     return;
@@ -397,6 +409,10 @@ final class FarmApi
 
                 case 'plant-type-changes':
                     $this->handlePlantTypeChanges($method, $id);
+                    return;
+
+                case 'edit-locks':
+                    $this->handleEditLocks($method, $id);
                     return;
 
                 case 'api-tokens':
@@ -593,6 +609,9 @@ final class FarmApi
         if ($resource === 'share') {
             return ($method === 'GET' || $method === 'HEAD') ? 'read' : 'edit';
         }
+        if ($resource === 'edit-locks') {
+            return ($method === 'GET' || $method === 'HEAD') ? 'read' : 'edit';
+        }
         if ($resource === 'calendar') {
             return ($method === 'GET' || $method === 'HEAD') ? 'read' : 'edit';
         }
@@ -610,7 +629,7 @@ final class FarmApi
                 if (($_GET['list'] ?? '') === '1') {
                     return ($this->user['role'] ?? '') === 'demo' ? 'read' : 'manage';
                 }
-                return 'edit';
+                return 'manage';
             }
             if ($resource === 'farms' && ($_GET['export'] ?? '') === '1') {
                 return 'manage';
@@ -636,7 +655,7 @@ final class FarmApi
             && count($body['animal_ids']) > 1) {
             return 'bulk';
         }
-        if (in_array($resource, ['records', 'animal-records', 'livestock', 'photos', 'reminders'], true)) {
+        if (in_array($resource, ['records', 'animal-records', 'livestock', 'photos', 'reminders', 'garden-plantings', 'garden-harvests', 'irrigation-zones'], true)) {
             return 'record';
         }
         return 'edit';
@@ -1158,7 +1177,7 @@ final class FarmApi
         if (!is_array($pieces)) {
             $this->fail(400, 'The parts are missing.');
         }
-        $this->respond($this->store->divideFeature($id, $pieces), 201);
+        $this->respond($this->store->divideFeature($id, $pieces, $body), 201);
     }
 
     private function handleMerge(string $method): void
@@ -1215,7 +1234,11 @@ final class FarmApi
                 $this->fail(404, 'Area or feature not found.');
             }
             if (($_GET['purge'] ?? '') === '1') {
-                $this->store->purgeFeature($id, ($_GET['quiet'] ?? '') === '1');
+                $this->store->purgeFeature(
+                    $id,
+                    ($_GET['quiet'] ?? '') === '1',
+                    (int) ($_GET['move_to'] ?? 0),
+                );
             } else {
                 $this->store->deleteFeature($id);
             }
@@ -1890,6 +1913,100 @@ final class FarmApi
         $this->fail(405, 'That method is not allowed.');
     }
 
+    private function handleEditLocks(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $this->respond($this->store->editLocks());
+            return;
+        }
+        if ($method === 'POST') {
+            $body = $this->body();
+            $featureId = (int) ($body['feature_id'] ?? 0);
+            if ($featureId <= 0) {
+                $this->fail(400, 'Area id is required.');
+            }
+            $this->respond($this->store->acquireEditLock($featureId), 201);
+            return;
+        }
+        if ($method === 'DELETE') {
+            $body = $this->body();
+            $featureId = $id > 0 ? $id : (int) ($body['feature_id'] ?? 0);
+            if ($featureId <= 0) {
+                $this->fail(400, 'Area id is required.');
+            }
+            $force = ($body['force'] ?? false) === true || ($_GET['force'] ?? '') === '1';
+            $role = (string) ($this->user['role'] ?? '');
+            if ($force && !in_array($role, ['manager', 'owner', 'admin'], true)) {
+                $this->fail(403, 'Only a manager can unlock an area locked by another person.', 'forbidden_role');
+            }
+            $this->respond($this->store->releaseEditLock($featureId, $force));
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleGardenPlantings(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $feature = isset($_GET['feature']) && $_GET['feature'] !== '' ? (int) $_GET['feature'] : null;
+            $status = isset($_GET['status']) ? (string) $_GET['status'] : null;
+            $this->respond($this->store->gardenPlantings($feature, $status));
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->createGardenPlanting($this->body()), 201);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Planting id is required.');
+            }
+            $this->respond($this->store->updateGardenPlanting($id, $this->body()));
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Planting id is required.');
+            }
+            $this->store->deleteGardenPlanting($id);
+            $this->noContent();
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleGardenHarvests(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $planting = isset($_GET['planting']) && $_GET['planting'] !== '' ? (int) $_GET['planting'] : null;
+            $feature = isset($_GET['feature']) && $_GET['feature'] !== '' ? (int) $_GET['feature'] : null;
+            $from = isset($_GET['from']) ? (string) $_GET['from'] : null;
+            $to = isset($_GET['to']) ? (string) $_GET['to'] : null;
+            $this->respond($this->store->gardenHarvests($planting, $feature, $from, $to));
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->createGardenHarvest($this->body()), 201);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Harvest log id is required.');
+            }
+            $this->respond($this->store->updateGardenHarvest($id, $this->body()));
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Harvest log id is required.');
+            }
+            $this->store->deleteGardenHarvest($id);
+            $this->noContent();
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
     private function handlePlantTypes(string $method, int $id): void
     {
         if ($method === 'GET') {
@@ -2002,6 +2119,35 @@ final class FarmApi
                 $this->fail(400, 'Choose approve or reject.');
             }
             $this->respond($this->store->approvePlantTypeChange($changeId));
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleIrrigationZones(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $feature = isset($_GET['feature']) && $_GET['feature'] !== '' ? (int) $_GET['feature'] : null;
+            $this->respond($this->store->irrigationZones($feature));
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->createIrrigationZone($this->body()), 201);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Irrigation zone id is required.');
+            }
+            $this->respond($this->store->updateIrrigationZone($id, $this->body()));
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Irrigation zone id is required.');
+            }
+            $this->store->deleteIrrigationZone($id);
+            $this->noContent();
             return;
         }
         $this->fail(405, 'That method is not allowed.');

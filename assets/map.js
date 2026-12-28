@@ -16,6 +16,7 @@ import {
   gateGeometry,
   gateLabel,
   perimeterFractionNear,
+  rotatePoints,
   shapeCheck,
   circlePoints,
   circleRadiusMetres,
@@ -30,11 +31,61 @@ const WHEEL_ZOOM_COOLDOWN = 220;
 const GRID_MAX_MPP = 0.12;
 const VEIL_MAX_MPP = 0.04;
 const GATE_HANDLE_RADIUS = 7;
+const ROTATE_HANDLE_RADIUS = 10;
+const ROTATE_HANDLE_ARROW_RADIUS = 4.2;
+const ROTATE_HANDLE_GAP = 34;
 const TREE_HANDLE_RADIUS = 10;
+const TREE_TOUCH_RADIUS = 24;
+const TREE_FOLIAGE_COLOR = '#4f8a4b';
 const LABEL_PHOTO = 32;
 const LABEL_PHOTO_PAD = 4;
 const LABEL_PHOTO_GAP = 6;
+const LABEL_PLANT_PHOTO = 24;
+const LABEL_PLANT_GAP = 3;
+const LABEL_PLANT_MAX = 3;
+const LABEL_ACTION = 20;
+const LABEL_ACTION_SPACE = LABEL_ACTION + 8;
 const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+function hashSeed(value) {
+  const text = String(value ?? 'tree');
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) || 1;
+}
+
+function seededUnit(seed) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value + 0x6D2B79F5) >>> 0;
+    let t = value;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function parseColor(value, fallback = [79, 138, 75]) {
+  const hex = String(value || '').trim();
+  const short = /^#([0-9a-f]{3})$/i.exec(hex);
+  if (short) return short[1].split('').map((channel) => parseInt(channel + channel, 16));
+  const full = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (full) return [0, 2, 4].map((index) => parseInt(full[1].slice(index, index + 2), 16));
+  return fallback;
+}
+
+function shadeRgb(rgb, amount) {
+  const target = amount >= 0 ? 255 : 0;
+  const ratio = Math.min(1, Math.abs(amount));
+  return rgb.map((channel) => Math.round(channel + (target - channel) * ratio));
+}
+
+function rgbaRgb(rgb, alpha) {
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
 
 export const THEMES = {
   light: {
@@ -177,6 +228,10 @@ export class MapEngine {
       mapPhotos: [],
       // Photos of each item, keyed as feature:<id> and animal:<id>.
       itemPhotos: {},
+      // The plants in each garden or crop bed, keyed by feature id.
+      bedPlants: {},
+      // True when a click on a bed label can add or remove plantings.
+      bedPlantsEditable: false,
     mapIssues: [],
     };
     this.view = { lat: -37.654, lng: 144.754, zoom: 15 };
@@ -420,7 +475,14 @@ export class MapEngine {
     if (!placing) {
       this.placing = null;
     } else {
-      this.placing = { points: placing.points, closed: placing.closed !== false, at: null };
+      this.placing = {
+        points: placing.points,
+        closed: placing.closed !== false,
+        at: null,
+        category: placing.category || '',
+        color: placing.color || '',
+        seed: placing.seed || '',
+      };
     }
     this.updateCursor();
     this.requestDraw();
@@ -474,8 +536,45 @@ export class MapEngine {
     return feature.points;
   }
 
-  /** The selected tree or shrub with one round resize handle, or null. */
-  treeResizeTarget() {
+  /** The selected area that can turn with its drag handle, or null. */
+  rotateTarget() {
+    if (this.state.tool !== 'edit' || this.state.removingVertex || this.state.groupPick) return null;
+    if (this.placing || this.rect || this.measure.length) return null;
+    const ids = this.handleIds();
+    if (ids.length !== 1) return null;
+    const feature = this.state.features.find((item) => item.id === ids[0]);
+    if (!feature || feature.geometry_type === 'line' || !feature.points || feature.points.length < 2) return null;
+    return { feature, points: this.handlePoints(feature) };
+  }
+
+  /** The screen place of the rotate handle, above the selected area. */
+  rotateHandle(points) {
+    const centre = polygonCentroid(points);
+    const centreScreen = this.toScreen(centre);
+    let top = Infinity;
+    for (const point of points) {
+      const screen = this.toScreen(point);
+      if (screen.y < top) top = screen.y;
+    }
+    return {
+      x: clamp(centreScreen.x, 12, Math.max(12, this.size.w - 12)),
+      y: clamp(top - ROTATE_HANDLE_GAP, 14, Math.max(14, this.size.h - 14)),
+      centre,
+      centreScreen,
+    };
+  }
+
+  /** The rotate handle under the pointer, if any. */
+  rotateHandleAt(x, y, reach = 14) {
+    const target = this.rotateTarget();
+    if (!target) return null;
+    const handle = this.rotateHandle(target.points);
+    if (Math.hypot(handle.x - x, handle.y - y) >= reach) return null;
+    return { ...handle, featureId: target.feature.id, points: target.points };
+  }
+
+  /** The one selected tree or shrub that can be edited, or null. */
+  selectedTreeFeature() {
     if (this.state.tool !== 'edit' || this.state.removingVertex || this.state.groupPick) return null;
     if (this.placing || this.rect || this.measure.length) return null;
     let feature = null;
@@ -484,8 +583,29 @@ export class MapEngine {
     } else if (this.state.selectedFeatureIds.length === 1) {
       feature = this.state.features.find((item) => item.id === this.state.selectedFeatureIds[0]) || null;
     }
-    if (!isTreeFeature(feature) || !feature.points || feature.points.length < 3) return null;
-    return { feature, points: this.handlePoints(feature) };
+    return isTreeFeature(feature) && feature.points && feature.points.length >= 3 ? feature : null;
+  }
+
+  /** The selected tree or shrub with one round resize handle, or null. */
+  treeResizeTarget() {
+    const feature = this.selectedTreeFeature();
+    if (!feature) return null;
+    const base = this.handlePoints(feature);
+    const shift = this.featureMoveShift(feature);
+    const points = shift ? base.map((point) => [point[0] + shift[0], point[1] + shift[1]]) : base;
+    return { feature, points };
+  }
+
+  /** The selected tree or shrub under the pointer, for a drag inside its canopy. */
+  treeMoveAt(x, y, touch = false) {
+    const feature = this.selectedTreeFeature();
+    if (!feature) return null;
+    const points = this.handlePoints(feature);
+    const latLng = this.latLngAt(x, y);
+    if (pointInPolygon(latLng[0], latLng[1], points)) return feature;
+    if (!touch) return null;
+    const centre = this.toScreen(polygonCentroid(points));
+    return Math.hypot(centre.x - x, centre.y - y) <= TREE_TOUCH_RADIUS ? feature : null;
   }
 
   /** The screen place of the tree or shrub resize handle, on the east edge of the canopy. */
@@ -505,11 +625,17 @@ export class MapEngine {
   }
 
   /** The tree or shrub resize handle under the pointer, if any. */
-  treeResizeHandleAt(x, y, reach = 16) {
+  treeResizeHandleAt(x, y, touch = false) {
     const target = this.treeResizeTarget();
     if (!target) return null;
     const handle = this.treeResizeHandle(target.points);
-    if (Math.hypot(handle.x - x, handle.y - y) >= reach) return null;
+    const handleDistance = Math.hypot(handle.x - x, handle.y - y);
+    if (handleDistance >= (touch ? TREE_TOUCH_RADIUS : TREE_HANDLE_RADIUS)) return null;
+    const centreDistance = Math.hypot(handle.centreScreen.x - x, handle.centreScreen.y - y);
+    const canopyRadius = Math.hypot(handle.x - handle.centreScreen.x, handle.y - handle.centreScreen.y);
+    // Near the canopy, the closer target wins so a small tree can still move.
+    const moveReach = Math.max(canopyRadius, touch ? TREE_TOUCH_RADIUS : 0);
+    if (centreDistance <= moveReach && centreDistance < handleDistance) return null;
     return { ...handle, featureId: target.feature.id, points: target.points };
   }
 
@@ -1820,7 +1946,17 @@ export class MapEngine {
           const shift = this.featureMoveShift(feature) || [0, 0];
           const base = polygonCentroid(this.handlePoints(feature));
           const centre = this.toScreen([base[0] + shift[0], base[1] + shift[1]]);
-          labels.push({ kind: 'feature', item: feature, selected, hovered: isHovered, cx: centre.x, cy: centre.y, size: (maxX - minX) * (maxY - minY) });
+          labels.push({
+            kind: 'feature',
+            item: feature,
+            selected,
+            hovered: isHovered,
+            cx: centre.x,
+            cy: centre.y,
+            size: (maxX - minX) * (maxY - minY),
+            tree: isTreeFeature(feature),
+            bounds: { left: minX, top: minY, right: maxX, bottom: maxY },
+          });
         }
       }
     }
@@ -1857,26 +1993,49 @@ export class MapEngine {
     for (const label of labels) {
       const name = label.item.name || label.item.eid || '';
       const text = compact ? '' : this.mapDetail(label.item);
-      const photos = label.selected || label.hovered ? this.labelPhotos(label.kind, label.item) : null;
+      const plants = compact ? [] : this.bedLabelPlants(label.item);
+      const action = !compact && Boolean(this.state.bedPlantsEditable)
+        && label.kind === 'feature' && ['garden', 'crop'].includes(label.item.category)
+        && label.item.geometry_type !== 'line';
+      const photos = !plants.length && (label.selected || label.hovered)
+        ? this.labelPhotos(label.kind, label.item)
+        : null;
       const photo = photos ? photos[0] : null;
-      const metrics = this.measureFeatureLabel(ctx, name, text, Boolean(photo));
+      const metrics = this.measureFeatureLabel(ctx, name, text, Boolean(photo), plants.length, action);
       const down = metrics.height + 6;
       const side = metrics.width + 6;
-      const shifts = [[0, 0], [0, -down], [0, down], [-side, 0], [side, 0]];
+      const treeBox = label.tree && label.bounds
+        ? {
+          left: label.bounds.left,
+          top: label.bounds.top,
+          width: label.bounds.right - label.bounds.left,
+          height: label.bounds.bottom - label.bounds.top,
+        }
+        : null;
+      const spots = treeBox
+        ? [
+          { x: label.cx, y: label.bounds.top - 6 - metrics.height / 2 },
+          { x: label.cx, y: label.bounds.bottom + 6 + metrics.height / 2 },
+          { x: label.bounds.left - 6 - metrics.width / 2, y: label.cy },
+          { x: label.bounds.right + 6 + metrics.width / 2, y: label.cy },
+        ]
+        : [[0, 0], [0, -down], [0, down], [-side, 0], [side, 0]]
+          .map(([dx, dy]) => ({ x: label.cx + dx, y: label.cy + dy }));
       let spot = null;
-      for (const [dx, dy] of shifts) {
+      for (const candidate of spots) {
         const left = clamp(
-          label.cx + dx - metrics.width / 2,
+          candidate.x - metrics.width / 2,
           edge,
           Math.max(edge, this.size.w - metrics.width - edge),
         );
         const top = clamp(
-          label.cy + dy - metrics.height / 2,
+          candidate.y - metrics.height / 2,
           edge,
           Math.max(edge, this.size.h - metrics.height - edge),
         );
         const rect = { left, top, width: metrics.width, height: metrics.height };
-        const blocked = placed.some((other) => this.rectsOverlap(rect, other, 4))
+        const blocked = (treeBox && this.rectsOverlap(rect, treeBox, 2))
+          || placed.some((other) => this.rectsOverlap(rect, other, 4))
           || this.gateLabelRects.some((other) => this.rectsOverlap(rect, other, 4))
           || markerRects.some((other) => this.rectsOverlap(rect, other, 4));
         if (!blocked) {
@@ -1889,7 +2048,7 @@ export class MapEngine {
         continue;
       }
       placed.push(spot);
-      labelDraws.push({ label, name, text, rect: spot, photo });
+      labelDraws.push({ label, name, text, rect: spot, photo, plants, action });
     }
     this.placedLabelRects = placed;
     this.hiddenLabelCount = labelMode === 'always' && !labelsHidden ? hiddenLabels : 0;
@@ -1910,8 +2069,10 @@ export class MapEngine {
     for (const draw of labelDraws) {
       const x = draw.rect.left + draw.rect.width / 2;
       const y = draw.rect.top + draw.rect.height / 2;
-      this.drawFeatureLabel(ctx, x, y, draw.name, draw.text, draw.label.selected, draw.photo);
-      if (draw.photo) this.addLabelPhotoHit(draw.label.kind, draw.label.item, draw.rect);
+      this.drawFeatureLabel(ctx, x, y, draw.name, draw.text, draw.label.selected, draw.photo, draw.plants, draw.action);
+      if (draw.action) this.addLabelActionHit(draw.label.kind, draw.label.item, draw.rect);
+      if (draw.plants.length) this.addLabelPlantHits(draw.label.kind, draw.label.item, draw.rect, draw.plants.length);
+      else if (draw.photo) this.addLabelPhotoHit(draw.label.kind, draw.label.item, draw.rect);
     }
     this.flushGateLabels(ctx);
 
@@ -2018,6 +2179,32 @@ export class MapEngine {
       ctx.restore();
     }
 
+    // The rotate handle sits above the selected area. Drag it to turn the shape.
+    const rotate = this.rotateTarget();
+    if (rotate) {
+      const handle = this.rotateHandle(rotate.points);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(handle.centreScreen.x, handle.centreScreen.y);
+      ctx.lineTo(handle.x, handle.y);
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = this.palette.accent;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(handle.x, handle.y, ROTATE_HANDLE_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.vertexFill;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = this.palette.accent;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(handle.x, handle.y, ROTATE_HANDLE_ARROW_RADIUS, -Math.PI * 0.75, Math.PI * 0.3);
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
 
@@ -2034,9 +2221,10 @@ export class MapEngine {
     return true;
   }
 
-  /** True while the map moves, so labels wait for the view to settle. */
+  /** True while the map or an item moves, so labels do not sit over the map or item. */
   labelsHidden() {
-    return this.drag?.type === 'pan' || this.zooming;
+    const drag = this.drag?.type;
+    return drag === 'pan' || drag === 'features' || drag === 'rotate' || drag === 'tree-resize' || this.zooming;
   }
 
   /** Look once under the pointer. Draw only when the named item changes. */
@@ -2279,7 +2467,129 @@ export class MapEngine {
     this.drawGate(ctx, points, { ...this.gatePreview, at }, 0.75, ring);
   }
 
+  /** Stable random seed for the foliage of a tree or shrub. */
+  treeFoliageSeed(feature, seed = '') {
+    if (seed !== '' && seed !== null && seed !== undefined) return hashSeed(`tree:${seed}`);
+    const id = Number(feature?.id);
+    const key = Number.isFinite(id) && id !== 0 ? `id:${id}` : `name:${feature?.name || 'preview'}`;
+    return hashSeed(`tree:${key}`);
+  }
+
+  /** Draw a tree or shrub canopy as layered, seeded foliage inside its area. */
+  drawTreeCanopy(ctx, feature, screenPoints, selected, options = {}) {
+    if (!screenPoints.length) return;
+    let centreX = 0;
+    let centreY = 0;
+    for (const point of screenPoints) {
+      centreX += point.x;
+      centreY += point.y;
+    }
+    centreX /= screenPoints.length;
+    centreY /= screenPoints.length;
+    let radius = 0;
+    for (const point of screenPoints) {
+      radius += Math.hypot(point.x - centreX, point.y - centreY);
+    }
+    radius /= screenPoints.length;
+    if (!Number.isFinite(radius) || radius < 1) return;
+
+    const base = parseColor(options.color || feature?.color || TREE_FOLIAGE_COLOR);
+    const dark = shadeRgb(base, -0.42);
+    const light = shadeRgb(base, 0.24);
+    const bright = shadeRgb(base, 0.48);
+    const random = seededUnit(this.treeFoliageSeed(feature, options.seed));
+    const preview = Boolean(options.preview);
+    const clusters = [];
+
+    // A ring of overlapping leaf clumps gives an organic, scalloped canopy edge.
+    const outerCount = 11;
+    for (let index = 0; index < outerCount; index += 1) {
+      const angle = (index / outerCount) * Math.PI * 2 + (random() - 0.5) * 0.34;
+      const distance = radius * (0.5 + random() * 0.09);
+      const size = radius * (0.31 + random() * 0.09);
+      clusters.push({
+        x: centreX + Math.cos(angle) * distance,
+        y: centreY + Math.sin(angle) * distance,
+        r: Math.min(size, Math.max(1.2, radius - distance)),
+      });
+    }
+    // Centre clumps fill the middle of the crown.
+    for (let index = 0; index < 5; index += 1) {
+      const angle = random() * Math.PI * 2;
+      const distance = random() * radius * 0.28;
+      clusters.push({
+        x: centreX + Math.cos(angle) * distance,
+        y: centreY + Math.sin(angle) * distance,
+        r: radius * (0.34 + random() * 0.16),
+      });
+    }
+
+    ctx.save();
+    ctx.globalAlpha = preview ? 0.72 : 1;
+    ctx.beginPath();
+    ctx.ellipse(centreX + radius * 0.04, centreY + radius * 0.09, radius * 0.9, radius * 0.84, 0, 0, Math.PI * 2);
+    ctx.fillStyle = rgbaRgb(dark, preview ? 0.2 : 0.28);
+    ctx.fill();
+
+    // Draw a dark silhouette first so the crown keeps an edge over the map.
+    for (const cluster of clusters) {
+      ctx.beginPath();
+      ctx.arc(cluster.x, cluster.y, cluster.r, 0, Math.PI * 2);
+      ctx.fillStyle = rgbaRgb(dark, preview ? 0.36 : 0.9);
+      ctx.fill();
+    }
+    for (const cluster of clusters) {
+      ctx.beginPath();
+      ctx.arc(cluster.x, cluster.y, Math.max(0.5, cluster.r - Math.max(1.1, radius * 0.025)), 0, Math.PI * 2);
+      ctx.fillStyle = rgbaRgb(base, preview ? 0.44 : 0.78);
+      ctx.fill();
+    }
+
+    // Lighter inner clumps give the crown depth.
+    for (let index = 0; index < 6; index += 1) {
+      const angle = random() * Math.PI * 2;
+      const distance = random() * radius * 0.42;
+      const size = radius * (0.2 + random() * 0.16);
+      ctx.beginPath();
+      ctx.arc(centreX + Math.cos(angle) * distance, centreY + Math.sin(angle) * distance, size, 0, Math.PI * 2);
+      ctx.fillStyle = rgbaRgb(light, preview ? 0.28 : 0.42);
+      ctx.fill();
+    }
+
+    // Small leaf flecks give each tree its own random foliage.
+    const flecks = Math.max(8, Math.round(radius * 0.35));
+    for (let index = 0; index < flecks; index += 1) {
+      const angle = random() * Math.PI * 2;
+      const distance = Math.sqrt(random()) * radius * 0.72;
+      const size = Math.max(1.2, radius * (0.045 + random() * 0.035));
+      ctx.save();
+      ctx.translate(centreX + Math.cos(angle) * distance, centreY + Math.sin(angle) * distance);
+      ctx.rotate(random() * Math.PI);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, size * 1.8, size * 0.75, 0, 0, Math.PI * 2);
+      ctx.fillStyle = rgbaRgb(index % 3 === 0 ? bright : light, preview ? 0.38 : 0.56);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (selected) {
+      ctx.beginPath();
+      ctx.arc(centreX, centreY, radius + Math.max(3, radius * 0.06), 0, Math.PI * 2);
+      ctx.strokeStyle = this.palette.halo;
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.strokeStyle = this.palette.accent;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   drawPolygon(ctx, feature, screenPoints, selected) {
+    if (isTreeFeature(feature)) {
+      this.drawTreeCanopy(ctx, feature, screenPoints, selected);
+      return;
+    }
     ctx.beginPath();
     screenPoints.forEach((point, index) => {
       if (index === 0) ctx.moveTo(point.x, point.y);
@@ -2520,20 +2830,46 @@ export class MapEngine {
     };
   }
 
-  mapDetail(feature) {
+  /** The plants in a garden or crop bed, with their images. */
+  bedPlantList(item) {
+    if (!item || !['garden', 'crop'].includes(item.category)) return [];
+    const list = this.state.bedPlants?.[item.id];
+    return Array.isArray(list) ? list.filter((plant) => plant && plant.name) : [];
+  }
+
+  /** The plants a bed label shows, in order. */
+  bedLabelPlants(item) {
+    return this.bedPlantList(item).slice(0, LABEL_PLANT_MAX);
+  }
+
+  mapDetail(feature, full = false) {
     if (!feature.geometry_type) return feature.species || 'Animal';
     if (feature.geometry_type === 'line') {
       return `${feature.fence_type || 'Fence'} · ${formatLength(feature.length_m)}`;
     }
     const fence = feature.fence_type ? ` · ${feature.fence_type}` : '';
+    const plants = this.bedPlantList(feature);
+    if (plants.length) {
+      const shown = full ? plants : plants.slice(0, LABEL_PLANT_MAX);
+      const names = shown
+        .map((plant) => (plant.count > 0 ? `${plant.name} ×${plant.count}` : plant.name))
+        .join(', ');
+      const more = !full && plants.length > LABEL_PLANT_MAX ? ` +${plants.length - LABEL_PLANT_MAX}` : '';
+      return `${names}${more} · ${formatAreaAuto(feature.area_sqm)}${fence}`;
+    }
     if (feature.category === 'crop' || feature.category === 'garden') {
       return `${feature.crop_type || categoryLabel(feature.category)} · ${formatAreaAuto(feature.area_sqm)}${fence}`;
     }
     return `${categoryLabel(feature.category)} · ${formatAreaAuto(feature.area_sqm)}${fence}`;
   }
 
-  measureFeatureLabel(ctx, name, detail, hasPhoto = false) {
-    const key = `${name}|${detail}|${hasPhoto ? 'photo' : 'text'}`;
+  measureFeatureLabel(ctx, name, detail, hasPhoto = false, plantCount = 0, hasAction = false) {
+    const plants = Math.max(0, Math.min(LABEL_PLANT_MAX, Number(plantCount) || 0));
+    const thumbs = plants || (hasPhoto ? 1 : 0);
+    const size = plants ? LABEL_PLANT_PHOTO : LABEL_PHOTO;
+    const gap = plants ? LABEL_PLANT_GAP : LABEL_PHOTO_GAP;
+    const strip = thumbs ? thumbs * size + (thumbs - 1) * gap : 0;
+    const key = `${name}|${detail}|${plants}:${hasPhoto ? 1 : 0}:${hasAction ? 1 : 0}`;
     const cached = this.labelMeasureCache.get(key);
     if (cached) return cached;
     ctx.save();
@@ -2545,10 +2881,11 @@ export class MapEngine {
       detailWidth = ctx.measureText(detail).width;
     }
     ctx.restore();
-    const extra = hasPhoto ? LABEL_PHOTO + LABEL_PHOTO_PAD + LABEL_PHOTO_GAP : 0;
-    const height = hasPhoto ? Math.max(detail ? 36 : 22, LABEL_PHOTO + LABEL_PHOTO_PAD * 2)
-      : (detail ? 36 : 22);
-    const metrics = { width: Math.max(nameWidth, detailWidth) + 18 + extra, height };
+    const extra = thumbs ? LABEL_PHOTO_PAD + strip + LABEL_PHOTO_GAP : 0;
+    const base = detail ? 36 : 22;
+    const height = thumbs ? Math.max(base, size + LABEL_PHOTO_PAD * 2) : base;
+    const width = Math.max(nameWidth, detailWidth) + 18 + extra + (hasAction ? LABEL_ACTION_SPACE : 0);
+    const metrics = { width, height };
     if (this.labelMeasureCache.size > 500) this.labelMeasureCache.clear();
     this.labelMeasureCache.set(key, metrics);
     return metrics;
@@ -2564,7 +2901,7 @@ export class MapEngine {
 
   /** The first photo thumbnail of a label that is ready to draw. */
   photoImage(photo) {
-    const src = photo?.thumb_url || photo?.data_url || '';
+    const src = typeof photo === 'string' ? photo : (photo?.thumb_url || photo?.data_url || photo?.src || '');
     if (!src) return null;
     let image = this.photoImages.get(src);
     if (!image) {
@@ -2579,18 +2916,51 @@ export class MapEngine {
     return image.complete && image.naturalWidth > 0 && !image.__failed ? image : null;
   }
 
+  /** The small square spots of a row of thumbnails in a label box. */
+  labelPhotoRects(box, count, size, gap) {
+    const rects = [];
+    const top = box.top + (box.height - size) / 2;
+    for (let index = 0; index < count; index += 1) {
+      rects.push({
+        left: box.left + LABEL_PHOTO_PAD + index * (size + gap),
+        top,
+        width: size,
+        height: size,
+      });
+    }
+    return rects;
+  }
+
   /** The part of a label box that holds its photo thumbnail. */
   labelPhotoRect(box) {
-    return {
-      left: box.left + LABEL_PHOTO_PAD,
-      top: box.top + (box.height - LABEL_PHOTO) / 2,
-      width: LABEL_PHOTO,
-      height: LABEL_PHOTO,
-    };
+    return this.labelPhotoRects(box, 1, LABEL_PHOTO, LABEL_PHOTO_GAP)[0];
   }
 
   addLabelPhotoHit(kind, item, box) {
     this.labelHits.push({ kind, id: item.id, rect: this.labelPhotoRect(box) });
+  }
+
+  /** Keep the hover open on the plant images of a bed label. */
+  addLabelPlantHits(kind, item, box, count) {
+    const rects = this.labelPhotoRects(box, count, LABEL_PLANT_PHOTO, LABEL_PLANT_GAP);
+    for (const rect of rects) this.labelHits.push({ kind, id: item.id, rect, plant: true });
+  }
+
+  /** The small button at the end of a bed label that opens its plantings. */
+  labelActionRect(box) {
+    return {
+      left: box.left + box.width - LABEL_ACTION - 6,
+      top: box.top + (box.height - LABEL_ACTION) / 2,
+      width: LABEL_ACTION,
+      height: LABEL_ACTION,
+    };
+  }
+
+  addLabelActionHit(kind, item, box) {
+    const rect = this.labelActionRect(box);
+    // Keep the drawn 20px button, but use a 28px hit area for touch.
+    const touch = { left: rect.left - 4, top: rect.top - 4, width: rect.width + 8, height: rect.height + 8 };
+    this.labelHits.push({ kind, id: item.id, rect: touch, drawn: rect, action: 'plantings' });
   }
 
   /** The shown label photo under a screen point, if there is one. */
@@ -2606,7 +2976,7 @@ export class MapEngine {
   /** Open the photo gallery for the item of a clicked label thumbnail. */
   openLabelPhotoAt(x, y) {
     const hit = this.labelPhotoAt(x, y);
-    if (!hit) return false;
+    if (!hit || hit.plant || hit.action) return false;
     const item = hit.kind === 'animal'
       ? this.state.animals.find((row) => row.id === hit.id)
       : this.state.features.find((row) => row.id === hit.id);
@@ -2614,6 +2984,23 @@ export class MapEngine {
     if (!photos) return false;
     this.cancelLongPress();
     this.cb.onOpenItemPhotos?.({ kind: hit.kind, id: hit.id, photos, trigger: this.canvas });
+    return true;
+  }
+
+  /** Open the plantings panel for a clicked bed label button. */
+  openBedPlantingsAt(x, y) {
+    const hit = this.labelPhotoAt(x, y);
+    const plantTap = Boolean(hit?.plant && this.state.bedPlantsEditable);
+    if (!hit || (hit.action !== 'plantings' && !plantTap)) return false;
+    const feature = this.state.features.find((row) => row.id === hit.id);
+    if (!feature) return false;
+    this.cancelLongPress();
+    const box = this.canvas.getBoundingClientRect();
+    this.cb.onOpenBedPlantings?.({
+      id: hit.id,
+      clientX: box.left + hit.rect.left + hit.rect.width / 2,
+      clientY: box.top + hit.rect.top + hit.rect.height / 2,
+    });
     return true;
   }
 
@@ -2664,9 +3051,11 @@ export class MapEngine {
     ctx.restore();
   }
 
-  drawFeatureLabel(ctx, x, y, name, detail, selected, photo = null) {
+  drawFeatureLabel(ctx, x, y, name, detail, selected, photo = null, plants = [], action = false) {
+    const plantList = plants.slice(0, LABEL_PLANT_MAX);
+    const hasPlants = plantList.length > 0;
     const hasPhoto = Boolean(photo);
-    const { width, height } = this.measureFeatureLabel(ctx, name, detail, hasPhoto);
+    const { width, height } = this.measureFeatureLabel(ctx, name, detail, hasPhoto, plantList.length, action);
     const left = x - width / 2;
     const top = y - height / 2;
     ctx.save();
@@ -2676,11 +3065,32 @@ export class MapEngine {
     ctx.strokeStyle = selected ? this.palette.accent : this.palette.labelBorder;
     ctx.lineWidth = selected ? 1.75 : 1.25;
     ctx.stroke();
-    if (hasPhoto) {
+    if (hasPlants) {
+      const rects = this.labelPhotoRects({ left, top, width, height }, plantList.length, LABEL_PLANT_PHOTO, LABEL_PLANT_GAP);
+      plantList.forEach((plant, index) => this.drawLabelPhoto(ctx, rects[index], this.photoImage(plant)));
+    } else if (hasPhoto) {
       this.drawLabelPhoto(ctx, this.labelPhotoRect({ left, top, width, height }), this.photoImage(photo));
     }
-    const offset = hasPhoto ? LABEL_PHOTO + LABEL_PHOTO_PAD + LABEL_PHOTO_GAP : 0;
-    const textX = left + offset + (width - offset) / 2;
+    const strip = hasPlants
+      ? plantList.length * LABEL_PLANT_PHOTO + (plantList.length - 1) * LABEL_PLANT_GAP
+      : LABEL_PHOTO;
+    const offset = hasPlants || hasPhoto ? LABEL_PHOTO_PAD + strip + LABEL_PHOTO_GAP : 0;
+    const textWidth = width - (action ? LABEL_ACTION_SPACE : 0);
+    const textX = left + offset + (textWidth - offset) / 2;
+    if (action) {
+      const rect = this.labelActionRect({ left, top, width, height });
+      ctx.save();
+      this.roundRect(ctx, rect.left, rect.top, rect.width, rect.height, 5);
+      ctx.strokeStyle = selected ? this.palette.accent : this.palette.labelBorder;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = this.palette.labelText;
+      this.setFont(ctx, 600, 14);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('+', rect.left + rect.width / 2, rect.top + rect.height / 2 + 0.5);
+      ctx.restore();
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = this.palette.labelText;
@@ -3077,6 +3487,29 @@ export class MapEngine {
     const dLat = placing.at[0] - centre[0];
     const dLng = placing.at[1] - centre[1];
     const screen = placing.points.map((point) => this.toScreen([point[0] + dLat, point[1] + dLng]));
+    if (placing.category === 'tree') {
+      this.drawTreeCanopy(
+        ctx,
+        { id: 0, name: placing.seed || 'preview', color: placing.color || TREE_FOLIAGE_COLOR },
+        screen,
+        false,
+        { preview: true, seed: placing.seed, color: placing.color },
+      );
+      ctx.save();
+      ctx.beginPath();
+      screen.forEach((point, index) => {
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      if (placing.closed) ctx.closePath();
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = this.palette.draft;
+      ctx.globalAlpha = 0.75;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
     ctx.save();
     ctx.beginPath();
     screen.forEach((point, index) => {
@@ -3335,7 +3768,8 @@ export class MapEngine {
     }
 
     if (event.button === 0 && !this.gatePreview && !this.placing
-      && !this.state.shapeEditing && this.openLabelPhotoAt(x, y)) {
+      && !this.state.shapeEditing
+      && (this.openBedPlantingsAt(x, y) || this.openLabelPhotoAt(x, y))) {
       return;
     }
 
@@ -3377,7 +3811,33 @@ export class MapEngine {
       return;
     }
 
-    const treeResizeHit = event.button === 0 ? this.treeResizeHandleAt(x, y, touch ? 30 : 18) : null;
+    // The rotate handle turns the whole selected area and wins over points.
+    const rotateHit = event.button === 0 ? this.rotateHandleAt(x, y, touch ? 28 : 18) : null;
+    if (rotateHit) {
+      this.cancelLongPress();
+      this.syncLiveGeometry();
+      const startPoints = rotateHit.points.map((point) => [point[0], point[1]]);
+      const centre = polygonCentroid(startPoints);
+      const centreScreen = this.toScreen(centre);
+      this.setSelectedVertices([]);
+      this.drag = {
+        type: 'rotate',
+        featureId: rotateHit.featureId,
+        startPoints,
+        centre,
+        startAngle: Math.atan2(y - centreScreen.y, x - centreScreen.x),
+        startX: x,
+        startY: y,
+        moved: false,
+      };
+      this.snapMark = null;
+      this.guide = null;
+      this.canvas.style.cursor = 'grabbing';
+      this.requestDraw();
+      return;
+    }
+
+    const treeResizeHit = event.button === 0 ? this.treeResizeHandleAt(x, y, touch) : null;
     if (treeResizeHit) {
       this.cancelLongPress();
       this.syncLiveGeometry();
@@ -3582,12 +4042,17 @@ export class MapEngine {
       }
     }
 
-    // A drag inside the selected area moves every point of the area together.
-    if (this.hitInsideSelected(x, y)) {
+    // A drag inside the selected area or a selected tree canopy moves the item.
+    let moveId = this.hitInsideSelected(x, y) ? this.state.selectedFeatureId : null;
+    if (moveId === null && event.button === 0) {
+      moveId = this.treeMoveAt(x, y, touch)?.id ?? null;
+    }
+    if (moveId !== null) {
+      this.cancelLongPress();
       this.dragPositions.clear();
       this.drag = {
         type: 'features',
-        ids: [this.state.selectedFeatureId],
+        ids: [moveId],
         base: new Map(),
         startX: x,
         startY: y,
@@ -3725,7 +4190,9 @@ export class MapEngine {
     if (!this.drag) {
       this.pointer = this.latLngAt(x, y);
       if (!this.drawMode() && !this.state.shapeEditing) {
-        this.canvas.style.cursor = this.labelPhotoAt(x, y) ? 'pointer' : 'grab';
+        const photoHit = this.labelPhotoAt(x, y);
+        const plantTap = photoHit?.plant && this.state.bedPlantsEditable;
+        this.canvas.style.cursor = photoHit && (photoHit.action || plantTap || !photoHit.plant) ? 'pointer' : 'grab';
       }
       if (this.drawMode() && this.draft.length) this.cursor = { x, y };
       // A label that shows on hover follows the item under the pointer.
@@ -3757,6 +4224,22 @@ export class MapEngine {
       this.snapMark = null;
       this.guide = null;
       this.pointer = target;
+      this.requestDraw();
+      return;
+    }
+
+    if (this.drag.type === 'rotate') {
+      const drag = this.drag;
+      const centreScreen = this.toScreen(drag.centre);
+      const angle = Math.atan2(y - centreScreen.y, x - centreScreen.x);
+      let degrees = ((angle - drag.startAngle) * 180) / Math.PI;
+      while (degrees > 180) degrees -= 360;
+      while (degrees < -180) degrees += 360;
+      this.liveGeometry = rotatePoints(drag.startPoints, degrees);
+      if (Math.hypot(x - drag.startX, y - drag.startY) > 1) drag.moved = true;
+      this.snapMark = null;
+      this.guide = null;
+      this.pointer = this.latLngAt(x, y);
       this.requestDraw();
       return;
     }
@@ -3875,6 +4358,19 @@ export class MapEngine {
       this.requestDraw();
       if (drag.moved && points) {
         this.cb.onFeatureGeometry?.(drag.featureId, points, 'tree-resize');
+      }
+      this.refreshHoverAt(x, y);
+      return;
+    }
+
+    if (drag.type === 'rotate') {
+      const points = this.liveGeometry ? this.liveGeometry.map((point) => [point[0], point[1]]) : null;
+      this.snapMark = null;
+      this.guide = null;
+      this.updateCursor();
+      this.requestDraw();
+      if (drag.moved && points) {
+        this.cb.onFeatureGeometry?.(drag.featureId, points, 'turn');
       }
       this.refreshHoverAt(x, y);
       return;

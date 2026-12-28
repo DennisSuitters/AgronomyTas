@@ -164,7 +164,8 @@ final class FarmRuntime
             'path' => '/',
             'httponly' => true,
             'samesite' => 'Lax',
-            'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),
+            'secure' => (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+                || strtolower(trim((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))) === 'https',
         ]);
         @session_start();
     }
@@ -314,8 +315,42 @@ final class FarmRuntime
         }
         $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
             || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
-        $host = preg_replace('/[^A-Za-z0-9.\-:\[\]]/', '', (string) ($_SERVER['HTTP_HOST'] ?? 'localhost'));
-        if ($host === null || $host === '') {
+        $safe = static fn (string $value): string => (string) preg_replace('/[^A-Za-z0-9.\-:\[\]]/', '', $value);
+        $requested = strtolower($safe((string) ($_SERVER['HTTP_HOST'] ?? '')));
+        $serverName = strtolower($safe((string) ($_SERVER['SERVER_NAME'] ?? '')));
+        $serverPort = (int) ($_SERVER['SERVER_PORT'] ?? 0);
+        $allowedHosts = is_array($config['allowed_hosts'] ?? null)
+            ? array_values(array_filter(array_map(
+                static fn ($host): string => strtolower(trim((string) $host)),
+                $config['allowed_hosts']
+            ), static fn (string $host): bool => $host !== ''))
+            : [];
+        $host = '';
+        if ($allowedHosts !== []) {
+            $allowed = static function (string $candidate) use ($allowedHosts): bool {
+                if ($candidate === '') {
+                    return false;
+                }
+                $name = (string) preg_replace('/:\d+$/', '', $candidate);
+                return in_array($candidate, $allowedHosts, true) || in_array($name, $allowedHosts, true);
+            };
+            if ($allowed($requested)) {
+                $host = $requested;
+            } elseif ($allowed($serverName)) {
+                $host = $serverName;
+            } else {
+                $host = $allowedHosts[0];
+            }
+        } elseif ($serverName !== '') {
+            // The server name is set by Apache or the web server, not by the caller.
+            $host = $serverName;
+            if ($serverPort > 0 && !in_array($serverPort, [80, 443], true) && !str_contains($host, ':')) {
+                $host .= ':' . $serverPort;
+            }
+        } else {
+            $host = $requested;
+        }
+        if ($host === '') {
             $host = 'localhost';
         }
         $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'));

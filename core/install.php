@@ -24,6 +24,33 @@ try {
     $dbError = $exception->getMessage();
 }
 
+$existingTables = 0;
+if ($dbReady && $checkPdo !== null) {
+    try {
+        $existingTables = (int) $checkPdo->query(
+            'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()'
+        )->fetchColumn();
+    } catch (Throwable) {
+        $existingTables = 0;
+    }
+}
+// A site that already has setup files or database tables needs a setup key.
+$needsInstallKey = FarmRuntime::hasLocalConfig() || $existingTables > 0;
+$installKey = trim((string) getenv('FARM_INSTALL_KEY'));
+if ($needsInstallKey && $installKey === '') {
+    http_response_code(403);
+    FarmPage::begin('Install locked', null, ['base' => $base]);
+    ?>
+    <section class="page-card">
+        <h1>Install is locked</h1>
+        <p>This site already has setup files or database tables. To install again, set <code>FARM_INSTALL_KEY</code> on the server, then open this page with that key.</p>
+        <p><a class="btn" href="<?= $base ?>login">Go to sign in</a></p>
+    </section>
+    <?php
+    FarmPage::end();
+    exit;
+}
+
 if (FarmRuntime::isInstalled($config)) {
     FarmPage::begin('Installed', null, ['base' => $base]);
     ?>
@@ -77,6 +104,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $status = 503;
     } elseif (!FarmPage::verifyCsrf()) {
         $error = 'The form expired. Reload the page and try again.';
+        $status = 400;
+    } elseif ($needsInstallKey && !hash_equals($installKey, (string) ($_POST['install_key'] ?? $_GET['key'] ?? ''))) {
+        $error = 'Enter the setup key.';
+        $errorField = 'install_key';
         $status = 400;
     } elseif ($values['admin_username'] === '') {
         $error = 'Enter a username for the first administrator.';
@@ -276,6 +307,12 @@ if ($error !== '') {
                     <small>Kept in core/config.local.php, which is not in version control.</small>
                 </label>
             </div>
+        <?php endif; ?>
+        <?php if ($needsInstallKey): ?>
+            <label class="field">Setup key
+                <input name="install_key" type="password" autocomplete="off" maxlength="200" required value="">
+                <small>Set on the server as <code>FARM_INSTALL_KEY</code>.</small>
+            </label>
         <?php endif; ?>
         <h2>First administrator</h2>
         <div class="form-row">

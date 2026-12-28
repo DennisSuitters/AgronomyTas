@@ -6,7 +6,13 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 40;
+    public const SCHEMA_VERSION = 44;
+
+    /** Garden detail fields on a garden area. */
+    public const GARDEN_FIELDS = [
+        'bed_type', 'bed_height_cm', 'bed_material', 'sun_exposure', 'soil_type',
+        'soil_ph', 'mulch', 'enclosure_type', 'frost_protection', 'garden_status',
+    ];
     public const CATEGORIES = ['pasture', 'crop', 'garden', 'tree', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
     public const ASSET_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Shed', 'Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
     public const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
@@ -59,6 +65,9 @@ final class FarmStore
     private string $feedStock;
     private string $animalMovements;
     private string $rainfall;
+    private string $plantings;
+    private string $gardenHarvests;
+    private string $irrigationZones;
     private string $plantTypes;
     private string $plantGroups;
     private string $plantTypeChanges;
@@ -101,6 +110,9 @@ final class FarmStore
         $this->feedStock = $prefix . 'feed_stock';
         $this->animalMovements = $prefix . 'animal_movements';
         $this->rainfall = $prefix . 'rainfall';
+        $this->plantings = $prefix . 'garden_plantings';
+        $this->gardenHarvests = $prefix . 'garden_harvests';
+        $this->irrigationZones = $prefix . 'irrigation_zones';
         $this->plantTypes = $prefix . 'plant_types';
         $this->plantGroups = $prefix . 'plant_groups';
         $this->plantTypeChanges = $prefix . 'plant_type_changes';
@@ -207,15 +219,27 @@ CREATE TABLE IF NOT EXISTS `$features` (
     `length_m` DOUBLE NOT NULL DEFAULT 0,
     `svg` MEDIUMTEXT NOT NULL,
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
-    `grazing_days` INT UNSIGNED NULL DEFAULT NULL,
-    `rest_days` INT UNSIGNED NULL DEFAULT NULL,
-    `rest_since` DATE NULL DEFAULT NULL,
-    `deleted_at` DATETIME NULL DEFAULT NULL,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    KEY `category_idx` (`category`),
-    KEY `farm_idx` (`farm_id`)
+                    `grazing_days` INT UNSIGNED NULL DEFAULT NULL,
+                `rest_days` INT UNSIGNED NULL DEFAULT NULL,
+                `rest_since` DATE NULL DEFAULT NULL,
+                `pasture_cover` DOUBLE NULL DEFAULT NULL,
+                `cover_date` DATE NULL DEFAULT NULL,
+                `garden_status` VARCHAR(20) NOT NULL DEFAULT '',
+                `bed_type` VARCHAR(40) NOT NULL DEFAULT '',
+                `bed_height_cm` SMALLINT UNSIGNED NULL DEFAULT NULL,
+                `bed_material` VARCHAR(40) NOT NULL DEFAULT '',
+                `sun_exposure` VARCHAR(40) NOT NULL DEFAULT '',
+                `soil_type` VARCHAR(60) NOT NULL DEFAULT '',
+                `soil_ph` DECIMAL(4,2) NULL DEFAULT NULL,
+                `mulch` VARCHAR(60) NOT NULL DEFAULT '',
+                `enclosure_type` VARCHAR(60) NOT NULL DEFAULT '',
+                `frost_protection` VARCHAR(60) NOT NULL DEFAULT '',
+                `deleted_at` DATETIME NULL DEFAULT NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `category_idx` (`category`),
+                KEY `farm_idx` (`farm_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
 
@@ -265,6 +289,16 @@ SQL);
             'rest_since' => "ALTER TABLE `$features` ADD COLUMN `rest_since` DATE NULL DEFAULT NULL AFTER `rest_days`",
             'pasture_cover' => "ALTER TABLE `$features` ADD COLUMN `pasture_cover` DOUBLE NULL DEFAULT NULL AFTER `rest_since`",
             'cover_date' => "ALTER TABLE `$features` ADD COLUMN `cover_date` DATE NULL DEFAULT NULL AFTER `pasture_cover`",
+            'garden_status' => "ALTER TABLE `$features` ADD COLUMN `garden_status` VARCHAR(20) NOT NULL DEFAULT '' AFTER `cover_date`",
+            'bed_type' => "ALTER TABLE `$features` ADD COLUMN `bed_type` VARCHAR(40) NOT NULL DEFAULT '' AFTER `garden_status`",
+            'bed_height_cm' => "ALTER TABLE `$features` ADD COLUMN `bed_height_cm` SMALLINT UNSIGNED NULL DEFAULT NULL AFTER `bed_type`",
+            'bed_material' => "ALTER TABLE `$features` ADD COLUMN `bed_material` VARCHAR(40) NOT NULL DEFAULT '' AFTER `bed_height_cm`",
+            'sun_exposure' => "ALTER TABLE `$features` ADD COLUMN `sun_exposure` VARCHAR(40) NOT NULL DEFAULT '' AFTER `bed_material`",
+            'soil_type' => "ALTER TABLE `$features` ADD COLUMN `soil_type` VARCHAR(60) NOT NULL DEFAULT '' AFTER `sun_exposure`",
+            'soil_ph' => "ALTER TABLE `$features` ADD COLUMN `soil_ph` DECIMAL(4,2) NULL DEFAULT NULL AFTER `soil_type`",
+            'mulch' => "ALTER TABLE `$features` ADD COLUMN `mulch` VARCHAR(60) NOT NULL DEFAULT '' AFTER `soil_ph`",
+            'enclosure_type' => "ALTER TABLE `$features` ADD COLUMN `enclosure_type` VARCHAR(60) NOT NULL DEFAULT '' AFTER `mulch`",
+            'frost_protection' => "ALTER TABLE `$features` ADD COLUMN `frost_protection` VARCHAR(60) NOT NULL DEFAULT '' AFTER `enclosure_type`",
         ] as $column => $sql) {
             if (!$this->columnExists($features, $column)) {
                 $this->pdo->exec($sql);
@@ -808,6 +842,77 @@ CREATE TABLE IF NOT EXISTS `$this->rainfall` (
 SQL);
 
         $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->plantings` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `crop_type` VARCHAR(60) NOT NULL DEFAULT '',
+    `variety` VARCHAR(80) NOT NULL DEFAULT '',
+    `quantity` INT UNSIGNED NULL DEFAULT NULL,
+    `planted_on` DATE NULL DEFAULT NULL,
+    `expected_harvest_on` DATE NULL DEFAULT NULL,
+    `harvested_on` DATE NULL DEFAULT NULL,
+    `status` VARCHAR(16) NOT NULL DEFAULT 'planted',
+    `spacing_cm` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `harvest_interval_days` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+        if (!$this->columnExists($this->plantings, 'harvest_interval_days')) {
+            $this->pdo->exec("ALTER TABLE `{$this->plantings}` ADD COLUMN `harvest_interval_days` SMALLINT UNSIGNED NULL DEFAULT NULL AFTER `spacing_cm`");
+        }
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->gardenHarvests` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `planting_id` INT UNSIGNED NOT NULL,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `harvested_on` DATE NOT NULL,
+    `quantity` INT UNSIGNED NULL DEFAULT NULL,
+    `weight_kg` DECIMAL(10,2) NULL DEFAULT NULL,
+    `notes` VARCHAR(240) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `planting_idx` (`planting_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->irrigationZones` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL DEFAULT '',
+    `feature_id` INT UNSIGNED NULL DEFAULT NULL,
+    `water_asset_id` INT UNSIGNED NULL DEFAULT NULL,
+    `irrigation_type` VARCHAR(40) NOT NULL DEFAULT '',
+    `emitter_rate_lph` DOUBLE NULL DEFAULT NULL,
+    `run_minutes` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `interval_days` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `start_time` VARCHAR(5) NOT NULL DEFAULT '',
+    `active` TINYINT(1) NOT NULL DEFAULT 1,
+    `last_run_on` DATE NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
 CREATE TABLE IF NOT EXISTS `$this->plantTypes` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
@@ -827,6 +932,13 @@ CREATE TABLE IF NOT EXISTS `$this->plantTypes` (
     `companions` VARCHAR(500) NOT NULL DEFAULT '',
     `avoid_plants` VARCHAR(500) NOT NULL DEFAULT '',
     `notes` VARCHAR(1000) NOT NULL DEFAULT '',
+    `image_url` MEDIUMTEXT NULL DEFAULT NULL,
+    `mature_height_m` DOUBLE NULL DEFAULT NULL,
+    `years_to_fruit` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `years_to_maturity` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `lifespan_years` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `cut_and_come_again` TINYINT(1) NOT NULL DEFAULT 0,
+    `harvest_interval_days` SMALLINT UNSIGNED NULL DEFAULT NULL,
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -838,6 +950,21 @@ SQL);
 
         if (!$this->columnExists($this->plantTypes, 'sub_species')) {
             $this->pdo->exec("ALTER TABLE `{$this->plantTypes}` ADD COLUMN `sub_species` VARCHAR(80) NOT NULL DEFAULT '' AFTER `name`");
+        }
+        if (!$this->columnExists($this->plantTypes, 'image_url')) {
+            $this->pdo->exec("ALTER TABLE `{$this->plantTypes}` ADD COLUMN `image_url` MEDIUMTEXT NULL DEFAULT NULL AFTER `notes`");
+        }
+        foreach ([
+            'mature_height_m' => "ALTER TABLE `{$this->plantTypes}` ADD COLUMN `mature_height_m` DOUBLE NULL DEFAULT NULL AFTER `image_url`",
+            'years_to_fruit' => "ALTER TABLE `{$this->plantTypes}` ADD COLUMN `years_to_fruit` SMALLINT UNSIGNED NULL DEFAULT NULL AFTER `mature_height_m`",
+            'years_to_maturity' => "ALTER TABLE `{$this->plantTypes}` ADD COLUMN `years_to_maturity` SMALLINT UNSIGNED NULL DEFAULT NULL AFTER `years_to_fruit`",
+            'lifespan_years' => "ALTER TABLE `{$this->plantTypes}` ADD COLUMN `lifespan_years` SMALLINT UNSIGNED NULL DEFAULT NULL AFTER `years_to_maturity`",
+            'cut_and_come_again' => "ALTER TABLE `{$this->plantTypes}` ADD COLUMN `cut_and_come_again` TINYINT(1) NOT NULL DEFAULT 0 AFTER `lifespan_years`",
+            'harvest_interval_days' => "ALTER TABLE `{$this->plantTypes}` ADD COLUMN `harvest_interval_days` SMALLINT UNSIGNED NULL DEFAULT NULL AFTER `cut_and_come_again`",
+        ] as $column => $sql) {
+            if (!$this->columnExists($this->plantTypes, $column)) {
+                $this->pdo->exec($sql);
+            }
         }
 
         $this->pdo->exec(<<<SQL
@@ -2868,7 +2995,7 @@ SQL);
         return $this->feature($id);
     }
 
-    public function divideFeature(int $id, array $pieces): array
+    public function divideFeature(int $id, array $pieces, array $body = []): array
     {
         $feature = $this->feature($id);
         if (!$feature) {
@@ -2884,7 +3011,22 @@ SQL);
         $batchId = $this->beginHistoryBatch();
         $this->pdo->beginTransaction();
         try {
+            $this->lockFarmRow();
+            $feature = $this->feature($id);
+            if (!$feature) {
+                throw new FarmStoreError(404, 'Area or feature not found.');
+            }
+            $this->assertFeatureUnlocked($id);
+            if ($feature['geometry_type'] === 'line') {
+                throw new FarmStoreError(400, 'A fence cannot be divided into areas.');
+            }
+            if (count($pieces) < 2 || count($pieces) > 100) {
+                throw new FarmStoreError(400, 'Choose between 2 and 100 parts.');
+            }
+            $this->assertFresh($feature, $body);
             $created = [];
+            $piecePoints = [];
+            $pieceArea = 0.0;
             foreach ($pieces as $piece) {
                 if (!is_array($piece)) {
                     throw new FarmStoreError(400, 'Each part must be an area.');
@@ -2893,8 +3035,34 @@ SQL);
                 if ($payload['geometry_type'] !== 'polygon') {
                     throw new FarmStoreError(400, 'Each part must be an area.');
                 }
+                foreach ($payload['points'] as $point) {
+                    if (!point_in_polygon((float) $point[0], (float) $point[1], $feature['points'])
+                        && point_polygon_distance_m((float) $point[0], (float) $point[1], $feature['points']) > 1.0) {
+                        throw new FarmStoreError(400, 'Each part must stay inside the original area.');
+                    }
+                }
+                $piecePoints[] = $payload['points'];
+                $pieceArea += $payload['area_sqm'];
                 $created[] = $this->feature($this->insertFeature($payload));
             }
+            // The parts must cover the original area, with no large gap or overlap.
+            $originalArea = (float) $feature['area_sqm'];
+            if (abs($pieceArea - $originalArea) > max(1.0, $originalArea * 0.01)) {
+                throw new FarmStoreError(400, 'The parts must cover the whole area and not overlap.');
+            }
+            foreach ($piecePoints as $index => $first) {
+                $firstCentre = polygon_centroid($first);
+                foreach ($piecePoints as $otherIndex => $second) {
+                    if ($otherIndex <= $index) {
+                        continue;
+                    }
+                    if (point_in_polygon((float) $firstCentre[0], (float) $firstCentre[1], $second)
+                        || point_in_polygon((float) polygon_centroid($second)[0], (float) polygon_centroid($second)[1], $first)) {
+                        throw new FarmStoreError(400, 'The parts must cover the whole area and not overlap.');
+                    }
+                }
+            }
+            unset($piecePoints);
 
             $pieceAreas = array_map(
                 static fn (array $piece): array => [
@@ -3010,79 +3178,93 @@ SQL);
             throw new FarmStoreError(400, 'Choose two or more areas to merge.');
         }
 
-        $sources = [];
-        foreach ($ids as $id) {
-            $feature = $this->feature($id);
-            if (!$feature) {
-                throw new FarmStoreError(404, 'Area or feature not found.');
-            }
-            if ($feature['geometry_type'] === 'line') {
-                throw new FarmStoreError(400, 'A fence cannot be merged into an area.');
-            }
-            $sources[] = $feature;
-        }
-        $first = $sources[0];
-        foreach ($sources as $source) {
-            if ($source['category'] !== $first['category']) {
-                throw new FarmStoreError(400, 'Merge areas of the same type.');
-            }
-        }
-
-        // Build the outline here. The browser must not choose the new shape.
-        $outline = $this->joinAreaPoints($sources);
-        $posted = $body['points'] ?? [];
-        if (!is_array($posted) || !$this->sameRing($outline, $posted)) {
-            throw new FarmStoreError(400, 'The merged outline does not match these areas.');
-        }
-
-        // The gates of the sources move to the nearest place on the new outline.
-        $gates = [];
-        foreach ($sources as $source) {
-            foreach ($source['gates'] ?? [] as $gate) {
-                $place = perimeter_point_at($source['points'], (float) ($gate['at'] ?? 0));
-                if (!$place) {
-                    continue;
-                }
-                $at = perimeter_fraction_near($outline, $place['point']);
-                $spot = perimeter_point_at($outline, $at);
-                if (!$spot) {
-                    continue;
-                }
-                // A gate goes when the new outline no longer runs through it.
-                if (polyline_length_m([$place['point'], $spot['point']]) > (float) $gate['width']) {
-                    continue;
-                }
-                $gates[] = [
-                    'id' => (string) ($gate['id'] ?? ''),
-                    'at' => round($at, 5),
-                    'width' => $gate['width'],
-                    'swing' => $gate['swing'],
-                    'hinge' => $gate['hinge'],
-                ];
-                if (count($gates) >= 20) {
-                    break 2;
-                }
-            }
-        }
-
-        $name = trim((string) ($body['name'] ?? '')) ?: $first['name'];
-        $payload = $this->featurePayload([
-            'name' => $name,
-            'category' => $first['category'],
-            'crop_type' => $first['crop_type'],
-            'fence_type' => $first['fence_type'],
-            'asset_type' => $first['asset_type'] ?? '',
-            'irrigation_type' => $first['irrigation_type'] ?? '',
-            'water_supply_type' => $first['water_supply_type'] ?? '',
-            'color' => $first['color'],
-            'notes' => $first['notes'],
-            'points' => $outline,
-            'gates' => $gates,
-        ]);
-
-        $batchId = $this->beginHistoryBatch();
+        $batchId = '';
         $this->pdo->beginTransaction();
         try {
+            $this->lockFarmRow();
+            $sources = [];
+            foreach ($ids as $id) {
+                $feature = $this->feature($id);
+                if (!$feature) {
+                    throw new FarmStoreError(404, 'Area or feature not found.');
+                }
+                if ($feature['geometry_type'] === 'line') {
+                    throw new FarmStoreError(400, 'A fence cannot be merged into an area.');
+                }
+                $sources[] = $feature;
+            }
+            $first = $sources[0];
+            $versions = is_array($body['versions'] ?? null) ? $body['versions'] : [];
+            foreach ($sources as $source) {
+                $this->assertFeatureUnlocked((int) $source['id']);
+                if ($source['category'] !== $first['category']) {
+                    throw new FarmStoreError(400, 'Merge areas of the same type.');
+                }
+                $expected = $versions[(string) $source['id']] ?? $versions[$source['id']] ?? null;
+                if ($expected !== null && is_numeric($expected) && (int) $source['version'] !== (int) $expected) {
+                    throw new FarmStoreError(
+                        409,
+                        'This record changed in another tab or session. Reload it and try again.',
+                        'stale_version',
+                        ['current' => $source]
+                    );
+                }
+            }
+
+            $gap = is_numeric($body['gap'] ?? null) ? max(0.0, min(5.0, (float) $body['gap'])) : 0.0;
+            // Build the outline here. The browser must not choose the new shape.
+            $outline = $this->joinAreaPoints($sources, $gap);
+            $posted = $body['points'] ?? [];
+            if (!is_array($posted) || !$this->sameRing($outline, $posted)) {
+                throw new FarmStoreError(400, 'The merged outline does not match these areas.');
+            }
+
+            // The gates of the sources move to the nearest place on the new outline.
+            $gates = [];
+            foreach ($sources as $source) {
+                foreach ($source['gates'] ?? [] as $gate) {
+                    $place = perimeter_point_at($source['points'], (float) ($gate['at'] ?? 0));
+                    if (!$place) {
+                        continue;
+                    }
+                    $at = perimeter_fraction_near($outline, $place['point']);
+                    $spot = perimeter_point_at($outline, $at);
+                    if (!$spot) {
+                        continue;
+                    }
+                    // A gate goes when the new outline no longer runs through it.
+                    if (polyline_length_m([$place['point'], $spot['point']]) > (float) $gate['width']) {
+                        continue;
+                    }
+                    $gates[] = [
+                        'id' => (string) ($gate['id'] ?? ''),
+                        'at' => round($at, 5),
+                        'width' => $gate['width'],
+                        'swing' => $gate['swing'],
+                        'hinge' => $gate['hinge'],
+                    ];
+                    if (count($gates) >= 20) {
+                        break 2;
+                    }
+                }
+            }
+
+            $name = trim((string) ($body['name'] ?? '')) ?: $first['name'];
+            $payload = $this->featurePayload([
+                'name' => $name,
+                'category' => $first['category'],
+                'crop_type' => $first['crop_type'],
+                'fence_type' => $first['fence_type'],
+                'asset_type' => $first['asset_type'] ?? '',
+                'irrigation_type' => $first['irrigation_type'] ?? '',
+                'water_supply_type' => $first['water_supply_type'] ?? '',
+                'color' => $first['color'],
+                'notes' => $first['notes'],
+                'points' => $outline,
+                'gates' => $gates,
+            ] + array_intersect_key($first, array_flip(self::GARDEN_FIELDS)));
+
+            $batchId = $this->beginHistoryBatch();
             $newId = $this->insertFeature($payload);
             $moved = 0;
             $move = $this->pdo->prepare(
@@ -3117,7 +3299,9 @@ SQL);
                 'batch_id' => $batchId,
             ];
         } catch (Throwable $error) {
-            $this->endHistoryBatch();
+            if ($batchId !== '') {
+                $this->endHistoryBatch();
+            }
             if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
@@ -3129,7 +3313,7 @@ SQL);
      * Join the areas along their shared edges and return one outline.
      * It fails when the areas do not touch, do not form one ring, or overlap.
      */
-    private function joinAreaPoints(array $features): array
+    private function joinAreaPoints(array $features, float $gapMetres = 0.0): array
     {
         $rings = [];
         foreach ($features as $feature) {
@@ -3157,8 +3341,131 @@ SQL);
             $rings[] = $ring;
         }
 
+        // Work in metres from the first point so small gaps and edges are easy to measure.
+        $lat0 = $rings[0][0][0];
+        $lng0 = $rings[0][0][1];
+        $perLng = 111320.0 * max(cos(deg2rad($lat0)), 0.01);
+        $perLat = 110574.0;
+        $toXy = static fn (array $p): array => [($p[1] - $lng0) * $perLng, ($p[0] - $lat0) * $perLat];
+        $toLatLng = static fn (array $p): array => [$lat0 + $p[1] / $perLat, $lng0 + $p[0] / $perLng];
+        $xy = array_map(static fn (array $ring): array => array_map($toXy, $ring), $rings);
+        $nearXy = static fn (array $a, array $b, float $tol = 0.02): bool => hypot($a[0] - $b[0], $a[1] - $b[1]) <= $tol;
+        $closestOn = static function (array $point, array $a, array $b): array {
+            $dx = $b[0] - $a[0];
+            $dy = $b[1] - $a[1];
+            $len2 = $dx * $dx + $dy * $dy;
+            if ($len2 < 1e-12) {
+                return ['point' => [$a[0], $a[1]], 'dist' => hypot($point[0] - $a[0], $point[1] - $a[1])];
+            }
+            $t = max(0.0, min(1.0, (($point[0] - $a[0]) * $dx + ($point[1] - $a[1]) * $dy) / $len2));
+            $q = [$a[0] + $dx * $t, $a[1] + $dy * $t];
+            return ['point' => $q, 'dist' => hypot($point[0] - $q[0], $point[1] - $q[1])];
+        };
+        if ($gapMetres > 0) {
+            $targets = [];
+            foreach ($xy as $ringIndex => $ring) {
+                foreach ($ring as $pointIndex => $point) {
+                    $best = null;
+                    foreach ($xy as $otherIndex => $other) {
+                        if ($otherIndex === $ringIndex) {
+                            continue;
+                        }
+                        $otherCount = count($other);
+                        for ($i = 0; $i < $otherCount; $i += 1) {
+                            $hit = $closestOn($point, $other[$i], $other[($i + 1) % $otherCount]);
+                            if ($hit['dist'] > 0 && $hit['dist'] <= $gapMetres && ($best === null || $hit['dist'] < $best['dist'])) {
+                                $best = $hit;
+                            }
+                        }
+                    }
+                    $targets[$ringIndex][$pointIndex] = $best['point'] ?? null;
+                }
+            }
+            foreach ($xy as $ringIndex => $ring) {
+                foreach ($ring as $pointIndex => $point) {
+                    foreach ($xy as $otherIndex => $other) {
+                        if ($otherIndex === $ringIndex) {
+                            continue;
+                        }
+                        foreach ($other as $otherPointIndex => $otherPoint) {
+                            $dist = hypot($point[0] - $otherPoint[0], $point[1] - $otherPoint[1]);
+                            if ($dist > 0.001 && $dist <= $gapMetres) {
+                                $mid = [($point[0] + $otherPoint[0]) / 2, ($point[1] + $otherPoint[1]) / 2];
+                                $targets[$ringIndex][$pointIndex] = $mid;
+                                $targets[$otherIndex][$otherPointIndex] = $mid;
+                            }
+                        }
+                    }
+                }
+            }
+            foreach ($xy as $ringIndex => $ring) {
+                foreach ($ring as $pointIndex => $point) {
+                    if ($targets[$ringIndex][$pointIndex] !== null) {
+                        $xy[$ringIndex][$pointIndex] = $targets[$ringIndex][$pointIndex];
+                    }
+                }
+            }
+        }
+        $dedupe = static function (array $ring): array {
+            $out = [];
+            foreach ($ring as $point) {
+                $last = $out ? $out[count($out) - 1] : null;
+                if ($last && hypot($last[0] - $point[0], $last[1] - $point[1]) <= 0.002) {
+                    continue;
+                }
+                $out[] = $point;
+            }
+            if (count($out) > 1 && hypot($out[0][0] - $out[count($out) - 1][0], $out[0][1] - $out[count($out) - 1][1]) <= 0.002) {
+                array_pop($out);
+            }
+            return $out;
+        };
+        $xy = array_map($dedupe, $xy);
+        // Split each edge where a corner of another area lies on it.
+        $split = [];
+        foreach ($xy as $ringIndex => $ring) {
+            $out = [];
+            $ringCount = count($ring);
+            for ($i = 0; $i < $ringCount; $i += 1) {
+                $a = $ring[$i];
+                $b = $ring[($i + 1) % $ringCount];
+                $out[] = $a;
+                $hits = [];
+                $dx = $b[0] - $a[0];
+                $dy = $b[1] - $a[1];
+                $len2 = $dx * $dx + $dy * $dy;
+                if ($len2 >= 1e-12) {
+                    foreach ($xy as $otherIndex => $other) {
+                        if ($otherIndex === $ringIndex) {
+                            continue;
+                        }
+                        foreach ($other as $point) {
+                            $t = (($point[0] - $a[0]) * $dx + ($point[1] - $a[1]) * $dy) / $len2;
+                            if ($t <= 0.02 || $t >= 0.98) {
+                                continue;
+                            }
+                            $dist = hypot($point[0] - ($a[0] + $dx * $t), $point[1] - ($a[1] + $dy * $t));
+                            if ($dist <= 0.05) {
+                                $hits[] = ['t' => $t, 'point' => [$point[0], $point[1]]];
+                            }
+                        }
+                    }
+                }
+                usort($hits, static fn (array $x, array $y): int => $x['t'] <=> $y['t']);
+                foreach ($hits as $hit) {
+                    $last = $out[count($out) - 1];
+                    if (hypot($last[0] - $hit['point'][0], $last[1] - $hit['point'][1]) <= 0.001) {
+                        continue;
+                    }
+                    $out[] = $hit['point'];
+                }
+            }
+            $split[] = $out;
+        }
+        $xy = $split;
+
         $edges = [];
-        foreach ($rings as $index => $ring) {
+        foreach ($xy as $index => $ring) {
             $count = count($ring);
             for ($i = 0; $i < $count; $i += 1) {
                 $edges[] = [$index, $ring[$i], $ring[($i + 1) % $count]];
@@ -3176,29 +3483,45 @@ SQL);
                 if ($used[$j] || $j === $i || $otherRing === $ringIndex) {
                     continue;
                 }
-                if ($this->nearPoint($start, $otherEnd) && $this->nearPoint($end, $otherStart)) {
+                if ($nearXy($start, $otherEnd) && $nearXy($end, $otherStart)) {
                     $used[$i] = true;
                     $used[$j] = true;
                     $matched = true;
                     break;
                 }
             }
-            if (!$matched) {
-                $kept[] = [$start, $end];
+            if ($matched) {
+                continue;
             }
+            foreach ($edges as $j => [$otherRing, $otherStart, $otherEnd]) {
+                if ($used[$j] || $j === $i || $otherRing === $ringIndex) {
+                    continue;
+                }
+                if ($nearXy($start, $otherStart) && $nearXy($end, $otherEnd)) {
+                    throw new FarmStoreError(400, 'These areas overlap. Move a point so they only touch, then merge.');
+                }
+            }
+            $kept[] = [$start, $end];
         }
 
         if (!$kept || count($kept) === count($edges)) {
-            throw new FarmStoreError(400, 'These areas do not share an edge. Only areas that touch along a full edge can merge.');
+            throw new FarmStoreError(
+                400,
+                $gapMetres > 0
+                    ? 'These areas do not touch. Increase the gap to close, or move a point so they share an edge.'
+                    : 'These areas do not share an edge. Increase the gap to close, or move a point so they touch.'
+            );
         }
 
         $first = array_shift($kept);
-        $outline = [$first[0], $first[1]];
-        while ($kept) {
-            $end = $outline[count($outline) - 1];
+        $outlineXy = [$first[0], $first[1]];
+        $guard = 0;
+        while ($kept && $guard < count($edges) + 2) {
+            $guard += 1;
+            $end = $outlineXy[count($outlineXy) - 1];
             $found = null;
             foreach ($kept as $index => [$start]) {
-                if ($this->nearPoint($start, $end)) {
+                if ($nearXy($start, $end)) {
                     $found = $index;
                     break;
                 }
@@ -3208,17 +3531,18 @@ SQL);
             }
             [, $point] = $kept[$found];
             array_splice($kept, $found, 1);
-            $outline[] = $point;
-            if ($this->nearPoint($point, $outline[0])) {
+            $outlineXy[] = $point;
+            if ($nearXy($point, $outlineXy[0])) {
                 break;
             }
         }
-        if (count($outline) > 1 && $this->nearPoint($outline[0], $outline[count($outline) - 1])) {
-            array_pop($outline);
+        if (count($outlineXy) > 1 && $nearXy($outlineXy[0], $outlineXy[count($outlineXy) - 1])) {
+            array_pop($outlineXy);
         }
-        if ($kept || count($outline) < 3) {
-            throw new FarmStoreError(400, 'These areas do not join into one shape.');
+        if ($kept || count($outlineXy) < 3) {
+            throw new FarmStoreError(400, 'These areas do not join into one shape. Corner-only contacts need a shared edge.');
         }
+        $outline = array_map($toLatLng, $outlineXy);
 
         $total = 0.0;
         foreach ($rings as $ring) {
@@ -3226,7 +3550,7 @@ SQL);
         }
         $joined = polygon_area_sqm($outline);
         if (abs($joined - $total) > max(1.0, $total * 0.01)) {
-            throw new FarmStoreError(400, 'These areas overlap or leave a gap. Merge areas that share one edge.');
+            throw new FarmStoreError(400, 'These areas overlap or leave a gap. Move a point so they share an edge, or set a gap to close.');
         }
 
         return $outline;
@@ -3270,9 +3594,12 @@ SQL);
         return abs($a[0] - $b[0]) < 5e-6 && abs($a[1] - $b[1]) < 5e-6;
     }
 
-    /** Move the records and photos of one area to another area. */
+    /** Move the records, photos, reminders, rain and movements of one area to another area. */
     private function moveAreaExtras(int $fromId, int $toId): void
     {
+        if ($fromId === $toId || $fromId <= 0 || $toId <= 0) {
+            return;
+        }
         $stmt = $this->pdo->prepare(
             "UPDATE `{$this->records}` SET feature_id = ? WHERE farm_id = ? AND feature_id = ?"
         );
@@ -3282,19 +3609,61 @@ SQL);
              WHERE farm_id = ? AND entity_type = 'feature' AND entity_id = ?"
         );
         $stmt->execute([$toId, $this->farmId, $fromId]);
+        if ($this->tableExists($this->reminders)) {
+            $stmt = $this->pdo->prepare(
+                "UPDATE `{$this->reminders}` SET entity_id = ?
+                 WHERE farm_id = ? AND entity_type = 'feature' AND entity_id = ?"
+            );
+            $stmt->execute([$toId, $this->farmId, $fromId]);
+        }
+        if ($this->tableExists($this->rainfall)) {
+            $stmt = $this->pdo->prepare(
+                "UPDATE `{$this->rainfall}` SET area_id = ? WHERE farm_id = ? AND area_id = ?"
+            );
+            $stmt->execute([$toId, $this->farmId, $fromId]);
+        }
+        if ($this->tableExists($this->animalMovements)) {
+            foreach (['from_area_id', 'to_area_id'] as $column) {
+                $stmt = $this->pdo->prepare(
+                    "UPDATE `{$this->animalMovements}` SET `$column` = ? WHERE farm_id = ? AND `$column` = ?"
+                );
+                $stmt->execute([$toId, $this->farmId, $fromId]);
+            }
+        }
+        foreach ([$this->plantings, $this->gardenHarvests, $this->irrigationZones] as $table) {
+            if ($this->tableExists($table)) {
+                $stmt = $this->pdo->prepare(
+                    "UPDATE `{$table}` SET feature_id = ? WHERE farm_id = ? AND feature_id = ?"
+                );
+                $stmt->execute([$toId, $this->farmId, $fromId]);
+            }
+        }
+        if ($this->tableExists($this->irrigationZones)) {
+            $stmt = $this->pdo->prepare(
+                "UPDATE `{$this->irrigationZones}` SET water_asset_id = ? WHERE farm_id = ? AND water_asset_id = ?"
+            );
+            $stmt->execute([$toId, $this->farmId, $fromId]);
+        }
     }
 
     public function updateFeature(int $id, array $body): array
     {
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+        $this->lockFarmRow();
         $existing = $this->feature($id);
         if (!$existing) {
             throw new FarmStoreError(404, 'Area or feature not found.');
         }
+        $this->assertFeatureUnlocked($id);
         $this->assertFresh($existing, $body);
         $payload = $this->featurePayload($body, $existing);
 
         $changes = [];
-        foreach (['name', 'category', 'crop_type', 'fence_type', 'asset_type', 'irrigation_type', 'water_supply_type', 'color', 'notes', 'planted_on', 'harvest_on', 'gates', 'grazing_days', 'rest_days', 'pasture_cover', 'cover_date'] as $field) {
+        foreach (['name', 'category', 'crop_type', 'fence_type', 'asset_type', 'irrigation_type', 'water_supply_type', 'color', 'notes', 'planted_on', 'harvest_on', 'gates', 'grazing_days', 'rest_days', 'pasture_cover', 'cover_date', 'bed_type', 'bed_height_cm', 'bed_material', 'sun_exposure', 'soil_type', 'soil_ph', 'mulch', 'enclosure_type', 'frost_protection', 'garden_status'] as $field) {
             $changed = $field === 'gates'
                 ? $existing[$field] !== (json_decode((string) $payload[$field], true) ?: [])
                 : (string) $existing[$field] !== (string) $payload[$field];
@@ -3309,7 +3678,10 @@ SQL);
                 name = ?, category = ?, geometry_type = ?, crop_type = ?, planted_on = ?, harvest_on = ?, fence_type = ?, asset_type = ?,
                 irrigation_type = ?, water_supply_type = ?,
                 color = ?, notes = ?, points = ?, gates = ?, area_sqm = ?, length_m = ?, svg = ?,
-                grazing_days = ?, rest_days = ?, pasture_cover = ?, cover_date = ?, version = version + 1
+                grazing_days = ?, rest_days = ?, pasture_cover = ?, cover_date = ?,
+                bed_type = ?, bed_height_cm = ?, bed_material = ?, sun_exposure = ?, soil_type = ?,
+                soil_ph = ?, mulch = ?, enclosure_type = ?, frost_protection = ?, garden_status = ?,
+                version = version + 1
              WHERE id = ? AND farm_id = ?"
         );
         $stmt->execute([
@@ -3334,9 +3706,23 @@ SQL);
             $payload['rest_days'],
             $payload['pasture_cover'],
             $payload['cover_date'],
+            $payload['bed_type'] ?? '',
+            $payload['bed_height_cm'] ?? null,
+            $payload['bed_material'] ?? '',
+            $payload['sun_exposure'] ?? '',
+            $payload['soil_type'] ?? '',
+            $payload['soil_ph'] ?? null,
+            $payload['mulch'] ?? '',
+            $payload['enclosure_type'] ?? '',
+            $payload['frost_protection'] ?? '',
+            $payload['garden_status'] ?? '',
             $id,
             $this->farmId,
         ]);
+        if ($payload['category'] === 'tree' && !empty($existing['rest_since'])) {
+            $clearRest = $this->pdo->prepare("UPDATE `{$this->features}` SET rest_since = NULL WHERE id = ? AND farm_id = ?");
+            $clearRest->execute([$id, $this->farmId]);
+        }
 
         $summary = [];
         if ($changes) {
@@ -3350,7 +3736,16 @@ SQL);
             $this->log('feature', $id, 'update', implode('. ', $summary) . '.', $details ?: null);
         }
 
+        if ($ownTransaction) {
+            $this->pdo->commit();
+        }
         return $this->feature($id);
+        } catch (Throwable $error) {
+            if ($ownTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
     }
 
     /** Save several features as one transaction: all changes save, or none do. */
@@ -3415,7 +3810,8 @@ SQL);
         }
 
         $stmt = $this->pdo->prepare(
-            "UPDATE `{$this->livestock}` SET area_id = NULL WHERE area_id = ? AND farm_id = ? AND deleted_at IS NULL"
+            "UPDATE `{$this->livestock}` SET area_id = NULL, version = version + 1
+             WHERE area_id = ? AND farm_id = ? AND deleted_at IS NULL"
         );
         $stmt->execute([$id, $this->farmId]);
         $moved = $stmt->rowCount();
@@ -3443,18 +3839,38 @@ SQL);
         return $this->feature($id);
     }
 
-    public function purgeFeature(int $id, bool $quiet = false): void
+    public function purgeFeature(int $id, bool $quiet = false, int $moveTo = 0): void
     {
-        $feature = $this->feature($id, true);
-        if (!$feature) {
-            throw new FarmStoreError(404, 'Area or feature not found.');
-        }
-        $this->removePhotoFilesForEntity('feature', $id);
-        $stmt = $this->pdo->prepare("DELETE FROM `{$this->features}` WHERE id = ? AND farm_id = ?");
-        $stmt->execute([$id, $this->farmId]);
-        if (!$quiet) {
-            $this->log('feature', $id, 'purge', 'Permanently deleted ' . $feature['name'] . '.');
-        }
+        $this->withFarmLock(function () use ($id, $quiet, $moveTo): void {
+            $feature = $this->feature($id, true);
+            if (!$feature) {
+                throw new FarmStoreError(404, 'Area or feature not found.');
+            }
+            if ($moveTo > 0 && $moveTo !== $id) {
+                $target = $this->feature($moveTo, true);
+                if (!$target) {
+                    throw new FarmStoreError(404, 'The area to move records to was not found.');
+                }
+                $this->moveAreaExtras($id, $moveTo);
+            }
+            $this->removePhotoFilesForEntity('feature', $id);
+            foreach ([$this->plantings, $this->gardenHarvests, $this->irrigationZones] as $table) {
+                if ($this->tableExists($table)) {
+                    $stmt = $this->pdo->prepare("DELETE FROM `{$table}` WHERE farm_id = ? AND feature_id = ?");
+                    $stmt->execute([$this->farmId, $id]);
+                }
+            }
+            if ($this->tableExists($this->irrigationZones)) {
+                $stmt = $this->pdo->prepare("UPDATE `{$this->irrigationZones}` SET water_asset_id = NULL WHERE farm_id = ? AND water_asset_id = ?");
+                $stmt->execute([$this->farmId, $id]);
+            }
+            $stmt = $this->pdo->prepare("DELETE FROM `{$this->features}` WHERE id = ? AND farm_id = ?");
+            $stmt->execute([$id, $this->farmId]);
+            $this->removeFeatureLock($id);
+            if (!$quiet) {
+                $this->log('feature', $id, 'purge', 'Permanently deleted ' . $feature['name'] . '.');
+            }
+        });
     }
 
     private function featurePayload(array $body, ?array $existing = null): array
@@ -3506,6 +3922,9 @@ SQL);
         if ($isLine && $fenceType === '') {
             $fenceType = 'Electric';
         }
+        if ($category === 'tree') {
+            $fenceType = '';
+        }
 
         $assetType = array_key_exists('asset_type', $body)
             ? mb_substr(trim((string) $body['asset_type']), 0, 40)
@@ -3529,11 +3948,51 @@ SQL);
             $waterSupplyType = '';
         }
 
-        // The crop dates belong to a crop or a garden bed, not a fence line.
+        // Garden details belong to a garden area only.
+        $gardenText = function (string $field, int $max) use ($body, $existing, $category, $isLine): string {
+            if ($category !== 'garden' || $isLine) {
+                return '';
+            }
+            $value = array_key_exists($field, $body) ? $body[$field] : ($existing[$field] ?? '');
+            return mb_substr(trim((string) $value), 0, $max);
+        };
+        $bedType = $gardenText('bed_type', 40);
+        $bedMaterial = $gardenText('bed_material', 40);
+        $sunExposure = $gardenText('sun_exposure', 40);
+        $soilType = $gardenText('soil_type', 60);
+        $mulch = $gardenText('mulch', 60);
+        $enclosureType = $gardenText('enclosure_type', 60);
+        $frostProtection = $gardenText('frost_protection', 60);
+        $gardenStatus = $gardenText('garden_status', 20);
+        if (!in_array($gardenStatus, ['', 'planted', 'growing', 'resting', 'fallow'], true)) {
+            $gardenStatus = '';
+        }
+        $rawBedHeight = $category === 'garden' && !$isLine
+            ? (array_key_exists('bed_height_cm', $body) ? $body['bed_height_cm'] : ($existing['bed_height_cm'] ?? null))
+            : null;
+        if ($rawBedHeight === null || $rawBedHeight === '') {
+            $bedHeight = null;
+        } elseif (!is_numeric($rawBedHeight) || (float) $rawBedHeight < 0 || (float) $rawBedHeight > 500) {
+            throw new FarmStoreError(400, 'Bed height must be from 0 to 500 cm.');
+        } else {
+            $bedHeight = (int) round((float) $rawBedHeight);
+        }
+        $rawSoilPh = $category === 'garden' && !$isLine
+            ? (array_key_exists('soil_ph', $body) ? $body['soil_ph'] : ($existing['soil_ph'] ?? null))
+            : null;
+        if ($rawSoilPh === null || $rawSoilPh === '') {
+            $soilPh = null;
+        } elseif (!is_numeric($rawSoilPh) || (float) $rawSoilPh < 0 || (float) $rawSoilPh > 14) {
+            throw new FarmStoreError(400, 'Soil pH must be from 0 to 14.');
+        } else {
+            $soilPh = round((float) $rawSoilPh, 2);
+        }
+
+        // A tree keeps its planted date; the harvest date belongs to a crop or a garden bed.
         $plantedOn = $isLine ? null : $this->dateField($body, 'planted_on', $existing);
-        $harvestOn = $isLine ? null : $this->dateField($body, 'harvest_on', $existing);
-        // Gates sit on the boundary of an area, or on a fence line.
-        $gates = $this->gatesField($body, $existing);
+        $harvestOn = $isLine || $category === 'tree' ? null : $this->dateField($body, 'harvest_on', $existing);
+        // Gates sit on the boundary of an area, or on a fence line, not on a tree.
+        $gates = $category === 'tree' ? [] : $this->gatesField($body, $existing);
 
         $notes = array_key_exists('notes', $body)
             ? mb_substr((string) $body['notes'], 0, 2000)
@@ -3551,6 +4010,12 @@ SQL);
             $pastureCover = round((float) $rawCover, 1);
         }
         $coverDate = $isLine || $pastureCover === null ? null : $this->dateField($body, 'cover_date', $existing);
+        if ($category === 'tree') {
+            $grazingDays = null;
+            $restDays = null;
+            $pastureCover = null;
+            $coverDate = null;
+        }
 
         return [
             'name' => $name,
@@ -3563,6 +4028,16 @@ SQL);
             'asset_type' => $assetType,
             'irrigation_type' => $irrigationType,
             'water_supply_type' => $waterSupplyType,
+            'bed_type' => $bedType,
+            'bed_height_cm' => $bedHeight,
+            'bed_material' => $bedMaterial,
+            'sun_exposure' => $sunExposure,
+            'soil_type' => $soilType,
+            'soil_ph' => $soilPh,
+            'mulch' => $mulch,
+            'enclosure_type' => $enclosureType,
+            'frost_protection' => $frostProtection,
+            'garden_status' => $gardenStatus,
             'color' => $color,
             'notes' => $notes,
             'points' => $points,
@@ -3763,6 +4238,9 @@ SQL);
         if (!is_array($value) || count($value) < ($line ? 2 : 3)) {
             throw new FarmStoreError(400, $line ? 'A fence needs at least 2 points.' : 'An area needs at least 3 points.');
         }
+        if (count($value) > 500) {
+            throw new FarmStoreError(400, 'A shape can have 500 points or fewer.');
+        }
         $points = [];
         foreach ($value as $pair) {
             if (!is_array($pair) || count($pair) < 2) {
@@ -3770,10 +4248,14 @@ SQL);
             }
             $lat = filter_var($pair[0], FILTER_VALIDATE_FLOAT);
             $lng = filter_var($pair[1], FILTER_VALIDATE_FLOAT);
-            if ($lat === false || $lng === false || abs($lat) > 90 || abs($lng) > 180) {
+            if ($lat === false || $lng === false || abs($lat) > 85 || abs($lng) > 180) {
                 throw new FarmStoreError(400, 'A point is out of range.');
             }
             $points[] = [(float) $lat, (float) $lng];
+        }
+        $problem = shape_problem($points, !$line);
+        if ($problem !== null) {
+            throw new FarmStoreError(400, $problem);
         }
         return $points;
     }
@@ -3782,8 +4264,8 @@ SQL);
     {
         $stmt = $this->pdo->prepare(
             "INSERT INTO `{$this->features}`
-                (farm_id, name, category, geometry_type, crop_type, planted_on, harvest_on, fence_type, asset_type, irrigation_type, water_supply_type, color, notes, points, gates, area_sqm, length_m, svg, grazing_days, rest_days, pasture_cover, cover_date)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                (farm_id, name, category, geometry_type, crop_type, planted_on, harvest_on, fence_type, asset_type, irrigation_type, water_supply_type, color, notes, points, gates, area_sqm, length_m, svg, grazing_days, rest_days, pasture_cover, cover_date, bed_type, bed_height_cm, bed_material, sun_exposure, soil_type, soil_ph, mulch, enclosure_type, frost_protection, garden_status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $stmt->execute([
             $this->farmId,
@@ -3808,6 +4290,16 @@ SQL);
             $payload['rest_days'] ?? null,
             $payload['pasture_cover'] ?? null,
             $payload['cover_date'] ?? null,
+            $payload['bed_type'] ?? '',
+            $payload['bed_height_cm'] ?? null,
+            $payload['bed_material'] ?? '',
+            $payload['sun_exposure'] ?? '',
+            $payload['soil_type'] ?? '',
+            $payload['soil_ph'] ?? null,
+            $payload['mulch'] ?? '',
+            $payload['enclosure_type'] ?? '',
+            $payload['frost_protection'] ?? '',
+            $payload['garden_status'] ?? '',
         ]);
         return (int) $this->pdo->lastInsertId();
     }
@@ -4204,8 +4696,8 @@ SQL);
         $stmt->execute([$id, $this->farmId]);
 
         if ($animal['area_id'] !== null && !$this->feature($animal['area_id'])) {
-            $clear = $this->pdo->prepare("UPDATE `{$this->livestock}` SET area_id = NULL WHERE id = ?");
-            $clear->execute([$id]);
+            $clear = $this->pdo->prepare("UPDATE `{$this->livestock}` SET area_id = NULL WHERE id = ? AND farm_id = ?");
+            $clear->execute([$id, $this->farmId]);
         }
         $this->log('animal', $id, 'restore', 'Restored ' . $this->animalLabel($animal) . ' from the bin.');
         return $this->animal($id);
@@ -8282,6 +8774,9 @@ SQL);
             'feed_stock' => $this->feedStock(),
             'animal_movements' => $this->animalMovements(),
             'rainfall' => $this->rainfall(),
+            'garden_plantings' => $this->gardenPlantings(),
+            'garden_harvests' => $this->gardenHarvests(),
+            'irrigation_zones' => $this->irrigationZones(),
             'plant_types' => $this->plantTypes(),
             'plant_groups' => $this->plantGroups(),
             'history' => $history,
@@ -8578,6 +9073,9 @@ SQL);
             'animal_records' => $count($this->animalRecords, true),
             'animal_movements' => $count($this->animalMovements, false),
             'rainfall' => $count($this->rainfall, false),
+            'garden_plantings' => $count($this->plantings, false),
+            'garden_harvests' => $count($this->gardenHarvests, false),
+            'irrigation_zones' => $count($this->irrigationZones, false),
             'plant_types' => $count($this->plantTypes, false),
             'plant_groups' => $count($this->plantGroups, false),
             'treatment_rules' => $count($this->treatmentRules, false),
@@ -8612,6 +9110,9 @@ SQL);
             'animal_records' => is_array($payload['animal_records'] ?? null) ? count($payload['animal_records']) : 0,
             'animal_movements' => is_array($payload['animal_movements'] ?? null) ? count($payload['animal_movements']) : 0,
             'rainfall' => is_array($payload['rainfall'] ?? null) ? count($payload['rainfall']) : 0,
+            'garden_plantings' => is_array($payload['garden_plantings'] ?? null) ? count($payload['garden_plantings']) : 0,
+            'garden_harvests' => is_array($payload['garden_harvests'] ?? null) ? count($payload['garden_harvests']) : 0,
+            'irrigation_zones' => is_array($payload['irrigation_zones'] ?? null) ? count($payload['irrigation_zones']) : 0,
             'plant_types' => is_array($payload['plant_types'] ?? null) ? count($payload['plant_types']) : 0,
             'plant_groups' => is_array($payload['plant_groups'] ?? null) ? count($payload['plant_groups']) : 0,
             'treatment_rules' => is_array($payload['treatment_rules'] ?? null) ? count($payload['treatment_rules']) : 0,
@@ -8659,6 +9160,9 @@ SQL);
         $feedStock = is_array($payload['feed_stock'] ?? null) ? $payload['feed_stock'] : [];
         $movements = is_array($payload['animal_movements'] ?? null) ? $payload['animal_movements'] : [];
         $rainfall = is_array($payload['rainfall'] ?? null) ? $payload['rainfall'] : [];
+        $plantings = is_array($payload['garden_plantings'] ?? null) ? $payload['garden_plantings'] : [];
+        $gardenHarvests = is_array($payload['garden_harvests'] ?? null) ? $payload['garden_harvests'] : [];
+        $irrigationZones = is_array($payload['irrigation_zones'] ?? null) ? $payload['irrigation_zones'] : [];
         $plantTypes = is_array($payload['plant_types'] ?? null) ? $payload['plant_types'] : [];
         $plantGroups = is_array($payload['plant_groups'] ?? null) ? $payload['plant_groups'] : [];
         $historyRows = is_array($payload['history'] ?? null) ? $payload['history'] : [];
@@ -8677,7 +9181,7 @@ SQL);
             if ($farmSettings) {
                 $this->updateFarm($this->farmId, $farmSettings);
             }
-            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
+            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall, $this->gardenHarvests, $this->plantings, $this->irrigationZones, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
                 $clear = $this->pdo->prepare("DELETE FROM `{$clearTable}` WHERE farm_id = ?");
                 $clear->execute([$this->farmId]);
             }
@@ -8708,6 +9212,7 @@ SQL);
             $reminderIdByOld = [];
             $reminderProofByOld = [];
             $animalRecordIdByOld = [];
+            $plantingIdByOld = [];
             $featureCount = 0;
             foreach ($features as $feature) {
                 if (!is_array($feature)) {
@@ -9076,6 +9581,94 @@ SQL);
                     continue;
                 }
             }
+            $mapArea = static function ($oldId) use ($featureIdByOld, $oldIdToName, $areaByName): ?int {
+                if ($oldId === null || $oldId === '' || !is_numeric($oldId)) {
+                    return null;
+                }
+                $oldId = (int) $oldId;
+                if (isset($featureIdByOld[$oldId])) {
+                    return $featureIdByOld[$oldId];
+                }
+                if (isset($oldIdToName[$oldId])) {
+                    return $areaByName[mb_strtolower($oldIdToName[$oldId])] ?? null;
+                }
+                return null;
+            };
+            $plantingCount = 0;
+            foreach ($plantings as $planting) {
+                if (!is_array($planting)) {
+                    continue;
+                }
+                $featureId = $mapArea($planting['feature_id'] ?? null);
+                if ($featureId === null) {
+                    continue;
+                }
+                try {
+                    $created = $this->createGardenPlanting([
+                        'feature_id' => $featureId,
+                        'crop_type' => $planting['crop_type'] ?? '',
+                        'variety' => $planting['variety'] ?? '',
+                        'quantity' => $planting['quantity'] ?? null,
+                        'planted_on' => $planting['planted_on'] ?? null,
+                        'expected_harvest_on' => $planting['expected_harvest_on'] ?? null,
+                        'harvested_on' => $planting['harvested_on'] ?? null,
+                        'status' => $planting['status'] ?? 'planted',
+                        'spacing_cm' => $planting['spacing_cm'] ?? null,
+                        'harvest_interval_days' => $planting['harvest_interval_days'] ?? null,
+                        'notes' => $planting['notes'] ?? '',
+                    ]);
+                    $plantingIdByOld[(int) ($planting['id'] ?? 0)] = (int) ($created['id'] ?? 0);
+                    $plantingCount += 1;
+                } catch (Throwable) {
+                    continue;
+                }
+            }
+            $harvestCount = 0;
+            foreach ($gardenHarvests as $harvest) {
+                if (!is_array($harvest)) {
+                    continue;
+                }
+                $newPlantingId = $plantingIdByOld[(int) ($harvest['planting_id'] ?? 0)] ?? 0;
+                if ($newPlantingId <= 0) {
+                    continue;
+                }
+                try {
+                    $this->createGardenHarvest([
+                        'planting_id' => $newPlantingId,
+                        'harvested_on' => $harvest['harvested_on'] ?? null,
+                        'quantity' => $harvest['quantity'] ?? null,
+                        'weight_kg' => $harvest['weight_kg'] ?? null,
+                        'notes' => $harvest['notes'] ?? '',
+                    ]);
+                    $harvestCount += 1;
+                } catch (Throwable) {
+                    continue;
+                }
+            }
+            $zoneCount = 0;
+            foreach ($irrigationZones as $zone) {
+                if (!is_array($zone)) {
+                    continue;
+                }
+                try {
+                    $this->createIrrigationZone([
+                        'name' => $zone['name'] ?? '',
+                        'feature_id' => $mapArea($zone['feature_id'] ?? null),
+                        'water_asset_id' => $mapArea($zone['water_asset_id'] ?? null),
+                        'irrigation_type' => $zone['irrigation_type'] ?? '',
+                        'emitter_rate_lph' => $zone['emitter_rate_lph'] ?? null,
+                        'run_minutes' => $zone['run_minutes'] ?? null,
+                        'interval_days' => $zone['interval_days'] ?? null,
+                        'start_time' => $zone['start_time'] ?? '',
+                        'active' => $zone['active'] ?? true,
+                        'last_run_on' => $zone['last_run_on'] ?? null,
+                        'notes' => $zone['notes'] ?? '',
+                    ]);
+                    $zoneCount += 1;
+                } catch (Throwable) {
+                    continue;
+                }
+            }
             $plantGroupCount = 0;
             foreach ($plantGroups as $plantGroup) {
                 if (!is_array($plantGroup)) {
@@ -9147,7 +9740,7 @@ SQL);
                 'reminder' => $reminderIdByOld,
                 'animal_record' => $animalRecordIdByOld,
             ]);
-            $this->log('farm', $this->farmId, 'restore', "Restored a backup: {$featureCount} features, {$animalCount} animals, {$animalRecordCount} animal records, {$reminderCount} reminders, {$ruleCount} rules, {$rainCount} rain records, {$plantTypeCount} plant types, {$plantGroupCount} plant groups, {$movementCount} movements, {$historyCount} history changes.");
+            $this->log('farm', $this->farmId, 'restore', "Restored a backup: {$featureCount} features, {$animalCount} animals, {$animalRecordCount} animal records, {$reminderCount} reminders, {$ruleCount} rules, {$rainCount} rain records, {$plantingCount} plantings, {$zoneCount} irrigation zones, {$plantTypeCount} plant types, {$plantGroupCount} plant groups, {$movementCount} movements, {$historyCount} history changes.");
             $this->pdo->commit();
             $this->endHistoryBatch();
         } catch (Throwable $error) {
@@ -12671,6 +13264,13 @@ SQL);
             'companions' => (string) $row['companions'],
             'avoid_plants' => (string) $row['avoid_plants'],
             'notes' => (string) $row['notes'],
+            'image_url' => (string) ($row['image_url'] ?? ''),
+            'mature_height_m' => ($row['mature_height_m'] ?? null) === null ? null : (float) $row['mature_height_m'],
+            'years_to_fruit' => ($row['years_to_fruit'] ?? null) === null ? null : (int) $row['years_to_fruit'],
+            'years_to_maturity' => ($row['years_to_maturity'] ?? null) === null ? null : (int) $row['years_to_maturity'],
+            'lifespan_years' => ($row['lifespan_years'] ?? null) === null ? null : (int) $row['lifespan_years'],
+            'cut_and_come_again' => (bool) ($row['cut_and_come_again'] ?? false),
+            'harvest_interval_days' => ($row['harvest_interval_days'] ?? null) === null ? null : (int) $row['harvest_interval_days'],
             'version' => (int) $row['version'],
             'created_at' => $row['created_at'],
             'updated_at' => $row['updated_at'],
@@ -12718,6 +13318,26 @@ SQL);
             }
         }
         return mb_substr(implode(', ', $out), 0, $maxLength);
+    }
+
+    /** Store a plant image as a small JPEG data URL, or return an empty string. */
+    private function plantImageField(mixed $value): string
+    {
+        $text = trim((string) ($value ?? ''));
+        if ($text === '') {
+            return '';
+        }
+        if (strlen($text) > 1_500_000) {
+            throw new FarmStoreError(400, 'The plant image is too large. Choose a smaller image.');
+        }
+        try {
+            $decoded = $this->decodePhotoDataUrl($text);
+            $binary = $this->renderPhotoImage($decoded['image'], 640, 80);
+            imagedestroy($decoded['image']);
+            return 'data:image/jpeg;base64,' . base64_encode($binary);
+        } catch (Throwable) {
+            throw new FarmStoreError(400, 'Choose a JPEG, PNG or WebP image for the plant.');
+        }
     }
 
     private function plantTypeInput(array $body, ?array $existing = null): array
@@ -12773,6 +13393,24 @@ SQL);
             }
             return $text;
         };
+        $rawImage = trim((string) ($pick('image_url') ?? ''));
+        $existingImage = (string) ($existing['image_url'] ?? '');
+        $imageUrl = $rawImage === $existingImage
+            ? $existingImage
+            : $this->plantImageField($rawImage);
+        $rawHeight = trim((string) ($pick('mature_height_m') ?? ''));
+        if ($rawHeight === '') {
+            $height = null;
+        } elseif (!is_numeric($rawHeight) || (float) $rawHeight < 0.1 || (float) $rawHeight > 100) {
+            throw new FarmStoreError(400, 'Enter a full height from 0.1 to 100 metres.');
+        } else {
+            $height = round((float) $rawHeight, 1);
+        }
+        $cutAndComeAgain = in_array(strtolower(trim((string) ($pick('cut_and_come_again') ?? ''))), ['1', 'true', 'on', 'yes'], true);
+        $harvestIntervalDays = $wholeNumber($pick('harvest_interval_days'), 1, 365, 'Enter days between harvests from 1 to 365.');
+        if ($cutAndComeAgain && $harvestIntervalDays === null) {
+            throw new FarmStoreError(400, 'Enter days between harvests for cut and come again plants.');
+        }
         return [
             'name' => $name,
             'sub_species' => mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) $pick('sub_species'))), 0, 80),
@@ -12790,6 +13428,13 @@ SQL);
             'companions' => $this->plantNameList($pick('companions'), 500),
             'avoid_plants' => $this->plantNameList($pick('avoid_plants'), 500),
             'notes' => mb_substr(trim((string) $pick('notes')), 0, 1000),
+            'image_url' => $imageUrl,
+            'mature_height_m' => $height,
+            'years_to_fruit' => $wholeNumber($pick('years_to_fruit'), 1, 200, 'Enter years to fruit from 1 to 200.'),
+            'years_to_maturity' => $wholeNumber($pick('years_to_maturity'), 1, 500, 'Enter years to full size from 1 to 500.'),
+            'lifespan_years' => $wholeNumber($pick('lifespan_years'), 1, 5000, 'Enter a life span from 1 to 5000 years.'),
+            'cut_and_come_again' => $cutAndComeAgain,
+            'harvest_interval_days' => $harvestIntervalDays,
         ];
     }
 
@@ -12797,14 +13442,16 @@ SQL);
     {
         $data = $this->plantTypeInput($body);
         $stmt = $this->pdo->prepare(
-            "INSERT INTO `{$this->plantTypes}` (farm_id, name, sub_species, group_name, growing_season, regions, soil_types, soil_ph_min, soil_ph_max, water_needs, sun_needs, spacing_cm, row_spacing_cm, days_to_harvest, companions, avoid_plants, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO `{$this->plantTypes}` (farm_id, name, sub_species, group_name, growing_season, regions, soil_types, soil_ph_min, soil_ph_max, water_needs, sun_needs, spacing_cm, row_spacing_cm, days_to_harvest, companions, avoid_plants, notes, image_url, mature_height_m, years_to_fruit, years_to_maturity, lifespan_years, cut_and_come_again, harvest_interval_days)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $stmt->execute([
             $this->farmId, $data['name'], $data['sub_species'], $data['group_name'], $data['growing_season'], $data['regions'],
             $data['soil_types'], $data['soil_ph_min'], $data['soil_ph_max'], $data['water_needs'], $data['sun_needs'],
             $data['spacing_cm'], $data['row_spacing_cm'], $data['days_to_harvest'], $data['companions'],
-            $data['avoid_plants'], $data['notes'],
+            $data['avoid_plants'], $data['notes'], $data['image_url'],
+            $data['mature_height_m'], $data['years_to_fruit'], $data['years_to_maturity'], $data['lifespan_years'],
+            $data['cut_and_come_again'] ? 1 : 0, $data['harvest_interval_days'],
         ]);
         return $this->plantTypeById((int) $this->pdo->lastInsertId());
     }
@@ -12817,14 +13464,19 @@ SQL);
         $stmt = $this->pdo->prepare(
             "UPDATE `{$this->plantTypes}` SET name = ?, sub_species = ?, group_name = ?, growing_season = ?, regions = ?, soil_types = ?,
              soil_ph_min = ?, soil_ph_max = ?, water_needs = ?, sun_needs = ?, spacing_cm = ?, row_spacing_cm = ?,
-             days_to_harvest = ?, companions = ?, avoid_plants = ?, notes = ?, version = version + 1
+             days_to_harvest = ?, companions = ?, avoid_plants = ?, notes = ?, image_url = ?,
+             mature_height_m = ?, years_to_fruit = ?, years_to_maturity = ?, lifespan_years = ?,
+             cut_and_come_again = ?, harvest_interval_days = ?, version = version + 1
              WHERE id = ? AND farm_id = ?"
         );
         $stmt->execute([
             $data['name'], $data['sub_species'], $data['group_name'], $data['growing_season'], $data['regions'], $data['soil_types'],
             $data['soil_ph_min'], $data['soil_ph_max'], $data['water_needs'], $data['sun_needs'],
             $data['spacing_cm'], $data['row_spacing_cm'], $data['days_to_harvest'], $data['companions'],
-            $data['avoid_plants'], $data['notes'], $id, $this->farmId,
+            $data['avoid_plants'], $data['notes'], $data['image_url'],
+            $data['mature_height_m'], $data['years_to_fruit'], $data['years_to_maturity'], $data['lifespan_years'],
+            $data['cut_and_come_again'] ? 1 : 0, $data['harvest_interval_days'],
+            $id, $this->farmId,
         ]);
         return $this->plantTypeById($id);
     }
@@ -13114,6 +13766,685 @@ SQL);
         ];
     }
 
+    /* ------------------------------ edit locks ----------------------------- */
+
+    private const EDIT_LOCK_SECONDS = 900;
+
+    /** Lock the farm row so lock edits and feature saves run one at a time. */
+    private function lockFarmRow(): void
+    {
+        $stmt = $this->pdo->prepare("SELECT id FROM `{$this->farms}` WHERE id = ? FOR UPDATE");
+        $stmt->execute([$this->farmId]);
+        if ($stmt->fetchColumn() === false) {
+            throw new FarmStoreError(404, 'Farm not found.');
+        }
+    }
+
+    /** Run a callback in a transaction that holds the farm row lock. */
+    private function withFarmLock(callable $callback): mixed
+    {
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->lockFarmRow();
+            $result = $callback();
+            if ($ownTransaction) {
+                $this->pdo->commit();
+            }
+            return $result;
+        } catch (Throwable $error) {
+            if ($ownTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    private function lockList(): array
+    {
+        $raw = $this->metaGet('edit_locks:' . $this->farmId);
+        $list = $raw !== null ? json_decode($raw, true) : [];
+        $now = time();
+        $clean = [];
+        $seen = [];
+        $changed = $raw !== null && !is_array($list);
+        foreach (is_array($list) ? $list : [] as $lock) {
+            if (!is_array($lock)) {
+                $changed = true;
+                continue;
+            }
+            $featureId = (int) ($lock['feature_id'] ?? 0);
+            $expiresAt = (int) ($lock['expires_at'] ?? 0);
+            if ($featureId <= 0 || $expiresAt <= $now || isset($seen[$featureId])) {
+                $changed = true;
+                continue;
+            }
+            $seen[$featureId] = true;
+            $clean[] = [
+                'feature_id' => $featureId,
+                'owner' => (string) ($lock['owner'] ?? ''),
+                'name' => (string) ($lock['name'] ?? ''),
+                'locked_at' => (int) ($lock['locked_at'] ?? 0),
+                'expires_at' => $expiresAt,
+            ];
+        }
+        if ($changed || ($raw !== null && $clean === [])) {
+            $this->saveLocks($clean);
+        }
+        return array_map(
+            fn (array $lock): array => $lock + ['mine' => $lock['owner'] !== '' && $lock['owner'] === $this->actor],
+            $clean,
+        );
+    }
+
+    private function removeFeatureLock(int $featureId): void
+    {
+        $locks = $this->lockList();
+        $remaining = array_values(array_filter(
+            $locks,
+            static fn (array $lock): bool => (int) $lock['feature_id'] !== $featureId,
+        ));
+        if (count($remaining) !== count($locks)) {
+            $this->saveLocks($remaining);
+        }
+    }
+
+    private function saveLocks(array $locks): void
+    {
+        $key = 'edit_locks:' . $this->farmId;
+        if (!$locks) {
+            $this->metaDelete($key);
+            return;
+        }
+        $clean = array_map(static fn (array $lock): array => [
+            'feature_id' => (int) $lock['feature_id'],
+            'owner' => (string) $lock['owner'],
+            'name' => (string) $lock['name'],
+            'locked_at' => (int) $lock['locked_at'],
+            'expires_at' => (int) $lock['expires_at'],
+        ], array_values($locks));
+        $this->metaSet($key, json_encode($clean, JSON_UNESCAPED_SLASHES));
+    }
+
+    private function activeLockFor(int $featureId): ?array
+    {
+        foreach ($this->lockList() as $lock) {
+            if ($lock['feature_id'] === $featureId) {
+                return $lock;
+            }
+        }
+        return null;
+    }
+
+    private function assertFeatureUnlocked(int $featureId): void
+    {
+        if ($this->actor === '') {
+            return;
+        }
+        $lock = $this->activeLockFor($featureId);
+        if ($lock && $lock['owner'] !== $this->actor) {
+            throw new FarmStoreError(
+                409,
+                'This area is locked for editing by ' . ($lock['owner'] !== '' ? $lock['owner'] : 'another user') . '.',
+                'edit_locked',
+                ['lock' => $lock]
+            );
+        }
+    }
+
+    public function editLocks(): array
+    {
+        return $this->withFarmLock(fn (): array => $this->lockList());
+    }
+
+    public function acquireEditLock(int $featureId): array
+    {
+        return $this->withFarmLock(function () use ($featureId): array {
+            $feature = $this->feature($featureId);
+            if (!$feature) {
+                throw new FarmStoreError(404, 'Area or feature not found.');
+            }
+            $owner = $this->actor !== '' ? $this->actor : 'Local user';
+            $locks = $this->lockList();
+            foreach ($locks as $lock) {
+                if ($lock['feature_id'] === $featureId && $lock['owner'] !== $owner) {
+                    throw new FarmStoreError(
+                        409,
+                        'This area is locked for editing by ' . $lock['owner'] . '.',
+                        'edit_locked',
+                        ['lock' => $lock]
+                    );
+                }
+            }
+            $locks = array_values(array_filter($locks, static fn (array $lock): bool => $lock['feature_id'] !== $featureId));
+            $now = time();
+            $locks[] = [
+                'feature_id' => $featureId,
+                'owner' => $owner,
+                'name' => (string) $feature['name'],
+                'locked_at' => $now,
+                'expires_at' => $now + self::EDIT_LOCK_SECONDS,
+            ];
+            $this->saveLocks($locks);
+            return $this->activeLockFor($featureId) ?? [];
+        });
+    }
+
+    public function releaseEditLock(int $featureId, bool $force = false): array
+    {
+        return $this->withFarmLock(function () use ($featureId, $force): array {
+            $lock = $this->activeLockFor($featureId);
+            if (!$lock) {
+                return ['released' => false, 'feature_id' => $featureId];
+            }
+            if (!$force && $this->actor !== '' && $lock['owner'] !== $this->actor) {
+                throw new FarmStoreError(403, 'Only the person who locked this area or a manager can unlock it.', 'edit_locked');
+            }
+            $locks = array_values(array_filter($this->lockList(), static fn (array $item): bool => $item['feature_id'] !== $featureId));
+            $this->saveLocks($locks);
+            $this->log('feature', $featureId, 'update', 'Unlocked editing' . ($lock['owner'] !== '' ? ' from ' . $lock['owner'] : '') . '.');
+            return ['released' => true, 'feature_id' => $featureId];
+        });
+    }
+
+    /* --------------------------- garden plantings -------------------------- */
+
+    private function recordDate(mixed $value, string $label): ?string
+    {
+        $text = trim((string) ($value ?? ''));
+        if ($text === '') {
+            return null;
+        }
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $text);
+        if (!$parsed || $parsed->format('Y-m-d') !== $text) {
+            throw new FarmStoreError(400, 'Use a valid ' . $label . ' date in YYYY-MM-DD form.');
+        }
+        return $text;
+    }
+
+    private function plantingRow(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'feature_id' => (int) $row['feature_id'],
+            'feature_name' => (string) ($row['feature_name'] ?? ''),
+            'crop_type' => (string) $row['crop_type'],
+            'variety' => (string) $row['variety'],
+            'quantity' => $row['quantity'] === null ? null : (int) $row['quantity'],
+            'planted_on' => $row['planted_on'],
+            'expected_harvest_on' => $row['expected_harvest_on'],
+            'harvested_on' => $row['harvested_on'],
+            'status' => (string) $row['status'],
+            'spacing_cm' => $row['spacing_cm'] === null ? null : (int) $row['spacing_cm'],
+            'harvest_interval_days' => ($row['harvest_interval_days'] ?? null) === null ? null : (int) $row['harvest_interval_days'],
+            'notes' => (string) $row['notes'],
+            'version' => (int) $row['version'],
+            'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'],
+        ];
+    }
+
+    public function gardenPlantings(?int $featureId = null, ?string $status = null): array
+    {
+        $sql = "SELECT p.*, f.name AS feature_name FROM `{$this->plantings}` p
+                LEFT JOIN `{$this->features}` f ON f.id = p.feature_id AND f.farm_id = p.farm_id
+                WHERE p.farm_id = ?";
+        $params = [$this->farmId];
+        if ($featureId !== null && $featureId > 0) {
+            $sql .= ' AND p.feature_id = ?';
+            $params[] = $featureId;
+        }
+        if ($status !== null && $status !== '') {
+            $sql .= ' AND p.status = ?';
+            $params[] = $status;
+        }
+        $sql .= ' ORDER BY COALESCE(p.planted_on, DATE(p.created_at)) DESC, p.id DESC';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return array_map(fn (array $row): array => $this->plantingRow($row), $stmt->fetchAll());
+    }
+
+    private function gardenPlantingById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT p.*, f.name AS feature_name FROM `{$this->plantings}` p
+             LEFT JOIN `{$this->features}` f ON f.id = p.feature_id AND f.farm_id = p.farm_id
+             WHERE p.id = ? AND p.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Planting not found.');
+        }
+        return $this->plantingRow($row);
+    }
+
+    private function gardenPlantingInput(array $body, ?array $existing = null): array
+    {
+        $pick = static fn (string $key) => array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+        $featureRaw = $pick('feature_id');
+        if (!is_numeric($featureRaw) || (int) $featureRaw <= 0) {
+            throw new FarmStoreError(400, 'Choose the area for this planting.');
+        }
+        $feature = $this->feature((int) $featureRaw);
+        if (!$feature || ($feature['geometry_type'] ?? 'polygon') === 'line') {
+            throw new FarmStoreError(400, 'Choose a garden or crop area from this farm.');
+        }
+        $cropType = mb_substr(trim((string) $pick('crop_type')), 0, 60);
+        if ($cropType === '') {
+            throw new FarmStoreError(400, 'Enter the crop or plant name.');
+        }
+        $variety = mb_substr(trim((string) $pick('variety')), 0, 80);
+        $quantity = null;
+        $quantityRaw = $pick('quantity');
+        if ($quantityRaw !== null && $quantityRaw !== '') {
+            if (!is_numeric($quantityRaw) || (float) $quantityRaw < 1 || (float) $quantityRaw > 100000) {
+                throw new FarmStoreError(400, 'Enter a plant count from 1 to 100000.');
+            }
+            $quantity = (int) round((float) $quantityRaw);
+        }
+        $status = trim((string) $pick('status'));
+        if ($status === '') {
+            $status = $existing['status'] ?? 'planted';
+        }
+        if (!in_array($status, ['planned', 'planted', 'growing', 'harvested', 'removed'], true)) {
+            throw new FarmStoreError(400, 'Choose a valid planting status.');
+        }
+        $spacing = null;
+        $spacingRaw = $pick('spacing_cm');
+        if ($spacingRaw !== null && $spacingRaw !== '') {
+            if (!is_numeric($spacingRaw) || (float) $spacingRaw < 1 || (float) $spacingRaw > 1000) {
+                throw new FarmStoreError(400, 'Enter plant spacing from 1 to 1000 cm.');
+            }
+            $spacing = (int) round((float) $spacingRaw);
+        }
+        $interval = null;
+        $intervalRaw = $pick('harvest_interval_days');
+        if ($intervalRaw !== null && $intervalRaw !== '') {
+            if (!is_numeric($intervalRaw) || (float) $intervalRaw < 1 || (float) $intervalRaw > 365) {
+                throw new FarmStoreError(400, 'Enter days between picks from 1 to 365.');
+            }
+            $interval = (int) round((float) $intervalRaw);
+        }
+        return [
+            'feature_id' => (int) $featureRaw,
+            'crop_type' => $cropType,
+            'variety' => $variety,
+            'quantity' => $quantity,
+            'planted_on' => $this->recordDate($pick('planted_on'), 'planted'),
+            'expected_harvest_on' => $this->recordDate($pick('expected_harvest_on'), 'expected harvest'),
+            'harvested_on' => $this->recordDate($pick('harvested_on'), 'harvested'),
+            'status' => $status,
+            'spacing_cm' => $spacing,
+            'harvest_interval_days' => $interval,
+            'notes' => mb_substr(trim((string) $pick('notes')), 0, 500),
+        ];
+    }
+
+    public function createGardenPlanting(array $body): array
+    {
+        $data = $this->gardenPlantingInput($body);
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->plantings}` (farm_id, feature_id, crop_type, variety, quantity, planted_on, expected_harvest_on, harvested_on, status, spacing_cm, harvest_interval_days, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $data['feature_id'], $data['crop_type'], $data['variety'], $data['quantity'],
+            $data['planted_on'], $data['expected_harvest_on'], $data['harvested_on'], $data['status'],
+            $data['spacing_cm'], $data['harvest_interval_days'], $data['notes'],
+        ]);
+        $created = $this->gardenPlantingById((int) $this->pdo->lastInsertId());
+        $this->log('feature', $data['feature_id'], 'update', 'Added planting ' . $data['crop_type'] . '.');
+        return $created;
+    }
+
+    public function updateGardenPlanting(int $id, array $body): array
+    {
+        $existing = $this->gardenPlantingById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->gardenPlantingInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->plantings}` SET feature_id = ?, crop_type = ?, variety = ?, quantity = ?, planted_on = ?,
+             expected_harvest_on = ?, harvested_on = ?, status = ?, spacing_cm = ?, harvest_interval_days = ?, notes = ?, version = version + 1
+             WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['feature_id'], $data['crop_type'], $data['variety'], $data['quantity'],
+            $data['planted_on'], $data['expected_harvest_on'], $data['harvested_on'], $data['status'],
+            $data['spacing_cm'], $data['harvest_interval_days'], $data['notes'], $id, $this->farmId,
+        ]);
+        if ((int) $existing['feature_id'] !== (int) $data['feature_id']) {
+            $stmt = $this->pdo->prepare("UPDATE `{$this->gardenHarvests}` SET feature_id = ? WHERE farm_id = ? AND planting_id = ?");
+            $stmt->execute([$data['feature_id'], $this->farmId, $id]);
+        }
+        return $this->gardenPlantingById($id);
+    }
+
+    public function deleteGardenPlanting(int $id): void
+    {
+        $existing = $this->gardenPlantingById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->gardenHarvests}` WHERE farm_id = ? AND planting_id = ?");
+        $stmt->execute([$this->farmId, $id]);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->plantings}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('feature', $existing['feature_id'], 'update', 'Deleted planting ' . $existing['crop_type'] . '.');
+    }
+
+    /* ------------------------- garden harvest log ------------------------- */
+
+    private function gardenHarvestRow(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'planting_id' => (int) $row['planting_id'],
+            'feature_id' => (int) $row['feature_id'],
+            'crop_type' => (string) ($row['crop_type'] ?? ''),
+            'variety' => (string) ($row['variety'] ?? ''),
+            'feature_name' => (string) ($row['feature_name'] ?? ''),
+            'harvested_on' => (string) $row['harvested_on'],
+            'quantity' => $row['quantity'] === null ? null : (int) $row['quantity'],
+            'weight_kg' => $row['weight_kg'] === null ? null : (float) $row['weight_kg'],
+            'notes' => (string) $row['notes'],
+            'version' => (int) $row['version'],
+            'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'],
+        ];
+    }
+
+    public function gardenHarvests(?int $plantingId = null, ?int $featureId = null, ?string $from = null, ?string $to = null): array
+    {
+        $sql = "SELECT h.*, p.crop_type, p.variety, f.name AS feature_name FROM `{$this->gardenHarvests}` h
+                LEFT JOIN `{$this->plantings}` p ON p.id = h.planting_id AND p.farm_id = h.farm_id
+                LEFT JOIN `{$this->features}` f ON f.id = h.feature_id AND f.farm_id = h.farm_id
+                WHERE h.farm_id = ?";
+        $params = [$this->farmId];
+        if ($plantingId !== null && $plantingId > 0) {
+            $sql .= ' AND h.planting_id = ?';
+            $params[] = $plantingId;
+        }
+        if ($featureId !== null && $featureId > 0) {
+            $sql .= ' AND h.feature_id = ?';
+            $params[] = $featureId;
+        }
+        $fromDate = $this->recordDate($from, 'start');
+        if ($fromDate !== null) {
+            $sql .= ' AND h.harvested_on >= ?';
+            $params[] = $fromDate;
+        }
+        $toDate = $this->recordDate($to, 'end');
+        if ($toDate !== null) {
+            $sql .= ' AND h.harvested_on <= ?';
+            $params[] = $toDate;
+        }
+        $sql .= ' ORDER BY h.harvested_on DESC, h.id DESC';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return array_map(fn (array $row): array => $this->gardenHarvestRow($row), $stmt->fetchAll());
+    }
+
+    private function gardenHarvestById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT h.*, p.crop_type, p.variety, f.name AS feature_name FROM `{$this->gardenHarvests}` h
+             LEFT JOIN `{$this->plantings}` p ON p.id = h.planting_id AND p.farm_id = h.farm_id
+             LEFT JOIN `{$this->features}` f ON f.id = h.feature_id AND f.farm_id = h.farm_id
+             WHERE h.id = ? AND h.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Harvest log entry not found.');
+        }
+        return $this->gardenHarvestRow($row);
+    }
+
+    private function gardenHarvestInput(array $body, ?array $existing = null): array
+    {
+        $pick = static fn (string $key) => array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+        $plantingRaw = $pick('planting_id');
+        if (!is_numeric($plantingRaw) || (int) $plantingRaw <= 0) {
+            throw new FarmStoreError(400, 'Choose the planting for this harvest.');
+        }
+        $planting = $this->gardenPlantingById((int) $plantingRaw);
+        $date = $this->recordDate($pick('harvested_on'), 'harvest');
+        if ($date === null) {
+            throw new FarmStoreError(400, 'Choose the harvest date.');
+        }
+        $quantity = null;
+        $quantityRaw = $pick('quantity');
+        if ($quantityRaw !== null && $quantityRaw !== '') {
+            if (!is_numeric($quantityRaw) || (float) $quantityRaw < 1 || (float) $quantityRaw > 1000000) {
+                throw new FarmStoreError(400, 'Enter a picked count from 1 to 1000000.');
+            }
+            $quantity = (int) round((float) $quantityRaw);
+        }
+        $weight = null;
+        $weightRaw = $pick('weight_kg');
+        if ($weightRaw !== null && $weightRaw !== '') {
+            if (!is_numeric($weightRaw) || (float) $weightRaw < 0.01 || (float) $weightRaw > 1000000) {
+                throw new FarmStoreError(400, 'Enter a weight from 0.01 to 1000000 kg.');
+            }
+            $weight = round((float) $weightRaw, 2);
+        }
+        return [
+            'planting_id' => (int) $plantingRaw,
+            'feature_id' => (int) $planting['feature_id'],
+            'harvested_on' => $date,
+            'quantity' => $quantity,
+            'weight_kg' => $weight,
+            'notes' => mb_substr(trim((string) $pick('notes')), 0, 240),
+        ];
+    }
+
+    public function createGardenHarvest(array $body): array
+    {
+        $data = $this->gardenHarvestInput($body);
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->gardenHarvests}` (farm_id, planting_id, feature_id, harvested_on, quantity, weight_kg, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $data['planting_id'], $data['feature_id'], $data['harvested_on'],
+            $data['quantity'], $data['weight_kg'], $data['notes'],
+        ]);
+        $created = $this->gardenHarvestById((int) $this->pdo->lastInsertId());
+        $this->log('feature', $data['feature_id'], 'update', 'Logged a harvest of ' . $created['crop_type'] . '.');
+        return $created;
+    }
+
+    public function updateGardenHarvest(int $id, array $body): array
+    {
+        $existing = $this->gardenHarvestById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->gardenHarvestInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->gardenHarvests}` SET planting_id = ?, feature_id = ?, harvested_on = ?, quantity = ?, weight_kg = ?, notes = ?, version = version + 1
+             WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['planting_id'], $data['feature_id'], $data['harvested_on'], $data['quantity'],
+            $data['weight_kg'], $data['notes'], $id, $this->farmId,
+        ]);
+        return $this->gardenHarvestById($id);
+    }
+
+    public function deleteGardenHarvest(int $id): void
+    {
+        $existing = $this->gardenHarvestById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->gardenHarvests}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('feature', $existing['feature_id'], 'update', 'Deleted a harvest log for ' . $existing['crop_type'] . '.');
+    }
+
+    /* --------------------------- irrigation zones -------------------------- */
+
+    private function zoneRow(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'name' => (string) $row['name'],
+            'feature_id' => $row['feature_id'] === null ? null : (int) $row['feature_id'],
+            'feature_name' => (string) ($row['feature_name'] ?? ''),
+            'water_asset_id' => $row['water_asset_id'] === null ? null : (int) $row['water_asset_id'],
+            'water_asset_name' => (string) ($row['water_asset_name'] ?? ''),
+            'irrigation_type' => (string) $row['irrigation_type'],
+            'emitter_rate_lph' => $row['emitter_rate_lph'] === null ? null : (float) $row['emitter_rate_lph'],
+            'run_minutes' => $row['run_minutes'] === null ? null : (int) $row['run_minutes'],
+            'interval_days' => $row['interval_days'] === null ? null : (int) $row['interval_days'],
+            'start_time' => (string) $row['start_time'],
+            'active' => (bool) $row['active'],
+            'last_run_on' => $row['last_run_on'],
+            'notes' => (string) $row['notes'],
+            'version' => (int) $row['version'],
+            'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'],
+        ];
+    }
+
+    public function irrigationZones(?int $featureId = null): array
+    {
+        $sql = "SELECT z.*, f.name AS feature_name, w.name AS water_asset_name FROM `{$this->irrigationZones}` z
+                LEFT JOIN `{$this->features}` f ON f.id = z.feature_id AND f.farm_id = z.farm_id
+                LEFT JOIN `{$this->features}` w ON w.id = z.water_asset_id AND w.farm_id = z.farm_id
+                WHERE z.farm_id = ?";
+        $params = [$this->farmId];
+        if ($featureId !== null && $featureId > 0) {
+            $sql .= ' AND z.feature_id = ?';
+            $params[] = $featureId;
+        }
+        $sql .= ' ORDER BY z.active DESC, z.name ASC, z.id ASC';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return array_map(fn (array $row): array => $this->zoneRow($row), $stmt->fetchAll());
+    }
+
+    private function irrigationZoneById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT z.*, f.name AS feature_name, w.name AS water_asset_name FROM `{$this->irrigationZones}` z
+             LEFT JOIN `{$this->features}` f ON f.id = z.feature_id AND f.farm_id = z.farm_id
+             LEFT JOIN `{$this->features}` w ON w.id = z.water_asset_id AND w.farm_id = z.farm_id
+             WHERE z.id = ? AND z.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Irrigation zone not found.');
+        }
+        return $this->zoneRow($row);
+    }
+
+    private function irrigationZoneInput(array $body, ?array $existing = null): array
+    {
+        $pick = static fn (string $key) => array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+        $name = mb_substr(trim((string) $pick('name')), 0, 120);
+        if ($name === '') {
+            throw new FarmStoreError(400, 'Give the irrigation zone a name.');
+        }
+        $featureId = null;
+        $featureRaw = $pick('feature_id');
+        if ($featureRaw !== null && $featureRaw !== '') {
+            if (!is_numeric($featureRaw)) {
+                throw new FarmStoreError(400, 'Choose a valid area.');
+            }
+            $feature = $this->feature((int) $featureRaw);
+            if (!$feature || ($feature['geometry_type'] ?? 'polygon') === 'line') {
+                throw new FarmStoreError(400, 'Choose a garden or crop area from this farm.');
+            }
+            $featureId = (int) $featureRaw;
+        }
+        $waterId = null;
+        $waterRaw = $pick('water_asset_id');
+        if ($waterRaw !== null && $waterRaw !== '') {
+            if (!is_numeric($waterRaw) || !$this->feature((int) $waterRaw)) {
+                throw new FarmStoreError(400, 'Choose a water asset from this farm.');
+            }
+            $waterId = (int) $waterRaw;
+        }
+        $numberOrNull = function (mixed $value, float $min, float $max, string $message): ?float {
+            if ($value === null || $value === '') {
+                return null;
+            }
+            if (!is_numeric($value) || (float) $value < $min || (float) $value > $max) {
+                throw new FarmStoreError(400, $message);
+            }
+            return (float) $value;
+        };
+        $rate = $numberOrNull($pick('emitter_rate_lph'), 0, 10000, 'Enter an emitter rate from 0 to 10000 L/h.');
+        $run = $numberOrNull($pick('run_minutes'), 1, 1440, 'Enter a run time from 1 to 1440 minutes.');
+        $interval = $numberOrNull($pick('interval_days'), 1, 365, 'Enter an interval from 1 to 365 days.');
+        $startTime = trim((string) $pick('start_time'));
+        if ($startTime !== '' && !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $startTime)) {
+            throw new FarmStoreError(400, 'Use a valid start time in HH:MM form.');
+        }
+        $activeRaw = $pick('active');
+        $active = $activeRaw === null ? true : !in_array($activeRaw, [false, 0, '0', 'false', 'off', ''], true);
+        return [
+            'name' => $name,
+            'feature_id' => $featureId,
+            'water_asset_id' => $waterId,
+            'irrigation_type' => mb_substr(trim((string) $pick('irrigation_type')), 0, 40),
+            'emitter_rate_lph' => $rate === null ? null : round($rate, 2),
+            'run_minutes' => $run === null ? null : (int) round($run),
+            'interval_days' => $interval === null ? null : (int) round($interval),
+            'start_time' => $startTime,
+            'active' => $active ? 1 : 0,
+            'last_run_on' => $this->recordDate($pick('last_run_on'), 'last run'),
+            'notes' => mb_substr(trim((string) $pick('notes')), 0, 500),
+        ];
+    }
+
+    public function createIrrigationZone(array $body): array
+    {
+        $data = $this->irrigationZoneInput($body);
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->irrigationZones}` (farm_id, name, feature_id, water_asset_id, irrigation_type, emitter_rate_lph, run_minutes, interval_days, start_time, active, last_run_on, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $data['name'], $data['feature_id'], $data['water_asset_id'], $data['irrigation_type'],
+            $data['emitter_rate_lph'], $data['run_minutes'], $data['interval_days'], $data['start_time'],
+            $data['active'], $data['last_run_on'], $data['notes'],
+        ]);
+        $created = $this->irrigationZoneById((int) $this->pdo->lastInsertId());
+        if ($data['feature_id'] !== null) {
+            $this->log('feature', $data['feature_id'], 'update', 'Added irrigation zone ' . $data['name'] . '.');
+        }
+        return $created;
+    }
+
+    public function updateIrrigationZone(int $id, array $body): array
+    {
+        $existing = $this->irrigationZoneById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->irrigationZoneInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->irrigationZones}` SET name = ?, feature_id = ?, water_asset_id = ?, irrigation_type = ?,
+             emitter_rate_lph = ?, run_minutes = ?, interval_days = ?, start_time = ?, active = ?, last_run_on = ?, notes = ?, version = version + 1
+             WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['name'], $data['feature_id'], $data['water_asset_id'], $data['irrigation_type'],
+            $data['emitter_rate_lph'], $data['run_minutes'], $data['interval_days'], $data['start_time'],
+            $data['active'], $data['last_run_on'], $data['notes'], $id, $this->farmId,
+        ]);
+        return $this->irrigationZoneById($id);
+    }
+
+    public function deleteIrrigationZone(int $id): void
+    {
+        $existing = $this->irrigationZoneById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->irrigationZones}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        if ($existing['feature_id'] !== null) {
+            $this->log('feature', $existing['feature_id'], 'update', 'Deleted irrigation zone ' . $existing['name'] . '.');
+        }
+    }
 }
 
 final class FarmStoreError extends RuntimeException

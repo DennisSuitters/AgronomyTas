@@ -9,6 +9,7 @@ const SHELL = [
   './assets/editor.js',
   './assets/map.js',
   './assets/geo.js',
+  './assets/plant-info.js',
   './assets/svg.js',
   './assets/mapfiles.js',
   './assets/util.js',

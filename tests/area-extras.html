@@ -16,13 +16,13 @@
 dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
 </head>
 <body data-theme="light">
-<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Check farm" data-storage-key="check-area-extras"></div>
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-assets="../assets" data-farm-name="Check farm" data-storage-key="check-area-extras"></div>
 <script src="../vendor/aurorabox.min.js"></script>
 <script type="module">
 import { createFarmEditor } from '../assets/editor.js';
 import {
   edgeLengthAndBearing, formatAreaAuto, movePointsByOffset, pointAtEdge,
-  polygonAreaSqm, polygonCentroid, resizeRectangle, shapeCollision, shapeProblem,
+  healSharedRings, polygonAreaSqm, polygonCentroid, resizeRectangle, shapeCollision, shapeProblem,
   sharedEdgeLinks,
 } from '../assets/geo.js';
 
@@ -63,6 +63,14 @@ function rectangle(lat, lng, acres, ratio) {
   const dLat = height / 110574;
   const dLng = width / (111320 * Math.cos((lat * Math.PI) / 180));
   return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+
+/* A rectangle from metre offsets around a south-west origin, in the same order as square(). */
+function rectMetres(lat, lng, west, south, east, north) {
+  const perLat = 110574;
+  const perLng = 111320 * Math.cos((lat * Math.PI) / 180);
+  const point = (x, y) => [lat + y / perLat, lng + x / perLng];
+  return [point(west, south), point(east, south), point(east, north), point(west, north)];
 }
 
 function makeFeature(id, name, points, fenceType = '') {
@@ -124,6 +132,7 @@ let trashFeatures = [];
 let deletedIds = [];
 let nextId = 100;
 let divideCalls = 0;
+let mergeCalls = [];
 let featurePatches = 0;
 let staleFeaturePatches = 0;
 let rejectNextFeaturePatch = false;
@@ -201,6 +210,7 @@ window.fetch = async (input, init = {}) => {
   if (resource === 'merge') {
     const body = JSON.parse(init.body || '{}');
     const ids = (body.feature_ids || []).map(Number);
+    mergeCalls.push({ ids, body });
     const sources = features.filter((feature) => ids.includes(feature.id));
     if (sources.length !== ids.length) return json({ error: 'Area or feature not found.' }, 404);
     const created = {
@@ -368,6 +378,8 @@ const log = [];
 const errors = [];
 window.addEventListener('error', (event) => errors.push(event.message));
 const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const sameOutline = (left, right) => Array.isArray(left) && Array.isArray(right) && left.length === right.length
+  && left.every((point, index) => Math.abs(point[0] - right[index][0]) < 1e-9 && Math.abs(point[1] - right[index][1]) < 1e-9);
 const acres = (feature) => feature.area_sqm / 4046.8564224;
 const span = (feature, axis) => {
   const values = feature.points.map((point) => point[axis]);
@@ -670,6 +682,20 @@ const setDistance = async (unit) => {
       'merge choice',
     );
     check('a merge control lists the other part', Boolean(mergeChoice));
+    const areaCategory = document.querySelector('form[data-form="feature"] [data-feature-category]');
+    const areaCategoryBefore = areaCategory.value;
+    const areaBlocks = [...document.querySelectorAll('.fe-inspector section.fe-block')]
+      .filter((block) => block.matches('.fe-gate-block') || block.querySelector('[data-divide-area], [data-merge-area]'));
+    const areaZonesBlock = document.querySelector('[data-irrigation-zones-block]');
+    change(areaCategory, 'tree');
+    const hiddenForTree = areaBlocks.length === 3 && areaBlocks.every((block) => block.hidden)
+      && Boolean(areaZonesBlock) && areaZonesBlock.hidden;
+    change(areaCategory, areaCategoryBefore);
+    check(
+      'changing an existing area to tree hides gates, divide, merge and irrigation zones before saving',
+      hiddenForTree && areaBlocks.every((block) => !block.hidden) && areaZonesBlock.hidden === false,
+      `${areaBlocks.length} blocks, hidden: ${areaBlocks.map((block) => block.hidden).join(' ')} | zones ${areaZonesBlock?.hidden}`,
+    );
     const areaBeforeMerge = northSeven.area_sqm + northEight.area_sqm;
     click(mergeChoice);
     await until(() => editor.getState().preview.length === 1, 'merge preview');
@@ -706,6 +732,133 @@ const setDistance = async (unit) => {
       trashFeatures.filter((feature) => feature.name.startsWith('North block')).length === 2,
       String(trashFeatures.length),
     );
+
+    /* -------------------- Gap merge in the merge block ----------------------- */
+    const gapOrigin = { lat: -37.60, lng: 144.90 };
+    const gapLeft = makeFeature(9801, 'Gap merge left', rectMetres(gapOrigin.lat, gapOrigin.lng, 0, 0, 60, 60));
+    const gapRight = makeFeature(9802, 'Gap merge right', rectMetres(gapOrigin.lat, gapOrigin.lng, 61, 0, 121, 60));
+    features.push(gapLeft, gapRight);
+    await editor.refresh();
+    await until(() => document.querySelector('[data-feature-row="9801"]') && document.querySelector('[data-feature-row="9802"]'), 'gap merge rows');
+    click(document.querySelector('[data-feature-row="9801"]'));
+    const gapChoice = await until(() => document.querySelector('[data-merge-target][value="9802"]'), 'gap merge choice');
+    check('the merge block offers a nearby area across a 1 m gap', Boolean(gapChoice));
+    click(gapChoice);
+    await until(
+      () => (document.querySelector('[data-merge-summary]')?.textContent || '').includes('do not share an edge'),
+      'gap merge refused at zero gap',
+    );
+    check(
+      'a 1 m gap shows no preview and disables the merge button when the gap limit is 0',
+      editor.getState().preview.length === 0
+        && document.querySelector('[data-merge-area="9801"]')?.disabled === true
+        && document.querySelector('[data-merge-summary]')?.textContent.includes('Increase the gap'),
+      `preview ${editor.getState().preview.length} | button ${document.querySelector('[data-merge-area="9801"]')?.disabled} | summary ${document.querySelector('[data-merge-summary]')?.textContent}`,
+    );
+    change(document.querySelector('[data-merge-gap]'), '1.2');
+    await until(() => editor.getState().preview.length === 1, 'gap merge preview');
+    const gapPreview = editor.getState().preview[0];
+    const gapPreviewArea = polygonAreaSqm(gapPreview);
+    const gapExpectedArea = gapLeft.area_sqm + gapRight.area_sqm;
+    check(
+      'closing a 1 m gap with a 1.2 m limit shows a joined preview and enables the merge button',
+      gapPreviewArea > gapExpectedArea
+        && gapPreviewArea - gapExpectedArea < gapExpectedArea * 0.01
+        && document.querySelector('[data-merge-area="9801"]')?.disabled === false
+        && document.querySelector('[data-merge-summary]')?.textContent.includes('2 areas')
+        && document.querySelector('[data-merge-summary]')?.textContent.includes('animals move'),
+      `preview area ${gapPreviewArea.toFixed(1)} vs ${gapExpectedArea.toFixed(1)} | button ${document.querySelector('[data-merge-area="9801"]')?.disabled} | summary ${document.querySelector('[data-merge-summary]')?.textContent}`,
+    );
+    confirmMessage = '';
+    click(document.querySelector('[data-merge-area="9801"]'));
+    const gapCall = await until(() => {
+      const call = mergeCalls.find((entry) => entry.ids.includes(9801) && entry.ids.includes(9802));
+      const mergedRow = features.find((feature) => feature.name === 'Gap merge left' && feature.id !== 9801);
+      return call && mergedRow && editor.getState().preview.length === 0
+        && editor.getState().selectedFeatureId === mergedRow.id ? call : null;
+    }, 'gap merge request and outcome');
+    const gapMerged = features.find((feature) => feature.name === 'Gap merge left' && feature.id !== 9801);
+    check(
+      'the gap merge request sends the preview outline, gap and both area ids',
+      gapCall.body.gap === 1.2 && gapCall.ids.length === 2
+        && gapCall.ids.includes(9801) && gapCall.ids.includes(9802)
+        && sameOutline(gapCall.body.points, gapPreview)
+        && gapCall.body.versions && Number(gapCall.body.versions[9801]) === gapLeft.version
+        && Number(gapCall.body.versions[9802]) === gapRight.version,
+      JSON.stringify({ ids: gapCall.ids, gap: gapCall.body.gap, points: gapCall.body.points?.length, preview: gapPreview.length }),
+    );
+    check(
+      'the gap merge outcome uses the sent outline and clears the preview',
+      Boolean(gapMerged)
+        && sameOutline(gapMerged.points, gapCall.body.points)
+        && Math.abs(gapMerged.area_sqm - gapPreviewArea) < 1
+        && !features.some((feature) => feature.id === 9801 || feature.id === 9802)
+        && trashFeatures.some((feature) => feature.id === 9801) && trashFeatures.some((feature) => feature.id === 9802)
+        && editor.getState().preview.length === 0
+        && editor.getState().selectedFeatureId === gapMerged.id
+        && [...document.querySelectorAll('.aurora-toast')].some((node) => (node.textContent || '').includes('Merged into Gap merge left.')),
+      `merged ${gapMerged?.id} | area ${gapMerged?.area_sqm?.toFixed(1)} vs ${gapPreviewArea.toFixed(1)} | preview ${editor.getState().preview.length}`,
+    );
+
+    /* ---------------- Partial-edge merge in the merge block ------------------ */
+    const partialOrigin = { lat: -37.61, lng: 144.90 };
+    const partialMain = makeFeature(9803, 'Partial merge main', rectMetres(partialOrigin.lat, partialOrigin.lng, 0, 0, 80, 80));
+    const partialWing = makeFeature(9804, 'Partial merge wing', rectMetres(partialOrigin.lat, partialOrigin.lng, 80, 20, 120, 60));
+    features.push(partialMain, partialWing);
+    await editor.refresh();
+    await until(() => document.querySelector('[data-feature-row="9803"]') && document.querySelector('[data-feature-row="9804"]'), 'partial merge rows');
+    click(document.querySelector('[data-feature-row="9803"]'));
+    const partialChoice = await until(() => document.querySelector('[data-merge-target][value="9804"]'), 'partial merge choice');
+    click(partialChoice);
+    await until(() => editor.getState().preview.length === 1, 'partial-edge merge preview');
+    const partialPreview = editor.getState().preview[0];
+    const partialPreviewArea = polygonAreaSqm(partialPreview);
+    const partialExpectedArea = partialMain.area_sqm + partialWing.area_sqm;
+    check(
+      'a shared part of an edge shows a joined preview at zero gap and enables the merge button',
+      Boolean(partialChoice)
+        && editor.getState().preview.length === 1
+        && Math.abs(partialPreviewArea - partialExpectedArea) < 1
+        && document.querySelector('[data-merge-area="9803"]')?.disabled === false
+        && document.querySelector('[data-merge-summary]')?.textContent.includes('2 areas')
+        && document.querySelector('[data-merge-gap]')?.value === '0',
+      `preview area ${partialPreviewArea.toFixed(1)} vs ${partialExpectedArea.toFixed(1)} | button ${document.querySelector('[data-merge-area="9803"]')?.disabled} | summary ${document.querySelector('[data-merge-summary]')?.textContent}`,
+    );
+    confirmMessage = '';
+    click(document.querySelector('[data-merge-area="9803"]'));
+    const partialCall = await until(() => {
+      const call = mergeCalls.find((entry) => entry.ids.includes(9803) && entry.ids.includes(9804));
+      const mergedRow = features.find((feature) => feature.name === 'Partial merge main' && feature.id !== 9803);
+      return call && mergedRow && editor.getState().preview.length === 0
+        && editor.getState().selectedFeatureId === mergedRow.id ? call : null;
+    }, 'partial merge request and outcome');
+    const partialMerged = features.find((feature) => feature.name === 'Partial merge main' && feature.id !== 9803);
+    check(
+      'the partial-edge merge request sends the preview outline, zero gap and both area ids',
+      partialCall.body.gap === 0 && partialCall.ids.length === 2
+        && partialCall.ids.includes(9803) && partialCall.ids.includes(9804)
+        && sameOutline(partialCall.body.points, partialPreview)
+        && partialCall.body.versions && Number(partialCall.body.versions[9803]) === partialMain.version
+        && Number(partialCall.body.versions[9804]) === partialWing.version,
+      JSON.stringify({ ids: partialCall.ids, gap: partialCall.body.gap, points: partialCall.body.points?.length, preview: partialPreview.length }),
+    );
+    check(
+      'the partial-edge merge outcome uses the sent outline and keeps the combined area',
+      Boolean(partialMerged)
+        && sameOutline(partialMerged.points, partialCall.body.points)
+        && Math.abs(partialMerged.area_sqm - partialPreviewArea) < 1
+        && Math.abs(partialMerged.area_sqm - partialExpectedArea) < 1
+        && !features.some((feature) => feature.id === 9803 || feature.id === 9804)
+        && trashFeatures.some((feature) => feature.id === 9803) && trashFeatures.some((feature) => feature.id === 9804)
+        && editor.getState().preview.length === 0
+        && editor.getState().selectedFeatureId === partialMerged.id
+        && [...document.querySelectorAll('.aurora-toast')].some((node) => (node.textContent || '').includes('Merged into Partial merge main.')),
+      `merged ${partialMerged?.id} | area ${partialMerged?.area_sqm?.toFixed(1)} vs ${partialPreviewArea.toFixed(1)} | preview ${editor.getState().preview.length}`,
+    );
+    features = features.filter((feature) => !/^(Gap merge|Partial merge)/.test(feature.name));
+    trashFeatures = trashFeatures.filter((feature) => !/^(Gap merge|Partial merge)/.test(feature.name));
+    await editor.refresh();
+    await until(() => !document.querySelector('[data-feature-row="9801"]') && !document.querySelector('[data-feature-row="9803"]'), 'temporary merge areas cleared');
 
     const northDialog = await openDivide(4);
     const northAxis = northDialog.querySelector('[name="divide_axis"][value="custom"]');
@@ -1823,6 +1976,110 @@ const setDistance = async (unit) => {
       rowGaps.map((value) => value.toFixed(2)).join(', ') + ' m',
     );
 
+    // Mirrored copies: a row of copies, each flipped west to east.
+    const originalBedRow = async () => until(
+      () => [...document.querySelectorAll('[data-feature-row]')].find(
+        (row) => row.textContent.includes('Bed 3') && !row.textContent.includes('copy'),
+      ),
+      'original bed row',
+    );
+    click(await originalBedRow());
+    await until(
+      () => document.querySelector('form[data-form="feature"] input[name="name"]')?.value === 'Bed 3',
+      'original bed form for mirror',
+    );
+    const mirrorSource = features.find((feature) => feature.name === 'Bed 3');
+    change(document.querySelector('[data-copy-layout]'), 'row');
+    change(document.querySelector('[data-copy-count]'), '2');
+    change(document.querySelector('[data-copy-gap]'), '2');
+    change(document.querySelector('[data-copy-rows]'), '1');
+    const mirrorBox = document.querySelector('[data-copy-mirror]');
+    mirrorBox.checked = true;
+    mirrorBox.dispatchEvent(new Event('change', { bubbles: true }));
+    const beforeMirror = features.length;
+    click(document.querySelector('[data-copy-feature]'));
+    await until(() => features.length === beforeMirror + 2, 'mirrored copies');
+    const mirroredCopies = features.slice(beforeMirror);
+    const mirrorLngs = mirrorSource.points.map((point) => point[1]);
+    const mirrorMin = Math.min(...mirrorLngs);
+    const mirrorMax = Math.max(...mirrorLngs);
+    const mirrorLat = mirrorSource.points.map((point) => point[0]);
+    const mirrorPerLng = 111320 * Math.cos((((Math.min(...mirrorLat) + Math.max(...mirrorLat)) / 2) * Math.PI) / 180);
+    const mirrorWidth = (mirrorMax - mirrorMin) * mirrorPerLng;
+    const mirrorExpected = mirrorSource.points.map(([lat, lng]) => [lat, mirrorMax - lng]);
+    const mirrorFlipped = mirroredCopies.every((copy) => {
+      const copyLngs = copy.points.map((point) => point[1]);
+      const copyMin = Math.min(...copyLngs);
+      const copyMax = Math.max(...copyLngs);
+      const sameArea = Math.abs(polygonAreaSqm(copy.points) - polygonAreaSqm(mirrorSource.points))
+        / polygonAreaSqm(mirrorSource.points) < 0.01;
+      const flipped = copy.points.every(([lat, lng], index) =>
+        Math.abs(lat - mirrorExpected[index][0]) < 1e-9
+        && Math.abs((lng - copyMin) - mirrorExpected[index][1]) < 1e-6);
+      return sameArea && flipped && Math.abs((copyMax - copyMin) - (mirrorMax - mirrorMin)) < 1e-9;
+    });
+    const mirrorCopyLngs = mirroredCopies[0].points.map((point) => point[1]);
+    const mirrorGap = (Math.min(...mirrorCopyLngs) - mirrorMax) * mirrorPerLng;
+    check(
+      'mirrored copies flip west to east and keep the gap',
+      mirrorFlipped && mirrorGap > 1.8 && mirrorGap < 2.2,
+      `${mirrorFlipped}, width ${mirrorWidth.toFixed(2)} m, gap ${mirrorGap.toFixed(2)} m`,
+    );
+
+    // Grid copies: three columns and two rows, with the chosen row spacing.
+    click(await originalBedRow());
+    await until(
+      () => document.querySelector('form[data-form="feature"] input[name="name"]')?.value === 'Bed 3',
+      'original bed form for grid',
+    );
+    const gridSource = features.find((feature) => feature.name === 'Bed 3');
+    change(document.querySelector('[data-copy-layout]'), 'grid');
+    change(document.querySelector('[data-copy-count]'), '2');
+    change(document.querySelector('[data-copy-rows]'), '2');
+    change(document.querySelector('[data-copy-gap]'), '2');
+    change(document.querySelector('[data-copy-row-gap]'), '3');
+    const gridMirror = document.querySelector('[data-copy-mirror]');
+    gridMirror.checked = false;
+    gridMirror.dispatchEvent(new Event('change', { bubbles: true }));
+    const beforeGrid = features.length;
+    click(document.querySelector('[data-copy-feature]'));
+    await until(() => features.length === beforeGrid + 5, 'grid copies');
+    const gridCopies = features.slice(beforeGrid);
+    const gridLats = gridSource.points.map((point) => point[0]);
+    const gridLngs = gridSource.points.map((point) => point[1]);
+    const gridMinLat = Math.min(...gridLats);
+    const gridMaxLat = Math.max(...gridLats);
+    const gridMinLng = Math.min(...gridLngs);
+    const gridMaxLng = Math.max(...gridLngs);
+    const gridPerLng = 111320 * Math.cos((((gridMinLat + gridMaxLat) / 2) * Math.PI) / 180);
+    const gridWidth = (gridMaxLng - gridMinLng) * gridPerLng;
+    const gridHeight = (gridMaxLat - gridMinLat) * 110574;
+    const gridStep = gridWidth + 2;
+    const gridRowStep = gridHeight + 3;
+    const gridOrigin = [(gridMinLat + gridMaxLat) / 2, (gridMinLng + gridMaxLng) / 2];
+    const gridCells = new Set();
+    const gridPlaced = gridCopies.every((copy) => {
+      const copyLats = copy.points.map((point) => point[0]);
+      const copyLngs = copy.points.map((point) => point[1]);
+      const box = [
+        (Math.min(...copyLats) + Math.max(...copyLats)) / 2,
+        (Math.min(...copyLngs) + Math.max(...copyLngs)) / 2,
+      ];
+      const east = (box[1] - gridOrigin[1]) * gridPerLng;
+      const north = (box[0] - gridOrigin[0]) * 110574;
+      const column = Math.round(east / gridStep);
+      const rowIndex = Math.round(-north / gridRowStep);
+      const close = Math.abs(east - column * gridStep) < 0.3 && Math.abs(north + rowIndex * gridRowStep) < 0.3;
+      gridCells.add(`${column},${rowIndex}`);
+      return close && column >= 0 && column <= 2 && rowIndex >= 0 && rowIndex <= 1;
+    });
+    const gridExpected = ['1,0', '2,0', '0,1', '1,1', '2,1'];
+    check(
+      'grid copies fill three columns and two rows with row spacing',
+      gridPlaced && gridCells.size === 5 && gridExpected.every((cell) => gridCells.has(cell)) && !gridCells.has('0,0'),
+      [...gridCells].join(' '),
+    );
+
     // Undo steps stay in the browser, for the next visit.
     const storedUndo = JSON.parse(localStorage.getItem('check-area-extras-undo') || 'null');
     check(
@@ -2008,6 +2265,24 @@ const setDistance = async (unit) => {
         && tempLinks.some((link) => link.a === 1 && link.b === 0)
         && tempLinks.some((link) => link.a === 2 && link.b === 3),
       JSON.stringify(tempLinks),
+    );
+    // Heal boundaries: add the neighbour's extra shared corner and close a small gap.
+    const sharedMid = [(rightPoints[3][0] + rightPoints[0][0]) / 2, (rightPoints[3][1] + rightPoints[0][1]) / 2];
+    const rightWithMid = [rightPoints[0], rightPoints[1], rightPoints[2], rightPoints[3], sharedMid];
+    const healedMid = healSharedRings(leftPoints, true, rightWithMid, true, 0.3);
+    check(
+      'healing a shared boundary adds the missing corner to both areas',
+      healedMid.changed && healedMid.a.length === 5 && healedMid.b.length === 5
+        && sharedEdgeLinks(healedMid.a, true, healedMid.b, true).length === 3,
+      `${healedMid.a.length}/${healedMid.b.length} points, ${sharedEdgeLinks(healedMid.a, true, healedMid.b, true).length} links`,
+    );
+    const gapShift = 0.000003;
+    const rightShifted = rightPoints.map(([lat, lng]) => [lat, lng + gapShift]);
+    const healedGap = healSharedRings(leftPoints, true, rightShifted, true, 0.3);
+    check(
+      'healing a shared boundary closes a small gap between two areas',
+      healedGap.changed && sharedEdgeLinks(healedGap.a, true, healedGap.b, true).length === 2,
+      `${sharedEdgeLinks(healedGap.a, true, healedGap.b, true).length} links after heal`,
     );
     check(
       'collision check ignores shared boundaries and finds an inside overlap',
@@ -4570,8 +4845,54 @@ const setDistance = async (unit) => {
       clearKeys(batchFailKey);
     }
 
+    /* ------------------------- garden bed presets ------------------------- */
     const presetFarm = document.getElementById('farm');
     const presetCanvas = presetFarm.querySelector('[data-el="canvas"]');
+    presetCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => !editor.getState().selectedFeatureId, 'empty selection for presets');
+    const presetSelect = await until(
+      () => presetFarm.querySelector('[data-garden-preset]'),
+      'garden preset picker',
+    );
+    check(
+      'garden bed presets are listed',
+      presetSelect.options.length >= 5,
+      `${presetSelect.options.length} presets`,
+    );
+    const wickingIndex = [...presetSelect.options].findIndex((option) => option.textContent.includes('Wicking bed'));
+    change(presetSelect, String(Math.max(0, wickingIndex)));
+    const beforePreset = features.length;
+    click(presetFarm.querySelector('[data-add-garden-preset]'));
+    await wait(120);
+    check(
+      'a garden bed preset waits for a click on the map',
+      features.length === beforePreset
+        && (document.querySelector('.aurora-toast')?.textContent || '').includes('Click the map to place the garden bed'),
+      `${features.length - beforePreset} rows, ${document.querySelector('.aurora-toast')?.textContent || 'no toast'}`,
+    );
+    const presetBox = presetCanvas.getBoundingClientRect();
+    presetCanvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      clientX: presetBox.left + presetBox.width / 2,
+      clientY: presetBox.top + presetBox.height / 2,
+    }));
+    const presetBed = await until(
+      () => features.find((feature) => feature.bed_type === 'Wicking bed' && feature.name.startsWith('Wicking bed')),
+      'preset bed placed',
+    );
+    tempIds.push(presetBed.id);
+    check(
+      'the preset bed has the preset details and size',
+      presetBed.category === 'garden'
+        && presetBed.fence_type === 'Garden bed'
+        && presetBed.bed_height_cm === 45
+        && presetBed.bed_material === 'Timber'
+        && presetBed.mulch === 'Compost'
+        && presetBed.garden_status === 'fallow'
+        && Math.abs(presetBed.area_sqm - 1.2 * 1.8) < 0.05,
+      `${presetBed.name} :: ${presetBed.bed_type}, ${presetBed.bed_height_cm} cm, ${presetBed.area_sqm?.toFixed(2)} m²`,
+    );
 
     /* -------------------- tree or shrub placement and resize -------------------- */
     presetCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -4594,6 +4915,26 @@ const setDistance = async (unit) => {
     }));
     const treeFeature = await until(() => features.find((feature) => feature.category === 'tree'), 'tree placed');
     tempIds.push(treeFeature.id);
+    const treePanel = await until(() => presetFarm.querySelector('.fe-inspector form[data-form="feature"]'), 'tree panel');
+    const treeFieldHidden = (selector) => {
+      const node = treePanel.querySelector(selector);
+      return !node || node.hidden || node.closest('[hidden]') !== null;
+    };
+    check(
+      'the plant/tree panel hides fence, grazing, pasture, gate and divide options and keeps copy',
+      treeFieldHidden('[data-fence-field]')
+        && treeFieldHidden('[data-fence-custom-field]')
+        && treeFieldHidden('[data-grazing-fields]')
+        && treeFieldHidden('[data-pasture-cover-fields]')
+        && !treeFieldHidden('[data-copy-block]')
+        && treeFieldHidden('[data-calc-fence-cost]')
+        && !treePanel.querySelector('.fe-gate-block')
+        && !treePanel.querySelector('[data-divide-area]')
+        && !treePanel.querySelector('[data-plantings-block]')
+        && !treePanel.querySelector('[data-irrigation-zones-block]')
+        && !treePanel.querySelector('[data-rotation-block]'),
+      [...treePanel.querySelectorAll('.fe-field, .fe-check')].filter((node) => !node.hidden && !node.closest('[hidden]')).map((node) => node.textContent.trim().split('\n')[0]).join(', '),
+    );
     check(
       'a tree or shrub is placed as a round canopy with 24 points and a small default size',
       treeFeature.category === 'tree' && treeFeature.points.length === 24
@@ -4607,6 +4948,11 @@ const setDistance = async (unit) => {
     const treeTypeSelect = treeForm.querySelector('[data-crop-type]');
     const treeTypeValues = [...(treeTypeSelect?.options || [])].map((option) => option.value);
     check(
+      'the plant image stays hidden until a tree or shrub type is selected',
+      treeForm.querySelector('[data-crop-image-field]')?.hidden === true,
+      `${treeForm.querySelector('[data-crop-image-field]')?.hidden}`,
+    );
+    check(
       'a placed tree or shrub has the tree type options from the Plants page',
       treeForm.querySelector('[data-crop-label]')?.textContent.includes('Tree or shrub type')
         && ['Roses', 'Tulips', 'Ornamental shrubs', 'Lavender'].every((value) => treeTypeValues.includes(value))
@@ -4614,11 +4960,134 @@ const setDistance = async (unit) => {
       `${treeForm.querySelector('[data-crop-label]')?.textContent} :: ${treeTypeValues.length} options`,
     );
     change(treeTypeSelect, 'Roses');
+    const treeImageField = treeForm.querySelector('[data-crop-image-field]');
+    const treeImagePreview = treeForm.querySelector('[data-crop-image]');
+    check(
+      'the tree or shrub panel shows the image for the selected plant type',
+      treeImageField?.hidden === false
+        && /\/assets\/plants\/roses\.jpg$/.test(treeImagePreview?.getAttribute('src') || '')
+        && treeImageField?.querySelector('[data-crop-image-caption]')?.textContent === 'Roses',
+      `${treeImageField?.hidden} :: ${treeImagePreview?.getAttribute('src')}`,
+    );
+    check(
+      'choosing a tree or shrub type fills the default tree name',
+      treeForm.querySelector('input[name="name"]')?.value === 'Roses',
+      treeForm.querySelector('input[name="name"]')?.value,
+    );
+    const treeCareField = treeForm.querySelector('[data-tree-care-field]');
+    check(
+      'the tree or shrub panel shows care details and the tree size guide',
+      treeCareField?.hidden === false
+        && treeCareField.textContent.includes('Light: Full sun')
+        && treeCareField.textContent.includes('Full height: about 1.5 m')
+        && treeCareField.textContent.includes('Time to full size: about 3 years')
+        && treeCareField.textContent.includes('Life span: about 15 years'),
+      treeCareField?.textContent.slice(0, 220),
+    );
+    const canopyWidthStart = treeForm.querySelector('[data-tree-canopy]');
+    check(
+      'the tree or shrub panel shows the canopy width in metres',
+      canopyWidthStart?.closest('[data-tree-canopy-field]')?.hidden === false
+        && Math.abs(Number(canopyWidthStart?.value) - 3) < 0.1,
+      `${canopyWidthStart?.value} m`,
+    );
+    const treePlantedInput = treeForm.querySelector('input[name="planted_on"]');
+    treePlantedInput.value = '2020-01-02';
+    treePlantedInput.dispatchEvent(new Event('change', { bubbles: true }));
+    check(
+      'the tree or shrub panel shows the planted date age',
+      treeForm.querySelector('[data-tree-age-hint]')?.hidden === false
+        && /Planted about .*year/.test(treeForm.querySelector('[data-tree-age-hint]')?.textContent || ''),
+      treeForm.querySelector('[data-tree-age-hint]')?.textContent,
+    );
     treeForm.querySelector('input[name="name"]').value = 'Garden rose';
     treeForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await until(() => features.find((feature) => feature.id === treeFeature.id && feature.crop_type === 'Roses'), 'tree type saved');
     const treeSaved = features.find((feature) => feature.id === treeFeature.id);
     check('the selected tree or shrub type is saved', treeSaved.crop_type === 'Roses', treeSaved.crop_type);
+    await wait(120);
+    const savedTreeForm = await until(() => {
+      const form = presetFarm.querySelector('form[data-form="feature"]');
+      return form?.dataset.id === String(treeFeature.id) ? form : null;
+    }, 'saved tree form');
+    const savedTreeImageField = savedTreeForm.querySelector('[data-crop-image-field]');
+    check(
+      'the saved tree or shrub panel keeps showing its plant image while editing',
+      savedTreeImageField?.hidden === false
+        && /\/assets\/plants\/roses\.jpg$/.test(savedTreeForm.querySelector('[data-crop-image]')?.getAttribute('src') || ''),
+      `${savedTreeImageField?.hidden} :: ${savedTreeForm.querySelector('[data-crop-image]')?.getAttribute('src')}`,
+    );
+    const savedTreePanel = savedTreeForm.closest('.fe-inspector');
+    const treeMaintenance = savedTreePanel?.querySelector('[data-maintenance-block]');
+    const careKinds = [...(treeMaintenance?.querySelectorAll('select[name="kind"] option') || [])].map((option) => option.value);
+    check(
+      'a tree or shrub panel offers care records',
+      treeMaintenance?.hidden === false
+        && treeMaintenance?.querySelector('h3')?.textContent === 'Tree & shrub care'
+        && ['maintenance', 'spray', 'fertiliser', 'harvest', 'other'].every((kind) => careKinds.includes(kind))
+        && !savedTreePanel?.querySelector('[data-record-block]'),
+      `${treeMaintenance?.querySelector('h3')?.textContent} :: ${careKinds.join(',')}`,
+    );
+    check(
+      'a saved tree or shrub shows its planted date and hides the harvest date',
+      savedTreeForm.querySelector('input[name="planted_on"]')?.value === '2020-01-02'
+        && savedTreeForm.querySelector('input[name="harvest_on"]')?.closest('[hidden]') !== null,
+      `${savedTreeForm.querySelector('input[name="planted_on"]')?.value} :: ${savedTreeForm.querySelector('input[name="harvest_on"]')?.closest('[hidden]') !== null}`,
+    );
+    const setTreeInput = (name, value) => {
+      const node = savedTreeForm.querySelector(`[name="${name}"]`);
+      if (!node) return;
+      if (node.tagName === 'SELECT') {
+        const option = [...node.options].find((item) => item.value === value) || [...node.options].find((item) => item.value !== '');
+        if (option) node.value = option.value;
+      } else {
+        node.value = value;
+      }
+    };
+    setTreeInput('fence_type', 'Electric');
+    setTreeInput('grazing_days', '5');
+    setTreeInput('rest_days', '7');
+    setTreeInput('pasture_cover', '2200');
+    setTreeInput('cover_date', '2026-01-01');
+    setTreeInput('planted_on', '2026-01-02');
+    setTreeInput('harvest_on', '2026-03-01');
+    setTreeInput('bed_type', 'Raised bed');
+    setTreeInput('soil_type', 'Loam');
+    setTreeInput('garden_status', 'active');
+    setTreeInput('asset_type', 'Other');
+    setTreeInput('irrigation_type', 'Drip');
+    setTreeInput('water_supply_type', 'Mains water');
+    treeFeature.gates = [{ at: 0.5, width: 3.6, swing: 'in', hinge: 'left' }];
+    savedTreeForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await wait(250);
+    const treeCleared = features.find((feature) => feature.id === treeFeature.id);
+    const treeClearedOk = Boolean(treeCleared) && treeCleared.crop_type === 'Roses' && treeCleared.fence_type === '' && treeCleared.asset_type === ''
+      && treeCleared.irrigation_type === '' && treeCleared.water_supply_type === '' && treeCleared.planted_on === '2026-01-02'
+      && treeCleared.harvest_on === '' && treeCleared.grazing_days === null && treeCleared.rest_days === null
+      && treeCleared.pasture_cover === null && treeCleared.cover_date === null && treeCleared.bed_type === ''
+      && treeCleared.bed_height_cm === null && treeCleared.soil_type === '' && treeCleared.garden_status === ''
+      && Array.isArray(treeCleared.gates) && treeCleared.gates.length === 0;
+    check(
+      'saving a tree keeps its planted date and clears hidden fence, grazing, pasture, harvest date, garden, watering, asset and gate fields',
+      treeClearedOk,
+      JSON.stringify({
+        crop: treeCleared.crop_type, fence: treeCleared.fence_type, asset: treeCleared.asset_type,
+        grazing: treeCleared.grazing_days, rest: treeCleared.rest_days, pasture: treeCleared.pasture_cover,
+        coverDate: treeCleared.cover_date, dates: [treeCleared.planted_on, treeCleared.harvest_on],
+        bed: [treeCleared.bed_type, treeCleared.bed_height_cm], soil: treeCleared.soil_type, status: treeCleared.garden_status,
+        water: [treeCleared.irrigation_type, treeCleared.water_supply_type], gates: treeCleared.gates?.length,
+        formError: savedTreeForm.querySelector('.fe-form-error')?.textContent || '',
+      }),
+    );
+    await wait(80);
+    const treeLabelPhotos = editor.getState().itemPhotos[`feature:${treeFeature.id}`] || [];
+    check(
+      'a tree map label uses the plant image for hover and select',
+      treeLabelPhotos.length === 1 && treeLabelPhotos[0].plant_image === true
+        && /\/assets\/plants\/roses\.jpg$/.test(treeLabelPhotos[0].thumb_url || '')
+        && treeLabelPhotos[0].thumb_url === treeLabelPhotos[0].data_url,
+      JSON.stringify(treeLabelPhotos),
+    );
     const editToolButton = await until(() => document.querySelector('[data-tool="edit"]'), 'edit tool for tree resize');
     click(editToolButton);
     await wait(60);
@@ -4626,28 +5095,133 @@ const setDistance = async (unit) => {
     const treeView = editor.getState().view;
     const treeMpp = (156543.03392 * Math.cos((treeView.lat * Math.PI) / 180)) / 2 ** treeView.zoom;
     const treeRadiusPx = 1.5 / treeMpp;
-    const treeCentreLng = treeSaved.points.reduce((sum, point) => sum + point[1], 0) / treeSaved.points.length;
-    const treeCentreLat = treeSaved.points.reduce((sum, point) => sum + point[0], 0) / treeSaved.points.length;
     const mercY = (lat) => (1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2 * 256 * 2 ** treeView.zoom;
     const currentTreeBox = treeCanvas.getBoundingClientRect();
-    const treeScreenX = currentTreeBox.width / 2 + (treeCentreLng - treeView.lng) * (256 * 2 ** treeView.zoom / 360);
-    const treeScreenY = currentTreeBox.height / 2 + mercY(treeCentreLat) - mercY(treeView.lat);
-    const dragTreePointer = (type, x, y) => (type === 'pointerdown' ? treeCanvas : window).dispatchEvent(new PointerEvent(type, {
-      bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 17,
+    const treeCentreOf = (points) => ({
+      lng: points.reduce((sum, point) => sum + point[1], 0) / points.length,
+      lat: points.reduce((sum, point) => sum + point[0], 0) / points.length,
+    });
+    const treeScreenAt = (points) => {
+      const centre = treeCentreOf(points);
+      return {
+        x: currentTreeBox.width / 2 + (centre.lng - treeView.lng) * (256 * 2 ** treeView.zoom / 360),
+        y: currentTreeBox.height / 2 + mercY(centre.lat) - mercY(treeView.lat),
+      };
+    };
+    const dragTreePointer = (type, x, y, pointer = {}) => (type === 'pointerdown' ? treeCanvas : window).dispatchEvent(new PointerEvent(type, {
+      bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+      pointerId: pointer.pointerId ?? 17, pointerType: pointer.pointerType ?? 'mouse',
       clientX: currentTreeBox.left + x, clientY: currentTreeBox.top + y,
     }));
+    const touchPointer = (pointerId) => ({ pointerId, pointerType: 'touch' });
+    const areaOf = (feature) => `${feature.area_sqm.toFixed(2)} m²`;
+
     const treeAreaBefore = treeSaved.area_sqm;
-    dragTreePointer('pointerdown', treeScreenX + treeRadiusPx, treeScreenY);
-    dragTreePointer('pointermove', treeScreenX + treeRadiusPx + 60, treeScreenY);
-    dragTreePointer('pointerup', treeScreenX + treeRadiusPx + 60, treeScreenY);
+    const startCentre = treeCentreOf(treeSaved.points);
+    const smallCentre = treeScreenAt(treeSaved.points);
+    dragTreePointer('pointerdown', smallCentre.x, smallCentre.y, touchPointer(18));
+    dragTreePointer('pointermove', smallCentre.x + 30, smallCentre.y + 20, touchPointer(18));
+    dragTreePointer('pointerup', smallCentre.x + 30, smallCentre.y + 20, touchPointer(18));
+    const treeTouched = await until(() => {
+      const item = features.find((feature) => feature.id === treeFeature.id);
+      return item && Math.abs(treeCentreOf(item.points).lng - startCentre.lng) > 0.000001 ? item : null;
+    }, 'small tree moved by touch canopy drag');
+    check(
+      'touch dragging a small tree canopy moves it without resizing it',
+      treeTouched.points.length === 24 && Math.abs(treeTouched.area_sqm - treeAreaBefore) < 0.5,
+      `${areaOf(treeSaved)} to ${areaOf(treeTouched)}`,
+    );
+    await wait(120);
+
+    const resizedFromArea = treeTouched.area_sqm;
+    const touchedCentre = treeScreenAt(treeTouched.points);
+    dragTreePointer('pointerdown', touchedCentre.x + treeRadiusPx, touchedCentre.y);
+    dragTreePointer('pointermove', touchedCentre.x + treeRadiusPx + 60, touchedCentre.y);
+    dragTreePointer('pointerup', touchedCentre.x + treeRadiusPx + 60, touchedCentre.y);
     const treeResized = await until(
-      () => features.find((feature) => feature.id === treeFeature.id && feature.area_sqm > treeAreaBefore * 1.5),
+      () => features.find((feature) => feature.id === treeFeature.id && feature.area_sqm > resizedFromArea * 1.5),
       'tree resized by handle',
     );
     check(
       'dragging the tree handle resizes the round canopy and records the change',
-      treeResized.points.length === 24 && treeResized.area_sqm > treeAreaBefore,
-      `${treeAreaBefore.toFixed(2)} m² to ${treeResized.area_sqm.toFixed(2)} m²`,
+      treeResized.points.length === 24 && treeResized.area_sqm > resizedFromArea,
+      `${areaOf(treeTouched)} to ${areaOf(treeResized)}`,
+    );
+    await wait(120);
+
+    const treeMovedFrom = treeCentreOf(treeResized.points);
+    const treeResizedArea = treeResized.area_sqm;
+    const movedTree = treeScreenAt(treeResized.points);
+    dragTreePointer('pointerdown', movedTree.x, movedTree.y);
+    dragTreePointer('pointermove', movedTree.x + 40, movedTree.y + 25);
+    dragTreePointer('pointerup', movedTree.x + 40, movedTree.y + 25);
+    const treeMoved = await until(() => {
+      const item = features.find((feature) => feature.id === treeFeature.id);
+      return item && Math.abs(treeCentreOf(item.points).lng - treeMovedFrom.lng) > 0.000001 ? item : null;
+    }, 'tree moved by canopy drag');
+    const movedArea = treeMoved.area_sqm;
+    check(
+      'dragging the tree canopy moves it without resizing it',
+      treeMoved.points.length === 24 && Math.abs(movedArea - treeResizedArea) < 0.5,
+      `${treeResizedArea.toFixed(2)} m² to ${movedArea.toFixed(2)} m²`,
+    );
+    await wait(120);
+
+    const movedCentre = treeScreenAt(treeMoved.points);
+    const movedRadiusPx = Math.sqrt(movedArea / Math.PI) / treeMpp;
+    const touchHandle = { x: movedCentre.x + movedRadiusPx + 18, y: movedCentre.y };
+    dragTreePointer('pointerdown', touchHandle.x, touchHandle.y, touchPointer(19));
+    dragTreePointer('pointermove', touchHandle.x + 45, touchHandle.y, touchPointer(19));
+    dragTreePointer('pointerup', touchHandle.x + 45, touchHandle.y, touchPointer(19));
+    const treeTouchResized = await until(
+      () => features.find((feature) => feature.id === treeFeature.id && feature.area_sqm > movedArea * 1.3),
+      'tree resized by touch handle',
+    );
+    const touchResizedArea = treeTouchResized.area_sqm;
+    check(
+      'touch dragging near the tree handle resizes the canopy',
+      treeTouchResized.points.length === 24 && touchResizedArea > movedArea,
+      `${movedArea.toFixed(2)} m² to ${touchResizedArea.toFixed(2)} m²`,
+    );
+    await wait(120);
+
+    const touchResizedCentre = treeScreenAt(treeTouchResized.points);
+    const touchFrom = treeCentreOf(treeTouchResized.points);
+    dragTreePointer('pointerdown', touchResizedCentre.x, touchResizedCentre.y, touchPointer(20));
+    dragTreePointer('pointermove', touchResizedCentre.x + 35, touchResizedCentre.y + 20, touchPointer(20));
+    dragTreePointer('pointerup', touchResizedCentre.x + 35, touchResizedCentre.y + 20, touchPointer(20));
+    const treeTouchMoved = await until(() => {
+      const item = features.find((feature) => feature.id === treeFeature.id);
+      return item && Math.abs(treeCentreOf(item.points).lng - touchFrom.lng) > 0.000001 ? item : null;
+    }, 'tree moved by touch canopy drag');
+    const touchMovedArea = treeTouchMoved.area_sqm;
+    check(
+      'touch dragging the canopy moves it without resizing it',
+      treeTouchMoved.points.length === 24 && Math.abs(touchMovedArea - touchResizedArea) < 0.5,
+      `${touchResizedArea.toFixed(2)} m² to ${touchMovedArea.toFixed(2)} m²`,
+    );
+
+    await wait(200);
+    const canopyForm = await until(() => {
+      const form = presetFarm.querySelector('form[data-form="feature"]');
+      return form?.dataset.id === String(treeFeature.id) ? form : null;
+    }, 'tree form for canopy width');
+    const canopyWidthInput = canopyForm.querySelector('[data-tree-canopy]');
+    check(
+      'the tree panel canopy width matches the canopy on the map',
+      canopyWidthInput && Math.abs(Number(canopyWidthInput.value) - 2 * Math.sqrt(treeTouchMoved.area_sqm / Math.PI)) < 1,
+      `${canopyWidthInput?.value} :: ${areaOf(treeTouchMoved)}`,
+    );
+    canopyWidthInput.value = '6';
+    canopyWidthInput.dispatchEvent(new Event('change', { bubbles: true }));
+    const treeCanopySet = await until(
+      () => features.find((feature) => feature.id === treeFeature.id && Math.abs(feature.area_sqm - Math.PI * 9) < 0.5),
+      'tree canopy set by width',
+    );
+    check(
+      'typing a canopy width resizes the tree or shrub',
+      treeCanopySet.points.length === 24 && Math.abs(treeCanopySet.area_sqm - Math.PI * 9) < 0.5,
+      areaOf(treeCanopySet),
     );
 
     features = features.filter((feature) => !tempIds.includes(feature.id));

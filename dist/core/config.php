@@ -20,8 +20,15 @@ $config = [
     'user' => getenv('FARM_DB_USER') ?: '',
     'password' => getenv('FARM_DB_PASSWORD') ?: '',
     'prefix' => getenv('FARM_TABLE_PREFIX') ?: 'farm_',
-    // Public base URL used in password reset links. Empty uses the request host.
+    // Public base URL used in password reset links. Empty uses the server name.
     'site_url' => getenv('FARM_SITE_URL') ?: '',
+    // Hosts that may be used when site_url is empty, separated by commas.
+    'allowed_hosts' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) (getenv('FARM_ALLOWED_HOSTS') ?: ''))
+    ))),
+    // Base64 Ed25519 public key used to check update archive signatures.
+    'update_public_key' => getenv('FARM_UPDATE_PUBLIC_KEY') ?: '',
     'auth' => [
         'mode' => getenv('FARM_AUTH_MODE') ?: 'login',
         'users' => json_decode(getenv('FARM_AUTH_USERS') ?: '[]', true) ?: [],

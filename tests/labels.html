@@ -111,6 +111,11 @@ const farms = [{
   created_at: '', feature_count: 2, animal_count: 1,
 }];
 const featurePhotos = [];
+const plantings = [];
+const gardenHarvests = [];
+let nextPlantingId = 100;
+let nextHarvestId = 300;
+let nextFeatureId = 500;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -133,13 +138,72 @@ window.fetch = async (input, init = {}) => {
     }
     return json(farms);
   }
-  if (resource === 'features') return json(features);
+  if (resource === 'features') {
+    if (method === 'POST') {
+      const body = JSON.parse(init.body || '{}');
+      const row = {
+        id: nextFeatureId++, farm_id: 1, geometry_type: 'polygon', version: 1, svg: '', length_m: 0,
+        area_sqm: Array.isArray(body.points) ? areaSqm(body.points) : 0, ...body,
+      };
+      features.push(row);
+      return json(row, 201);
+    }
+    if (method === 'PATCH') {
+      const id = Number(url.searchParams.get('id'));
+      const body = JSON.parse(init.body || '{}');
+      const row = features.find((item) => Number(item.id) === id);
+      if (!row) return json({ error: 'Feature not found.' }, 404);
+      Object.assign(row, body, { version: (Number(row.version) || 1) + 1 });
+      return json(row);
+    }
+    return json(features);
+  }
   if (resource === 'livestock') return json(animals);
   if (resource === 'photos') {
     const type = url.searchParams.get('entity_type');
     const entity = Number(url.searchParams.get('entity'));
     if (type) return json(featurePhotos.filter((photo) => photo.entity_type === type && Number(photo.entity_id) === entity));
     return json(featurePhotos);
+  }
+  if (resource === 'garden-plantings') {
+    if (method === 'POST') {
+      const row = { id: nextPlantingId++, version: 1, ...JSON.parse(init.body || '{}') };
+      plantings.unshift(row);
+      return json(row, 201);
+    }
+    if (method === 'PATCH') {
+      const id = Number(url.searchParams.get('id'));
+      const body = JSON.parse(init.body || '{}');
+      const row = plantings.find((item) => Number(item.id) === id);
+      if (!row) return json({ error: 'Planting not found.' }, 404);
+      if (body.base_version !== undefined && Number(body.base_version) !== (Number(row.version) || 1)) {
+        return json({ code: 'stale_version', error: 'Changed on server.' }, 409);
+      }
+      const { base_version: _base, ...changes } = body;
+      Object.assign(row, changes, { version: (Number(row.version) || 1) + 1 });
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      const id = Number(url.searchParams.get('id'));
+      const index = plantings.findIndex((row) => Number(row.id) === id);
+      if (index >= 0) plantings.splice(index, 1);
+      return json({ ok: true });
+    }
+    return json(plantings);
+  }
+  if (resource === 'garden-harvests') {
+    if (method === 'POST') {
+      const row = { id: nextHarvestId++, version: 1, ...JSON.parse(init.body || '{}') };
+      gardenHarvests.unshift(row);
+      return json(row, 201);
+    }
+    if (method === 'DELETE') {
+      const id = Number(url.searchParams.get('id'));
+      const index = gardenHarvests.findIndex((row) => Number(row.id) === id);
+      if (index >= 0) gardenHarvests.splice(index, 1);
+      return json({ ok: true });
+    }
+    return json(gardenHarvests);
   }
   if (['records', 'history', 'trash'].includes(resource)) return json([]);
   return json({});
@@ -150,6 +214,12 @@ const errors = [];
 window.addEventListener('error', (event) => errors.push(event.message));
 window.addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + (event.reason?.message || event.reason)));
 const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const localIso = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const isoToday = new Date().toISOString().slice(0, 10);
+const addIsoDays = (iso, days) => {
+  const [year, month, day] = iso.split('-').map(Number);
+  return localIso(new Date(year, month - 1, day + days));
+};
 // The names the map writes on the canvas.
 const NAMES = ['North paddock', 'East fence', 'Daisy'];
 let drawn = [];
@@ -174,8 +244,9 @@ let drawnAt = [];
       editor.getState().labelMode === 'hover' && picker.value === 'hover',
       `${editor.getState().labelMode} / ${picker.value}`);
     check('each layer row has a labels button',
-      document.querySelectorAll('[data-layer-labels]').length === 10
-        && Boolean(document.querySelector('[data-layer-labels="irrigator"]')),
+      document.querySelectorAll('[data-layer-labels]').length === 11
+        && Boolean(document.querySelector('[data-layer-labels="irrigator"]'))
+        && Boolean(document.querySelector('[data-layer-labels="tree"]')),
       String(document.querySelectorAll('[data-layer-labels]').length));
     // A redraw of the panel replaces the picker node, so ask for it each time.
     const labelPicker = () => document.querySelector('[data-label-mode]');
@@ -597,6 +668,443 @@ let drawnAt = [];
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await until(() => editor.getState().selectedFeatureId === null, 'photo selection cleared');
     await wait(150);
+
+    // A garden bed label names its current plantings, without repeats, and
+    // leaves out harvested and removed plants.
+    const bedPoints = box(-37.67, 144.76, 12, 8);
+    features.push({
+      id: 4, farm_id: 1, name: 'Herb bed', category: 'garden', geometry_type: 'polygon',
+      crop_type: '', fence_type: '', color: '#a47148', notes: '', points: bedPoints,
+      gates: [], area_sqm: areaSqm(bedPoints), length_m: 0, svg: '', version: 1,
+    });
+    plantings.push(
+      { id: 1, feature_id: 4, crop_type: 'Tomatoes', variety: '', quantity: 4, status: 'planted' },
+      { id: 2, feature_id: 4, crop_type: 'Basil', variety: '', quantity: 6, status: 'growing', planted_on: '2025-01-01' },
+      { id: 3, feature_id: 4, crop_type: 'Tomatoes', variety: '', quantity: 2, status: 'planted' },
+      { id: 4, feature_id: 4, crop_type: 'Lettuce', variety: '', quantity: 5, status: 'harvested' },
+      { id: 5, feature_id: 4, crop_type: 'Rocket', variety: '', quantity: 3, status: 'removed' },
+    );
+    await editor.refresh();
+    await until(() => document.querySelector('[data-feature-row="4"]'), 'garden bed row');
+    click(document.querySelector('[data-feature-row="4"]'));
+    await until(() => editor.getState().selectedFeatureId === 4, 'garden bed selected');
+    await until(() => srStatus().includes('Tomatoes ×6'), 'garden bed label plants');
+    check('a garden bed label lists its current plants once each with plant counts',
+      /^Herb bed, Tomatoes ×6, Basil ×6 · /.test(srStatus()) && !/Lettuce|Rocket|Tomatoes, Tomatoes/.test(srStatus()),
+      srStatus());
+
+    // The button on the bed label opens a panel to add or remove plantings.
+    const bedPanel = () => document.querySelector('[data-el="bed-plants"]');
+    drawnAt = [];
+    click(document.querySelector('[data-action="zoom-selection"]'));
+    await until(() => drawnAt.some((item) => item.text === '+'), 'bed label button');
+    const plusAt = drawnAt.filter((item) => item.text === '+').pop();
+    if (plusAt) {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, button: 0, pointerId: 52, pointerType: 'mouse',
+        clientX: rect.left + plusAt.x, clientY: rect.top + plusAt.y,
+      }));
+      window.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true, button: 0, pointerId: 52, pointerType: 'mouse',
+        clientX: rect.left + plusAt.x, clientY: rect.top + plusAt.y,
+      }));
+    }
+    const panel = await until(() => {
+      const node = bedPanel();
+      return node && !node.hidden ? node : null;
+    }, 'bed plantings panel');
+    check('a click on the bed label button opens its plantings panel',
+      Boolean(plusAt) && panel.dataset.featureId === '4'
+        && panel.querySelectorAll('[data-bed-planting-row]').length === 5,
+      plusAt ? `${panel.querySelectorAll('[data-bed-planting-row]').length} rows` : 'no plus drawn');
+    const addForm = panel.querySelector('form[data-form="bed-planting"]');
+    addForm.querySelector('input[name="crop_type"]').value = 'Chives';
+    addForm.querySelector('input[name="quantity"]').value = '7';
+    addForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => plantings.some((row) => row.crop_type === 'Chives'), 'planting added from the map label');
+    await until(() => panel.textContent.includes('Chives'), 'panel shows the new planting');
+    await until(() => srStatus().includes('Chives ×7'), 'map label after adding a planting');
+    check('the panel adds a planting and the map label shows it',
+      plantings.find((row) => row.crop_type === 'Chives')?.quantity === 7
+        && /Herb bed, Chives ×7, Tomatoes ×6, Basil ×6 · /.test(srStatus()),
+      srStatus());
+
+    // Fit and harvest hints update while the user types.
+    const hintForm = panel.querySelector('form[data-form="bed-planting"]');
+    const hintInput = (name, value) => {
+      const input = hintForm.querySelector(`[name="${name}"]`);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    hintInput('crop_type', 'Lettuce');
+    hintInput('quantity', '6');
+    await wait(20);
+    let formHint = panel.querySelector('[data-bed-planting-hint]');
+    check('the map plantings form plans cut-and-come-again harvests and bed fit',
+      /About 60 days to harvest/.test(formHint.textContent)
+        && /first harvest about \d{4}-\d{2}-\d{2}/.test(formHint.textContent)
+        && /cut and come again, pick every 10 days/.test(formHint.textContent)
+        && /room for about/.test(formHint.textContent)
+        && !formHint.classList.contains('is-warning'),
+      formHint.textContent);
+    const fillButton = hintForm.querySelector('[data-bed-planting-fill]');
+    const fillCount = Number(fillButton?.dataset.fillCount);
+    check('the map plantings form offers a plant count from bed size and spacing',
+      Boolean(fillButton) && !fillButton.hidden && fillCount > 0
+        && fillButton.textContent === `Use about ${fillCount} plants`,
+      `${fillButton?.hidden} / ${fillButton?.textContent} / ${fillCount}`);
+    click(fillButton);
+    check('the fill button sets the plant count in the form',
+      hintForm.querySelector('[name="quantity"]').value === String(fillCount),
+      hintForm.querySelector('[name="quantity"]').value);
+    hintInput('crop_type', 'Tomatoes');
+    hintInput('quantity', '5000');
+    await wait(20);
+    formHint = panel.querySelector('[data-bed-planting-hint]');
+    check('the map plantings form warns when the plant count is too high for the bed',
+      /5000 plants at 75 cm need about/.test(formHint.textContent) && /room for about/.test(formHint.textContent)
+        && /Good companions?: .*Basil/.test(formHint.textContent)
+        && formHint.classList.contains('is-warning'),
+      formHint.textContent);
+    hintInput('crop_type', 'Basil');
+    hintInput('quantity', '3');
+    await wait(20);
+    formHint = panel.querySelector('[data-bed-planting-hint]');
+    check('the map plantings form warns about crop rotation in the same bed',
+      /Basil grew here in 2025\. Avoid the same crop/.test(formHint.textContent)
+        && formHint.classList.contains('is-warning'),
+      formHint.textContent);
+
+    // Edit a planting in the map panel.
+    click(panel.querySelector('[data-bed-planting-row="2"] [data-bed-planting-edit]'));
+    const editForm = await until(() => panel.querySelector('form[data-form="bed-planting-edit"]'), 'bed planting edit form');
+    check('the edit form starts with the planting values',
+      editForm.querySelector('[name="crop_type"]').value === 'Basil'
+        && editForm.querySelector('[name="quantity"]').value === '6'
+        && editForm.querySelector('[name="status"]').value === 'growing',
+      `${editForm.querySelector('[name="crop_type"]').value} / ${editForm.querySelector('[name="quantity"]').value}`);
+    const setEditField = (name, value) => {
+      const field = editForm.querySelector(`[name="${name}"]`);
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setEditField('variety', 'Genovese');
+    setEditField('quantity', '9');
+    setEditField('status', 'growing');
+    setEditField('planted_on', '2026-11-01');
+    setEditField('expected_harvest_on', '2026-12-30');
+    setEditField('spacing_cm', '35');
+    editForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => plantings.find((row) => Number(row.id) === 2)?.quantity === 9, 'edited planting saved');
+    await until(() => !panel.querySelector('form[data-form="bed-planting-edit"]'), 'edit form closed');
+    await until(() => srStatus().includes('Basil ×9'), 'label after editing a planting');
+    const editedRow = plantings.find((row) => Number(row.id) === 2);
+    check('the map panel edits a planting and the map label updates',
+      editedRow?.variety === 'Genovese' && editedRow?.status === 'growing'
+        && editedRow?.expected_harvest_on === '2026-12-30' && editedRow?.spacing_cm === 35
+        && editedRow?.version === 2 && /Genovese/.test(panel.querySelector('[data-bed-planting-row="2"]')?.textContent || '')
+        && /Basil ×9/.test(srStatus()),
+      `${JSON.stringify(editedRow)} / ${srStatus()}`);
+    check('the plantings panel lists every plant name',
+      /Rocket/.test(panel.textContent) && /Lettuce/.test(panel.textContent),
+      panel.textContent);
+
+    const addViaPanel = async (crop, quantity) => {
+      const form = await until(() => panel.querySelector('form[data-form="bed-planting"]'), 'add form ' + crop);
+      form.querySelector('[name="crop_type"]').value = crop;
+      form.querySelector('[name="quantity"]').value = String(quantity);
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => plantings.some((row) => row.crop_type === crop && Number(row.feature_id) === 4), 'planting added ' + crop);
+      await until(() => panel.querySelector('form[data-form="bed-planting"]'), 'add form back after ' + crop);
+      return plantings.find((row) => row.crop_type === crop && Number(row.feature_id) === 4);
+    };
+    const editViaPanel = async (crop, fields) => {
+      const row = await until(() => plantings.find((item) => item.crop_type === crop && Number(item.feature_id) === 4), 'row ' + crop);
+      click(await until(() => panel.querySelector(`[data-bed-planting-row="${row.id}"] [data-bed-planting-edit]`), 'edit button ' + crop));
+      const form = await until(() => panel.querySelector('form[data-form="bed-planting-edit"]'), 'edit form ' + crop);
+      for (const [name, value] of Object.entries(fields)) {
+        const field = form.querySelector(`[name="${name}"]`);
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => !panel.querySelector('form[data-form="bed-planting-edit"]'), 'edit saved ' + crop);
+      return row;
+    };
+    const editRowViaPanel = async (row, fields) => {
+      click(await until(() => panel.querySelector(`[data-bed-planting-row="${row.id}"] [data-bed-planting-edit]`), 'edit button ' + row.id));
+      const form = await until(() => panel.querySelector(`form[data-form="bed-planting-edit"][data-planting-id="${row.id}"]`), 'edit form ' + row.id);
+      for (const [name, value] of Object.entries(fields)) {
+        const field = form.querySelector(`[name="${name}"]`);
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => !panel.querySelector(`form[data-form="bed-planting-edit"][data-planting-id="${row.id}"]`), 'edit saved ' + row.id);
+      return row;
+    };
+
+    await addViaPanel('Broccoli', 3);
+    const broccoliRow = await editViaPanel('Broccoli', { status: 'growing', planted_on: '2020-01-01', expected_harvest_on: '2020-02-01' });
+    await until(() => panel.querySelector(`[data-bed-planting-row="${broccoliRow.id}"]`)?.dataset.plantingReady === '1', 'broccoli ready');
+    const broccoliPanelRow = panel.querySelector(`[data-bed-planting-row="${broccoliRow.id}"]`);
+    check('a ready planting shows a ready warning and a harvest button',
+      /Ready/.test(broccoliPanelRow.textContent) && /Ready to harvest/.test(broccoliPanelRow.textContent)
+        && broccoliPanelRow.querySelector('[data-bed-planting-pick]')?.textContent === 'Harvest',
+      broccoliPanelRow.textContent);
+    click(broccoliPanelRow.querySelector('[data-bed-planting-pick]'));
+    await until(() => broccoliRow.status === 'harvested', 'broccoli harvested');
+    await until(() => panel.querySelector(`[data-bed-planting-row="${broccoliRow.id}"]`)?.dataset.plantingReady === '0', 'broccoli not ready after harvest');
+    check('one click marks a single-harvest planting harvested',
+      broccoliRow.status === 'harvested' && broccoliRow.harvested_on === isoToday
+        && !panel.querySelector(`[data-bed-planting-row="${broccoliRow.id}"] [data-bed-planting-pick]`),
+      JSON.stringify(broccoliRow));
+
+    await addViaPanel('Lettuce', 4);
+    const lettuceRow = await editViaPanel('Lettuce', { status: 'growing', planted_on: '2020-01-01', expected_harvest_on: '2020-01-20' });
+    await until(() => panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`)?.dataset.plantingReady === '1', 'lettuce ready');
+    const lettucePanelRow = panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`);
+    check('a ready cut-and-come-again planting shows its pick plan and a pick button',
+      /Ready to pick/.test(lettucePanelRow.textContent) && /Cut and come again · every 10 days/.test(lettucePanelRow.textContent)
+        && /Planned picks:/.test(lettucePanelRow.textContent)
+        && lettucePanelRow.querySelector('[data-bed-planting-pick]')?.textContent === 'Pick',
+      lettucePanelRow.textContent);
+    click(lettucePanelRow.querySelector('[data-bed-planting-pick]'));
+    await until(() => Number(lettuceRow.version) >= 3, 'lettuce picked');
+    await until(() => /Next pick about/.test(panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`)?.textContent || ''), 'lettuce next pick shown');
+    const pickedPanelRow = panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`);
+    check('one click picks a cut-and-come-again planting and plans the next harvest',
+      lettuceRow.status === 'growing' && lettuceRow.harvested_on === isoToday
+        && lettuceRow.expected_harvest_on === addIsoDays(isoToday, 10)
+        && pickedPanelRow.dataset.plantingReady === '0'
+        && /Cut and come again/.test(pickedPanelRow.textContent)
+        && pickedPanelRow.querySelector('[data-bed-planting-pick]')?.textContent === 'Pick',
+      `${JSON.stringify(lettuceRow)} / ${pickedPanelRow.textContent}`);
+
+    await editRowViaPanel(lettuceRow, { harvest_interval_days: '14' });
+    await until(() => /every 14 days/.test(panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`)?.textContent || ''), 'lettuce interval override');
+    check('a planting can override the days between picks',
+      lettuceRow.harvest_interval_days === 14
+        && /Cut and come again · every 14 days/.test(panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`)?.textContent || '')
+        && panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`)?.dataset.plantingReady === '0',
+      panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`)?.textContent || '');
+    await editRowViaPanel(lettuceRow, { harvest_interval_days: '10' });
+    await until(() => /every 10 days/.test(panel.querySelector(`[data-bed-planting-row="${lettuceRow.id}"]`)?.textContent || ''), 'lettuce interval restored');
+
+    const rocketBefore = plantings.find((row) => row.crop_type === 'Rocket' && Number(row.feature_id) === 4);
+    click(await until(() => panel.querySelector(`[data-bed-planting-row="${rocketBefore.id}"] [data-bed-planting-edit]`), 'rocket edit button'));
+    const replantForm = await until(() => panel.querySelector('form[data-form="bed-planting-edit"]'), 'replant edit form');
+    click(replantForm.querySelector('[data-bed-planting-replant]'));
+    const replanted = await until(() => plantings.find((row) => row.crop_type === 'Rocket'
+      && Number(row.feature_id) === 4 && Number(row.id) !== Number(rocketBefore.id)), 'replanted rocket');
+    await until(() => panel.querySelector(`[data-bed-planting-row="${replanted.id}"]`), 'replanted row shown');
+    check('Plant again adds a new planting with today as the planted date',
+      replanted.planted_on === isoToday && replanted.quantity === rocketBefore.quantity
+        && replanted.status === 'planted' && replanted.feature_id === 4,
+      JSON.stringify(replanted));
+
+    const readyOne = await addViaPanel('Broccoli', 2);
+    await editViaPanel('Broccoli', { status: 'growing', planted_on: '2020-01-01', expected_harvest_on: '2020-01-20' });
+    const readyTwo = await addViaPanel('Cabbage', 2);
+    await editViaPanel('Cabbage', { status: 'growing', planted_on: '2020-01-01', expected_harvest_on: '2020-01-20' });
+    await until(() => panel.querySelector(`[data-bed-planting-row="${readyOne.id}"]`)?.dataset.plantingReady === '1'
+      && panel.querySelector(`[data-bed-planting-row="${readyTwo.id}"]`)?.dataset.plantingReady === '1', 'two ready plantings');
+    const pickAllButton = await until(() => panel.querySelector('[data-bed-planting-pick-all]'), 'pick all ready button');
+    check('two ready plantings show a harvest all ready button',
+      pickAllButton.textContent === 'Harvest all ready', pickAllButton.textContent);
+    click(pickAllButton);
+    await until(() => readyOne.status === 'harvested' && readyTwo.status === 'harvested', 'pick all ready saved');
+    await until(() => !panel.querySelector('[data-bed-planting-pick-all]'), 'pick all ready button gone');
+    check('harvest all ready harvests every ready planting in the bed',
+      readyOne.status === 'harvested' && readyOne.harvested_on === isoToday
+        && readyTwo.status === 'harvested' && readyTwo.harvested_on === isoToday,
+      `${JSON.stringify(readyOne)} / ${JSON.stringify(readyTwo)}`);
+
+    await addViaPanel('Carrots', 5);
+    const carrotRow = await editViaPanel('Carrots', { status: 'growing', planted_on: '2020-01-01', expected_harvest_on: '2020-03-01' });
+    await until(() => panel.querySelector(`[data-bed-planting-row="${carrotRow.id}"]`)?.dataset.plantingReady === '1', 'carrots ready');
+    await until(() => srStatus().includes('Carrots ×5'), 'screen reader full plant list');
+    check('the panel lists every plant name, including names hidden on the map label',
+      ['Chives', 'Tomatoes', 'Basil', 'Lettuce', 'Broccoli', 'Carrots'].every((name) => panel.textContent.includes(name)),
+      panel.textContent);
+    check('a screen reader hears every hidden plant name on the bed',
+      /Chives ×7/.test(srStatus()) && /Lettuce ×4/.test(srStatus()) && /Carrots ×5/.test(srStatus()) && !/\+\d/.test(srStatus()),
+      srStatus());
+
+    click(panel.querySelector(`[data-bed-planting-row="${carrotRow.id}"] [data-bed-planting-log]`));
+    const logForm = await until(() => panel.querySelector('form[data-form="bed-harvest"]'), 'harvest log form');
+    logForm.querySelector('[name="weight_kg"]').value = '1.5';
+    logForm.querySelector('[name="quantity"]').value = '4';
+    logForm.querySelector('[name="notes"]').value = 'Test pick';
+    logForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const loggedHarvest = await until(() => gardenHarvests.find((item) => Number(item.planting_id) === Number(carrotRow.id)), 'harvest log saved');
+    await until(() => panel.querySelector(`[data-garden-harvest="${loggedHarvest.id}"]`), 'harvest log row shown');
+    check('a planting harvest log saves and shows its recent entries',
+      loggedHarvest.weight_kg === 1.5 && Number(loggedHarvest.quantity) === 4 && loggedHarvest.notes === 'Test pick'
+        && /Test pick/.test(panel.querySelector(`[data-garden-harvest="${loggedHarvest.id}"]`)?.textContent || '')
+        && /1 harvest · 4 picked · 1.5 kg/.test(panel.querySelector(`[data-bed-planting-row="${carrotRow.id}"]`)?.textContent || ''),
+      panel.querySelector(`[data-bed-planting-row="${carrotRow.id}"]`)?.textContent || '');
+    click(panel.querySelector(`[data-garden-harvest="${loggedHarvest.id}"] [data-delete-garden-harvest]`));
+    await until(() => !gardenHarvests.some((item) => Number(item.id) === Number(loggedHarvest.id)), 'harvest log deleted');
+    await until(() => !panel.querySelector(`[data-garden-harvest="${loggedHarvest.id}"]`), 'harvest log row removed');
+    check('a harvest log entry deletes and the planting summary updates',
+      !/1 harvest/.test(panel.querySelector(`[data-bed-planting-row="${carrotRow.id}"]`)?.textContent || ''),
+      panel.querySelector(`[data-bed-planting-row="${carrotRow.id}"]`)?.textContent || '');
+
+    const removeRow = panel.querySelector('[data-bed-planting-row="1"] [data-delete-planting]');
+    if (removeRow) click(removeRow);
+    await until(() => !plantings.some((row) => Number(row.id) === 1), 'planting removed from the map label');
+    await until(() => !panel.querySelector('[data-bed-planting-row="1"]'), 'panel row removed');
+    await until(() => srStatus().includes('Tomatoes ×2'), 'map label after removing a planting');
+    check('the panel removes a planting and the map label count drops',
+      !/Tomatoes ×6/.test(srStatus()) && /Tomatoes ×2/.test(srStatus()) && /Chives ×7/.test(srStatus()),
+      srStatus());
+    click(panel.querySelector('[data-bed-plants-close]'));
+    await until(() => bedPanel().hidden, 'bed plantings panel closed');
+    check('the plantings panel closes with its close button', bedPanel().hidden, 'still open');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => editor.getState().selectedFeatureId === null, 'garden bed selection cleared');
+
+    // A crop bed label also names its current plantings, not its crop type.
+    const fieldPoints = box(-37.67, 144.77, 12, 8);
+    features.push({
+      id: 5, farm_id: 1, name: 'North field', category: 'crop', geometry_type: 'polygon',
+      crop_type: 'Wheat', fence_type: '', color: '#c2a35a', notes: '', points: fieldPoints,
+      gates: [], area_sqm: areaSqm(fieldPoints), length_m: 0, svg: '', version: 1,
+    });
+    plantings.push({ id: 6, feature_id: 5, crop_type: 'Barley', variety: '', quantity: 10, status: 'planted' });
+    await editor.refresh();
+    await until(() => document.querySelector('[data-feature-row="5"]'), 'crop bed row');
+    click(document.querySelector('[data-feature-row="5"]'));
+    await until(() => editor.getState().selectedFeatureId === 5, 'crop bed selected');
+    await until(() => srStatus().includes('Barley'), 'crop bed label plants');
+    check('a crop bed label lists its current plants',
+      /^North field, Barley ×10 · /.test(srStatus()), srStatus());
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => editor.getState().selectedFeatureId === null, 'crop bed selection cleared');
+
+    // Search by plant name finds the bed.
+    const searchInput = document.querySelector('#farm [data-el="global-search"]');
+    const searchBox = document.querySelector('#farm [data-el="global-results"]');
+    searchInput.value = 'Carrots';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const plantResult = await until(() => searchBox.querySelector('[data-global-result="feature:4"]'), 'plant search result');
+    check('global search finds a bed by its plant name',
+      /Plants · Carrots ×5/.test(plantResult.textContent || ''), plantResult.textContent);
+    click(plantResult);
+    await until(() => editor.getState().selectedFeatureId === 4, 'plant search opens the bed');
+    check('a plant search result opens and fits its bed',
+      editor.getState().selectedFeatureId === 4 && searchBox.hidden, String(editor.getState().selectedFeatureId));
+
+    // The plantings report lists beds, plants, totals and the ready list.
+    const reportHost = document.createElement('div');
+    reportHost.id = 'farm-report';
+    reportHost.dataset.page = 'reports';
+    document.body.appendChild(reportHost);
+    const reportEditor = createFarmEditor(reportHost, {
+      apiUrl: '../api.php', iconsUrl: '../icons', farmName: 'Label farm', storageKey: 'check-labels-report', page: 'reports',
+    });
+    click(await until(() => reportHost.querySelector('[data-action="plantings-report"]'), 'plantings report button'));
+    const reportCard = await until(() => reportHost.querySelector('[data-report-kind="plantings"]'), 'plantings report');
+    const readySection = reportCard.querySelector('[data-plantings-ready]');
+    const herbSection = reportCard.querySelector('[data-plantings-bed="4"]');
+    check('the plantings report lists beds, plants, counts, dates and the ready list',
+      /Herb bed/.test(herbSection?.textContent || '') && /Carrots/.test(herbSection?.textContent || '')
+        && /Chives/.test(herbSection?.textContent || '') && /Every 10 days:/.test(herbSection?.textContent || '')
+        && /Carrots/.test(readySection?.textContent || '') && /Harvest now/.test(readySection?.textContent || '')
+        && /beds · \d+ plantings · \d+ plants · \d+ cut and come again/.test(reportCard.textContent || ''),
+      `${reportCard.querySelector('.fe-block-hint')?.textContent} / ${readySection?.textContent}`);
+    click(reportCard.querySelector('[data-report-close]'));
+    await until(() => !reportEditor.getState().reportOpen, 'plantings report closed');
+    click(await until(() => reportHost.querySelector('[data-action="planting-calendar"]'), 'planting calendar button'));
+    const calendarCard = await until(() => reportHost.querySelector('[data-report-kind="calendar"]'), 'planting calendar');
+    check('the planting calendar lists plant, pick and harvest dates by month',
+      Boolean(calendarCard.querySelector('[data-calendar-month]'))
+        && /Herb bed/.test(calendarCard.textContent || '') && /Plant/.test(calendarCard.textContent || '')
+        && /(Pick|Harvest)/.test(calendarCard.textContent || '')
+        && /\d{4}-\d{2}-\d{2}/.test(calendarCard.textContent || ''),
+      calendarCard.textContent?.slice(0, 300));
+    click(calendarCard.querySelector('[data-report-close]'));
+    await until(() => !reportEditor.getState().reportOpen, 'planting calendar closed');
+    click(await until(() => reportHost.querySelector('[data-action="pick-list"]'), 'pick list button'));
+    const pickListCard = await until(() => reportHost.querySelector('[data-report-kind="picklist"]'), 'pick list');
+    const pickBed = pickListCard.querySelector('[data-picklist-bed="4"]');
+    check('the pick list shows ready and due plantings for each bed',
+      Boolean(pickListCard.querySelector(`[data-picklist-row="${carrotRow.id}"]`))
+        && /Carrots/.test(pickBed?.textContent || '') && /Ready now/.test(pickBed?.textContent || '')
+        && /Pick list/.test(pickListCard.textContent || ''),
+      pickListCard.textContent?.slice(0, 300));
+    click(pickListCard.querySelector('[data-report-close]'));
+    await until(() => !reportEditor.getState().reportOpen, 'pick list closed');
+    reportHost.remove();
+
+    // A due planting harvest appears in the worklist and opens its bed panel.
+    await editor.refresh();
+    const workItem = await until(() => document.querySelector(`#farm [data-worklist-planting="4:${carrotRow.id}"]`), 'worklist planting reminder');
+    check('a due planting harvest appears in the worklist',
+      /Harvest Carrots in Herb bed/.test(workItem.textContent || ''), workItem.textContent);
+    click(workItem);
+    await until(() => editor.getState().selectedFeatureId === 4 && !bedPanel().hidden && bedPanel().dataset.featureId === '4', 'worklist opens bed panel');
+    check('a worklist planting reminder opens its bed and plantings panel',
+      bedPanel().dataset.featureId === '4' && !bedPanel().hidden, bedPanel().dataset.featureId);
+    click(bedPanel().querySelector('[data-bed-plants-close]'));
+    await until(() => bedPanel().hidden, 'worklist bed panel closed');
+
+    // Copying a bed can copy its active plantings.
+    await until(() => editor.getState().selectedFeatureId === 4, 'bed selected for copy');
+    const copyForm = await until(() => document.querySelector('#farm form[data-form="feature"]'), 'bed copy form');
+    const copyCheck = copyForm.querySelector('[data-copy-plantings]');
+    check('a garden bed copy form offers to copy plantings', Boolean(copyCheck), copyForm.textContent);
+    const activeBedRows = plantings.filter((row) => Number(row.feature_id) === 4
+      && ['planned', 'planted', 'growing'].includes(String(row.status || 'planted')));
+    copyCheck.checked = true;
+    copyForm.querySelector('[data-copy-count]').value = '1';
+    click(copyForm.querySelector('[data-copy-feature="4"]'));
+    await until(() => editor.getState().placing, 'copy placing');
+    const placing = editor.getState().placing;
+    check('a single bed copy carries its active plantings, not harvested or removed ones',
+      Array.isArray(placing?.plantings) && placing.plantings.length === activeBedRows.length
+        && !placing.plantings.some((row) => row.crop_type === 'Broccoli'),
+      JSON.stringify(placing?.plantings));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => !editor.getState().placing, 'copy placing cancelled');
+    if (editor.getState().selectedFeatureId !== 4) {
+      click(document.querySelector('#farm [data-feature-row="4"]'));
+      await until(() => editor.getState().selectedFeatureId === 4, 'bed selected again');
+    }
+    const gridForm = await until(() => document.querySelector('#farm form[data-form="feature"]'), 'bed grid copy form');
+    gridForm.querySelector('[data-copy-layout]').value = 'grid';
+    gridForm.querySelector('[data-copy-count]').value = '2';
+    gridForm.querySelector('[data-copy-rows]').value = '1';
+    gridForm.querySelector('[data-copy-plantings]').checked = true;
+    const featureCountBefore = features.length;
+    click(gridForm.querySelector('[data-copy-feature="4"]'));
+    await until(() => features.length >= featureCountBefore + 2, 'grid copies made');
+    const copiedFeatures = features.filter((row) => Number(row.id) >= 500);
+    await until(() => copiedFeatures.length === 2 && copiedFeatures.every((row) => {
+      const rows = plantings.filter((plant) => Number(plant.feature_id) === Number(row.id));
+      return rows.length === activeBedRows.length;
+    }), 'copied plantings for grid copies');
+    check('grid bed copies also copy the bed plantings',
+      copiedFeatures.length === 2 && copiedFeatures.every((row) => {
+        const rows = plantings.filter((plant) => Number(plant.feature_id) === Number(row.id));
+        return rows.length === activeBedRows.length && !rows.some((plant) => plant.crop_type === 'Broccoli');
+      }),
+      copiedFeatures.map((row) => plantings.filter((plant) => Number(plant.feature_id) === Number(row.id)).length).join(','));
+    for (let index = features.length - 1; index >= 0; index -= 1) {
+      if (Number(features[index].id) >= 500) features.splice(index, 1);
+    }
+    for (let index = plantings.length - 1; index >= 0; index -= 1) {
+      if (Number(plantings[index].feature_id) >= 500) plantings.splice(index, 1);
+    }
+    plantings.length = 0;
+    features.pop();
+    features.pop();
+    await editor.refresh();
+    await wait(100);
 
     CanvasRenderingContext2D.prototype.fillText = originalFillText;
 
@@ -1030,7 +1538,157 @@ let drawnAt = [];
       map.labelHits.length === 1 && selectedImages.length > 0,
       `${map.labelHits.length} / ${selectedImages.length}`);
     map.labelHits = [];
-    map.setState({ selectedFeatureId: null, selectedFeatureIds: [], itemPhotos: {} });
+
+    // A garden bed label names the plants in the bed and shows up to three
+    // plant images.
+    const bed = { ...featA, id: 93, name: 'Herb bed', category: 'garden', crop_type: '' };
+    const bedPlants = [
+      { name: 'Tomatoes', src: photoUrl, count: 4 },
+      { name: 'Basil', src: photoUrl, count: 2 },
+      { name: 'Lettuce', src: photoUrl, count: 3 },
+      { name: 'Rocket', src: photoUrl, count: 5 },
+    ];
+    map.setState({
+      features: [bed], animals: [], selectedFeatureId: null, selectedFeatureIds: [],
+      labelMode: 'always', shapeEditing: false, itemPhotos: {}, bedPlants: { 93: bedPlants },
+    });
+    map.setView({ lat: lat0 + 15 / 110574, lng: lng0 + 20 / perLng(lat0), zoom: 19 });
+    map.clearHover();
+    map.pointer = null;
+    const bedDetail = map.mapDetail(bed);
+    check('a garden bed label lists its plants and area',
+      bedDetail.startsWith('Tomatoes ×4, Basil ×2, Lettuce ×3 +1 · '), bedDetail);
+    const fullBedDetail = map.mapDetail(bed, true);
+    check('the full bed detail names every hidden plant for a screen reader',
+      fullBedDetail.startsWith('Tomatoes ×4, Basil ×2, Lettuce ×3, Rocket ×5 · ') && !/\+\d/.test(fullBedDetail),
+      fullBedDetail);
+    const plainBedLabel = map.measureFeatureLabel(map.ctx, 'Herb bed', bedDetail);
+    const plantBedLabel = map.measureFeatureLabel(map.ctx, 'Herb bed', bedDetail, false, 3);
+    check('a garden bed label leaves room for its plant images',
+      plantBedLabel.width > plainBedLabel.width && plantBedLabel.height >= 36,
+      `${JSON.stringify(plainBedLabel)} / ${JSON.stringify(plantBedLabel)}`);
+    const bedImages = [];
+    CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+      bedImages.push(image);
+      return originalDrawImage.call(this, image, ...args);
+    };
+    for (let i = 0; i < 20; i += 1) {
+      drawNow();
+      const images = [...map.photoImages.values()];
+      if (images.length && images.every((image) => image.complete)) break;
+      await wait(40);
+    }
+    bedImages.length = 0;
+    const bedTexts = drawNow();
+    CanvasRenderingContext2D.prototype.drawImage = originalDrawImage;
+    check('the garden bed label names its plants on the map',
+      bedTexts.includes(bedDetail), bedTexts.join(' | '));
+    const plantThumbs = new Set(map.photoImages.values());
+    const plantDrawn = bedImages.filter((image) => plantThumbs.has(image));
+    check('the garden bed label draws three plant images',
+      plantDrawn.length === 3 && map.labelHits.length === 3 && map.labelHits.every((hit) => hit.plant === true),
+      `${plantDrawn.length} / ${map.labelHits.length}`);
+    const gardenHit = map.labelHits.find((hit) => hit.plant)?.rect || null;
+    map.setState({ labelMode: 'hover' });
+    map.clearHover();
+    map.pointer = [lat0 + 15 / 110574, lng0 + 20 / perLng(lat0)];
+    map.checkHover();
+    drawNow();
+    const bedHit = map.labelHits.find((hit) => hit.plant)?.rect || null;
+    if (bedHit) {
+      map.pointer = map.latLngAt(bedHit.left + bedHit.width / 2, bedHit.top + bedHit.height / 2);
+      map.checkHover();
+    }
+    check('the hover stays on a plant image of the garden bed label',
+      Boolean(gardenHit) && Boolean(bedHit) && map.hoverId === 93, `${map.hoverId} / ${JSON.stringify(bedHit)}`);
+    const bedOpened = bedHit ? map.openLabelPhotoAt(bedHit.left + bedHit.width / 2, bedHit.top + bedHit.height / 2) : true;
+    check('a click on a plant image does not open the photo gallery', bedOpened === false, String(bedOpened));
+    map.labelHits = [];
+
+    // A crop bed uses the same plant names and images.
+    const cropBed = { ...featA, id: 94, name: 'South field', category: 'crop', crop_type: 'Wheat' };
+    map.setState({
+      features: [cropBed], animals: [], selectedFeatureId: null, selectedFeatureIds: [],
+      labelMode: 'always', shapeEditing: false, itemPhotos: {}, bedPlants: { 94: bedPlants.slice(0, 2) },
+    });
+    const cropDetail = map.mapDetail(cropBed);
+    check('a crop bed label names its plants over its crop type',
+      cropDetail.startsWith('Tomatoes ×4, Basil ×2 · '), cropDetail);
+    map.clearHover();
+    map.pointer = null;
+    for (let i = 0; i < 20; i += 1) {
+      drawNow();
+      const images = [...map.photoImages.values()];
+      if (images.length && images.every((image) => image.complete)) break;
+      await wait(40);
+    }
+    CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+      bedImages.push(image);
+      return originalDrawImage.call(this, image, ...args);
+    };
+    bedImages.length = 0;
+    const cropTexts = drawNow();
+    CanvasRenderingContext2D.prototype.drawImage = originalDrawImage;
+    const cropThumbs = new Set(map.photoImages.values());
+    const cropDrawn = bedImages.filter((image) => cropThumbs.has(image));
+    check('a crop bed label draws its two plant images',
+      cropDrawn.length === 2 && map.labelHits.length === 2
+        && map.labelHits.every((hit) => hit.plant === true) && cropTexts.includes(cropDetail),
+      `${cropDrawn.length} / ${map.labelHits.length}`);
+    map.labelHits = [];
+    map.setState({ features: [], selectedFeatureId: null, selectedFeatureIds: [], itemPhotos: {}, bedPlants: {} });
+    const plainCrop = { ...featA, id: 95, name: 'East field', category: 'crop', crop_type: 'Wheat' };
+    map.setState({ features: [plainCrop] });
+    check('a crop bed without plantings uses its crop type',
+      map.mapDetail(plainCrop).startsWith('Wheat · '), map.mapDetail(plainCrop));
+
+    // An editable bed label has a button that asks for its plantings panel.
+    let openedBed = null;
+    map.cb.onOpenBedPlantings = (payload) => { openedBed = payload; };
+    map.setState({
+      features: [bed], animals: [], selectedFeatureId: null, selectedFeatureIds: [],
+      labelMode: 'always', shapeEditing: false, itemPhotos: {}, bedPlants: { 93: bedPlants },
+      bedPlantsEditable: true,
+    });
+    map.clearHover();
+    map.pointer = null;
+    const editableTexts = drawNow();
+    const actionHit = map.labelHits.find((hit) => hit.action === 'plantings') || null;
+    const plantHit = map.labelHits.find((hit) => hit.plant) || null;
+    check('an editable bed label shows its plantings button',
+      Boolean(actionHit) && map.labelHits.length === 4 && editableTexts.includes('+'),
+      `${map.labelHits.length} / ${editableTexts.join('|')}`);
+    check('the plantings button has a bigger touch hit area than its drawn size',
+      Boolean(actionHit?.drawn) && actionHit.rect.width === actionHit.drawn.width + 8
+        && actionHit.rect.height === actionHit.drawn.height + 8,
+      JSON.stringify(actionHit));
+    const actionX = actionHit ? actionHit.rect.left + actionHit.rect.width / 2 : 0;
+    const actionY = actionHit ? actionHit.rect.top + actionHit.rect.height / 2 : 0;
+    map.pointer = map.latLngAt(actionX, actionY);
+    map.checkHover();
+    check('the hover stays on the plantings button of the bed label',
+      Boolean(actionHit) && map.hoverId === 93, `${map.hoverId}`);
+    const actionRect = probeCanvas.getBoundingClientRect();
+    probeDown(actionRect.left + actionX, actionRect.top + actionY);
+    probeUp(actionRect.left + actionX, actionRect.top + actionY);
+    check('a click on the plantings button asks for the bed plantings panel',
+      openedBed?.id === 93 && Math.round(openedBed.clientX) === Math.round(actionRect.left + actionX),
+      JSON.stringify(openedBed));
+    openedBed = null;
+    const tapOpened = plantHit ? map.openBedPlantingsAt(plantHit.rect.left + plantHit.rect.width / 2, plantHit.rect.top + plantHit.rect.height / 2) : false;
+    check('a click on a plant image opens the bed plantings panel when editing',
+      tapOpened === true && openedBed?.id === 93, `${tapOpened} / ${JSON.stringify(openedBed)}`);
+    openedBed = null;
+    map.setState({ bedPlantsEditable: false });
+    const noEditTap = plantHit ? map.openBedPlantingsAt(plantHit.rect.left + plantHit.rect.width / 2, plantHit.rect.top + plantHit.rect.height / 2) : true;
+    check('a click on a plant image does not open the panel without edit access',
+      noEditTap === false && openedBed === null, `${noEditTap} / ${JSON.stringify(openedBed)}`);
+    map.labelHits = [];
+    drawNow();
+    check('a reader without edit access sees no plantings button',
+      map.labelHits.length === 3 && !map.labelHits.some((hit) => hit.action === 'plantings'),
+      `${map.labelHits.length}`);
+    map.setState({ bedPlantsEditable: false, features: [], bedPlants: {} });
 
     map.destroy();
     probe.remove();

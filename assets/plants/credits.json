@@ -1,0 +1,842 @@
+{
+  "grass": {
+    "plant": "grass",
+    "page": "Poaceae",
+    "page_url": "https://en.wikipedia.org/wiki/Poaceae",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Meadow_Foxtail_head.jpg/330px-Meadow_Foxtail_head.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "clover": {
+    "plant": "clover",
+    "page": "Trifolium repens",
+    "page_url": "https://en.wikipedia.org/wiki/Trifolium_repens",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/52/Trifolium_repens_-_white_clover_on_way_from_Govindghat_to_Gangria_at_Valley_of_Flowers_National_Park_-_during_LGFC_-_VOF_2019_%281%29.jpg/330px-Trifolium_repens_-_white_clover_on_way_from_Govindghat_to_Gangria_at_Valley_of_Flowers_National_Park_-_during_LGFC_-_VOF_2019_%281%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "lucerne": {
+    "plant": "lucerne",
+    "page": "Alfalfa",
+    "page_url": "https://en.wikipedia.org/wiki/Alfalfa",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/75_Medicago_sativa_L.jpg/330px-75_Medicago_sativa_L.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "oats": {
+    "plant": "oats",
+    "page": "Oat",
+    "page_url": "https://en.wikipedia.org/wiki/Oat",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f0/AvenaSativa3.jpg/330px-AvenaSativa3.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "wheat": {
+    "plant": "wheat",
+    "page": "Wheat",
+    "page_url": "https://en.wikipedia.org/wiki/Wheat",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a3/Vehn%C3%A4pelto_6.jpg/330px-Vehn%C3%A4pelto_6.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "barley": {
+    "plant": "barley",
+    "page": "Barley",
+    "page_url": "https://en.wikipedia.org/wiki/Barley",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/20/Barley_%28Hordeum_vulgare%29_-_United_States_National_Arboretum_-_24_May_2009.jpg/330px-Barley_%28Hordeum_vulgare%29_-_United_States_National_Arboretum_-_24_May_2009.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "canola": {
+    "plant": "canola",
+    "page": "Rapeseed",
+    "page_url": "https://en.wikipedia.org/wiki/Rapeseed",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/57/Brassica_napus_-_K%C3%B6hler%E2%80%93s_Medizinal-Pflanzen-169.jpg/330px-Brassica_napus_-_K%C3%B6hler%E2%80%93s_Medizinal-Pflanzen-169.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "vegetables": {
+    "plant": "vegetables",
+    "page": "Kitchen garden",
+    "page_url": "https://en.wikipedia.org/wiki/Kitchen_garden",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/06/Jardin_potager_001.JPG/330px-Jardin_potager_001.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "beans": {
+    "plant": "beans",
+    "page": "Bean",
+    "page_url": "https://en.wikipedia.org/wiki/Bean",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a0/French_beans_J1.JPG/330px-French_beans_J1.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "beetroot": {
+    "plant": "beetroot",
+    "page": "Beetroot",
+    "page_url": "https://en.wikipedia.org/wiki/Beetroot",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ae/Detroitdarkredbeets.png/330px-Detroitdarkredbeets.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "broad-beans": {
+    "plant": "broad beans",
+    "page": "Vicia faba",
+    "page_url": "https://en.wikipedia.org/wiki/Vicia_faba",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e1/Illustration_Vicia_faba1.jpg/330px-Illustration_Vicia_faba1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "broccoli": {
+    "plant": "broccoli",
+    "page": "Broccoli",
+    "page_url": "https://en.wikipedia.org/wiki/Broccoli",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/03/Broccoli_and_cross_section_edit.jpg/330px-Broccoli_and_cross_section_edit.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "cabbage": {
+    "plant": "cabbage",
+    "page": "Cabbage",
+    "page_url": "https://en.wikipedia.org/wiki/Cabbage",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/Cabbage_and_cross_section_on_white.jpg/330px-Cabbage_and_cross_section_on_white.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "capsicum": {
+    "plant": "capsicum",
+    "page": "Bell pepper",
+    "page_url": "https://en.wikipedia.org/wiki/Bell_pepper",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Green-Yellow-Red-Pepper-2009.jpg/330px-Green-Yellow-Red-Pepper-2009.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "carrots": {
+    "plant": "carrots",
+    "page": "Carrot",
+    "page_url": "https://en.wikipedia.org/wiki/Carrot",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a2/Vegetable-Carrot-Bundle-wStalks.jpg/330px-Vegetable-Carrot-Bundle-wStalks.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "cauliflower": {
+    "plant": "cauliflower",
+    "page": "Cauliflower",
+    "page_url": "https://en.wikipedia.org/wiki/Cauliflower",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2f/Chou-fleur_02.jpg/330px-Chou-fleur_02.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "celery": {
+    "plant": "celery",
+    "page": "Celery",
+    "page_url": "https://en.wikipedia.org/wiki/Celery",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0d/Celery_1.jpg/330px-Celery_1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "chilli": {
+    "plant": "chilli",
+    "page": "Chili pepper",
+    "page_url": "https://en.wikipedia.org/wiki/Chili_pepper",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/50/Madame_Jeanette_and_other_chillies.jpg/330px-Madame_Jeanette_and_other_chillies.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "cucumber": {
+    "plant": "cucumber",
+    "page": "Cucumber",
+    "page_url": "https://en.wikipedia.org/wiki/Cucumber",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/96/ARS_cucumber.jpg/330px-ARS_cucumber.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "eggplant": {
+    "plant": "eggplant",
+    "page": "Eggplant",
+    "page_url": "https://en.wikipedia.org/wiki/Eggplant",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/76/Solanum_melongena_24_08_2012_%281%29.JPG/330px-Solanum_melongena_24_08_2012_%281%29.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "garlic": {
+    "plant": "garlic",
+    "page": "Garlic",
+    "page_url": "https://en.wikipedia.org/wiki/Garlic",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/3/39/Allium_sativum_Woodwill_1793.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail_unscaled",
+    "source": "summary"
+  },
+  "herbs": {
+    "plant": "herbs",
+    "page": "Herb",
+    "page_url": "https://en.wikipedia.org/wiki/Herb",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/27/Garden_of_herbs.jpg/330px-Garden_of_herbs.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "kale": {
+    "plant": "kale",
+    "page": "Kale",
+    "page_url": "https://en.wikipedia.org/wiki/Kale",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/20/Boerenkool.jpg/330px-Boerenkool.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "leek": {
+    "plant": "leek",
+    "page": "Leek",
+    "page_url": "https://en.wikipedia.org/wiki/Leek",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/63/Leek_on_white_background_-_0947.jpg/330px-Leek_on_white_background_-_0947.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "lettuce": {
+    "plant": "lettuce",
+    "page": "Lettuce",
+    "page_url": "https://en.wikipedia.org/wiki/Lettuce",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/da/Iceberg_lettuce_in_SB.jpg/330px-Iceberg_lettuce_in_SB.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "onions": {
+    "plant": "onions",
+    "page": "Onion",
+    "page_url": "https://en.wikipedia.org/wiki/Onion",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a2/Mixed_onions.jpg/330px-Mixed_onions.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "peas": {
+    "plant": "peas",
+    "page": "Pea",
+    "page_url": "https://en.wikipedia.org/wiki/Pea",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bc/Doperwt_rijserwt_peulen_Pisum_sativum.jpg/330px-Doperwt_rijserwt_peulen_Pisum_sativum.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "potatoes": {
+    "plant": "potatoes",
+    "page": "Potato",
+    "page_url": "https://en.wikipedia.org/wiki/Potato",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Patates.jpg/330px-Patates.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "pumpkin": {
+    "plant": "pumpkin",
+    "page": "Pumpkin",
+    "page_url": "https://en.wikipedia.org/wiki/Pumpkin",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5c/FrenchMarketPumpkinsB.jpg/330px-FrenchMarketPumpkinsB.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "radish": {
+    "plant": "radish",
+    "page": "Radish",
+    "page_url": "https://en.wikipedia.org/wiki/Radish",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Radish_3371103037_4ab07db0bf_o.jpg/330px-Radish_3371103037_4ab07db0bf_o.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "rocket": {
+    "plant": "rocket",
+    "page": "Eruca sativa",
+    "page_url": "https://en.wikipedia.org/wiki/Eruca_sativa",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1c/Eruca_sativa_sl11.jpg/330px-Eruca_sativa_sl11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "spinach": {
+    "plant": "spinach",
+    "page": "Spinach",
+    "page_url": "https://en.wikipedia.org/wiki/Spinach",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/37/Spinacia_oleracea_Spinazie_bloeiend.jpg/330px-Spinacia_oleracea_Spinazie_bloeiend.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "spring-onion": {
+    "plant": "spring onion",
+    "page": "Scallion",
+    "page_url": "https://en.wikipedia.org/wiki/Scallion",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/da/CSA-Red-Spring-Onions.jpg/330px-CSA-Red-Spring-Onions.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "sweet-corn": {
+    "plant": "sweet corn",
+    "page": "Sweet corn",
+    "page_url": "https://en.wikipedia.org/wiki/Sweet_corn",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/79/VegCorn.jpg/330px-VegCorn.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "sweet-potato": {
+    "plant": "sweet potato",
+    "page": "Sweet potato",
+    "page_url": "https://en.wikipedia.org/wiki/Sweet_potato",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/58/Ipomoea_batatas_006.JPG/330px-Ipomoea_batatas_006.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "tomatoes": {
+    "plant": "tomatoes",
+    "page": "Tomato",
+    "page_url": "https://en.wikipedia.org/wiki/Tomato",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/89/Tomato_je.jpg/330px-Tomato_je.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "turnip": {
+    "plant": "turnip",
+    "page": "Turnip",
+    "page_url": "https://en.wikipedia.org/wiki/Turnip",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d3/Turnip_2622027.jpg/330px-Turnip_2622027.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "zucchini": {
+    "plant": "zucchini",
+    "page": "Zucchini",
+    "page_url": "https://en.wikipedia.org/wiki/Zucchini",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/92/CSA-Striped-Zucchini.jpg/330px-CSA-Striped-Zucchini.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "basil": {
+    "plant": "basil",
+    "page": "Basil",
+    "page_url": "https://en.wikipedia.org/wiki/Basil",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/97/Ocimum_basilicum_8zz.jpg/330px-Ocimum_basilicum_8zz.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "chives": {
+    "plant": "chives",
+    "page": "Chives",
+    "page_url": "https://en.wikipedia.org/wiki/Chives",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/49/Allium_schoenoprasum_-_Bombus_lapidarius_-_Tootsi.jpg/330px-Allium_schoenoprasum_-_Bombus_lapidarius_-_Tootsi.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "coriander": {
+    "plant": "coriander",
+    "page": "Coriander",
+    "page_url": "https://en.wikipedia.org/wiki/Coriander",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/13/Coriandrum_sativum_-_K%C3%B6hler%E2%80%93s_Medizinal-Pflanzen-193.jpg/330px-Coriandrum_sativum_-_K%C3%B6hler%E2%80%93s_Medizinal-Pflanzen-193.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "dill": {
+    "plant": "dill",
+    "page": "Dill",
+    "page_url": "https://en.wikipedia.org/wiki/Dill",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4b/Illustration_Anethum_graveolens_clean.jpg/330px-Illustration_Anethum_graveolens_clean.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "lemongrass": {
+    "plant": "lemongrass",
+    "page": "Cymbopogon citratus",
+    "page_url": "https://en.wikipedia.org/wiki/Cymbopogon_citratus",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7e/Gardenology.org-IMG_2892_rbgs11jan.jpg/330px-Gardenology.org-IMG_2892_rbgs11jan.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "marjoram": {
+    "plant": "marjoram",
+    "page": "Marjoram",
+    "page_url": "https://en.wikipedia.org/wiki/Marjoram",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5c/Origanum_majorana_002.JPG/330px-Origanum_majorana_002.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "mint": {
+    "plant": "mint",
+    "page": "Mentha",
+    "page_url": "https://en.wikipedia.org/wiki/Mentha",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4d/Mentha_spicata-IMG_6186.jpg/330px-Mentha_spicata-IMG_6186.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "oregano": {
+    "plant": "oregano",
+    "page": "Oregano",
+    "page_url": "https://en.wikipedia.org/wiki/Oregano",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/14/Origanum_vulgare_-_harilik_pune.jpg/330px-Origanum_vulgare_-_harilik_pune.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "parsley": {
+    "plant": "parsley",
+    "page": "Parsley",
+    "page_url": "https://en.wikipedia.org/wiki/Parsley",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e4/Petroselinum.jpg/330px-Petroselinum.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "rosemary": {
+    "plant": "rosemary",
+    "page": "Rosemary",
+    "page_url": "https://en.wikipedia.org/wiki/Rosemary",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a3/Rosemary_in_bloom.JPG/330px-Rosemary_in_bloom.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "sage": {
+    "plant": "sage",
+    "page": "Salvia officinalis",
+    "page_url": "https://en.wikipedia.org/wiki/Salvia_officinalis",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7f/%28MHNT%29_Salvia_officinalis_flowers.jpg/330px-%28MHNT%29_Salvia_officinalis_flowers.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "thyme": {
+    "plant": "thyme",
+    "page": "Thymus vulgaris",
+    "page_url": "https://en.wikipedia.org/wiki/Thymus_vulgaris",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/Thymus_vulgaris1.JPG/330px-Thymus_vulgaris1.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "fruit-trees": {
+    "plant": "fruit trees",
+    "page": "Fruit tree",
+    "page_url": "https://en.wikipedia.org/wiki/Fruit_tree",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Plum_tree_with_fruit.jpg/330px-Plum_tree_with_fruit.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "apples": {
+    "plant": "apples",
+    "page": "Apple",
+    "page_url": "https://en.wikipedia.org/wiki/Apple",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a6/Pink_lady_and_cross_section.jpg/330px-Pink_lady_and_cross_section.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "apricots": {
+    "plant": "apricots",
+    "page": "Apricot",
+    "page_url": "https://en.wikipedia.org/wiki/Apricot",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2a/Apricot_and_cross_section.jpg/330px-Apricot_and_cross_section.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "avocado": {
+    "plant": "avocado",
+    "page": "Avocado",
+    "page_url": "https://en.wikipedia.org/wiki/Avocado",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f2/Persea_americana_fruit_2.JPG/330px-Persea_americana_fruit_2.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "blackberries": {
+    "plant": "blackberries",
+    "page": "Blackberry",
+    "page_url": "https://en.wikipedia.org/wiki/Blackberry",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/78/Ripe%2C_ripening%2C_and_green_blackberries.jpg/330px-Ripe%2C_ripening%2C_and_green_blackberries.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "blueberries": {
+    "plant": "blueberries",
+    "page": "Blueberry",
+    "page_url": "https://en.wikipedia.org/wiki/Blueberry",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/15/Blueberries.jpg/330px-Blueberries.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "cherries": {
+    "plant": "cherries",
+    "page": "Cherry",
+    "page_url": "https://en.wikipedia.org/wiki/Cherry",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f6/Cherry_season_%2848216568227%29.jpg/330px-Cherry_season_%2848216568227%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "figs": {
+    "plant": "figs",
+    "page": "Fig",
+    "page_url": "https://en.wikipedia.org/wiki/Fig",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2e/Ficus_carica_L%2C_1771.jpg/330px-Ficus_carica_L%2C_1771.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "grapes": {
+    "plant": "grapes",
+    "page": "Grape",
+    "page_url": "https://en.wikipedia.org/wiki/Grape",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/53/Grapes%2C_Rostov-on-Don%2C_Russia.jpg/330px-Grapes%2C_Rostov-on-Don%2C_Russia.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "lemons": {
+    "plant": "lemons",
+    "page": "Lemon",
+    "page_url": "https://en.wikipedia.org/wiki/Lemon",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e4/P1030323.JPG/330px-P1030323.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "mango": {
+    "plant": "mango",
+    "page": "Mango",
+    "page_url": "https://en.wikipedia.org/wiki/Mango",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/74/Mangos_-_single_and_halved.jpg/330px-Mangos_-_single_and_halved.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "nectarines": {
+    "plant": "nectarines",
+    "page": "Peach",
+    "page_url": "https://en.wikipedia.org/wiki/Peach",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/92/Illustration_Prunus_persica_clean_no_descr.jpg/330px-Illustration_Prunus_persica_clean_no_descr.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "oranges": {
+    "plant": "oranges",
+    "page": "Orange (fruit)",
+    "page_url": "https://en.wikipedia.org/wiki/Orange_%28fruit%29",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e3/Oranges_-_whole-halved-segment.jpg/330px-Oranges_-_whole-halved-segment.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "peaches": {
+    "plant": "peaches",
+    "page": "Peach",
+    "page_url": "https://en.wikipedia.org/wiki/Peach",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/92/Illustration_Prunus_persica_clean_no_descr.jpg/330px-Illustration_Prunus_persica_clean_no_descr.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "pears": {
+    "plant": "pears",
+    "page": "Pear",
+    "page_url": "https://en.wikipedia.org/wiki/Pear",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/cf/Pears.jpg/330px-Pears.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "plums": {
+    "plant": "plums",
+    "page": "Plum",
+    "page_url": "https://en.wikipedia.org/wiki/Plum",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ec/Plums_African_Rose_-_whole%2C_halved_and_slice.jpg/330px-Plums_African_Rose_-_whole%2C_halved_and_slice.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "raspberries": {
+    "plant": "raspberries",
+    "page": "Raspberry",
+    "page_url": "https://en.wikipedia.org/wiki/Raspberry",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2b/Raspberries_%28Rubus_idaeus%29.jpg/330px-Raspberries_%28Rubus_idaeus%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "rhubarb": {
+    "plant": "rhubarb",
+    "page": "Rhubarb",
+    "page_url": "https://en.wikipedia.org/wiki/Rhubarb",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2b/Rheum_rhabarbarum.2006-04-27.uellue.jpg/330px-Rheum_rhabarbarum.2006-04-27.uellue.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "strawberries": {
+    "plant": "strawberries",
+    "page": "Strawberry",
+    "page_url": "https://en.wikipedia.org/wiki/Strawberry",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4c/Garden_strawberry_%28Fragaria_%C3%97_ananassa%29_single2.jpg/330px-Garden_strawberry_%28Fragaria_%C3%97_ananassa%29_single2.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "lavender": {
+    "plant": "lavender",
+    "page": "Lavandula",
+    "page_url": "https://en.wikipedia.org/wiki/Lavandula",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7e/Single_lavender_flower02.jpg/330px-Single_lavender_flower02.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "marigold": {
+    "plant": "marigold",
+    "page": "Tagetes",
+    "page_url": "https://en.wikipedia.org/wiki/Tagetes",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b0/Tagetes_erecta_chendumalli_chedi.jpg/330px-Tagetes_erecta_chendumalli_chedi.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "sunflower": {
+    "plant": "sunflower",
+    "page": "Common sunflower",
+    "page_url": "https://en.wikipedia.org/wiki/Common_sunflower",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/40/Sunflower_sky_backdrop.jpg/330px-Sunflower_sky_backdrop.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "roses": {
+    "plant": "roses",
+    "page": "Rose",
+    "page_url": "https://en.wikipedia.org/wiki/Rose",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Rosa_rubiginosa_1.jpg/330px-Rosa_rubiginosa_1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "nasturtium": {
+    "plant": "nasturtium",
+    "page": "Tropaeolum majus",
+    "page_url": "https://en.wikipedia.org/wiki/Tropaeolum_majus",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/87/Tropaeolum_majus_2005_G1.jpg/330px-Tropaeolum_majus_2005_G1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "tulips": {
+    "plant": "tulips",
+    "page": "Tulip",
+    "page_url": "https://en.wikipedia.org/wiki/Tulip",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9e/%D7%A6%D7%91%D7%A2%D7%95%D7%A0%D7%99%D7%9D.JPG/330px-%D7%A6%D7%91%D7%A2%D7%95%D7%A0%D7%99%D7%9D.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "daffodils": {
+    "plant": "daffodils",
+    "page": "Narcissus (plant)",
+    "page_url": "https://en.wikipedia.org/wiki/Narcissus_%28plant%29",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/63/Narcissus_poeticus_subsp._radiiflorus.1658.jpg/330px-Narcissus_poeticus_subsp._radiiflorus.1658.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "dahlias": {
+    "plant": "dahlias",
+    "page": "Dahlia",
+    "page_url": "https://en.wikipedia.org/wiki/Dahlia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Dahlia_x_hybrida.jpg/330px-Dahlia_x_hybrida.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "petunias": {
+    "plant": "petunias",
+    "page": "Petunia",
+    "page_url": "https://en.wikipedia.org/wiki/Petunia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7b/Pet%C3%BAnia_%28do_tupi_petyma%2C_%27tabaco%27%29.jpg/330px-Pet%C3%BAnia_%28do_tupi_petyma%2C_%27tabaco%27%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "geraniums": {
+    "plant": "geraniums",
+    "page": "Pelargonium",
+    "page_url": "https://en.wikipedia.org/wiki/Pelargonium",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0d/Pelargonium_cucullatum_Contour_Path_Rhodes_Mem.JPG/330px-Pelargonium_cucullatum_Contour_Path_Rhodes_Mem.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "begonias": {
+    "plant": "begonias",
+    "page": "Begonia",
+    "page_url": "https://en.wikipedia.org/wiki/Begonia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fb/Begonia_obliqua00.jpg/330px-Begonia_obliqua00.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "hydrangeas": {
+    "plant": "hydrangeas",
+    "page": "Hydrangea",
+    "page_url": "https://en.wikipedia.org/wiki/Hydrangea",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/Hydrangea_arborescens_139866012.jpg/330px-Hydrangea_arborescens_139866012.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "chrysanthemums": {
+    "plant": "chrysanthemums",
+    "page": "Chrysanthemum",
+    "page_url": "https://en.wikipedia.org/wiki/Chrysanthemum",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c9/Chrysanthemumclose.jpg/330px-Chrysanthemumclose.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "poppies": {
+    "plant": "poppies",
+    "page": "Papaver rhoeas",
+    "page_url": "https://en.wikipedia.org/wiki/Papaver_rhoeas",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/72/Papaver_rhoeas_Lincolnshire_2026.jpg/330px-Papaver_rhoeas_Lincolnshire_2026.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "peonies": {
+    "plant": "peonies",
+    "page": "Peony",
+    "page_url": "https://en.wikipedia.org/wiki/Peony",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/PaeoniaSuffruticosa7.jpg/330px-PaeoniaSuffruticosa7.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "irises": {
+    "plant": "irises",
+    "page": "Iris (plant)",
+    "page_url": "https://en.wikipedia.org/wiki/Iris_%28plant%29",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/Iris_sanguinea_cultivar%2C_Wakehurst_Place%2C_UK_-_Diliff.jpg/330px-Iris_sanguinea_cultivar%2C_Wakehurst_Place%2C_UK_-_Diliff.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "camellias": {
+    "plant": "camellias",
+    "page": "Camellia",
+    "page_url": "https://en.wikipedia.org/wiki/Camellia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f4/Camellia_sasanqua1JAM343.jpg/330px-Camellia_sasanqua1JAM343.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "gardenias": {
+    "plant": "gardenias",
+    "page": "Gardenia",
+    "page_url": "https://en.wikipedia.org/wiki/Gardenia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/42/Gardeniaflower.jpg/330px-Gardeniaflower.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "agapanthus": {
+    "plant": "agapanthus",
+    "page": "Agapanthus",
+    "page_url": "https://en.wikipedia.org/wiki/Agapanthus",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/43/Agapanthus_africanus1.jpg/330px-Agapanthus_africanus1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "ornamental-grasses": {
+    "plant": "ornamental grasses",
+    "page": "Ornamental grass",
+    "page_url": "https://en.wikipedia.org/wiki/Ornamental_grass",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/97/Ornamental_Grass_%283052146417%29.jpg/330px-Ornamental_Grass_%283052146417%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "ferns": {
+    "plant": "ferns",
+    "page": "Dryopteris filix-mas",
+    "page_url": "https://en.wikipedia.org/wiki/Dryopteris_filix-mas",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/40/Dryopteris_filix_mas_nf.jpg/330px-Dryopteris_filix_mas_nf.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "grevillea": {
+    "plant": "grevillea",
+    "page": "Grevillea robusta",
+    "page_url": "https://en.wikipedia.org/wiki/Grevillea_robusta",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ec/Grevillea_robusta_Australia.jpg/330px-Grevillea_robusta_Australia.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "kangaroo-paw": {
+    "plant": "kangaroo paw",
+    "page": "Anigozanthos",
+    "page_url": "https://en.wikipedia.org/wiki/Anigozanthos",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Starr_980528-4129_Anigozanthos_flavidus.jpg/330px-Starr_980528-4129_Anigozanthos_flavidus.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "native-shrubs": {
+    "plant": "native shrubs",
+    "page": "Shrub",
+    "page_url": "https://en.wikipedia.org/wiki/Shrub",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Cytisus_scoparius2.jpg/330px-Cytisus_scoparius2.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "tea-tree": {
+    "plant": "tea tree",
+    "page": "Leptospermum",
+    "page_url": "https://en.wikipedia.org/wiki/Leptospermum",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ea/Leptospermum_squarrosum.jpg/330px-Leptospermum_squarrosum.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "wattles": {
+    "plant": "wattles",
+    "page": "Acacia",
+    "page_url": "https://en.wikipedia.org/wiki/Acacia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2c/Acacia_baileyana_3%2C_Canberra_ACT.JPG/330px-Acacia_baileyana_3%2C_Canberra_ACT.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "trees": {
+    "plant": "trees",
+    "page": "Tree",
+    "page_url": "https://en.wikipedia.org/wiki/Tree",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7f/Usamljeni_jasen_-_panoramio_%28cropped%29.jpg/330px-Usamljeni_jasen_-_panoramio_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "shrubs": {
+    "plant": "shrubs",
+    "page": "Shrub",
+    "page_url": "https://en.wikipedia.org/wiki/Shrub",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Cytisus_scoparius2.jpg/330px-Cytisus_scoparius2.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "ornamental-trees": {
+    "plant": "ornamental trees",
+    "page": "Ornamental plant",
+    "page_url": "https://en.wikipedia.org/wiki/Ornamental_plant",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a9/Petunie.jpg/330px-Petunie.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "ornamental-shrubs": {
+    "plant": "ornamental shrubs",
+    "page": "Shrub",
+    "page_url": "https://en.wikipedia.org/wiki/Shrub",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Cytisus_scoparius2.jpg/330px-Cytisus_scoparius2.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "hedges": {
+    "plant": "hedges",
+    "page": "Hedge",
+    "page_url": "https://en.wikipedia.org/wiki/Hedge",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a1/Rotbuchenhecke_in_der_Eifel.jpg/330px-Rotbuchenhecke_in_der_Eifel.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "maple": {
+    "plant": "maple",
+    "page": "Maple",
+    "page_url": "https://en.wikipedia.org/wiki/Maple",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/55/Acer_pseudoplatanus_002.jpg/330px-Acer_pseudoplatanus_002.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "birch": {
+    "plant": "birch",
+    "page": "Birch",
+    "page_url": "https://en.wikipedia.org/wiki/Birch",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/46/Betula_pendula_001.jpg/330px-Betula_pendula_001.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "magnolia": {
+    "plant": "magnolia",
+    "page": "Magnolia",
+    "page_url": "https://en.wikipedia.org/wiki/Magnolia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a4/Magnolia_sieboldii_flower_1.jpg/330px-Magnolia_sieboldii_flower_1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "crepe-myrtle": {
+    "plant": "crepe myrtle",
+    "page": "Lagerstroemia indica",
+    "page_url": "https://en.wikipedia.org/wiki/Lagerstroemia_indica",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/82/Extremosa_%28Lagerstroemia_indica%29_em_um_fim_de_tarde_em_Bag%C3%A9-RS_-_55013179934.jpg/330px-Extremosa_%28Lagerstroemia_indica%29_em_um_fim_de_tarde_em_Bag%C3%A9-RS_-_55013179934.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "bottlebrush": {
+    "plant": "bottlebrush",
+    "page": "Callistemon",
+    "page_url": "https://en.wikipedia.org/wiki/Callistemon",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ec/Red_bottle_brush.jpg/330px-Red_bottle_brush.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "frangipani": {
+    "plant": "frangipani",
+    "page": "Plumeria",
+    "page_url": "https://en.wikipedia.org/wiki/Plumeria",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ed/Plumeria_rubra-4.JPG/330px-Plumeria_rubra-4.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "olive": {
+    "plant": "olive",
+    "page": "Olive",
+    "page_url": "https://en.wikipedia.org/wiki/Olive",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/84/Olivesfromjordan.jpg/330px-Olivesfromjordan.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "boxwood": {
+    "plant": "boxwood",
+    "page": "Buxus",
+    "page_url": "https://en.wikipedia.org/wiki/Buxus",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Buxus_sempervirens.jpg/330px-Buxus_sempervirens.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "photinia": {
+    "plant": "photinia",
+    "page": "Photinia",
+    "page_url": "https://en.wikipedia.org/wiki/Photinia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/18/Photinia_fraseri_A.jpg/330px-Photinia_fraseri_A.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "viburnum": {
+    "plant": "viburnum",
+    "page": "Viburnum",
+    "page_url": "https://en.wikipedia.org/wiki/Viburnum",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fe/Viburnum_opulus_C.jpg/330px-Viburnum_opulus_C.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "nandina": {
+    "plant": "nandina",
+    "page": "Nandina",
+    "page_url": "https://en.wikipedia.org/wiki/Nandina",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/37/Nandina_domestica_cv_Otafukunante1.jpg/330px-Nandina_domestica_cv_Otafukunante1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "loropetalum": {
+    "plant": "loropetalum",
+    "page": "Loropetalum chinense",
+    "page_url": "https://en.wikipedia.org/wiki/Loropetalum_chinense",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b6/Loropetalum-chinensis-rubrum.jpg/330px-Loropetalum-chinensis-rubrum.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "hebe": {
+    "plant": "hebe",
+    "page": "Veronica sect. Hebe",
+    "page_url": "https://en.wikipedia.org/wiki/Veronica_sect._Hebe",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/35/Scrophulariaceae_hebe_%27waireka%27.jpg/330px-Scrophulariaceae_hebe_%27waireka%27.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "buckwheat": {
+    "plant": "buckwheat",
+    "page": "Buckwheat",
+    "page_url": "https://en.wikipedia.org/wiki/Buckwheat",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a7/Japanese_Buckwheat_Flower.JPG/330px-Japanese_Buckwheat_Flower.JPG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "comfrey": {
+    "plant": "comfrey",
+    "page": "Symphytum officinale",
+    "page_url": "https://en.wikipedia.org/wiki/Symphytum_officinale",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c5/Symphytum_officinale_01.jpg/330px-Symphytum_officinale_01.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "mustard": {
+    "plant": "mustard",
+    "page": "Mustard plant",
+    "page_url": "https://en.wikipedia.org/wiki/Mustard_plant",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/ff/Mustard_plant_flower.jpg/330px-Mustard_plant_flower.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "rye": {
+    "plant": "rye",
+    "page": "Rye",
+    "page_url": "https://en.wikipedia.org/wiki/Rye",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/79/Ear_of_rye.jpg/330px-Ear_of_rye.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "vetch": {
+    "plant": "vetch",
+    "page": "Vicia",
+    "page_url": "https://en.wikipedia.org/wiki/Vicia",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/53/Vicia_orobus1_eF.jpg/330px-Vicia_orobus1_eF.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "green-manure": {
+    "plant": "green manure",
+    "page": "Cover crop",
+    "page_url": "https://en.wikipedia.org/wiki/Cover_crop",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/af/A_cover_crop_of_Tillage_Radish_in_early_November.jpg/330px-A_cover_crop_of_Tillage_Radish_in_early_November.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  },
+  "azaleas": {
+    "plant": "azaleas",
+    "page": "Rhododendron",
+    "page_url": "https://en.wikipedia.org/wiki/Rhododendron",
+    "image_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Alpenroos.jpg/330px-Alpenroos.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+    "source": "summary"
+  }
+}

@@ -21,8 +21,79 @@ export const ASSET_TYPES = [
 export const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
 export const IRRIGATOR_TYPES = ['Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
 export const STRUCTURE_TYPES = ['Shed', 'Trough', 'Pump', 'Pipe', 'Other'];
-export const IRRIGATION_TYPES = ['Drip', 'Sprinkler', 'Pivot', 'Flood', 'Hose reel', 'Other'];
-export const WATER_SOURCE_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Creek', 'Other'];
+export const IRRIGATION_TYPES = [
+  'Hand watering', 'Drip', 'Soaker hose', 'Micro-sprinkler', 'Sprinkler', 'Subsurface drip',
+  'Pivot', 'Flood', 'Hose reel', 'Olla', 'Wick', 'Other',
+];
+export const WATER_SOURCE_TYPES = [
+  'Mains water', 'Water tank', 'Rainwater tank', 'Dam', 'Bore', 'Creek', 'Greywater', 'Other',
+];
+export const BED_TYPES = [
+  'Raised bed', 'In-ground bed', 'Wicking bed', 'Container', 'No-dig bed',
+  'Hugelkultur bed', 'Greenhouse bed', 'Other',
+];
+export const BED_MATERIALS = ['Timber', 'Metal', 'Brick', 'Concrete', 'Plastic', 'Stone', 'Other'];
+export const SUN_EXPOSURES = ['Full sun', 'Part shade', 'Full shade'];
+export const SOIL_TYPES = [
+  'Loam', 'Sandy loam', 'Sandy', 'Clay loam', 'Clay', 'Silt', 'Chalk', 'Potting mix', 'Other',
+];
+export const MULCH_TYPES = [
+  'None', 'Straw', 'Wood chips', 'Bark', 'Compost', 'Grass clippings', 'Leaves', 'Gravel', 'Plastic', 'Other',
+];
+export const ENCLOSURE_TYPES = [
+  'None', 'Greenhouse', 'Poly tunnel', 'Shade house', 'Bird netting', 'Insect netting',
+  'Cage', 'Cold frame', 'Cloche', 'High tunnel', 'Other',
+];
+export const FROST_PROTECTION = [
+  'None', 'Frost cloth', 'Shade cloth', 'Mulch', 'Cloche', 'Cold frame', 'Greenhouse', 'Other',
+];
+export const GARDEN_STATUSES = [
+  ['planted', 'Planted'], ['growing', 'Growing'], ['resting', 'Resting'], ['fallow', 'Fallow'],
+];
+export const GARDEN_BED_PRESETS = [
+  {
+    id: 'raised-standard', label: 'Raised bed 1.2 × 2.4 m', width_m: 1.2, length_m: 2.4,
+    bed_type: 'Raised bed', bed_height_cm: 30, bed_material: 'Timber', sun_exposure: 'Full sun',
+    soil_type: 'Loam', soil_ph: 6.5, mulch: 'Compost', enclosure_type: 'None',
+    frost_protection: 'None', garden_status: 'fallow',
+  },
+  {
+    id: 'raised-long', label: 'Raised bed 1.2 × 3.0 m', width_m: 1.2, length_m: 3.0,
+    bed_type: 'Raised bed', bed_height_cm: 30, bed_material: 'Timber', sun_exposure: 'Full sun',
+    soil_type: 'Loam', soil_ph: 6.5, mulch: 'Compost', enclosure_type: 'None',
+    frost_protection: 'None', garden_status: 'fallow',
+  },
+  {
+    id: 'raised-square', label: 'Square bed 1.2 × 1.2 m', width_m: 1.2, length_m: 1.2,
+    bed_type: 'Raised bed', bed_height_cm: 30, bed_material: 'Timber', sun_exposure: 'Full sun',
+    soil_type: 'Loam', soil_ph: 6.5, mulch: 'Compost', enclosure_type: 'None',
+    frost_protection: 'None', garden_status: 'fallow',
+  },
+  {
+    id: 'inground-row', label: 'In-ground row 0.9 × 3.0 m', width_m: 0.9, length_m: 3.0,
+    bed_type: 'In-ground bed', bed_height_cm: 0, bed_material: '', sun_exposure: 'Full sun',
+    soil_type: 'Loam', soil_ph: 6.5, mulch: 'Straw', enclosure_type: 'None',
+    frost_protection: 'None', garden_status: 'fallow',
+  },
+  {
+    id: 'wicking', label: 'Wicking bed 1.2 × 1.8 m', width_m: 1.2, length_m: 1.8,
+    bed_type: 'Wicking bed', bed_height_cm: 45, bed_material: 'Timber', sun_exposure: 'Full sun',
+    soil_type: 'Loam', soil_ph: 6.5, mulch: 'Compost', enclosure_type: 'None',
+    frost_protection: 'None', garden_status: 'fallow',
+  },
+  {
+    id: 'no-dig', label: 'No-dig bed 1.2 × 2.4 m', width_m: 1.2, length_m: 2.4,
+    bed_type: 'No-dig bed', bed_height_cm: 20, bed_material: '', sun_exposure: 'Full sun',
+    soil_type: 'Loam', soil_ph: 6.5, mulch: 'Compost', enclosure_type: 'None',
+    frost_protection: 'None', garden_status: 'fallow',
+  },
+  {
+    id: 'container', label: 'Container 0.6 × 0.6 m', width_m: 0.6, length_m: 0.6,
+    bed_type: 'Container', bed_height_cm: 40, bed_material: 'Plastic', sun_exposure: 'Part shade',
+    soil_type: 'Potting mix', soil_ph: 6.5, mulch: 'None', enclosure_type: 'None',
+    frost_protection: 'None', garden_status: 'fallow',
+  },
+];
 export const AREA_CATEGORIES = ['pasture', 'crop', 'garden', 'other'];
 export const ASSET_CATEGORIES = ['water', 'structure', 'building', 'irrigator'];
 
@@ -397,14 +468,14 @@ export function featureDetail(feature) {
     feature.water_supply_type || '',
   ].filter(Boolean);
   const water = watering.length ? ` · ${watering.join(' · ')}` : '';
-  if (feature.category === 'tree') {
-    return `Tree or shrub${feature.crop_type ? ` · ${feature.crop_type}` : ''} · ${formatAreaAuto(feature.area_sqm)}`;
-  }
   if (feature.category === 'crop') {
     return `Crop${feature.crop_type ? ` · ${feature.crop_type}` : ''} · ${formatAreaAuto(feature.area_sqm)}${water}${fence}`;
   }
   if (feature.category === 'garden') {
     return `Garden${feature.crop_type ? ` · ${feature.crop_type}` : ''} · ${formatAreaAuto(feature.area_sqm)}${water}${fence}`;
+  }
+  if (feature.category === 'tree') {
+    return `Tree or shrub${feature.crop_type ? ` · ${feature.crop_type}` : ''} · ${formatAreaAuto(feature.area_sqm)}`;
   }
   return `${category} · ${formatAreaAuto(feature.area_sqm)}${water}${fence}`;
 }
@@ -577,6 +648,94 @@ export function sharedEdgeLinks(pointsA, ringA, pointsB, ringB, toleranceMetres 
   return [...links.entries()]
     .map(([aIndex, bIndex]) => ({ a: aIndex, b: bIndex }))
     .sort((left, right) => left.a - right.a);
+}
+
+/**
+ * Add matching points to two touching shapes so their shared edges line up.
+ * A vertex of one shape that lies on an edge of the other shape is added to
+ * that edge, then near-equal corners are set to the same place.
+ * It returns { a, b, changed }.
+ */
+export function healSharedRings(pointsA, ringA, pointsB, ringB, toleranceMetres = 0.3) {
+  if (!Array.isArray(pointsA) || !Array.isArray(pointsB) || pointsA.length < 2 || pointsB.length < 2) {
+    return { a: pointsA, b: pointsB, changed: false };
+  }
+  const pad = (toleranceMetres * 2) / 110000 + 1e-12;
+  if (!boxesOverlap(pointsBBox(pointsA), pointsBBox(pointsB), pad)) {
+    return { a: pointsA, b: pointsB, changed: false };
+  }
+  const plane = localPlane(pointsA);
+  const aXy = pointsA.map(plane.toLocal);
+  const bXy = pointsB.map(plane.toLocal);
+  const insertOnEdges = (own, other, ring) => {
+    const edges = ring ? own.length : own.length - 1;
+    const out = [];
+    const used = new Set();
+    for (let i = 0; i < edges; i += 1) {
+      const from = own[i];
+      const to = own[(i + 1) % own.length];
+      out.push([from[0], from[1]]);
+      const dx = to[0] - from[0];
+      const dy = to[1] - from[1];
+      const len2 = dx * dx + dy * dy;
+      if (len2 < 1e-9) continue;
+      const hits = [];
+      for (let j = 0; j < other.length; j += 1) {
+        if (used.has(j)) continue;
+        const point = other[j];
+        const t = ((point[0] - from[0]) * dx + (point[1] - from[1]) * dy) / len2;
+        if (t < 0.02 || t > 0.98) continue;
+        const dist = Math.hypot(point[0] - (from[0] + dx * t), point[1] - (from[1] + dy * t));
+        if (dist <= toleranceMetres) hits.push({ t, j, point: [point[0], point[1]] });
+      }
+      hits.sort((left, right) => left.t - right.t);
+      for (const hit of hits) {
+        if (used.has(hit.j)) continue;
+        used.add(hit.j);
+        out.push(hit.point);
+      }
+    }
+    return out;
+  };
+  let nextA = insertOnEdges(aXy, bXy, ringA);
+  let nextB = insertOnEdges(bXy, aXy, ringB);
+  // Put near-equal corners on the same place, halfway between the two.
+  for (const pointA of nextA) {
+    let best = null;
+    let bestDist = toleranceMetres;
+    for (const pointB of nextB) {
+      const dist = Math.hypot(pointA[0] - pointB[0], pointA[1] - pointB[1]);
+      if (dist > 0.001 && dist <= bestDist) {
+        best = pointB;
+        bestDist = dist;
+      }
+    }
+    if (!best) continue;
+    pointA[0] = (pointA[0] + best[0]) / 2;
+    pointA[1] = (pointA[1] + best[1]) / 2;
+    best[0] = pointA[0];
+    best[1] = pointA[1];
+  }
+  const dedupe = (ring) => {
+    const out = [];
+    for (const point of ring) {
+      const last = out[out.length - 1];
+      if (last && Math.hypot(last[0] - point[0], last[1] - point[1]) < 0.001) continue;
+      out.push(point);
+    }
+    if (ring && out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < 0.001) {
+      out.pop();
+    }
+    return out;
+  };
+  nextA = dedupe(nextA);
+  nextB = dedupe(nextB);
+  const latLngA = nextA.map(plane.toLatLng);
+  const latLngB = nextB.map(plane.toLatLng);
+  const same = (one, two) => one.length === two.length
+    && one.every((point, index) => Math.abs(point[0] - two[index][0]) < 1e-12 && Math.abs(point[1] - two[index][1]) < 1e-12);
+  const changed = !same(latLngA, pointsA) || !same(latLngB, pointsB);
+  return { a: latLngA, b: latLngB, changed };
 }
 
 function properSegmentsCross(a, b, c, d) {

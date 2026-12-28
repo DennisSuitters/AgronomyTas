@@ -35,6 +35,7 @@ cat vendor/aurorabox.min.css >> dist/farm-editor.css
 
 cp icons/*.svg dist/icons/
 cp assets/logo.svg assets/icon-192.png assets/icon-512.png assets/icon-maskable-512.png assets/apple-touch-icon.png dist/assets/
+cp -R assets/plants dist/assets/
 cp uploads/login/.htaccess dist/uploads/login/.htaccess
 cp vendor/aurorabox.min.js vendor/aurorabox.min.css dist/vendor/
 cp sw.js manifest.webmanifest schema.sql VERSION LICENSE dist/

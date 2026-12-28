@@ -69,6 +69,7 @@ BROWSER_PAGES=(
   keyboard.html
   labels.html
   large-farm.html
+  lock-calculators.html
   marquee-select.html
   mobile-panels.html
   native-dialogs.html
@@ -207,7 +208,7 @@ SERVER_PID=$!
 
 READY=0
 for _ in $(seq 1 100); do
-  if "$PHP" -r 'exit(@file_get_contents($argv[1]) === false ? 1 : 0);' "http://127.0.0.1:$PORT/install" >/dev/null 2>&1; then
+  if "$PHP" -r '$c = stream_context_create(["http" => ["timeout" => 2, "ignore_errors" => true]]); exit(@file_get_contents($argv[1], false, $c) === false ? 1 : 0);' "http://127.0.0.1:$PORT/install" >/dev/null 2>&1; then
     READY=1
     break
   fi

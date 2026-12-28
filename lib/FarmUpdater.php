@@ -14,13 +14,19 @@ final class FarmUpdater
 
     private string $root;
     private string $repository;
+    private ?string $publicKey;
 
-    public function __construct(?string $root = null, string $repository = self::REPOSITORY)
+    public function __construct(?string $root = null, string $repository = self::REPOSITORY, ?string $publicKey = null)
     {
         $this->root = rtrim($root !== null ? $root : dirname(__DIR__), '/\\');
         $repository = trim($repository);
         $this->repository = preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repository) === 1
             ? $repository : self::REPOSITORY;
+        $key = trim((string) ($publicKey !== null && trim($publicKey) !== ''
+            ? $publicKey : (getenv('FARM_UPDATE_PUBLIC_KEY') ?: '')));
+        $decoded = $key !== '' ? base64_decode($key, true) : false;
+        $this->publicKey = $decoded !== false && strlen($decoded) === SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES
+            ? $decoded : null;
     }
 
     public function currentVersion(): string
@@ -135,6 +141,7 @@ final class FarmUpdater
             if ($dist === null) {
                 throw new RuntimeException('The archive does not contain a dist folder with the app files.');
             }
+            $this->verifySignature($dist);
             $from = $this->currentVersion();
             $to = $this->versionFromDir($dist);
             $this->copyDist($dist, $this->root);
@@ -247,6 +254,73 @@ final class FarmUpdater
         }
     }
 
+    /**
+     * Check the signed file list of a release. Every file in dist/ must be in
+     * SHA256SUMS, its hash must match, and SHA256SUMS.sig must be a valid
+     * Ed25519 signature over SHA256SUMS made with the configured public key.
+     */
+    private function verifySignature(string $distDir): void
+    {
+        if (!function_exists('sodium_crypto_sign_verify_detached')) {
+            throw new RuntimeException('The PHP Sodium extension is needed to check the update signature.');
+        }
+        if ($this->publicKey === null) {
+            throw new RuntimeException('Updates need a signing key. Set FARM_UPDATE_PUBLIC_KEY or update_public_key in config.local.php.');
+        }
+        $sumsFile = $distDir . '/SHA256SUMS';
+        $sigFile = $distDir . '/SHA256SUMS.sig';
+        if (!is_file($sumsFile) || !is_file($sigFile)) {
+            throw new RuntimeException('The update archive is not signed. Add SHA256SUMS and SHA256SUMS.sig to dist/.');
+        }
+        $manifest = (string) file_get_contents($sumsFile);
+        $signature = base64_decode(trim((string) file_get_contents($sigFile)), true);
+        if ($signature === false || strlen($signature) !== SODIUM_CRYPTO_SIGN_BYTES
+            || !sodium_crypto_sign_verify_detached($signature, $manifest, $this->publicKey)) {
+            throw new RuntimeException('The update signature is not valid.');
+        }
+        $listed = [];
+        foreach (preg_split('/\r?\n/', trim($manifest)) ?: [] as $line) {
+            $line = rtrim($line);
+            if ($line === '') {
+                continue;
+            }
+            if (!preg_match('/^([a-f0-9]{64})  \*?(.+)$/', $line, $match)) {
+                throw new RuntimeException('The update file list is not valid.');
+            }
+            $path = str_replace('\\', '/', trim($match[2]));
+            if ($path === '' || str_starts_with($path, '/') || preg_match('#(^|/)\.\.(/|$)#', $path)) {
+                throw new RuntimeException('The update file list has an unsafe file path.');
+            }
+            $listed[$path] = $match[1];
+        }
+        $actual = [];
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($distDir, FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($iterator as $item) {
+            if (!$item->isFile()) {
+                continue;
+            }
+            $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($distDir) + 1));
+            if ($relative === 'SHA256SUMS' || $relative === 'SHA256SUMS.sig') {
+                continue;
+            }
+            $actual[$relative] = (string) hash_file('sha256', $item->getPathname());
+        }
+        foreach ($actual as $relative => $hash) {
+            if (!isset($listed[$relative])) {
+                throw new RuntimeException('The update archive has a file that is not in the signed file list: ' . $relative);
+            }
+            if (!hash_equals($listed[$relative], $hash)) {
+                throw new RuntimeException('The update archive file does not match its signature: ' . $relative);
+            }
+            unset($listed[$relative]);
+        }
+        if ($listed !== []) {
+            throw new RuntimeException('The signed file list names a file that is not in the archive.');
+        }
+    }
+
     private function findDistDir(string $extractDir): ?string
     {
         $candidates = [];
@@ -294,6 +368,7 @@ final class FarmUpdater
         foreach ($iterator as $item) {
             $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($source) + 1));
             if ($relative === '' || $relative === 'core/config.local.php'
+                || $relative === 'SHA256SUMS' || $relative === 'SHA256SUMS.sig'
                 || str_starts_with($relative, '.git/')
                 || $relative === 'updates' || str_starts_with($relative, 'updates/')) {
                 continue;

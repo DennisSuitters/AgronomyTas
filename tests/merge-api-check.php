@@ -239,6 +239,63 @@ try {
     ]);
     $check('an area in the bin cannot be merged again', $status === 404, "status {$status}");
 
+    // Partial shared edge: one area is next to half of another area's side.
+    $partialIds = [];
+    foreach ([['Partial A', [[-37.6700, 144.7600], [-37.6700, 144.7640], [-37.6680, 144.7640], [-37.6680, 144.7600]]],
+              ['Partial B', [[-37.6700, 144.7640], [-37.6700, 144.7660], [-37.6690, 144.7660], [-37.6690, 144.7640]]]] as [$partName, $points]) {
+        [$partStatus, $partRaw] = $request('POST', "{$api}?resource=features&farm={$farm}", [
+            'name' => $name . ' ' . $partName, 'category' => 'pasture', 'points' => $points,
+        ]);
+        $partId = (int) (json_decode($partRaw, true)['id'] ?? 0);
+        $createdIds[] = $partId;
+        $partialIds[] = $partId;
+    }
+    $partialRing = [
+        [-37.6700, 144.7600], [-37.6700, 144.7640], [-37.6700, 144.7660],
+        [-37.6690, 144.7660], [-37.6690, 144.7640], [-37.6680, 144.7640], [-37.6680, 144.7600],
+    ];
+    [$partialStatus, $partialRaw] = $request('POST', "{$api}?resource=merge&farm={$farm}", [
+        'feature_ids' => $partialIds, 'name' => $name . ' partial joined', 'points' => $partialRing,
+    ]);
+    $partialPayload = json_decode($partialRaw, true);
+    $partialMergedId = (int) ($partialPayload['feature']['id'] ?? 0);
+    $createdIds[] = $partialMergedId;
+    $check(
+        'the API merges two areas that share only part of an edge',
+        $partialStatus === 201 && $partialMergedId > 0
+            && (float) ($partialPayload['feature']['area_sqm'] ?? 0) > 0,
+        "status {$partialStatus}, body {$partialRaw}",
+    );
+
+    // A small gap between two areas closes when the request asks for it.
+    $gapIds = [];
+    $gapLat = -37.6800;
+    $gapLng = 144.7700;
+    foreach ([['Gap A', $gapLng], ['Gap B', $gapLng + 0.002006]] as [$gapName, $startLng]) {
+        [$gapCreateStatus, $gapRaw] = $request('POST', "{$api}?resource=features&farm={$farm}", [
+            'name' => $name . ' ' . $gapName, 'category' => 'pasture',
+            'points' => [[$gapLat, $startLng], [$gapLat, $startLng + 0.002], [$gapLat + 0.002, $startLng + 0.002], [$gapLat + 0.002, $startLng]],
+        ]);
+        $gapId = (int) (json_decode($gapRaw, true)['id'] ?? 0);
+        $createdIds[] = $gapId;
+        $gapIds[] = $gapId;
+    }
+    $gapRing = [
+        [$gapLat, $gapLng], [$gapLat, $gapLng + 0.002003], [$gapLat, $gapLng + 0.004006],
+        [$gapLat + 0.002, $gapLng + 0.004006], [$gapLat + 0.002, $gapLng + 0.002003], [$gapLat + 0.002, $gapLng],
+    ];
+    [$gapStatus, $gapRaw] = $request('POST', "{$api}?resource=merge&farm={$farm}", [
+        'feature_ids' => $gapIds, 'name' => $name . ' gap joined', 'points' => $gapRing, 'gap' => 1,
+    ]);
+    $gapPayload = json_decode($gapRaw, true);
+    $gapMergedId = (int) ($gapPayload['feature']['id'] ?? 0);
+    $createdIds[] = $gapMergedId;
+    $check(
+        'the API closes a small gap and merges the two areas',
+        $gapStatus === 201 && $gapMergedId > 0 && (float) ($gapPayload['feature']['area_sqm'] ?? 0) > 0,
+        "status {$gapStatus}, body {$gapRaw}",
+    );
+
     // A fence is not an area.
     [$status, $raw] = $request('POST', "{$api}?resource=features&farm={$farm}", [
         'name' => $name . ' fence',

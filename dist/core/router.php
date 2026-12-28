@@ -200,6 +200,8 @@ if ($target === false || !is_file($target)
     $notFound();
 }
 if (str_starts_with($relative, 'uploads/login/')
+    || str_starts_with($relative, 'backups/')
+    || preg_match('#(^|/)\.#', $relative)
     || str_starts_with($relative, 'updates/')
     || str_starts_with($relative, 'core/')
     || str_starts_with($relative, 'lib/')

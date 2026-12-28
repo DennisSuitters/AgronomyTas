@@ -1,0 +1,1008 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edit lock and calculator browser check</title>
+<!--
+  Browser check for the per-area edit lock block and the planning calculators.
+  Two users take turns through separate editor mounts against a stateful fake API:
+  one user locks an area, another user is blocked with a clear error and no save,
+  then the owner and a manager unlock it. The calculators are checked for fence
+  cost, plant count and water results when each input changes.
+  Run: google-chrome --headless=new --window-size=1440,1000 --dump-dom http://127.0.0.1:8790/tests/lock-calculators.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}
+.fe-mount{height:1000px}
+dialog.aurorabox,dialog.aurorabox .ab-panel,dialog.aurorabox .fe-dialog-card,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { polygonAreaSqm } from '../assets/geo.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 12000) => {
+  const start = Date.now();
+  let lastError = null;
+  while (Date.now() - start < ms) {
+    try {
+      const value = fn();
+      if (value) return value;
+    } catch (error) { lastError = error; }
+    await wait(30);
+  }
+  throw new Error('timeout: ' + label + (lastError ? ' :: ' + lastError.message : ''));
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+const tinyPlantPng = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), (char) => char.charCodeAt(0));
+const choosePlantImage = (form) => {
+  const input = form.querySelector('[data-plant-image-input]');
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([tinyPlantPng], 'plant.png', { type: 'image/png' }));
+  input.files = transfer.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+let actor = { username: 'morgan', name: 'Morgan Lee', role: 'manager', canManagePlants: false };
+const headers = () => ({
+  'Content-Type': 'application/json',
+  'X-Farm-CSRF': 'csrf-check',
+  'X-Farm-User-Role': actor.role,
+  'X-Farm-User-Name': encodeURIComponent(actor.name),
+  'X-Farm-User-Plants': actor.canManagePlants ? '1' : '0',
+});
+const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
+  status, headers: { ...headers(), ...extra },
+});
+const noContent = () => new Response(null, { status: 204, headers: headers() });
+const toastText = () => [...document.querySelectorAll('.aurora-toasts-live, .aurora-toast')]
+  .map((node) => node.textContent || '').join(' ');
+
+function square(lat, lng, metres = 80) {
+  const dLat = metres / 110574;
+  const dLng = metres / (111320 * Math.cos((lat * Math.PI) / 180));
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function makeFeature(id, name, category, extra = {}) {
+  const points = extra.points || square(-37.65 - id * 0.002, 144.75 + id * 0.002);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    planted_on: '', harvest_on: '', fence_type: '', asset_type: '',
+    irrigation_type: '', water_supply_type: '', color: '#8a9a5b', notes: '',
+    points, area_sqm: polygonAreaSqm(points), length_m: 0, svg: '', gates: [],
+    grazing_days: null, rest_days: null, rest_since: null,
+    version: 1, created_at: '', updated_at: '', ...extra,
+  };
+}
+
+const farms = [{
+  id: 1, farm_id: 1, name: 'Check farm', area_unit: 'acres', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [],
+  version: 1, created_at: '',
+}];
+/* One 100 m square gives about 10,000 m2 and a 400 m perimeter for the calculators. */
+const features = [makeFeature(1, 'Lock test garden', 'garden', {
+  points: square(-37.65, 144.75, 100),
+  notes: 'Initial note',
+  bed_type: 'Raised bed', garden_status: 'active',
+})];
+const locks = new Map();
+const lockEvents = [];
+const featurePatchAttempts = [];
+const errors = [];
+let plantTypes = [{
+  id: 1, farm_id: 1, name: 'Tomato', sub_species: '', group_name: 'Vegetables', growing_season: '', regions: '',
+  soil_types: '', soil_ph_min: null, soil_ph_max: null, water_needs: 'Medium', sun_needs: 'Full sun',
+  spacing_cm: 50, row_spacing_cm: 80, days_to_harvest: 70, companions: '', avoid_plants: '',
+  notes: '', version: 1, created_at: '', updated_at: '',
+}];
+let nextPlantId = 2;
+let nextPlantChangeId = 1;
+const plantChanges = [];
+const plantWriteLog = [];
+let plantGroups = [];
+let nextPlantGroupId = 1;
+
+window.confirm = () => true;
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  if (!url.pathname.endsWith('/api.php')) {
+    return new Response('tile', {
+      status: 200, headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+  const resource = url.searchParams.get('resource') || '';
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id') || 0);
+  let body = {};
+  if (init.body && typeof init.body === 'string') {
+    try { body = JSON.parse(init.body); } catch { body = {}; }
+  }
+
+  if (resource === 'changes') {
+    return json({ revision: 'lockcalc-rev-1', changed: false, latest_history_id: 0, presence: [] });
+  }
+  if (resource === 'auth') {
+    return json({ mode: 'login', user: { username: actor.username, name: actor.name, role: actor.role } });
+  }
+  if (resource === 'farms') return json(farms);
+  if (resource === 'storage') return json({ photos: { count: 0, bytes: 0, quota_bytes: 52428800 } });
+  if (resource === 'trash') return json({ features: [], animals: [], records: [], animal_records: [], reminders: [], photos: [] });
+  if (resource === 'weather-settings') return json({ configured: false });
+  if (resource === 'notifications') return json({ configured: false, count: 0 });
+
+  if (resource === 'features') {
+    if (method === 'GET') return json(features);
+    if (method === 'PATCH') {
+      const feature = features.find((item) => Number(item.id) === id);
+      const attempt = { featureId: id, actor: actor.name, body, status: 0 };
+      featurePatchAttempts.push(attempt);
+      if (!feature) {
+        attempt.status = 404;
+        return json({ error: 'Area or feature not found.' }, 404);
+      }
+      const lock = locks.get(id);
+      if (lock && lock.owner !== actor.name) {
+        attempt.status = 409;
+        return json({
+          error: `This area is locked for editing by ${lock.owner}.`,
+          code: 'edit_locked',
+          lock: { ...lock, mine: false },
+        }, 409);
+      }
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(feature.version)) {
+        attempt.status = 409;
+        return json({ error: 'This area changed in another session.', code: 'stale_version', current: { ...feature } }, 409);
+      }
+      for (const key of ['name', 'category', 'crop_type', 'fence_type', 'asset_type', 'notes', 'color', 'bed_type', 'garden_status']) {
+        if (key in body) feature[key] = body[key];
+      }
+      feature.version = Number(feature.version) + 1;
+      attempt.status = 200;
+      return json(feature);
+    }
+  }
+
+  if (resource === 'plant-types') {
+    if (method === 'GET') return json(plantTypes);
+    if (actor.role !== 'manager' && !actor.canManagePlants) {
+      return json({ error: 'Your role cannot manage plant information.', code: 'forbidden_role' }, 403);
+    }
+    plantWriteLog.push({ method, id, body, actor: actor.name });
+    const existing = plantTypes.find((row) => Number(row.id) === id);
+    if (actor.role !== 'manager') {
+      if (method === 'POST') {
+        const change = {
+          id: nextPlantChangeId += 1, plant_id: 0, action: 'create', plant_name: body.name || '',
+          payload: { ...body }, base_version: null, submitted_by: actor.name, submitted_at: '',
+        };
+        plantChanges.push(change);
+        return json({ pending: true, change }, 202);
+      }
+      if (!existing) return json({ error: 'Plant type not found.' }, 404);
+      if (method === 'PATCH' && body.base_version !== undefined && Number(body.base_version) !== Number(existing.version)) {
+        return json({ error: 'This plant changed in another session.', code: 'stale_version' }, 409);
+      }
+      const payload = { ...existing, ...body };
+      delete payload.base_version;
+      const change = {
+        id: nextPlantChangeId += 1, plant_id: id,
+        action: method === 'DELETE' ? 'delete' : 'update', plant_name: existing.name,
+        payload: method === 'DELETE' ? null : payload, base_version: Number(existing.version),
+        submitted_by: actor.name, submitted_at: '',
+      };
+      plantChanges.push(change);
+      return json({ pending: true, change }, 202);
+    }
+    if (method === 'POST') {
+      const row = { id: nextPlantId += 1, farm_id: 1, version: 1, created_at: '', updated_at: '', ...body };
+      plantTypes.push(row);
+      return json(row, 201);
+    }
+    if (!existing) return json({ error: 'Plant type not found.' }, 404);
+    if (method === 'PATCH') {
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(existing.version)) {
+        return json({ error: 'This plant changed in another session.', code: 'stale_version' }, 409);
+      }
+      const index = plantTypes.findIndex((row) => Number(row.id) === id);
+      const next = { ...existing, ...body, version: Number(existing.version) + 1 };
+      delete next.base_version;
+      plantTypes[index] = next;
+      return json(next);
+    }
+    if (method === 'DELETE') {
+      plantTypes = plantTypes.filter((row) => Number(row.id) !== id);
+      return new Response(null, { status: 204, headers: headers() });
+    }
+  }
+
+  if (resource === 'plant-groups') {
+    if (method === 'GET') return json(plantGroups);
+    if (actor.role !== 'manager' && !actor.canManagePlants) {
+      return json({ error: 'Your role cannot manage plant information.', code: 'forbidden_role' }, 403);
+    }
+    plantWriteLog.push({ method, id, body, actor: actor.name, resource });
+    const existing = plantGroups.find((row) => Number(row.id) === id);
+    if (actor.role !== 'manager') {
+      if (method === 'POST') {
+        const change = {
+          id: nextPlantChangeId += 1, plant_id: 0, action: 'group-create', plant_name: body.name || '',
+          payload: { ...body }, base_version: null, submitted_by: actor.name, submitted_at: '',
+        };
+        plantChanges.push(change);
+        return json({ pending: true, change }, 202);
+      }
+      if (!existing) return json({ error: 'Plant group not found.' }, 404);
+      const change = {
+        id: nextPlantChangeId += 1, plant_id: id,
+        action: method === 'DELETE' ? 'group-delete' : 'group-update', plant_name: existing.name,
+        payload: method === 'DELETE' ? null : { ...body }, base_version: Number(existing.version),
+        submitted_by: actor.name, submitted_at: '',
+      };
+      plantChanges.push(change);
+      return json({ pending: true, change }, 202);
+    }
+    if (method === 'POST') {
+      if (plantGroups.some((row) => row.name.toLowerCase() === String(body.name || '').toLowerCase())) {
+        return json({ error: 'A plant group with that name already exists.' }, 400);
+      }
+      const row = { id: nextPlantGroupId += 1, farm_id: 1, name: body.name || '', builtin_key: body.builtin_key || '', version: 1, created_at: '', updated_at: '' };
+      if (body.previous_name && body.previous_name !== row.name) {
+        plantTypes = plantTypes.map((plant) => plant.group_name === body.previous_name ? { ...plant, group_name: row.name } : plant);
+      }
+      plantGroups.push(row);
+      return json(row, 201);
+    }
+    if (!existing) return json({ error: 'Plant group not found.' }, 404);
+    if (method === 'PATCH') {
+      if (body.base_version !== undefined && Number(body.base_version) !== Number(existing.version)) {
+        return json({ error: 'This plant group changed in another session.', code: 'stale_version' }, 409);
+      }
+      const index = plantGroups.findIndex((row) => Number(row.id) === id);
+      const next = { ...existing, ...body, version: Number(existing.version) + 1 };
+      delete next.base_version;
+      plantGroups[index] = next;
+      if (existing.name !== next.name) {
+        plantTypes = plantTypes.map((plant) => plant.group_name === existing.name ? { ...plant, group_name: next.name } : plant);
+      }
+      return json(next);
+    }
+    if (method === 'DELETE') {
+      plantGroups = plantGroups.filter((row) => Number(row.id) !== id);
+      plantTypes = plantTypes.map((plant) => plant.group_name === existing.name ? { ...plant, group_name: 'Other' } : plant);
+      return new Response(null, { status: 204, headers: headers() });
+    }
+  }
+
+  if (resource === 'plant-type-changes') {
+    if (actor.role !== 'manager') return json({ error: 'Only a manager can do that.', code: 'forbidden_role' }, 403);
+    if (method === 'GET') return json(plantChanges);
+    if (method === 'POST') {
+      const changeId = id > 0 ? id : Number(body.id || 0);
+      const index = plantChanges.findIndex((row) => Number(row.id) === changeId);
+      if (index < 0) return json({ error: 'Plant change not found.' }, 404);
+      const change = plantChanges[index];
+      const decision = String(body.decision || 'approve').toLowerCase();
+      if (decision === 'reject') {
+        plantChanges.splice(index, 1);
+        return json({ rejected: true, id: changeId, action: change.action, plant_name: change.plant_name });
+      }
+      let plant = null;
+      let group = null;
+      if (change.action === 'group-create') {
+        group = { id: nextPlantGroupId += 1, farm_id: 1, name: change.payload?.name || '', builtin_key: change.payload?.builtin_key || '', version: 1, created_at: '', updated_at: '' };
+        plantGroups.push(group);
+        if (change.payload?.previous_name && change.payload.previous_name !== group.name) {
+          plantTypes = plantTypes.map((row) => row.group_name === change.payload.previous_name ? { ...row, group_name: group.name } : row);
+        }
+      } else if (change.action === 'group-update') {
+        const groupIndex = plantGroups.findIndex((row) => Number(row.id) === Number(change.plant_id));
+        if (groupIndex < 0) return json({ error: 'Plant group not found.' }, 404);
+        const oldName = plantGroups[groupIndex].name;
+        group = { ...plantGroups[groupIndex], ...(change.payload || {}), version: Number(plantGroups[groupIndex].version) + 1 };
+        delete group.base_version;
+        plantGroups[groupIndex] = group;
+        if (oldName !== group.name) {
+          plantTypes = plantTypes.map((row) => row.group_name === oldName ? { ...row, group_name: group.name } : row);
+        }
+      } else if (change.action === 'group-delete') {
+        const oldGroup = plantGroups.find((row) => Number(row.id) === Number(change.plant_id));
+        plantGroups = plantGroups.filter((row) => Number(row.id) !== Number(change.plant_id));
+        if (oldGroup) plantTypes = plantTypes.map((row) => row.group_name === oldGroup.name ? { ...row, group_name: 'Other' } : row);
+      } else if (change.action === 'create') {
+        plant = { id: nextPlantId += 1, farm_id: 1, version: 1, created_at: '', updated_at: '', ...(change.payload || {}) };
+        plantTypes.push(plant);
+      } else if (change.action === 'update') {
+        const plantIndex = plantTypes.findIndex((row) => Number(row.id) === Number(change.plant_id));
+        if (plantIndex < 0) return json({ error: 'Plant type not found.' }, 404);
+        if (Number(change.base_version) !== Number(plantTypes[plantIndex].version)) {
+          return json({ error: 'This plant changed in another session.', code: 'stale_version' }, 409);
+        }
+        const next = { ...plantTypes[plantIndex], ...(change.payload || {}), version: Number(plantTypes[plantIndex].version) + 1 };
+        delete next.base_version;
+        plantTypes[plantIndex] = next;
+        plant = next;
+      } else if (change.action === 'delete') {
+        plantTypes = plantTypes.filter((row) => Number(row.id) !== Number(change.plant_id));
+      }
+      plantChanges.splice(index, 1);
+      return json({
+        approved: true, id: changeId, action: change.action, plant_id: change.plant_id,
+        plant_name: change.plant_name, plant, group, change,
+      });
+    }
+  }
+
+  if (resource === 'edit-locks') {
+    if (method === 'GET') {
+      return json([...locks.values()].map((lock) => ({ ...lock, mine: lock.owner === actor.name })));
+    }
+    if (method === 'POST') {
+      const featureId = Number(body.feature_id || 0);
+      const feature = features.find((item) => Number(item.id) === featureId);
+      const event = { method, featureId, actor: actor.name, role: actor.role, status: 0 };
+      lockEvents.push(event);
+      if (!feature) {
+        event.status = 404;
+        return json({ error: 'Area or feature not found.' }, 404);
+      }
+      const existing = locks.get(featureId);
+      if (existing && existing.owner !== actor.name) {
+        event.status = 409;
+        return json({ error: `This area is locked for editing by ${existing.owner}.`, code: 'edit_locked', lock: { ...existing, mine: false } }, 409);
+      }
+      const now = Math.floor(Date.now() / 1000);
+      const lock = {
+        feature_id: featureId, owner: actor.name, name: feature.name,
+        locked_at: now, expires_at: now + 900,
+      };
+      locks.set(featureId, lock);
+      event.status = 201;
+      return json({ ...lock, mine: true }, 201);
+    }
+    if (method === 'DELETE') {
+      const featureId = id > 0 ? id : Number(body.feature_id || 0);
+      const force = body.force === true;
+      const lock = locks.get(featureId);
+      const event = { method, featureId, actor: actor.name, role: actor.role, force, status: 0 };
+      lockEvents.push(event);
+      if (!lock) {
+        event.status = 200;
+        return json({ released: false, feature_id: featureId });
+      }
+      if (!force && lock.owner !== actor.name) {
+        event.status = 403;
+        return json({ error: 'Only the person who locked this area or a manager can unlock it.', code: 'edit_locked' }, 403);
+      }
+      if (force && !['manager', 'owner', 'admin'].includes(actor.role)) {
+        event.status = 403;
+        return json({ error: 'Only a manager can unlock an area locked by another person.', code: 'forbidden_role' }, 403);
+      }
+      locks.delete(featureId);
+      event.status = 200;
+      return json({ released: true, feature_id: featureId });
+    }
+  }
+
+  /* Empty lists for the other requests the editor makes while it loads. */
+  if (method === 'GET') {
+    if (['reminders', 'records', 'animal-records', 'treatment-rules', 'rainfall', 'garden-plantings',
+      'irrigation-zones', 'history', 'share', 'photos', 'chemicals', 'feed-stock',
+      'animal-movements', 'api-tokens', 'webhooks'].includes(resource)) {
+      return json([]);
+    }
+    if (resource === 'livestock') return json([]);
+    if (resource === 'backup') return json({ snapshots: [], automatic: {}, migration: { schema_version: 39, target_version: 39 } });
+  }
+  return json({ error: 'Unknown check route: ' + resource }, 404);
+};
+
+const log = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason?.message || event.reason)));
+const check = (name, ok, detail = '') => {
+  log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+};
+
+for (const key of Object.keys(window.localStorage)) {
+  if (key.startsWith('check-lockcalc')) window.localStorage.removeItem(key);
+}
+
+const asUser = (name, username, role, canManagePlants = false) => {
+  actor = { name, username, role, canManagePlants };
+};
+let mountSeq = 0;
+const openEditors = [];
+async function mountEditor(tag, page = '') {
+  const key = `check-lockcalc-${tag}-${++mountSeq}`;
+  const mount = document.createElement('div');
+  mount.style.height = '1000px';
+  mount.dataset.api = '../api.php';
+  mount.dataset.icons = '../icons';
+  mount.dataset.assets = '../assets';
+  mount.dataset.farmName = 'Check farm';
+  mount.dataset.storageKey = key;
+  if (page) mount.dataset.page = page;
+  document.body.appendChild(mount);
+  const editor = createFarmEditor(mount, { storageKey: key });
+  const ctx = { tag, key, mount, editor };
+  openEditors.push(ctx);
+  if (page === 'plants' || page === 'plant-settings') {
+    await until(() => mount.querySelector('[data-plant-settings-box]'), tag + ' loaded', 15000);
+  } else {
+    await until(() => mount.querySelector('[data-feature-row="1"]') && mount.querySelectorAll('.fe-feature-row').length === 1, tag + ' loaded', 15000);
+  }
+  return ctx;
+}
+async function closeEditor(ctx) {
+  const index = openEditors.indexOf(ctx);
+  if (index >= 0) openEditors.splice(index, 1);
+  try { ctx.editor?.destroy(); } catch { /* drop test editor */ }
+  ctx.mount.remove();
+  await wait(40);
+}
+async function selectFeature(ctx, id = '1') {
+  click(ctx.mount.querySelector(`[data-feature-row="${id}"]`));
+  return until(() => {
+    const form = ctx.mount.querySelector('.fe-inspector form[data-form="feature"]');
+    return form?.dataset.id === String(id) ? form : null;
+  }, 'feature form ' + id);
+}
+const lockBlock = (ctx) => ctx.mount.querySelector('[data-edit-lock-block]');
+const lockStatusText = (ctx) => lockBlock(ctx)?.querySelector('[data-edit-lock-status]')?.textContent || '';
+
+let editorCtx = null;
+try {
+  /* ----------------------------- Edit lock: lock ---------------------------- */
+  asUser('Morgan Lee', 'morgan', 'manager');
+  let ctx = await mountEditor('morgan-lock');
+  editorCtx = ctx;
+  let form = await selectFeature(ctx);
+  let block = await until(() => lockBlock(ctx), 'edit lock block');
+  check(
+    'the area sheet starts with an unlocked edit lock block and a lock button',
+    lockBlock(ctx).textContent.includes('Unlocked')
+      && lockStatusText(ctx).includes('No edit lock')
+      && Boolean(lockBlock(ctx).querySelector('[data-lock-feature="1"]')),
+    lockBlock(ctx).textContent,
+  );
+
+  click(lockBlock(ctx).querySelector('[data-lock-feature="1"]'));
+  await until(() => lockEvents.find((event) => event.method === 'POST' && event.status === 201), 'lock post');
+  await until(() => lockStatusText(ctx).includes('You have locked this area for editing'), 'own lock status');
+  check(
+    'one user can lock the area for editing and sees the lock as theirs',
+    locks.get(1)?.owner === 'Morgan Lee'
+      && lockBlock(ctx).textContent.includes('Yours')
+      && lockStatusText(ctx).includes('You have locked this area for editing')
+      && lockBlock(ctx).querySelector('[data-unlock-feature="1"]')?.dataset.unlockForce === '0',
+    lockBlock(ctx).textContent,
+  );
+  await closeEditor(ctx);
+
+  /* -------------------- Edit lock: other user is blocked -------------------- */
+  asUser('Casey Patel', 'casey', 'editor');
+  ctx = await mountEditor('casey-blocked');
+  editorCtx = ctx;
+  form = await selectFeature(ctx);
+  await until(() => lockBlock(ctx)?.textContent.includes('Morgan Lee'), 'other lock shown');
+  const saveButton = form.querySelector('button[type="submit"]');
+  const shapeButton = lockBlock(ctx).parentElement?.querySelector('[data-shape-edit]');
+  check(
+    'the other user sees who locked the area, a disabled Save button and disabled shape editing',
+    lockStatusText(ctx).includes('This area is locked for editing by Morgan Lee')
+      && lockBlock(ctx).textContent.includes('Locked')
+      && !lockBlock(ctx).querySelector('[data-unlock-feature]')
+      && saveButton?.disabled === true
+      && shapeButton?.disabled === true,
+    `status ${lockStatusText(ctx)} | save disabled ${saveButton?.disabled} | shape disabled ${shapeButton?.disabled}`,
+  );
+  change(form.querySelector('textarea[name="notes"]'), 'Casey tries to save');
+  submit(form);
+  const rejected = await until(() => featurePatchAttempts.find((attempt) => attempt.actor === 'Casey Patel' && attempt.status === 409), 'locked patch rejection');
+  await until(() => {
+    const error = form.querySelector('.fe-form-error');
+    return error && !error.hidden && error.textContent.includes('locked for editing by Morgan Lee');
+  }, 'locked form error');
+  const errorNode = form.querySelector('.fe-form-error');
+  check(
+    'the other user gets a clear locked error and the save does not change the area',
+    rejected.status === 409 && rejected.body?.notes === 'Casey tries to save'
+      && errorNode?.textContent.includes('This area is locked for editing by Morgan Lee.')
+      && features[0].notes === 'Initial note' && features[0].version === 1
+      && ctx.editor.getState().features.find((feature) => feature.id === 1)?.notes === 'Initial note',
+    `status ${rejected.status} | error ${errorNode?.textContent} | notes ${features[0].notes} | version ${features[0].version}`,
+  );
+  await closeEditor(ctx);
+
+  /* ------------------------ Edit lock: owner unlocks ------------------------ */
+  asUser('Morgan Lee', 'morgan', 'manager');
+  ctx = await mountEditor('morgan-unlock');
+  editorCtx = ctx;
+  await selectFeature(ctx);
+  await until(() => lockStatusText(ctx).includes('You have locked this area for editing'), 'owner lock reloaded');
+  const ownerUnlock = await until(() => lockBlock(ctx).querySelector('[data-unlock-feature="1"]'), 'owner unlock button');
+  click(ownerUnlock);
+  const ownerUnlockEvent = await until(() => lockEvents.find((event) => event.method === 'DELETE' && event.actor === 'Morgan Lee' && event.status === 200), 'owner unlock');
+  await until(() => lockStatusText(ctx).includes('No edit lock') && Boolean(lockBlock(ctx).querySelector('[data-lock-feature="1"]')), 'owner unlocked UI');
+  check(
+    'the owner can unlock their own area and the lock block returns to unlocked',
+    ownerUnlockEvent.force === false && !locks.has(1)
+      && lockStatusText(ctx).includes('No edit lock')
+      && lockBlock(ctx).textContent.includes('Unlocked')
+      && /Area unlocked\./.test(toastText()),
+    `force ${ownerUnlockEvent.force} | locked ${locks.has(1)} | status ${lockStatusText(ctx)}`,
+  );
+  await closeEditor(ctx);
+
+  /* ----------------------- Edit lock: manager unlocks ----------------------- */
+  asUser('Casey Patel', 'casey', 'editor');
+  ctx = await mountEditor('casey-lock-again');
+  editorCtx = ctx;
+  await selectFeature(ctx);
+  await until(() => Boolean(lockBlock(ctx)?.querySelector('[data-lock-feature="1"]')), 'casey lock button');
+  click(lockBlock(ctx).querySelector('[data-lock-feature="1"]'));
+  await until(() => locks.get(1)?.owner === 'Casey Patel', 'casey lock set');
+  await until(() => lockStatusText(ctx).includes('You have locked this area for editing'), 'casey lock status');
+  await closeEditor(ctx);
+
+  asUser('Morgan Lee', 'morgan', 'manager');
+  ctx = await mountEditor('manager-unlock');
+  editorCtx = ctx;
+  await selectFeature(ctx);
+  await until(() => lockStatusText(ctx).includes('locked for editing by Casey Patel'), 'manager sees other lock');
+  const managerUnlock = await until(() => lockBlock(ctx).querySelector('[data-unlock-feature="1"]'), 'manager unlock button');
+  check(
+    'a manager sees another user\'s lock and gets a force unlock button',
+    managerUnlock.dataset.unlockForce === '1'
+      && lockBlock(ctx).textContent.includes('Locked')
+      && lockStatusText(ctx).includes('This area is locked for editing by Casey Patel'),
+    `${lockStatusText(ctx)} | force ${managerUnlock.dataset.unlockForce}`,
+  );
+  click(managerUnlock);
+  const managerUnlockEvent = await until(() => lockEvents.find((event) => event.method === 'DELETE' && event.actor === 'Morgan Lee' && event.force === true && event.status === 200), 'manager force unlock');
+  await until(() => lockStatusText(ctx).includes('No edit lock') && Boolean(lockBlock(ctx).querySelector('[data-lock-feature="1"]')), 'manager unlocked UI');
+  check(
+    'a manager can force unlock another user\'s area and can lock it again',
+    managerUnlockEvent.force === true && !locks.has(1)
+      && lockStatusText(ctx).includes('No edit lock')
+      && /Area unlocked\./.test(toastText()),
+    `force ${managerUnlockEvent.force} | locked ${locks.has(1)} | status ${lockStatusText(ctx)}`,
+  );
+  await closeEditor(ctx);
+
+  /* ------------------------ Plant access and approvals ---------------------- */
+  asUser('Morgan Lee', 'morgan', 'manager');
+  let plantCtx = await mountEditor('plant-manager-view', 'plant-settings');
+  editorCtx = plantCtx;
+  await until(() => plantCtx.mount.querySelector('[data-plant-row="tomato"]'), 'manager plant row');
+  let plantBox = plantCtx.mount.querySelector('[data-plant-settings-box]');
+  check(
+    'a manager sees plant information, direct edit controls and an empty approval list',
+    Boolean(plantBox.querySelector('[data-plant-add]'))
+      && Boolean(plantBox.querySelector('[data-plant-edit="tomato"]'))
+      && Boolean(plantBox.querySelector('[data-plant-delete="1"]'))
+      && Boolean(plantBox.querySelector('[data-plant-change-box]'))
+      && plantBox.textContent.includes('No plant changes wait for approval.'),
+    plantBox.textContent.slice(0, 180),
+  );
+  const builtinTomato = await until(() => plantBox.querySelector('[data-plant-row="tomatoes"]'), 'built-in tomato row');
+  check(
+    'built-in plants include guides for Australian and southern hemisphere conditions',
+    builtinTomato.textContent.includes('Season: Spring to autumn (Sep–Apr, frost-free)')
+      && builtinTomato.textContent.includes('Regions: Subtropical, Tropical, Warm temperate (frost-free)')
+      && builtinTomato.textContent.includes('Water: Medium')
+      && builtinTomato.textContent.includes('Light: Full sun')
+      && builtinTomato.textContent.includes('pH 6–7')
+      && builtinTomato.textContent.includes('Harvest: about 70 days'),
+    builtinTomato.textContent.slice(0, 240),
+  );
+  check(
+    'a built-in cut-and-come-again plant shows its pick plan on the card',
+    builtinTomato.textContent.includes('Cut and come again: pick every 4 days'),
+    builtinTomato.textContent.slice(0, 320),
+  );
+  const plantCardImage = builtinTomato.querySelector('img.fe-plant-card-image');
+  check(
+    'plant entries are cards with a 320px example image',
+    builtinTomato.matches('.fe-plant-card') && plantCardImage?.getAttribute('width') === '320'
+      && /\/assets\/plants\/tomatoes\.jpg$/.test(plantCardImage.getAttribute('src') || ''),
+    plantCardImage?.getAttribute('src') || 'no image',
+  );
+  const imageProbe = new Image();
+  imageProbe.src = plantCardImage.src;
+  await until(() => imageProbe.complete && imageProbe.naturalWidth > 0, 'plant card image loaded');
+  check('the example image file is 320px wide', imageProbe.naturalWidth === 320, `${imageProbe.naturalWidth}x${imageProbe.naturalHeight}`);
+  click(plantBox.querySelector('[data-plant-settings-open]'));
+  const cardSettingsDialog = await until(() => {
+    const options = document.querySelector('[data-plant-card-settings-options]');
+    const dialog = options?.closest('dialog[open]');
+    return dialog && options.querySelector('[data-plant-card-setting="water_needs"]') ? dialog : null;
+  }, 'plant card settings modal');
+  const cardOptions = cardSettingsDialog.querySelector('[data-plant-card-settings-options]');
+  const cardPreview = cardSettingsDialog.querySelector('[data-plant-card-settings-preview]');
+  const toggleCardSetting = (name, checked) => {
+    const input = cardSettingsDialog.querySelector(`[data-plant-card-setting="${name}"]`);
+    input.checked = checked;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  check(
+    'Plants settings opens a modal with card choices and a live example card',
+    Boolean(cardOptions.querySelector('[data-plant-card-setting="image"]'))
+      && Boolean(cardOptions.querySelector('[data-plant-card-setting="notes"]'))
+      && Boolean(cardPreview.querySelector('.fe-plant-card img.fe-plant-card-image'))
+      && cardPreview.textContent.includes('Water: Medium'),
+    cardPreview.textContent.slice(0, 180),
+  );
+  toggleCardSetting('image', false);
+  toggleCardSetting('water_needs', false);
+  check(
+    'unchecking card choices updates the example and the plant cards at once',
+    !cardPreview.querySelector('img')
+      && !cardPreview.textContent.includes('Water:')
+      && !plantBox.querySelector('[data-plant-row="tomatoes"] img')
+      && !plantBox.querySelector('[data-plant-row="tomatoes"]').textContent.includes('Water: Medium'),
+    cardPreview.textContent.slice(0, 180),
+  );
+  click(cardSettingsDialog.querySelector('[data-plant-card-reset]'));
+  const storedCardSettings = JSON.parse(window.localStorage.getItem(`${plantCtx.key}-plant-cards`) || 'null');
+  check(
+    'Reset to defaults restores the example, the cards and the saved choices',
+    Boolean(cardPreview.querySelector('img')) && cardPreview.textContent.includes('Water: Medium')
+      && Boolean(plantBox.querySelector('[data-plant-row="tomatoes"] img'))
+      && plantBox.querySelector('[data-plant-row="tomatoes"]').textContent.includes('Water: Medium')
+      && cardSettingsDialog.querySelector('[data-plant-card-setting="image"]')?.checked === true
+      && storedCardSettings?.water_needs === true && storedCardSettings?.image === true,
+    JSON.stringify(storedCardSettings),
+  );
+  click(cardSettingsDialog.querySelector('[data-action="close-dialog"]'));
+  await until(() => !document.querySelector('[data-plant-card-settings-options]')?.closest('dialog[open]'), 'card settings modal closed');
+  check(
+    'the Plants page has a Duplicate button and opens group editing in a modal',
+    Boolean(plantBox.querySelector('[data-plant-duplicate="tomato"]'))
+      && Boolean(plantBox.querySelector('[data-plant-groups-open]'))
+      && !plantBox.querySelector('[data-plant-groups-box]'),
+    plantBox.textContent.slice(0, 180),
+  );
+  click(plantBox.querySelector('[data-plant-add]'));
+  const addForm = await until(() => document.querySelector('form[data-form="plant-type"]'), 'add plant form');
+  check(
+    'Add plant opens the plant form in a modal with an image choice',
+    Boolean(addForm.closest('dialog[open]'))
+      && addForm.closest('dialog[open]').textContent.includes('Add plant')
+      && addForm.querySelector('input[name="name"]')?.value === ''
+      && Boolean(addForm.querySelector('[data-plant-image-input]'))
+      && Boolean(addForm.querySelector('[data-plant-image-preview]'))
+      && Boolean(addForm.querySelector('input[name="cut_and_come_again"]'))
+      && Boolean(addForm.querySelector('input[name="harvest_interval_days"]')),
+    addForm.closest('dialog[open]')?.textContent.slice(0, 180) || 'not in a modal',
+  );
+  const addImageHidden = addForm.querySelector('input[name="image_url"]');
+  const addImagePreview = addForm.querySelector('[data-plant-image-preview]');
+  choosePlantImage(addForm);
+  await until(() => addImageHidden.value.startsWith('data:image/jpeg;base64,'), 'plant image selected');
+  check(
+    'choosing a plant image updates the preview and the hidden value',
+    addImagePreview.src === addImageHidden.value
+      && addForm.querySelector('[data-plant-image-remove]')?.hidden === false,
+    addImagePreview.src.slice(0, 40),
+  );
+  click(addForm.querySelector('[data-plant-image-remove]'));
+  check(
+    'Use default image clears the chosen plant image',
+    addImageHidden.value === '' && !addImagePreview.src.startsWith('data:')
+      && addForm.querySelector('[data-plant-image-remove]')?.hidden === true,
+    `${addImageHidden.value.slice(0, 30)} | ${addImagePreview.src}`,
+  );
+  click(addForm.querySelector('[data-plant-cancel]'));
+  await until(() => !document.querySelector('form[data-form="plant-type"]'), 'add plant modal closed');
+  click(plantBox.querySelector('[data-plant-duplicate="tomato"]'));
+  const dupForm = await until(() => document.querySelector('form[data-form="plant-type"]'), 'duplicate plant form');
+  check(
+    'Duplicate opens the plant form in a modal with a new name and the copied details',
+    Boolean(dupForm.closest('dialog[open]'))
+      && dupForm.closest('dialog[open]').textContent.includes('Duplicate plant')
+      && dupForm.querySelector('input[name="name"]')?.value === 'Tomato copy'
+      && dupForm.querySelector('input[name="sub_species"]') !== null
+      && dupForm.querySelector('input[name="sub_species"]')?.value === ''
+      && dupForm.querySelector('input[name="group_name"]')?.value === 'Vegetables'
+      && dupForm.querySelector('input[name="name"]')?.readOnly === false,
+    `${dupForm.querySelector('input[name="name"]')?.value} / ${dupForm.querySelector('input[name="group_name"]')?.value}`,
+  );
+  const dupImageHidden = dupForm.querySelector('input[name="image_url"]');
+  choosePlantImage(dupForm);
+  await until(() => dupImageHidden.value.startsWith('data:image/jpeg;base64,'), 'duplicate plant image selected');
+  change(dupForm.querySelector('input[name="name"]'), 'Tomato Roma');
+  change(dupForm.querySelector('input[name="sub_species"]'), 'Roma');
+  const dupCut = dupForm.querySelector('input[name="cut_and_come_again"]');
+  dupCut.checked = true;
+  dupCut.dispatchEvent(new Event('change', { bubbles: true }));
+  change(dupForm.querySelector('input[name="harvest_interval_days"]'), '7');
+  submit(dupForm);
+  await until(() => plantTypes.length === 2, 'duplicated plant added');
+  const copyRow = await until(() => plantCtx.mount.querySelector('[data-plant-row="tomato roma"]'), 'duplicate plant row');
+  check(
+    'a duplicated plant saves as a new plant with its sub species and image',
+    plantTypes[1].name === 'Tomato Roma' && plantTypes[1].sub_species === 'Roma'
+      && plantTypes[1].group_name === 'Vegetables' && copyRow.textContent.includes('Sub species: Roma')
+      && plantTypes[1].cut_and_come_again === true && plantTypes[1].harvest_interval_days === 7
+      && copyRow.textContent.includes('Cut and come again: pick every 7 days')
+      && plantTypes[1].image_url?.startsWith('data:image/jpeg;base64,')
+      && copyRow.querySelector('img.fe-plant-card-image')?.src === plantTypes[1].image_url,
+    `${JSON.stringify({ ...plantTypes[1], image_url: String(plantTypes[1].image_url || '').slice(0, 30) })} :: ${copyRow.textContent.slice(0, 120)}`,
+  );
+  click(plantBox.querySelector('[data-plant-groups-open]'));
+  let groupsBox = await until(() => {
+    const box = document.querySelector('[data-plant-groups-box]');
+    return box?.closest('dialog[open]') ? box : null;
+  }, 'plant groups modal');
+  const groupRow = await until(() => document.querySelector('[data-plant-groups-box]')?.querySelector('[data-group-key="vegetables"]'), 'built-in plant group row');
+  change(groupRow.querySelector('[data-plant-group-name]'), 'Veggies');
+  click(groupRow.querySelector('[data-plant-group-save]'));
+  await until(() => plantGroups.some((group) => group.builtin_key === 'vegetables' && group.name === 'Veggies'), 'plant group renamed');
+  await until(() => plantCtx.mount.querySelector('[data-plant-row="tomato"]')?.textContent.includes('Veggies'), 'renamed plant group shown');
+  check(
+    'a plant group can be renamed and its plants move to the new group name',
+    plantTypes.every((plant) => plant.group_name === 'Veggies')
+      && [...plantBox.querySelector('[data-plant-group]').options].some((option) => option.value === 'Veggies'),
+    JSON.stringify(plantTypes.map((plant) => [plant.name, plant.group_name])),
+  );
+  const groupAddForm = await until(() => document.querySelector('[data-plant-groups-box]')?.querySelector('form[data-form="plant-group-add"]'), 'plant group add form');
+  change(groupAddForm.querySelector('input[name="name"]'), 'Cottage garden');
+  submit(groupAddForm);
+  await until(() => plantGroups.some((group) => !group.builtin_key && group.name === 'Cottage garden'), 'plant group added');
+  groupsBox = await until(() => {
+    const box = document.querySelector('[data-plant-groups-box]');
+    return [...(box?.querySelectorAll('[data-plant-group-name]') || [])]
+      .some((input) => input.value === 'Cottage garden') ? box : null;
+  }, 'new plant group shown');
+  check(
+    'a custom plant group can be added and appears in the group filter',
+    [...plantBox.querySelector('[data-plant-group]').options].some((option) => option.value === 'Cottage garden')
+      && Boolean(groupsBox.querySelector('[data-group-builtin="0"] [data-plant-group-delete]')),
+    groupsBox.textContent.slice(-160),
+  );
+  click(groupsBox.closest('dialog[open]').querySelector('[data-action="close-dialog"]'));
+  await until(() => !document.querySelector('[data-plant-groups-box]'), 'plant groups modal closed');
+  await closeEditor(plantCtx);
+
+  asUser('Vera Viewer', 'vera', 'viewer');
+  plantCtx = await mountEditor('plant-viewer-read', 'plant-settings');
+  editorCtx = plantCtx;
+  await until(() => plantCtx.mount.querySelector('[data-plant-row="tomato"]'), 'viewer plant row');
+  plantBox = plantCtx.mount.querySelector('[data-plant-settings-box]');
+  check(
+    'a viewer without the plant option reads plant information but cannot edit it',
+    plantBox.textContent.includes('Tomato') && plantBox.textContent.includes('Everyone can view plant information')
+      && !plantBox.querySelector('[data-plant-add]')
+      && !plantBox.querySelector('[data-plant-edit]')
+      && !plantBox.querySelector('[data-plant-delete]')
+      && !plantBox.querySelector('[data-plant-approvals]'),
+    plantBox.textContent.slice(0, 180),
+  );
+  await closeEditor(plantCtx);
+
+  asUser('Pia Viewer', 'pia', 'viewer', true);
+  plantCtx = await mountEditor('plant-viewer-manage', 'plant-settings');
+  editorCtx = plantCtx;
+  await until(() => plantCtx.mount.querySelector('[data-plant-row="tomato"]'), 'plant viewer edit row');
+  plantBox = plantCtx.mount.querySelector('[data-plant-settings-box]');
+  check(
+    'a viewer with the plant option gets plant edit controls without manager approvals',
+    Boolean(plantBox.querySelector('[data-plant-add]')) && Boolean(plantBox.querySelector('[data-plant-edit="tomato"]'))
+      && Boolean(plantBox.querySelector('[data-plant-delete="1"]'))
+      && !plantBox.querySelector('[data-plant-approvals]')
+      && plantBox.textContent.includes('Your plant changes go to a manager for approval')
+      && plantCtx.mount.querySelector('[data-el="readonly-banner"]')?.hidden === true
+      && plantCtx.mount.querySelector('[data-tool="area"]')?.disabled === true,
+    plantBox.textContent.slice(0, 180),
+  );
+  click(plantBox.querySelector('[data-plant-edit="tomato"]'));
+  let plantForm = await until(() => document.querySelector('form[data-form="plant-type"]'), 'plant edit form');
+  check(
+    'Edit opens the plant form in a modal with the current details',
+    Boolean(plantForm.closest('dialog[open]'))
+      && plantForm.closest('dialog[open]').textContent.includes('Edit Tomato')
+      && plantForm.querySelector('textarea[name="notes"]')?.value === '',
+    plantForm.closest('dialog[open]')?.textContent.slice(0, 180) || 'not in a modal',
+  );
+  change(plantForm.querySelector('textarea[name="notes"]'), 'Pending note');
+  submit(plantForm);
+  await until(() => plantChanges.length === 1, 'pending plant change');
+  await until(() => !document.querySelector('form[data-form="plant-type"]'), 'plant form closed');
+  await until(() => toastText().includes('Plant change sent for manager approval.'), 'pending plant toast');
+  check(
+    'a plant edit by a permitted non-manager waits for approval and does not change the plant yet',
+    plantChanges[0].action === 'update' && plantChanges[0].submitted_by === 'Pia Viewer'
+      && plantChanges[0].payload.notes === 'Pending note' && plantTypes[0].notes === ''
+      && plantTypes[0].version === 1 && toastText().includes('Plant change sent for manager approval.'),
+    `${JSON.stringify(plantChanges[0])} | notes ${plantTypes[0].notes} | toast ${toastText()}`,
+  );
+  await closeEditor(plantCtx);
+
+  asUser('Morgan Lee', 'morgan', 'manager');
+  plantCtx = await mountEditor('plant-manager-approve', 'plant-settings');
+  editorCtx = plantCtx;
+  await until(() => plantCtx.mount.querySelector('[data-plant-change="' + plantChanges[0].id + '"]'), 'approval row');
+  const approvalRow = plantCtx.mount.querySelector('[data-plant-change]');
+  check(
+    'a manager sees the waiting plant change with who sent it and can approve it',
+    approvalRow.textContent.includes('Tomato') && approvalRow.textContent.includes('Edit plant by Pia Viewer')
+      && approvalRow.textContent.includes('Notes: Pending note')
+      && Boolean(approvalRow.querySelector('[data-plant-change-approve]'))
+      && Boolean(approvalRow.querySelector('[data-plant-change-reject]')),
+    approvalRow.textContent,
+  );
+  click(approvalRow.querySelector('[data-plant-change-approve]'));
+  await until(() => plantChanges.length === 0, 'plant change approved');
+  await until(() => plantCtx.mount.querySelector('[data-plant-row="tomato"]')?.textContent.includes('Notes: Pending note'), 'approved note shown');
+  check(
+    'approving the plant change applies it and clears the approval list',
+    plantTypes[0].notes === 'Pending note' && plantTypes[0].version === 2
+      && plantCtx.mount.querySelector('[data-plant-settings-box]').textContent.includes('No plant changes wait for approval.')
+      && toastText().includes('Plant change approved.'),
+    `notes ${plantTypes[0].notes} | version ${plantTypes[0].version} | toast ${toastText()}`,
+  );
+  await closeEditor(plantCtx);
+
+  asUser('Pia Viewer', 'pia', 'viewer', true);
+  plantCtx = await mountEditor('plant-viewer-reject', 'plant-settings');
+  editorCtx = plantCtx;
+  await until(() => plantCtx.mount.querySelector('[data-plant-row="tomato"]'), 'plant reject row');
+  click(plantCtx.mount.querySelector('[data-plant-edit="tomato"]'));
+  plantForm = await until(() => document.querySelector('form[data-form="plant-type"]'), 'plant reject form');
+  change(plantForm.querySelector('textarea[name="notes"]'), 'Rejected note');
+  submit(plantForm);
+  await until(() => plantChanges.length === 1, 'second pending plant change');
+  await closeEditor(plantCtx);
+
+  asUser('Morgan Lee', 'morgan', 'manager');
+  plantCtx = await mountEditor('plant-manager-reject', 'plant-settings');
+  editorCtx = plantCtx;
+  await until(() => plantCtx.mount.querySelector('[data-plant-change]'), 'reject approval row');
+  click(plantCtx.mount.querySelector('[data-plant-change-reject]'));
+  await until(() => plantChanges.length === 0, 'plant change rejected');
+  await until(() => toastText().includes('Plant change rejected.'), 'plant reject toast');
+  check(
+    'a manager can reject a plant change and the plant keeps its approved details',
+    plantTypes[0].notes === 'Pending note' && plantTypes[0].version === 2
+      && !plantCtx.mount.querySelector('[data-plant-row="tomato"]')?.textContent.includes('Rejected note')
+      && plantCtx.mount.querySelector('[data-plant-settings-box]').textContent.includes('No plant changes wait for approval.')
+      && toastText().includes('Plant change rejected.'),
+    `notes ${plantTypes[0].notes} | version ${plantTypes[0].version} | toast ${toastText()}`,
+  );
+  await closeEditor(plantCtx);
+
+  /* -------------------------- Planning calculators -------------------------- */
+  asUser('Morgan Lee', 'morgan', 'manager');
+  const calcCtx = await mountEditor('calculators');
+  editorCtx = calcCtx;
+  await selectFeature(calcCtx);
+  const calc = await until(() => calcCtx.mount.querySelector('[data-calculator-block]'), 'calculator block');
+  const area = Number(calc.dataset.calcArea) || 0;
+  const length = Number(calc.dataset.calcLength) || 0;
+  const fenceInput = calc.querySelector('[data-calc-fence-cost]');
+  const spacingInput = calc.querySelector('[data-calc-spacing]');
+  const rowInput = calc.querySelector('[data-calc-row-spacing]');
+  const waterInput = calc.querySelector('[data-calc-water-mm]');
+  const flowInput = calc.querySelector('[data-calc-flow]');
+  const fenceResult = () => calc.querySelector('[data-calc-fence-result]').textContent;
+  const plantsResult = () => calc.querySelector('[data-calc-plants-result]').textContent;
+  const waterResult = () => calc.querySelector('[data-calc-water-result]').textContent;
+  const initialPlants = plantsResult();
+  const initialWater = waterResult();
+  check(
+    'the planning calculators show initial perimeter, plant count and water results for the area',
+    area > 9000 && area < 11000 && length > 380 && length < 420
+      && fenceResult().includes('Perimeter') && !fenceResult().includes('fence cost')
+      && spacingInput.value === '30' && rowInput.value === '30'
+      && initialPlants.includes(`About ${Math.floor(area / 0.09)} plants`) && initialPlants.includes('30 cm by 30 cm')
+      && waterInput.value === '10' && flowInput.value === '100'
+      && initialWater.includes(`${Math.round(area * 10)} L`) && initialWater.includes(`about ${Math.round(area * 10 / 100 * 60)} min`),
+    `area ${area} length ${length} | ${fenceResult()} | ${initialPlants} | ${initialWater}`,
+  );
+
+  change(fenceInput, '10');
+  check(
+    'the fence cost result changes when the fence cost input changes',
+    fenceResult().includes(`$${(length * 10).toFixed(2)}`) && fenceResult().includes('at $10/m'),
+    fenceResult(),
+  );
+  change(fenceInput, '25.5');
+  check(
+    'a second fence cost input change updates the cost and saves the rate',
+    fenceResult().includes(`$${(length * 25.5).toFixed(2)}`) && fenceResult().includes('at $25.5/m')
+      && window.localStorage.getItem(`${calcCtx.key}-fence-cost`) === '25.5',
+    `${fenceResult()} | stored ${window.localStorage.getItem(`${calcCtx.key}-fence-cost`)}`,
+  );
+
+  change(spacingInput, '60');
+  const widerPlants = plantsResult();
+  check(
+    'the plant count changes when plant spacing changes',
+    widerPlants.includes(`About ${Math.floor(area / (0.6 * 0.3))} plants`)
+      && widerPlants.includes('60 cm by 30 cm spacing') && widerPlants !== initialPlants,
+    widerPlants,
+  );
+  change(rowInput, '50');
+  const widerRows = plantsResult();
+  check(
+    'the plant count changes again when row spacing changes',
+    widerRows.includes(`About ${Math.floor(area / (0.6 * 0.5))} plants`)
+      && widerRows.includes('60 cm by 50 cm spacing')
+      && widerRows !== widerPlants && widerRows !== initialPlants,
+    widerRows,
+  );
+
+  change(waterInput, '25');
+  const moreWater = waterResult();
+  check(
+    'the water litres and run time change when the water target changes',
+    moreWater.includes(`${Math.round(area * 25)} L`)
+      && moreWater.includes(`about ${Math.round(area * 25 / 100 * 60)} min`) && moreWater !== initialWater,
+    moreWater,
+  );
+  change(flowInput, '500');
+  const fasterFlow = waterResult();
+  check(
+    'the water run time changes when total flow changes',
+    fasterFlow.includes(`${Math.round(area * 25)} L`)
+      && fasterFlow.includes(`about ${Math.round(area * 25 / 500 * 60)} min`)
+      && fasterFlow.includes('at 500 L/h') && fasterFlow !== moreWater,
+    fasterFlow,
+  );
+  await closeEditor(calcCtx);
+
+  /* The saved fence rate comes back when the editor opens again on the same storage. */
+  const persistKey = `check-lockcalc-persist-${++mountSeq}`;
+  const persistMount = document.createElement('div');
+  persistMount.style.height = '1000px';
+  persistMount.dataset.api = '../api.php';
+  persistMount.dataset.icons = '../icons';
+  persistMount.dataset.farmName = 'Check farm';
+  persistMount.dataset.storageKey = calcCtx.key;
+  document.body.appendChild(persistMount);
+  const persistEditor = createFarmEditor(persistMount, { storageKey: calcCtx.key });
+  const persistCtx = { tag: 'persist', key: persistKey, mount: persistMount, editor: persistEditor };
+  openEditors.push(persistCtx);
+  await until(() => persistMount.querySelector('[data-feature-row="1"]'), 'persisted editor loaded', 15000);
+  await selectFeature(persistCtx);
+  const persisted = await until(() => persistMount.querySelector('[data-calculator-block]'), 'persisted calculator');
+  check(
+    'the saved fence cost rate shows again after the editor reloads',
+    persisted.querySelector('[data-calc-fence-cost]')?.value === '25.5'
+      && persisted.querySelector('[data-calc-fence-result]')?.textContent.includes(`$${(length * 25.5).toFixed(2)}`),
+    `${persisted.querySelector('[data-calc-fence-cost]')?.value} | ${persisted.querySelector('[data-calc-fence-result]')?.textContent}`,
+  );
+  await closeEditor(persistCtx);
+
+  check('the check page had no script errors', errors.length === 0, errors.join('; '));
+} catch (error) {
+  check('the browser checks complete', false, error?.message || String(error));
+}
+
+for (const ctx of [...openEditors]) {
+  await closeEditor(ctx);
+}
+const failed = log.filter((line) => line.startsWith('FAIL')).length;
+document.title = `LOCK CALCULATORS BROWSER ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+const out = document.createElement('pre');
+out.id = 'check-output';
+out.textContent = log.join('\n');
+document.body.appendChild(out);
+</script>
+</body>
+</html>

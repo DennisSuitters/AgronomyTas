@@ -407,6 +407,133 @@ try {
         "no id {$rainNoIdStatus}, missing {$rainMissingStatus}",
     );
 
+    /* --------------------------- garden plantings --------------------------- */
+    $harvestDay = gmdate('Y-m-d', strtotime('+30 days'));
+    [$plantStatus, $plant] = $http('manager', 'POST', '/api.php?resource=garden-plantings&farm=1', [
+        'feature_id' => $paddockId, 'crop_type' => 'Tomato', 'variety' => 'Roma', 'quantity' => 4,
+        'planted_on' => $today, 'expected_harvest_on' => $harvestDay, 'spacing_cm' => 50, 'status' => 'planted',
+        'harvest_interval_days' => 7,
+    ], $write);
+    $plantId = (int) ($plant['id'] ?? 0);
+    [$plantListStatus, $plantList] = $http('manager', 'GET', '/api.php?resource=garden-plantings&farm=1&feature=' . $paddockId);
+    $plantFound = false;
+    foreach (is_array($plantList) ? $plantList : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $plantId) { $plantFound = true; break; }
+    }
+    $check(
+        'a garden planting saves, lists for its area and returns its names',
+        $plantStatus === 201 && $plantId > 0 && ($plant['crop_type'] ?? '') === 'Tomato'
+            && ($plant['variety'] ?? '') === 'Roma' && (int) ($plant['quantity'] ?? 0) === 4
+            && ($plant['feature_name'] ?? '') === 'Extras move paddock ' . $suffix
+            && (int) ($plant['harvest_interval_days'] ?? 0) === 7
+            && $plantListStatus === 200 && $plantFound,
+        "create {$plantStatus}, list {$plantListStatus} " . json_encode($plant),
+    );
+    [$plantPatchStatus, $plantPatched] = $http('manager', 'PATCH', '/api.php?resource=garden-plantings&farm=1&id=' . $plantId, [
+        'status' => 'harvested', 'harvested_on' => $today, 'harvest_interval_days' => 9,
+        'base_version' => (int) ($plant['version'] ?? 1),
+    ], $write);
+    [$plantStaleStatus, $plantStale] = $http('manager', 'PATCH', '/api.php?resource=garden-plantings&farm=1&id=' . $plantId, [
+        'status' => 'removed', 'base_version' => (int) ($plant['version'] ?? 1),
+    ], $write);
+    [$plantBadStatus] = $http('manager', 'POST', '/api.php?resource=garden-plantings&farm=1', [
+        'feature_id' => $paddockId, 'crop_type' => '',
+    ], $write);
+    [$plantBadIntervalStatus] = $http('manager', 'POST', '/api.php?resource=garden-plantings&farm=1', [
+        'feature_id' => $paddockId, 'crop_type' => 'Tomato', 'harvest_interval_days' => 0,
+    ], $write);
+    $check(
+        'a planting PATCH updates its status and pick interval and rejects a stale version, a blank crop or a bad interval',
+        $plantPatchStatus === 200 && ($plantPatched['status'] ?? '') === 'harvested'
+            && ($plantPatched['harvested_on'] ?? '') === $today
+            && (int) ($plantPatched['harvest_interval_days'] ?? 0) === 9
+            && (int) ($plantPatched['version'] ?? 0) === (int) ($plant['version'] ?? 1) + 1
+            && $plantStaleStatus === 409 && ($plantStale['code'] ?? '') === 'stale_version'
+            && $plantBadStatus === 400 && $plantBadIntervalStatus === 400,
+        "patch {$plantPatchStatus}, stale {$plantStaleStatus}, bad {$plantBadStatus}, interval {$plantBadIntervalStatus}",
+    );
+    [$harvestLogStatus, $harvestLog] = $http('manager', 'POST', '/api.php?resource=garden-harvests&farm=1', [
+        'planting_id' => $plantId, 'harvested_on' => $today, 'quantity' => 3, 'weight_kg' => 1.25, 'notes' => 'First pick',
+    ], $write);
+    $harvestLogId = (int) ($harvestLog['id'] ?? 0);
+    [$harvestLogListStatus, $harvestLogList] = $http('manager', 'GET', '/api.php?resource=garden-harvests&farm=1&planting=' . $plantId);
+    $harvestLogFound = false;
+    foreach (is_array($harvestLogList) ? $harvestLogList : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $harvestLogId) { $harvestLogFound = true; break; }
+    }
+    [$harvestLogBadStatus] = $http('manager', 'POST', '/api.php?resource=garden-harvests&farm=1', [
+        'planting_id' => $plantId, 'harvested_on' => 'not-a-date',
+    ], $write);
+    [$harvestLogBadWeightStatus] = $http('manager', 'POST', '/api.php?resource=garden-harvests&farm=1', [
+        'planting_id' => $plantId, 'harvested_on' => $today, 'weight_kg' => 0.001,
+    ], $write);
+    [$harvestLogPatchStatus, $harvestLogPatched] = $http('manager', 'PATCH', '/api.php?resource=garden-harvests&farm=1&id=' . $harvestLogId, [
+        'weight_kg' => 2.5, 'base_version' => (int) ($harvestLog['version'] ?? 1),
+    ], $write);
+    $check(
+        'a harvest log saves for its planting, lists and updates and rejects a bad date or weight',
+        $harvestLogStatus === 201 && $harvestLogId > 0 && ($harvestLog['crop_type'] ?? '') === 'Tomato'
+            && (int) ($harvestLog['feature_id'] ?? 0) === $paddockId && (int) ($harvestLog['quantity'] ?? 0) === 3
+            && (float) ($harvestLog['weight_kg'] ?? 0) === 1.25 && ($harvestLog['notes'] ?? '') === 'First pick'
+            && $harvestLogListStatus === 200 && $harvestLogFound && $harvestLogBadStatus === 400 && $harvestLogBadWeightStatus === 400
+            && $harvestLogPatchStatus === 200 && (float) ($harvestLogPatched['weight_kg'] ?? 0) === 2.5
+            && (int) ($harvestLogPatched['version'] ?? 0) === (int) ($harvestLog['version'] ?? 1) + 1,
+        "create {$harvestLogStatus}, list {$harvestLogListStatus}, bad {$harvestLogBadStatus}, weight {$harvestLogBadWeightStatus}, patch {$harvestLogPatchStatus} " . json_encode($harvestLog),
+    );
+    [$harvestLogDeleteStatus] = $http('manager', 'DELETE', '/api.php?resource=garden-harvests&farm=1&id=' . $harvestLogId, null, $write);
+    [, $harvestLogAfter] = $http('manager', 'GET', '/api.php?resource=garden-harvests&farm=1&planting=' . $plantId);
+    $check(
+        'a harvest log deletes and leaves the planting list empty',
+        $harvestLogDeleteStatus === 204 && is_array($harvestLogAfter) && count($harvestLogAfter) === 0,
+        "delete {$harvestLogDeleteStatus} " . json_encode($harvestLogAfter),
+    );
+
+    /* --------------------------- irrigation zones -------------------------- */
+    [$zoneStatus, $zone] = $http('manager', 'POST', '/api.php?resource=irrigation-zones&farm=1', [
+        'name' => 'Bed soak ' . $suffix, 'feature_id' => $paddockId, 'water_asset_id' => $paddockId,
+        'irrigation_type' => 'Drip', 'emitter_rate_lph' => 2.5, 'run_minutes' => 30,
+        'interval_days' => 2, 'start_time' => '06:30',
+    ], $write);
+    $zoneId = (int) ($zone['id'] ?? 0);
+    [$zoneListStatus, $zoneList] = $http('manager', 'GET', '/api.php?resource=irrigation-zones&farm=1&feature=' . $paddockId);
+    $zoneFound = false;
+    foreach (is_array($zoneList) ? $zoneList : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $zoneId) { $zoneFound = true; break; }
+    }
+    $check(
+        'an irrigation zone saves with its schedule, water asset and area',
+        $zoneStatus === 201 && $zoneId > 0 && ($zone['name'] ?? '') === 'Bed soak ' . $suffix
+            && (float) ($zone['emitter_rate_lph'] ?? 0) === 2.5 && (int) ($zone['run_minutes'] ?? 0) === 30
+            && (int) ($zone['interval_days'] ?? 0) === 2 && ($zone['start_time'] ?? '') === '06:30'
+            && ($zone['active'] ?? false) === true && ($zone['water_asset_name'] ?? '') === 'Extras move paddock ' . $suffix
+            && $zoneListStatus === 200 && $zoneFound,
+        "create {$zoneStatus}, list {$zoneListStatus} " . json_encode($zone),
+    );
+    [$zonePatchStatus, $zonePatched] = $http('manager', 'PATCH', '/api.php?resource=irrigation-zones&farm=1&id=' . $zoneId, [
+        'active' => false, 'base_version' => (int) ($zone['version'] ?? 1),
+    ], $write);
+    [$zoneBadStatus] = $http('manager', 'POST', '/api.php?resource=irrigation-zones&farm=1', [
+        'name' => 'Bad time', 'feature_id' => $paddockId, 'start_time' => '25:99',
+    ], $write);
+    $check(
+        'an irrigation zone can be turned off and refuses a bad start time',
+        $zonePatchStatus === 200 && ($zonePatched['active'] ?? true) === false
+            && (int) ($zonePatched['version'] ?? 0) === (int) ($zone['version'] ?? 1) + 1
+            && $zoneBadStatus === 400,
+        "patch {$zonePatchStatus}, bad {$zoneBadStatus}",
+    );
+    [$plantDeleteStatus] = $http('manager', 'DELETE', '/api.php?resource=garden-plantings&farm=1&id=' . $plantId, null, $write);
+    [$zoneDeleteStatus] = $http('manager', 'DELETE', '/api.php?resource=irrigation-zones&farm=1&id=' . $zoneId, null, $write);
+    [, $plantAfter] = $http('manager', 'GET', '/api.php?resource=garden-plantings&farm=1&feature=' . $paddockId);
+    [, $zoneAfter] = $http('manager', 'GET', '/api.php?resource=irrigation-zones&farm=1&feature=' . $paddockId);
+    $check(
+        'a planting and an irrigation zone delete and leave the area lists empty',
+        $plantDeleteStatus === 204 && $zoneDeleteStatus === 204
+            && is_array($plantAfter) && count($plantAfter) === 0
+            && is_array($zoneAfter) && count($zoneAfter) === 0,
+        "plant delete {$plantDeleteStatus}, zone delete {$zoneDeleteStatus} " . json_encode([$plantAfter, $zoneAfter]),
+    );
+
     /* ------------------------- read-only token access ----------------------- */
     [$tokenStatus, $tokenData] = $http('manager', 'POST', '/api.php?resource=api-tokens&farm=1', ['label' => 'Extras check'], $write);
     $token = (string) ($tokenData['token'] ?? '');
@@ -618,16 +745,39 @@ try {
         "create {$farmCreateStatus}, archive " . json_encode($farmArchived['archived'] ?? null) . ", export {$exportStatus}, bad delete {$badDeleteStatus}, delete {$deleteStatus}",
     );
 
+    /* ------------------------------- edit locks ------------------------------ */
     [$editorLogin] = $login('editor', 'editor', 'editor-pass');
+    [$lockStatus, $lock] = $http('manager', 'POST', '/api.php?resource=edit-locks&farm=1', ['feature_id' => $paddockId], $write);
+    [$lockedEditStatus, $lockedEdit] = $http('editor', 'PATCH', '/api.php?resource=features&farm=1&id=' . $paddockId, ['notes' => 'Locked edit'], $write);
+    [$forcedUnlockStatus] = $http('editor', 'DELETE', '/api.php?resource=edit-locks&farm=1&id=' . $paddockId, ['feature_id' => $paddockId, 'force' => true], $write);
+    [$otherUnlockStatus] = $http('editor', 'DELETE', '/api.php?resource=edit-locks&farm=1&id=' . $paddockId, ['feature_id' => $paddockId], $write);
+    [$unlockStatus, $unlock] = $http('manager', 'DELETE', '/api.php?resource=edit-locks&farm=1&id=' . $paddockId, ['feature_id' => $paddockId], $write);
+    [$editorLockStatus, $editorLock] = $http('editor', 'POST', '/api.php?resource=edit-locks&farm=1', ['feature_id' => $paddockId], $write);
+    [$editorPadStatus, $editorPad] = $http('editor', 'PATCH', '/api.php?resource=features&farm=1&id=' . $paddockId, ['notes' => 'My locked edit'], $write);
+    [$editorUnlockStatus] = $http('editor', 'DELETE', '/api.php?resource=edit-locks&farm=1&id=' . $paddockId, ['feature_id' => $paddockId], $write);
+    $check(
+        'an edit lock stops other users, allows its owner and unlocks by owner or manager',
+        $editorLogin === 200 && $lockStatus === 201 && ($lock['mine'] ?? false) === true
+            && $lockedEditStatus === 409 && ($lockedEdit['code'] ?? '') === 'edit_locked'
+            && $forcedUnlockStatus === 403 && $otherUnlockStatus === 403
+            && $unlockStatus === 200 && ($unlock['released'] ?? false) === true
+            && $editorLockStatus === 201 && ($editorLock['mine'] ?? false) === true
+            && $editorPadStatus === 200 && $editorUnlockStatus === 200,
+        "lock {$lockStatus}, locked edit {$lockedEditStatus}, forced {$forcedUnlockStatus}, other {$otherUnlockStatus}, unlock {$unlockStatus}, editor lock {$editorLockStatus}, editor edit {$editorPadStatus}",
+    );
 
     /* ------------------------------ plant settings --------------------------- */
     $plantName = 'Blueberry ' . $suffix;
+    $plantImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     [$plantCreateStatus, $plantCreated] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', [
         'name' => $plantName, 'sub_species' => 'Bluecrop', 'group_name' => 'Fruit', 'growing_season' => 'Spring to summer',
         'regions' => 'Temperate, Cool, Tropical', 'soil_types' => 'Sandy loam, Peat',
         'soil_ph_min' => 4.5, 'soil_ph_max' => 5.5, 'water_needs' => 'Medium', 'sun_needs' => 'Full sun',
         'spacing_cm' => 120, 'row_spacing_cm' => 200, 'days_to_harvest' => 90,
+        'cut_and_come_again' => true, 'harvest_interval_days' => 12,
         'companions' => 'Clover', 'avoid_plants' => 'Lawn grass', 'notes' => 'Needs acid soil',
+        'mature_height_m' => 1.8, 'years_to_fruit' => 3, 'years_to_maturity' => 6, 'lifespan_years' => 30,
+        'image_url' => $plantImage,
     ], $write);
     $plantId = (int) ($plantCreated['id'] ?? 0);
     [$plantListStatus, $plantList] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
@@ -638,20 +788,33 @@ try {
     [$plantDupStatus, $plantDup] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => strtoupper($plantName)], $write);
     [$plantPhStatus] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => 'Bad pH ' . $suffix, 'soil_ph_min' => 7, 'soil_ph_max' => 5], $write);
     [$plantSunStatus] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => 'Bad sun ' . $suffix, 'sun_needs' => 'Moonlight'], $write);
+    [$plantImageStatus] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => 'Bad image ' . $suffix, 'image_url' => 'not-an-image'], $write);
+    [$plantHeightStatus] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => 'Bad height ' . $suffix, 'mature_height_m' => 200], $write);
+    [$plantIntervalStatus] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => 'Bad pick days ' . $suffix, 'harvest_interval_days' => 400], $write);
+    [$plantCutDaysStatus] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => 'Bad cut days ' . $suffix, 'cut_and_come_again' => true], $write);
     $check(
-        'plant settings add and validate a plant with sub species, season, regions, soil pH, water, shade and spacing',
+        'plant settings add and validate a plant with sub species, season, regions, soil pH, water, shade, spacing, tree size and image',
         $plantCreateStatus === 201 && is_array($foundPlant)
+            && str_starts_with((string) ($foundPlant['image_url'] ?? ''), 'data:image/jpeg;base64,')
+            && $plantImageStatus === 400
             && ($foundPlant['sub_species'] ?? '') === 'Bluecrop'
             && ($foundPlant['regions'] ?? '') === 'Temperate, Cool, Tropical'
             && (float) ($foundPlant['soil_ph_min'] ?? 0) === 4.5 && (float) ($foundPlant['soil_ph_max'] ?? 0) === 5.5
             && ($foundPlant['water_needs'] ?? '') === 'Medium' && ($foundPlant['sun_needs'] ?? '') === 'Full sun'
             && (int) ($foundPlant['spacing_cm'] ?? 0) === 120 && (int) ($foundPlant['row_spacing_cm'] ?? 0) === 200
+            && (float) ($foundPlant['mature_height_m'] ?? 0) === 1.8 && (int) ($foundPlant['years_to_fruit'] ?? 0) === 3
+            && (int) ($foundPlant['years_to_maturity'] ?? 0) === 6 && (int) ($foundPlant['lifespan_years'] ?? 0) === 30
+            && ($foundPlant['cut_and_come_again'] ?? null) === true
+            && (int) ($foundPlant['harvest_interval_days'] ?? 0) === 12
+            && $plantHeightStatus === 400 && $plantIntervalStatus === 400 && $plantCutDaysStatus === 400
             && ($foundPlant['companions'] ?? '') === 'Clover' && $plantListStatus === 200
             && $plantDupStatus === 400 && $plantPhStatus === 400 && $plantSunStatus === 400,
-        "create {$plantCreateStatus}, list {$plantListStatus}, dup {$plantDupStatus}, pH {$plantPhStatus}, sun {$plantSunStatus}",
+        "create {$plantCreateStatus}, list {$plantListStatus}, dup {$plantDupStatus}, pH {$plantPhStatus}, sun {$plantSunStatus}, image {$plantImageStatus}, height {$plantHeightStatus}, pick days {$plantIntervalStatus}, cut days {$plantCutDaysStatus}",
     );
     [$plantPatchStatus, $plantPatched] = $http('manager', 'PATCH', '/api.php?resource=plant-types&farm=1&id=' . $plantId, [
         'sub_species' => 'Bluecrop Improved', 'companions' => 'clover, Basil, clover', 'water_needs' => 'High', 'spacing_cm' => 100,
+        'years_to_fruit' => 2, 'lifespan_years' => 35,
+        'cut_and_come_again' => false, 'harvest_interval_days' => 20,
         'base_version' => (int) ($plantCreated['version'] ?? 1),
     ], $write);
     [$plantCopyStatus, $plantCopy] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', [
@@ -668,6 +831,9 @@ try {
             && $plantCopyStatus === 201 && ($plantCopy['name'] ?? '') === $plantName . ' copy'
             && ($plantCopy['sub_species'] ?? '') === 'Bluecrop Improved'
             && ($plantPatched['water_needs'] ?? '') === 'High' && (int) ($plantPatched['spacing_cm'] ?? 0) === 100
+            && (int) ($plantPatched['years_to_fruit'] ?? 0) === 2 && (int) ($plantPatched['lifespan_years'] ?? 0) === 35
+            && ($plantPatched['cut_and_come_again'] ?? null) === false
+            && (int) ($plantPatched['harvest_interval_days'] ?? 0) === 20
             && (int) ($plantPatched['version'] ?? 0) === 2
             && $plantStaleStatus === 409 && ($plantStale['code'] ?? '') === 'stale_version',
         "patch {$plantPatchStatus}, stale {$plantStaleStatus}",
@@ -846,9 +1012,226 @@ try {
             . ', queue ' . json_encode($changesAfterApprove),
     );
 
+    /* ------------------- edit lock guards divide and merge ------------------- */
+    [, $mergePartner] = $http('manager', 'POST', '/api.php?resource=features&farm=1', [
+        'name' => 'Merge lock partner ' . $suffix, 'category' => 'pasture',
+        'points' => [[-37.617, 144.77], [-37.617, 144.771], [-37.618, 144.771], [-37.618, 144.77]],
+    ], $write);
+    $mergePartnerId = (int) ($mergePartner['id'] ?? 0);
+    [$editorLock2Status, $editorLock2] = $http('editor', 'POST', '/api.php?resource=edit-locks&farm=1', ['feature_id' => $paddockId], $write);
+    [$divideLockedStatus, $divideLocked] = $http('manager', 'POST', '/api.php?resource=divide&farm=1', [
+        'feature_id' => $paddockId,
+        'pieces' => [['name' => 'Part A', 'category' => 'pasture'], ['name' => 'Part B', 'category' => 'pasture']],
+    ], $write);
+    [$mergeLockedStatus, $mergeLocked] = $http('manager', 'POST', '/api.php?resource=merge&farm=1', [
+        'feature_ids' => [$paddockId, $mergePartnerId], 'name' => 'Locked merge',
+    ], $write);
+    [$editorUnlock2Status] = $http('editor', 'DELETE', '/api.php?resource=edit-locks&farm=1&id=' . $paddockId, ['feature_id' => $paddockId], $write);
+    $check(
+        'an edit lock blocks divide and merge by another user before shape work starts',
+        $editorLock2Status === 201 && ($editorLock2['mine'] ?? false) === true
+            && $divideLockedStatus === 409 && ($divideLocked['code'] ?? '') === 'edit_locked'
+            && $mergeLockedStatus === 409 && ($mergeLocked['code'] ?? '') === 'edit_locked'
+            && $editorUnlock2Status === 200,
+        "lock {$editorLock2Status}, divide {$divideLockedStatus} " . ($divideLocked['code'] ?? '') . ", merge {$mergeLockedStatus} " . ($mergeLocked['code'] ?? '') . ", unlock {$editorUnlock2Status}",
+    );
+
+    /* -------------------- stale edit locks leave meta ----------------------- */
+    $lockMetaKey = 'edit_locks:1';
+    $staleLock = json_encode([[
+        'feature_id' => $paddockId, 'owner' => 'Ghost User', 'name' => 'Extras move paddock ' . $suffix,
+        'locked_at' => time() - 200, 'expires_at' => time() - 60,
+    ]], JSON_UNESCAPED_SLASHES);
+    $setLockMeta = $pdo->prepare("INSERT INTO `{$prefix}meta` (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)");
+    $getLockMeta = $pdo->prepare("SELECT value FROM `{$prefix}meta` WHERE name = ?");
+    $setLockMeta->execute([$lockMetaKey, $staleLock]);
+    [$staleListStatus, $staleList] = $http('manager', 'GET', '/api.php?resource=edit-locks&farm=1');
+    $getLockMeta->execute([$lockMetaKey]);
+    $lockMetaAfterRead = $getLockMeta->fetchColumn();
+    $staleInList = false;
+    foreach (is_array($staleList) ? $staleList : [] as $row) {
+        if ((int) ($row['feature_id'] ?? 0) === $paddockId) { $staleInList = true; break; }
+    }
+    $setLockMeta->execute([$lockMetaKey, $staleLock]);
+    [$staleSaveStatus, $staleSaved] = $http('manager', 'PATCH', '/api.php?resource=features&farm=1&id=' . $paddockId, ['notes' => 'Saved past an expired lock'], $write);
+    $getLockMeta->execute([$lockMetaKey]);
+    $lockMetaAfterSave = $getLockMeta->fetchColumn();
+    $check(
+        'expired edit locks are deleted from meta and do not block a save',
+        $staleListStatus === 200 && !$staleInList && $lockMetaAfterRead === false
+            && $staleSaveStatus === 200 && ($staleSaved['notes'] ?? '') === 'Saved past an expired lock'
+            && $lockMetaAfterSave === false,
+        "list {$staleListStatus}, in list " . ($staleInList ? 'yes' : 'no') . ", meta after read " . json_encode($lockMetaAfterRead)
+            . ", save {$staleSaveStatus}, meta after save " . json_encode($lockMetaAfterSave),
+    );
+
     /* -------------------- backup restore keeps parent links ----------------- */
+    [$bPlantStatus, $bPlant] = $http('manager', 'POST', '/api.php?resource=garden-plantings&farm=1', [
+        'feature_id' => $paddockId, 'crop_type' => 'Basil', 'variety' => 'Genovese', 'quantity' => 3,
+        'planted_on' => $today, 'status' => 'planted',
+    ], $write);
+    [$bZoneStatus, $bZone] = $http('manager', 'POST', '/api.php?resource=irrigation-zones&farm=1', [
+        'name' => 'Backup soak ' . $suffix, 'feature_id' => $paddockId, 'water_asset_id' => $paddockId,
+        'irrigation_type' => 'Drip', 'emitter_rate_lph' => 2, 'run_minutes' => 20, 'interval_days' => 3, 'start_time' => '07:00',
+    ], $write);
+    [$queuedForRestoreStatus] = $http('plant-editor', 'PATCH', '/api.php?resource=plant-types&farm=1&id=' . $plantId, [
+        'notes' => 'Pending before restore', 'base_version' => (int) ($plantAfterGroupDelete['version'] ?? 2),
+    ], $write);
+    [$bHarvestStatus, $bHarvest] = $http('manager', 'POST', '/api.php?resource=garden-harvests&farm=1', [
+        'planting_id' => (int) ($bPlant['id'] ?? 0), 'harvested_on' => $today, 'quantity' => 2, 'weight_kg' => 0.75, 'notes' => 'Backup pick',
+    ], $write);
     [, $backupData] = $http('manager', 'GET', '/api.php?resource=backup&farm=1');
+    $backupPlantings = is_array($backupData['garden_plantings'] ?? null) ? $backupData['garden_plantings'] : [];
+    $backupHarvests = is_array($backupData['garden_harvests'] ?? null) ? $backupData['garden_harvests'] : [];
+    $backupZones = is_array($backupData['irrigation_zones'] ?? null) ? $backupData['irrigation_zones'] : [];
+    $backupPlantTypes = is_array($backupData['plant_types'] ?? null) ? $backupData['plant_types'] : [];
+    $backupPlantGroups = is_array($backupData['plant_groups'] ?? null) ? $backupData['plant_groups'] : [];
+    $plantGroupInBackup = false;
+    foreach ($backupPlantGroups as $row) {
+        if ((int) ($row['id'] ?? 0) === $backupGroupId && ($row['name'] ?? '') === $backupGroupName) { $plantGroupInBackup = true; break; }
+    }
+    $plantInBackup = false;
+    foreach ($backupPlantings as $row) {
+        if ((int) ($row['id'] ?? 0) === (int) ($bPlant['id'] ?? 0)) { $plantInBackup = true; break; }
+    }
+    $zoneInBackup = false;
+    foreach ($backupZones as $row) {
+        if ((int) ($row['id'] ?? 0) === (int) ($bZone['id'] ?? 0)) { $zoneInBackup = true; break; }
+    }
+    $plantTypeInBackup = false;
+    foreach ($backupPlantTypes as $row) {
+        if (($row['name'] ?? '') === $plantName && ($row['companions'] ?? '') === 'clover, Basil') { $plantTypeInBackup = true; break; }
+    }
+    $harvestInBackup = false;
+    foreach ($backupHarvests as $row) {
+        if (($row['notes'] ?? '') === 'Backup pick' && (int) ($row['planting_id'] ?? 0) === (int) ($bPlant['id'] ?? 0)) { $harvestInBackup = true; break; }
+    }
+    $check(
+        'the backup export includes garden plantings, harvest logs, irrigation zones, plants and plant groups',
+        $bPlantStatus === 201 && $bHarvestStatus === 201 && $bZoneStatus === 201 && $plantInBackup && $harvestInBackup
+            && $zoneInBackup && $plantTypeInBackup && $plantGroupInBackup && $backupGroupCreateStatus === 201,
+        "plant {$bPlantStatus}, harvest {$bHarvestStatus}, zone {$bZoneStatus}, backup plantings " . count($backupPlantings)
+            . ', harvests ' . count($backupHarvests) . ', zones ' . count($backupZones) . ', plant types ' . count($backupPlantTypes),
+    );
     [$restoreStatus, $restored] = $http('manager', 'POST', '/api.php?resource=backup&farm=1', is_array($backupData) ? $backupData : [], $write);
+    [, $restoredPlantings] = $http('manager', 'GET', '/api.php?resource=garden-plantings&farm=1');
+    [, $restoredZones] = $http('manager', 'GET', '/api.php?resource=irrigation-zones&farm=1');
+    $restoredPlanting = null;
+    foreach (is_array($restoredPlantings) ? $restoredPlantings : [] as $row) {
+        if (($row['crop_type'] ?? '') === 'Basil' && ($row['variety'] ?? '') === 'Genovese') { $restoredPlanting = $row; break; }
+    }
+    $restoredZone = null;
+    foreach (is_array($restoredZones) ? $restoredZones : [] as $row) {
+        if (($row['name'] ?? '') === 'Backup soak ' . $suffix) { $restoredZone = $row; break; }
+    }
+    $restoredHarvest = null;
+    if (is_array($restoredPlanting)) {
+        [, $restoredHarvests] = $http('manager', 'GET', '/api.php?resource=garden-harvests&farm=1&planting=' . (int) ($restoredPlanting['id'] ?? 0));
+        foreach (is_array($restoredHarvests) ? $restoredHarvests : [] as $row) {
+            if (($row['notes'] ?? '') === 'Backup pick') { $restoredHarvest = $row; break; }
+        }
+    }
+    [, $restoredPlantGroups] = $http('manager', 'GET', '/api.php?resource=plant-groups&farm=1');
+    $restoredPlantGroup = null;
+    foreach (is_array($restoredPlantGroups) ? $restoredPlantGroups : [] as $row) {
+        if (($row['name'] ?? '') === $backupGroupName) { $restoredPlantGroup = $row; break; }
+    }
+    [, $restoredPlantTypes] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    $restoredPlantType = null;
+    foreach (is_array($restoredPlantTypes) ? $restoredPlantTypes : [] as $row) {
+        if (($row['name'] ?? '') === $plantName) { $restoredPlantType = $row; break; }
+    }
+    $paddockName = 'Extras move paddock ' . $suffix;
+    $check(
+        'a backup restore keeps plantings, harvest logs and irrigation zones linked to their area and restores plant groups',
+        $restoreStatus === 200 && is_array($restoredPlanting) && is_array($restoredZone) && is_array($restoredPlantGroup)
+            && is_array($restoredHarvest) && (float) ($restoredHarvest['weight_kg'] ?? 0) === 0.75
+            && (int) ($restoredHarvest['feature_id'] ?? 0) === (int) ($restoredPlanting['feature_id'] ?? -1)
+            && (int) ($restoredPlanting['quantity'] ?? 0) === 3
+            && ($restoredPlanting['feature_name'] ?? '') === $paddockName
+            && (int) ($restoredZone['run_minutes'] ?? 0) === 20
+            && ($restoredZone['feature_name'] ?? '') === $paddockName
+            && ($restoredZone['water_asset_name'] ?? '') === $paddockName,
+        "restore {$restoreStatus}, planting " . json_encode($restoredPlanting) . ', zone ' . json_encode($restoredZone),
+    );
+    [, $changesAfterRestore] = $http('manager', 'GET', '/api.php?resource=plant-type-changes&farm=1');
+    $check(
+        'a backup restore keeps plant settings and clears waiting plant changes',
+        $restoreStatus === 200 && is_array($restoredPlantType)
+            && str_starts_with((string) ($restoredPlantType['image_url'] ?? ''), 'data:image/jpeg;base64,')
+            && ($restoredPlantType['regions'] ?? '') === 'Temperate, Cool, Tropical'
+            && ($restoredPlantType['companions'] ?? '') === 'clover, Basil'
+            && (float) ($restoredPlantType['soil_ph_min'] ?? 0) === 4.5
+            && $queuedForRestoreStatus === 202
+            && is_array($changesAfterRestore) && count($changesAfterRestore) === 0,
+        "restore {$restoreStatus}, plant type " . json_encode($restoredPlantType)
+            . ", queued {$queuedForRestoreStatus}, changes " . json_encode($changesAfterRestore),
+    );
+    [$plantDeleteStatus] = $http('manager', 'DELETE', '/api.php?resource=plant-types&farm=1&id=' . (int) ($restoredPlantType['id'] ?? 0), [], $write);
+    [, $afterPlantDelete] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    $stillThere = false;
+    foreach (is_array($afterPlantDelete) ? $afterPlantDelete : [] as $row) {
+        if (($row['name'] ?? '') === $plantName) { $stillThere = true; break; }
+    }
+    $check(
+        'plant settings delete a plant',
+        $plantDeleteStatus === 204 && !$stillThere,
+        "delete {$plantDeleteStatus}, still there " . ($stillThere ? 'yes' : 'no'),
+    );
+
+    /* -------------------- tree or shrub map area -------------------- */
+    $treePoints = [];
+    for ($i = 0; $i < 24; $i++) {
+        $angle = ($i / 24) * M_PI * 2;
+        $treePoints[] = [-37.630 + cos($angle) * (1.5 / 110574), 144.760 + sin($angle) * (1.5 / (111320 * cos(deg2rad(-37.630))))];
+    }
+    [$treeCreateStatus, $treeCreated] = $http('manager', 'POST', '/api.php?resource=features&farm=1', [
+        'name' => 'Garden rose ' . $suffix, 'category' => 'tree', 'crop_type' => 'Roses', 'points' => $treePoints,
+        'planted_on' => '2020-04-12', 'harvest_on' => '2020-05-01',
+    ], $write);
+    $treeId = (int) ($treeCreated['id'] ?? 0);
+    $largerTreePoints = [];
+    for ($i = 0; $i < 24; $i++) {
+        $angle = ($i / 24) * M_PI * 2;
+        $largerTreePoints[] = [-37.630 + cos($angle) * (3.5 / 110574), 144.760 + sin($angle) * (3.5 / (111320 * cos(deg2rad(-37.630))))];
+    }
+    [$treePatchStatus, $treePatched] = $http('manager', 'PATCH', '/api.php?resource=features&farm=1&id=' . $treeId, [
+        'crop_type' => 'Tulips', 'points' => $largerTreePoints, 'base_version' => 1,
+    ], $write);
+    $check(
+        'a tree or shrub area saves its type, planted date and resized round canopy but clears its harvest date',
+        $treeCreateStatus === 201 && ($treeCreated['category'] ?? '') === 'tree'
+            && ($treeCreated['crop_type'] ?? '') === 'Roses' && count($treeCreated['points'] ?? []) === 24
+            && ($treeCreated['planted_on'] ?? '') === '2020-04-12' && ($treeCreated['harvest_on'] ?? '') === ''
+            && abs((float) ($treeCreated['area_sqm'] ?? 0) - M_PI * 1.5 * 1.5) < 1.0
+            && $treePatchStatus === 200 && ($treePatched['crop_type'] ?? '') === 'Tulips'
+            && ($treePatched['planted_on'] ?? '') === '2020-04-12'
+            && abs((float) ($treePatched['area_sqm'] ?? 0) - M_PI * 3.5 * 3.5) < 5.0,
+        "create {$treeCreateStatus}, patch {$treePatchStatus}, planted " . ($treeCreated['planted_on'] ?? '?') . ', harvest ' . ($treeCreated['harvest_on'] ?? '?') . ', area ' . ($treeCreated['area_sqm'] ?? '?') . ' to ' . ($treePatched['area_sqm'] ?? '?'),
+    );
+
+    /* ------------- permanently deleting an area clears its lock ------------- */
+    [$purgeFeatureStatus, $purgeFeature] = $http('manager', 'POST', '/api.php?resource=features&farm=1', [
+        'name' => 'Purge lock area ' . $suffix, 'category' => 'pasture',
+        'points' => [[-37.62, 144.77], [-37.62, 144.771], [-37.621, 144.771], [-37.621, 144.77]],
+    ], $write);
+    $purgeFeatureId = (int) ($purgeFeature['id'] ?? 0);
+    [$purgeLockStatus] = $http('manager', 'POST', '/api.php?resource=edit-locks&farm=1', ['feature_id' => $purgeFeatureId], $write);
+    [$purgeDeleteStatus] = $http('manager', 'DELETE', '/api.php?resource=features&farm=1&id=' . $purgeFeatureId . '&purge=1', [], $write);
+    [, $locksAfterPurge] = $http('manager', 'GET', '/api.php?resource=edit-locks&farm=1');
+    $purgeLockGone = true;
+    foreach (is_array($locksAfterPurge) ? $locksAfterPurge : [] as $row) {
+        if ((int) ($row['feature_id'] ?? 0) === $purgeFeatureId) { $purgeLockGone = false; break; }
+    }
+    $getLockMeta->execute([$lockMetaKey]);
+    $lockMetaAfterPurge = $getLockMeta->fetchColumn();
+    $check(
+        'permanently deleting an area clears its edit lock from meta',
+        $purgeFeatureStatus === 201 && $purgeLockStatus === 201 && $purgeDeleteStatus === 204
+            && $purgeLockGone && $lockMetaAfterPurge === false,
+        "feature {$purgeFeatureStatus}, lock {$purgeLockStatus}, purge {$purgeDeleteStatus}, lock gone "
+            . ($purgeLockGone ? 'yes' : 'no') . ', meta ' . json_encode($lockMetaAfterPurge),
+    );
     $restoredAnimal = null;
     $restoredParent = null;
     foreach (is_array($restored['animals'] ?? null) ? $restored['animals'] : [] as $row) {

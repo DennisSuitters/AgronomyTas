@@ -35,6 +35,15 @@ if ($id > 0) {
         FarmPage::end();
         exit;
     }
+    if (!FarmAccess::canManageUser($user, $editing)) {
+        http_response_code(403);
+        FarmPage::begin('User', $user, ['base' => $base]);
+        echo '<section class="page-card">';
+        FarmPage::alert('error', 'You can only manage users on your own farms.');
+        echo '<p><a href="' . FarmPage::escape($base) . 'users">Back to users</a></p></section>';
+        FarmPage::end();
+        exit;
+    }
 }
 $error = '';
 $badUsername = false;
@@ -43,6 +52,11 @@ $badPassword = false;
 $badConfirmPassword = false;
 $badWebhookUrl = false;
 $canManageFarms = FarmAccess::allFarms($user);
+$selfEdit = $editing !== null && $currentAccount !== null
+    && (int) $currentAccount['id'] === (int) $editing['id'];
+$allowedRoles = ($canManageFarms || $selfEdit)
+    ? FarmAccounts::ROLES
+    : array_values(array_diff(FarmAccounts::ROLES, ['manager']));
 $fallbackFarms = $editing !== null
     ? FarmAccounts::farmsInput($editing['farms'])
     : ($canManageFarms ? '*' : FarmAccounts::farmsInput($user['farms']));
@@ -82,6 +96,9 @@ if ($isPost) {
         'two_factor' => isset($_POST['two_factor']) && (string) $_POST['two_factor'] === '1',
         'can_manage_plants' => isset($_POST['can_manage_plants']) && (string) $_POST['can_manage_plants'] === '1',
     ];
+    if (!in_array($values['role'], $allowedRoles, true)) {
+        $values['role'] = 'viewer';
+    }
     $postedFarms = $canManageFarms ? FarmAccounts::normalizeFarms($values['farms']) : [];
     $effectiveFarms = FarmAccounts::normalizeFarms($values['farms']);
     $notifyFarmIds = $effectiveFarms === '*' ? array_keys($farmNames) : $effectiveFarms;

@@ -4,6 +4,9 @@ Options -Indexes
 
   # Private folders and files. Only index.php is a public PHP file in the root.
   RewriteRule ^(?:core|lib|bin|tests|updates|uploads/login)(?:/|$) - [F,L]
+  # Backups and hidden files and folders, such as .git, .env and .freebuff.
+  RewriteRule ^backups(?:/|$) - [F,L]
+  RewriteRule (?:^|/)\. - [F,L]
   # The source page loads the toast files through the vendor/aurora-toasts
   # link. Other files in that folder stay closed.
   RewriteRule ^vendor/aurora-toasts/(?!(?:auroratoasts|aurora-toastr)\.(?:mjs|js|css)$) - [F,L]
