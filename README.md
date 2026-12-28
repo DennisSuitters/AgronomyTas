@@ -15,6 +15,7 @@ AgronomyTas is released under the MIT Open Source License. See [LICENSE](LICENSE
 
 - PHP 8.0 or newer with PDO MySQL, sessions, JSON, mbstring, OpenSSL,
   `password_hash`/`password_verify` and `random_bytes`
+- PHP Sodium for signed app updates and release signing
 - MySQL 8.0 or MariaDB 10.4
 - A web server that runs PHP
 - `mail()` for password reset links and email two-step sign-in (optional for
@@ -80,7 +81,10 @@ resets and manager feature switches. Version 22 adds the
 `maintenance` reminder kind. Version 21 adds the farm
 `timezone` field. Version 20 adds token scope, expiry
 and last used IP fields, webhook secret rotation time, and the
-`notification_deliveries` table.
+`notification_deliveries` table. Version 44 adds garden bed detail fields on
+areas, the `tree` category, the `garden_plantings`, `garden_harvests`,
+`irrigation_zones`, `plant_types`, `plant_groups` and `plant_type_changes`
+tables, and the `can_manage_plants` user option.
 
 ### 3. Set the connection
 
@@ -227,8 +231,11 @@ to the install page or the sign-in page when needed. The login page has a
   The updater accepts only a package whose `dist/SHA256SUMS` has a valid Ed25519
   signature in `dist/SHA256SUMS.sig`. Set `update_public_key` in config or
   `FARM_UPDATE_PUBLIC_KEY`. Run `php bin/sign-release.php --generate` once for a
-  key pair, then run `FARM_UPDATE_SIGNING_KEY=... php bin/sign-release.php path/to/dist`
-  before you zip the release. An unsigned package or a changed file is refused.
+  key pair. Set the secret as `FARM_UPDATE_SIGNING_KEY` in GitHub Actions
+  repository secrets; the release workflow runs `php bin/sign-release.php dist`
+  and signs `dist/` before it makes the ZIP. To sign a local folder, run
+  `FARM_UPDATE_SIGNING_KEY=... php bin/sign-release.php path/to/dist` before you
+  zip it. An unsigned package or a changed file is refused.
 - **Login page background:** managers can upload or remove a background image
   in **Settings → Site settings** (`/account#site-settings`), and choose its focal point and a light,
   normal or strong dark overlay. The page shows a live crop and overlay preview.
@@ -359,7 +366,7 @@ existing embed pages.
 - `schema.sql` and `bin/`: database setup and upgrade tools plus the
   `send-reminders.php` cron script, ready to run from `dist/`
 - `index.html`: a small fallback that sends the browser to `index.php`
-- `VERSION`: the app version, shown next to the title at the top of the left panel (starts at `1.0.0`)
+- `VERSION`: the app version (currently `1.0.2`), shown next to the title at the top of the left panel
 - `version.txt`: the build stamp of this folder
 
 ```bash
@@ -393,7 +400,7 @@ All tables use the prefix from `prefix`. The default is `farm_`.
 | --- | --- |
 | `farm_farms` | One row per farm. `area_unit` (`acres`, `hectares`, `sqm`) and `distance_unit` (`m`, `ft`) are the farm's saved units. `label_mode` (`hover`, `always`, `off`) is the farm's saved label choice. `saved_views` is JSON for up to 20 saved map views. `archived_at` hides archived farms from the normal list. |
 | `farm_meta` | Settings as name and value rows: `schema_version`, `demo_seeded` and the share secret and revoke versions. |
-| `farm_features` | Areas and fences. `points` is JSON text: `[[lat, lng], ...]`. `grazing_days`, `rest_days` and `rest_since` hold the grazing rotation plan. |
+| `farm_features` | Areas and fences. `points` is JSON text: `[[lat, lng], ...]`. `grazing_days`, `rest_days` and `rest_since` hold the grazing rotation plan. Garden beds use `garden_status`, `bed_type`, `bed_height_cm`, `bed_material`, `sun_exposure`, `soil_type`, `soil_ph`, `mulch`, `enclosure_type` and `frost_protection`. |
 | `farm_livestock` | Animals. `area_id` points at a feature, or is NULL. `area_since` and `move_on` hold the grazing rotation dates. `status` (`active`, `sold`, `dead`, `transferred`), `status_date`, `status_note`, `dam_id` and `sire_id` hold the lifecycle record. |
 | `farm_records` | Grazing, crop, spray, harvest, water and irrigation records for an area. `version` checks stale edits and `deleted_at` keeps rows in the bin. |
 | `farm_photos` | Photos of an area or an animal. Files are stored at `uploads/photos/` by default, or in the folder set by `photos.dir`, with a small preview. Deleting a photo removes its row and file. |
@@ -402,7 +409,7 @@ All tables use the prefix from `prefix`. The default is `farm_`.
 | `farm_animal_records` | Weight and treatment records for each animal. Treatment rows can keep `medicine`, `dose`, `withdrawal_until`, `meat_withdrawal_until` and `milk_withdrawal_until`. `version` checks stale edits and `deleted_at` keeps rows in the bin. |
 | `farm_client_ops` | Result of an offline operation id (`X-Farm-Op`), so a repeated send does not add the same change twice. |
 | `farm_auth_log` | Sign-in, sign-out, failed try, lockout, expired or revoked session and refused role audit rows. |
-| `farm_users` | SQL accounts: username, name, email, role, allowed farms, active flag, `password_hash`, 2FA flag, saved theme (`light`, `dark` or `hc`) and last sign-in time. |
+| `farm_users` | SQL accounts: username, name, email, role, allowed farms, active flag, `password_hash`, 2FA flag, `can_manage_plants` option, saved theme (`light`, `dark` or `hc`) and last sign-in time. |
 | `farm_password_resets` | One-time password reset tokens stored as SHA-256 hashes, with expiry and used time. |
 | `farm_feature_flags` | Manager feature switches (`weather`, `sharing`, `backup`, `reports`, `api_tokens`, `webhooks`, `notifications`, `offline_maps`) and update time. |
 | `farm_share_links` | Labeled read-only share links for each farm with expiry, view name, creator, revoke time, layers, hide-notes flag, passcode hash and open tracking. |
@@ -511,7 +518,7 @@ default: **On hover**, full labels, and every layer on.
 - A change that fails to sync (for example a duplicate eID or a server error) stays in the queue as a failed change with **Retry** and **Remove**. Unrelated waiting changes still sync while a failed change waits.
 - **Settings → Farm tools → Waiting changes** lists each queued change, its state and its own **Retry**, **Remove**, **Compare**, **Keep mine** or **Use server** buttons. A stale online save for an area, animal, reminder, photo caption or farm setting opens the same compare dialog with **Keep my changes** and **Use server copy**. It shows each queued photo size and warns when offline photos pass 1 MB, so you can sync or remove a photo before the browser storage fills.
 - Offline edits include areas, fences, animals, reminders, records, animal records, photos, gates, moves, shape edits, farm settings, farm name, divide, merge and removed items. Treatments, weights, movements, area moves, rainfall, chemical stock and feed stock also wait in the queue and sync when the connection returns. Saved offline data keeps rainfall, chemical stock and feed stock rows, so they show after an offline reload. New photos wait in the offline queue and sync when the connection returns. Creating a farm, restoring a backup and importing a CSV file need a connection.
-- **Backup** on the **Settings** page (Farm tools) downloads all farm data as one JSON file, including photo image data and the farm settings and saved views. **Restore backup** shows a preview first: the backup file name, before and after counts, and what will change or be removed. After you confirm, it replaces the farm data and first saves a safety snapshot. Backups keep stable IDs, so photos, records, reminders, animal records, movements and rainfall link to the right area or animal even when area names repeat. Old backups without IDs fall back to name matching. **Backup snapshots** lists the last 10 safety copies, restores one after a confirm and deletes one. `POST backup?preview=1` returns the same preview counts, changes and removed items without changing live data. Restore and preview need a manager.
+- **Backup** on the **Settings** page (Farm tools) downloads all farm data as one JSON file, including photo image data and the farm settings and saved views. **Restore backup** shows a preview first: the backup file name, before and after counts, and what will change or be removed. After you confirm, it replaces the farm data and first saves a safety snapshot. Backups keep stable IDs, so photos, records, reminders, animal records, movements and rainfall link to the right area or animal even when area names repeat. Old backups without IDs fall back to name matching. **Backup snapshots** lists the last 10 safety copies, restores one after a confirm and deletes one. `POST backup?preview=1` returns the same preview counts, changes and removed items without changing live data. Download, restore and preview need a manager.
 - **Bin** on the **Settings** page (Farm tools) lists deleted areas, fences and animals. **Restore** puts an item back, online or offline.
 - **Offline storage** on the **Settings** page (Farm tools) shows saved browser data, the count and size of saved map tiles for the current farm, and lets you clear the saved map or waiting changes. **Save offline** replaces the saved map cache for that farm and refuses a view over 500 tiles or 50 MB, so a refused save keeps the old map. Saved offline maps, extra lists and map views expire after 7 days, and old tiles are removed at start or on the next load. **Sign out** clears every per-farm tile cache in this browser.
 - **Export CSV** in the **Layers** panel saves areas, animals, area records, animal records and reminders. **Import CSV** reads all five kinds, shows a preview with the rows that will be skipped, and imports after you confirm. The toast offers **Undo** to remove the imported rows, and farm history labels the action **Undo this import**. Exported CSV files can be imported again.
@@ -568,7 +575,7 @@ default: **On hover**, full labels, and every layer on.
 - **Quick field entry and phone use**: **Quick entry** in the map toolbar opens a one-handed form for a weight, treatment, rainfall record, animal area move, reminder completion or photo with a caption. The photo form asks for a photo time and keeps the latitude and longitude from **Use my location**. It also has **Use my location** to save the current position and **Add photo** to attach a photo. Rainfall records and reminder completion do not need an animal. Entries wait in the offline queue when the connection is down. The app installs to a home screen from `manifest.webmanifest`, and **Layers** shows **Install app** when the browser offers it. Photos shrink further when needed, strip metadata and are re-encoded by the server.
 - **Date-range reports and activity export**: herd, animal and area reports have From and To date fields for weights, treatments and records. Farm history exports CSV for the selected date range and user.
 - **Archived farm export and delete**: **Archived** farms have **Export** to download the full farm JSON and **Delete** to remove the farm and its photos after typing the farm name. The server keeps at least one active farm.
-- **Roles for recovery and access**: a viewer reads only, but every role can read plant information. An editor can change daily farm records. A user with the plant option can send plant changes, which wait for manager approval. Only a manager can approve plant changes, restore or import a backup, export farm data, delete or export an archived farm, or manage API tokens, webhooks and outside-editor alerts. The server returns `403 forbidden_role` with **Only a manager can do that.** and the editor hides these controls for other roles.
+- **Roles for recovery and access**: a viewer reads only, but every role can read plant information. An editor can change daily farm records. A user with the plant option can send plant changes, which wait for manager approval. Only a manager can approve plant changes, read or download a backup, restore or import a backup, export farm data, delete or export an archived farm, or manage API tokens, webhooks and outside-editor alerts. The server returns `403 forbidden_role` with **Only a manager can do that.** and the editor hides these controls for other roles.
 - **Accessible dialogs and fields**: dialogs and reports act as modal dialogs with a heading label, focus on open, Tab trap, Escape close and focus back on the opener. Quick entry buttons have button styling and pressed state, and its status and error text are announced. Touch targets are larger, focus outlines use the solid accent colour, mobile inputs are 16 px to stop zoom, low-contrast labels are fixed, and repeated buttons name their row. Tooltips show on hover or keyboard focus and on a long press on touch screens. Escape closes an open tooltip, and any tooltip can show an `aria-description` after its label.
 - **Area report**: the farm summary has a map snapshot, farm setup details, farm notes, an **Animal count and stocking rate by area** table with the animal count, area size and animals in the farm's chosen area unit (`animals/ac`, `animals/ha` or `animals/m²`), and animals by species. Animals with no area show as **Unassigned** without a rate. Print keeps report sections and table rows together, repeats a farm and date header, and adds page numbers where the browser supports page counters. If the browser has no print action, the summary downloads as a printable HTML file. On a narrow screen the stocking table shows card rows and keeps its real table headers for assistive technology.
 
@@ -1194,8 +1201,8 @@ It also checks the keyboard selection on the map and in the lists:
 Before a release:
 
 1. Update `CHANGELOG.md` with the changes for the new version.
-2. Update `VERSION` to the new version, without a leading `v`. The tag must be `v` plus this value, for example `v1.0.1`.
+2. Update `VERSION` to the new version, without a leading `v`. The tag must be `v` plus this value, for example `v1.0.2`.
 3. Run `bash bin/build-dist.sh` to rebuild `dist/`.
 4. Run focused checks for the changed parts, then `bash bin/check-all.sh dist:check-dist`. Run the full `bash bin/check-all.sh` when time allows.
 5. Commit the source, test, documentation and rebuilt `dist/` changes.
-6. Tag the release with the matching tag, for example `git tag v1.0.1`, then push the commit and tag. Pushing the tag runs `.github/workflows/release.yml`.
+6. Make sure the `FARM_UPDATE_SIGNING_KEY` repository secret is set. Tag the release with the matching tag, for example `git tag v1.0.2`, then push the commit and tag. Pushing the tag runs `.github/workflows/release.yml`, which builds and signs `dist/` and publishes the release ZIP.

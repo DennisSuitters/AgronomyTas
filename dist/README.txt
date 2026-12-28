@@ -37,7 +37,7 @@ Files
   bin/                  Command-line tools: load-schema.php, migrate.php, send-reminders.php
   sw.js                 Offline map worker
   version.txt           Build stamp
-  VERSION               App version (1.0.1)
+  VERSION               App version (1.0.2)
   LICENSE               MIT license
 
 To run it
@@ -71,7 +71,8 @@ To run it
 
 Server requirements
   PHP 8.0 or newer, PDO MySQL, sessions, JSON, mbstring, OpenSSL,
-  password_hash/password_verify and random_bytes. mail() is needed for
+  password_hash/password_verify and random_bytes. PHP Sodium is needed for
+  signed app updates and release signing. mail() is needed for
   password resets and email two-factor codes. core/install.php and core/login.php check
   these and show a warning if something is missing. Both pages also warn when
   JavaScript is turned off.
@@ -81,7 +82,7 @@ example farm with areas, fences, gates, animals, records, reminders and
 rainfall when the database is new. The example farm shows every feature area.
 
 The app version
-  VERSION holds the app version, for example 1.0.1. The editor shows it next
+  VERSION holds the app version, for example 1.0.2. The editor shows it next
   to the title at the top of the left panel.
 
 The build stamp

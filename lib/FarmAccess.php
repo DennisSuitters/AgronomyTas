@@ -205,7 +205,7 @@ final class FarmAccess
                 $raw['farms'] = $account['farms'];
                 $raw['can_manage_plants'] = !empty($account['can_manage_plants']);
                 $raw['theme'] = $account['theme'];
-            } elseif (!isset($this->users[$username])) {
+            } elseif ($this->mode === 'login' && !isset($this->users[$username])) {
                 // The account was deleted. End the session at once.
                 $this->expiredReason = 'Your account no longer exists. Sign in again.';
                 unset($_SESSION['farm_user']);

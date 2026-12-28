@@ -951,7 +951,7 @@ PHP;
     [$editorWriteStatus] = $http('editor', 'POST', '/api.php?resource=rainfall&farm=1', [
         'amount_mm' => 3.5, 'note' => 'editor-rain-' . $suffix,
     ], $write);
-    [$editorBackupReadStatus] = $http('editor', 'GET', '/api.php?resource=backup&farm=1');
+    [$editorBackupReadStatus, $editorBackupRead] = $http('editor', 'GET', '/api.php?resource=backup&farm=1');
     [$editorPreviewStatus, $editorPreview] = $http('editor', 'POST', '/api.php?resource=backup&farm=1&preview=1', [
         'features' => [], 'animals' => [],
     ], $write);
@@ -971,8 +971,8 @@ PHP;
     [$editorNotifyStatus, $editorNotify] = $http('editor', 'POST', '/api.php?resource=notifications&farm=1', ['force' => true], $write);
     $editorBlocked = static fn (array $result): bool => $result[0] === 403 && ($result[1]['code'] ?? '') === 'forbidden_role';
     $check(
-        'an editor can add daily records but cannot restore, export, delete a farm or manage access',
-        $editorWriteStatus === 201 && $editorBackupReadStatus === 200
+        'an editor can add daily records but cannot read, restore or export backups, delete a farm or manage access',
+        $editorWriteStatus === 201 && $editorBackupReadStatus === 403 && ($editorBackupRead['code'] ?? '') === 'forbidden_role'
             && $editorPreviewStatus === 403 && $editorRestoreStatus === 403
             && $editorImportStatus === 403 && $editorExportStatus === 403 && $editorFarmExportStatus === 403
             && $editorFarmDeleteStatus === 403 && $editorTokenStatus === 403 && $editorWebhookStatus === 403

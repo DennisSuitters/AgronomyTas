@@ -235,6 +235,12 @@ HTML,
 </ul>
 <p>Use the draw tools to add a new area or fence. Edit vertices to change a shape. Use <strong>Divide</strong> or <strong>Merge</strong> to split or join areas. Division lines follow the existing boundary. Hold <strong>Ctrl</strong> or <strong>Cmd</strong> and click an area to add it to the selection, or click it again to remove it. Selected areas show their point handles. Shared corners show a small link mark on the map. A point shared with another area moves there too only when both areas are selected. When several areas are selected, use <strong>Edit one point</strong> to type exact coordinates for one point of one selected area. The <strong>Shared points and edges</strong> block lists shared boundaries and warns about an area that is not selected. Use <strong>Fit selection</strong> to frame every selected item, and <strong>Zoom to point</strong> to move the map close to one point. Use <strong>Link to neighbour corner</strong> to join a point to a nearby corner of another area again. To divide along a boundary edge, choose <strong>Follow a boundary edge</strong>. Only a manager can delete shapes.</p>
 
+<h2>Garden beds, plantings and harvests</h2>
+<p>Garden bed presets fill the bed details before you place the bed. Garden and crop areas can store garden status, bed type, height, material, sun exposure, soil type and pH, mulch, enclosure and frost protection. Tree and shrub areas store a plant type and planted date, with a round canopy handle. A copy can use a row or grid layout, mirror, gap and row spacing; a garden or crop bed copy can also copy its active plantings, with an option to use today as the planted date. A grid makes up to 40 copies.</p>
+<p>Select a garden or crop area to add plantings in the <strong>Plantings</strong> block: crop, variety, count, planted date, expected harvest date, spacing, status, days between picks and notes. Each row shows its harvest plan, ready state, planned pick dates and harvest log totals. The <strong>+</strong> button on a bed label opens the plantings panel on the map: add, edit or remove plantings, <strong>Log</strong> a harvest, <strong>Pick</strong> or <strong>Harvest</strong>, <strong>Plant again</strong>, <strong>Use about N plants</strong>, and <strong>Pick all ready</strong> or <strong>Harvest all ready</strong> when more than one planting is ready. The form checks the plant count against bed size and spacing, warns about crop rotation and companion or keep-apart plants, and lists every plant name.</p>
+<p>Cut-and-come-again plants show pick dates from the plant days between harvests or the planting's own <strong>Days between picks</strong> value. The <strong>Planting calendar</strong> report groups plant, pick and harvest dates by month. The <strong>Pick list</strong> report lists ready and due plantings for the next seven days. Due planting harvests also appear in the <strong>Worklist</strong> and <strong>Reminders</strong>; clicking one opens the bed plantings panel. A harvest log entry stores date, count, weight in kg and notes. Plantings, harvest logs and irrigation zones use <code>?resource=garden-plantings</code>, <code>?resource=garden-harvests</code> and <code>?resource=irrigation-zones</code>.</p>
+<p>Every area also has an <strong>Irrigation zones</strong> block with zone name, water asset, irrigation type, emitter rate, run minutes, interval days, start time and active state. Each area sheet has an <strong>Edit lock</strong> block to lock editing for 15 minutes, and a <strong>Planning calculators</strong> block for perimeter or fence length and cost, plant count from plant and row spacing, and water litres and run time from a water target and total flow.</p>
+
 <h2>Gates</h2>
 <p>Add gates to an area boundary or a fence line. Each gate has a width in metres, a swing direction and a hinge side. Drag a gate on the map to move it. The gate list and map show its width and warn when a gate is wider than the edge under it.</p>
 <p>A gate keeps its place when an area is divided or merged: it moves to the nearest new boundary. A gate is removed when no boundary runs near it.</p>
@@ -372,7 +378,7 @@ HTML,
     <li><strong>Restore drill</strong> checks the newest automatic backup without changing live data.</li>
     <li>The server writes one automatic backup for each farm every day. It keeps the newest 7 copies by default. You can encrypt backups and upload them to a remote endpoint.</li>
 </ul>
-<p>Only a manager can restore or import a backup. A warning shows when a backup is missing, failed, is over 36 hours old or fails a drill.</p>
+<p>Only a manager can read, download, restore or import a backup. A warning shows when a backup is missing, failed, is over 36 hours old or fails a drill.</p>
 
 <h2>CSV import and export</h2>
 <ul>
@@ -392,7 +398,7 @@ HTML,
 <p>Create a farm, restore a backup and import files need a network connection.</p>
 
 <h2>Reports and printing</h2>
-<p>The farm summary, area sheet, animal sheet, herd report, harvest and rainfall reports, treatment register, eID movement and clearance report and history can print or save as CSV where offered. Print keeps headings and table rows together and adds a farm and date header. On a narrow screen, wide report tables show cards but keep their real table headers for screen readers.</p>
+<p>The farm summary, area sheet, animal sheet, herd report, harvest, plantings, planting calendar, pick list and rainfall reports, treatment register, eID movement and clearance report and history can print or save as CSV where offered. Print keeps headings and table rows together and adds a farm and date header. On a narrow screen, wide report tables show cards but keep their real table headers for screen readers.</p>
 
 <h2>Archived farms</h2>
 <p>A manager can archive a farm after typing its name. The app keeps at least one active farm. Archived farms can be restored, exported or deleted. Deleting an archived farm removes the farm and its photos.</p>
@@ -415,8 +421,8 @@ HTML,
     </thead>
     <tbody>
         <tr><td>Viewer</td><td>Read the farm, maps, records, reports and plant information. No changes unless a manager gives the plant option.</td></tr>
-        <tr><td>Worker</td><td>Add and edit animals, area records, animal records, weights, photos and reminders. Cannot change farm structure, farm settings, saved views, imports, exports or backups. Cannot delete. Can send plant changes only with the plant option.</td></tr>
-        <tr><td>Editor</td><td>Edit daily farm records and areas, fences and gates. Cannot delete, use bulk actions, import, export or restore backups. Can send plant changes only with the plant option.</td></tr>
+        <tr><td>Worker</td><td>Add and edit animals, area records, animal records, weights, photos, reminders, plantings, harvest logs and irrigation zones. Cannot change farm structure, farm settings, saved views, imports, exports or backups, or read a full backup. Cannot delete. Can send plant changes only with the plant option.</td></tr>
+        <tr><td>Editor</td><td>Edit daily farm records and areas, fences and gates. Cannot delete, use bulk actions, import, export, read or download a full backup, or restore backups. Can send plant changes only with the plant option.</td></tr>
         <tr><td>Manager</td><td>All actions: edits, deletes, bulk actions, imports, exports, backups, users, feature flags and login background. Managers edit plants directly and approve or reject plant changes from other users.</td></tr>
     </tbody>
 </table>
@@ -463,7 +469,7 @@ HTML,
 <p>The app version comes from the <code>VERSION</code> file. It shows in the editor panel and in the page footers. AgronomyTas is free and open source under the MIT License. The docs pages link to the <code>LICENSE</code> file. The login and forgot password page footers link to the GitHub repository.</p>
 
 <h2>App updates</h2>
-<p>A manager can check the GitHub repository for the latest release in <strong>Settings → Site settings → Updates</strong> at <code>/account#updates</code>. The page shows the installed version. To update, download the full release archive from GitHub and upload the ZIP there. The app saves the package in its own <code>updates/</code> folder, uses the built files in the archive <code>dist/</code> folder to replace the app files, and removes the uploaded archive when the update finishes. It keeps <code>core/config.local.php</code>, uploads and backups. The <code>updates/</code> folder is not served to the web.</p>
+<p>A manager can check the GitHub repository for the latest release in <strong>Settings → Site settings → Updates</strong> at <code>/account#updates</code>. The page shows the installed version. To update, download the full release archive from GitHub and upload the ZIP there. The app checks the signature and file list in the package before it changes any file. The app saves the package in its own <code>updates/</code> folder, uses the built files in the archive <code>dist/</code> folder to replace the app files, and removes the uploaded archive when the update finishes. It keeps <code>core/config.local.php</code>, uploads and backups. The <code>updates/</code> folder is not served to the web.</p>
 
 <h2>Login page background</h2>
 <p>A manager can upload or remove a background image in <strong>Settings</strong>. JPEG, PNG, WebP and GIF files up to 8 MB are allowed. The app stores the image outside the public file paths and serves it to the sign-in page through the login background endpoint. The stored file is not served directly.</p>

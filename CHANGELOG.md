@@ -2,6 +2,39 @@
 
 All notable changes to AgronomyTas are listed here. Versions follow the `VERSION` file.
 
+## 1.0.2 - 2026-12-28
+
+### Added
+- Plants page with plant guides and images for crops, garden plants, trees and shrubs, editable plant groups, custom plants, reset to built-in details, and manager approval for pending plant changes.
+- Plant option on user accounts so a non-manager can send plant changes for approval.
+- Tree and shrub areas with plant type, planted date and a round canopy resize handle.
+- Garden bed presets and garden details on areas, including bed type, height, material, sun exposure, soil type, pH, mulch, enclosure and frost protection.
+- Area copies with row or grid layout, gap and row spacing, mirror and optional copied plantings with new planted dates.
+- Garden and crop plantings with harvest plans, cut-and-come-again pick dates, per-planting days between picks, one-click pick or harvest, pick all ready, plant again, fill count from bed size and spacing, and rotation and companion hints.
+- Harvest log for each planting with date, count, weight and notes, and summary totals.
+- Planting calendar and Pick list reports.
+- Planting harvest reminders in the Worklist and Reminders, and search for beds by plant name.
+- Irrigation zones on areas with water asset, emitter rate, run minutes, interval days, start time and active state.
+- Edit lock block and planning calculators for fence cost, plant count and water use.
+- Multi-item selection with shared-point editing, Link to neighbour corner, Fit selection, Zoom to point, shared-edge healing, merge improvements and boundary-following division.
+- Signed release package check for manager updates, plus `bin/sign-release.php`.
+- Install lock with a setup key for sites that already have files or database tables.
+
+### Changed
+- Forgot-password page now uses the same centered card as the sign-in page, with the title beside the logo and a GitHub link in the footer.
+- Deleting a photo removes its database row and stored file, with no Undo or Bin entry; old soft-deleted photo files are purged on upgrade.
+- Manager user pages limit farm access changes to managers with all-farm access and keep the plant manager option.
+- Added `FARM_ALLOWED_HOSTS` and `FARM_INSTALL_KEY` settings, and blocked hidden files and backups from web access.
+- Reading or downloading a full backup now needs a manager.
+- Workers can save plantings, harvest logs and irrigation zones; read-only Worklist planting clicks select the bed without the edit panel.
+- Updated README, in-app docs, routes, schema and tests for the new pages and release signing.
+- Bumped the app version to `1.0.2` and updated the generated dist README version example.
+
+### Fixed
+- Harvest weights below 0.01 kg are rejected.
+- Pick all ready refreshes saved rows after a partial failure, and the Pick list covers exactly seven days including today.
+- Service worker caches the eID and plant info scripts for offline use.
+
 ## 1.0.1 - 2026-12-27
 
 ### Added
