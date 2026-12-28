@@ -109,7 +109,7 @@ $pages = [
 
 <h2>Server routing</h2>
 <p><code>index.php</code> is the only PHP file in the app root. The other pages, the API, the router and the config files are in <code>core/</code>. Serve the folder with <code>index.php</code> (or <code>core/router.php</code>), Apache with the included <code>.htaccess</code>, or Nginx. The router and the rewrite rules keep editor files behind sign-in. The sign-in page, install page and documentation stay public.</p>
-<p>Clean URLs use mod_rewrite rules in <code>.htaccess</code> or the same routes in <code>core/router.php</code>: <code>/login</code>, <code>/install</code>, <code>/account</code>, <code>/users</code>, <code>/users/5</code>, <code>/reports</code>, <code>/rainfall</code>, <code>/photos</code>, <code>/docs</code> and <code>/docs/map</code>. Old <code>.php</code> addresses such as <code>/login.php</code>, <code>/account.php</code> and <code>/docs.php?page=map</code> redirect to the clean URL. The old <code>/preferences</code> and <code>/features</code> pages now open the <strong>Site settings</strong> group on the Settings page.</p>
+<p>Clean URLs use mod_rewrite rules in <code>.htaccess</code> or the same routes in <code>core/router.php</code>: <code>/login</code>, <code>/install</code>, <code>/account</code>, <code>/users</code>, <code>/users/5</code>, <code>/reports</code>, <code>/rainfall</code>, <code>/plants</code>, <code>/photos</code>, <code>/docs</code> and <code>/docs/map</code>. Old <code>.php</code> addresses such as <code>/login.php</code>, <code>/account.php</code> and <code>/docs.php?page=map</code> redirect to the clean URL. The old <code>/preferences</code> and <code>/features</code> pages now open the <strong>Site settings</strong> group on the Settings page.</p>
 <p>Unknown addresses and missing pages show a short page-not-found screen with links to the map, sign in and docs.</p>
 <h2>Nginx example</h2>
 <p>Use this <code>server</code> block as a starting point. Set the folder, server name and PHP-FPM socket for your server. The first locations hide private files and allow only the internal rewrite to run <code>core/router.php</code>. Static files go through <code>core/router.php</code> so the sign-in gate still runs. Clean URLs and missing paths also go to <code>core/router.php</code> with the <code>file</code> query used by the Apache rules.</p>
@@ -201,7 +201,7 @@ HTML,
 <h2>Viewer account limits</h2>
 <ul>
     <li>A Viewer account can open only the farms that a manager allows. Other farms are refused.</li>
-    <li>It can read farm data, maps, records and reports, but cannot add or change farm data.</li>
+    <li>It can read farm data, maps, records, reports and plant information, but cannot add or change farm data unless a manager gives it the plant option.</li>
     <li>It cannot open the users page, site settings, sign-in log, active sessions, API tokens, webhooks, share link list or backups.</li>
     <li>It does not publish presence.</li>
     <li>Use <strong>Sign out</strong> in the map panel or the page menu to end the session. Sign out returns to the sign-in page.</li>
@@ -222,7 +222,7 @@ HTML,
 <p>Your user name and role sit at the top left of the right panel. The <strong>Theme</strong> dropdown on the same line switches between <strong>Light</strong>, <strong>Dark</strong> and <strong>High contrast</strong>. When you are signed in, the editor remembers your choice on your user account. Without an account, it remembers the choice in this browser.</p>
 <p>The editor remembers each panel's open or closed state and width in this browser. A wide screen and a smaller screen keep separate choices. When the window gets smaller, the editor shrinks a panel that would leave less than 240 px for the map. If a panel that holds the focus closes, focus moves to its handle. On a narrow screen the left list slides over the map, and the right handle is available from 701 px up.</p>
 
-<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. All farm photos have their own <strong>Photos</strong> page at <code>/photos</code>. The backup and offline tools open in the <strong>Farm tools</strong> section of the <strong>Settings</strong> page at <code>/account</code>. Manager tools, including feature flags, app updates, the weather API key and the login page background, are in the <strong>Site settings</strong> group on that same page. The report buttons on the map toolbar still open reports.</p>
+<p>Reports open in their own <strong>Reports</strong> page at <code>/reports</code>. Rain records have their own <strong>Rainfall log</strong> page at <code>/rainfall</code>. All farm photos have their own <strong>Photos</strong> page at <code>/photos</code>. Plants open on their own <strong>Plants</strong> page at <code>/plants</code>; the old <code>/plant-settings</code> address still opens the same page. All signed-in users can read plant information. A manager edits plants directly. A manager can tick <strong>Allow this user to manage plants</strong> on a user edit page; that user can send plant changes, which wait in <strong>Plant changes for approval</strong> for a manager to approve or reject. Add or edit each garden, crop, tree or shrub plant with sub species or cultivar, group, growing season, regions, soil types and pH, water needs, shade needs, spacings, days to harvest and companion plants. Use <strong>Duplicate</strong> to copy a plant, and <strong>Plant groups</strong> to add or rename groups; group changes use the same approval queue. Plants and plant groups are included in backup export and restore and use <code>?resource=plant-types</code> and <code>?resource=plant-groups</code>; managers use <code>?resource=plant-type-changes</code> for waiting changes. The backup and offline tools open in the <strong>Farm tools</strong> section of the <strong>Settings</strong> page at <code>/account</code>. Manager tools, including feature flags, app updates, the weather API key and the login page background, are in the <strong>Site settings</strong> group on that same page. The report buttons on the map toolbar still open reports.</p>
 
 <h2>Areas, fences and assets</h2>
 <p>Every shape is an area or a fence line. Categories are pasture, crop, garden, building, road, fence, other, water, structure and irrigator.</p>
@@ -350,7 +350,7 @@ HTML,
     <li>Load the styles and the AuroraBox script.</li>
     <li>Call <code>createFarmEditor(mount, options)</code> from a module script.</li>
 </ol>
-<p>The AuroraBox script is optional. When it is not loaded, dialogs use the browser's native <code>&lt;dialog&gt;</code> element. Submit, Cancel, Escape and focus return still work. The <code>page</code> option accepts <code>preferences</code>, <code>reports</code>, <code>rainfall</code>, <code>photos</code>, <code>chemical-stock</code> and <code>feed-stock</code>.</p>
+<p>The AuroraBox script is optional. When it is not loaded, dialogs use the browser's native <code>&lt;dialog&gt;</code> element. Submit, Cancel, Escape and focus return still work. The <code>page</code> option accepts <code>preferences</code>, <code>reports</code>, <code>rainfall</code>, <code>photos</code>, <code>chemical-stock</code>, <code>feed-stock</code> and <code>plants</code>. The old <code>plant-settings</code> page value still opens the Plants page.</p>
 <p>The mount element and the API must use the same origin so sign-in cookies work. Use a test farm on test pages.</p>
 
 <h2>Embed options and events</h2>
@@ -414,17 +414,17 @@ HTML,
         <tr><th scope="col">Role</th><th scope="col">What it can do</th></tr>
     </thead>
     <tbody>
-        <tr><td>Viewer</td><td>Read the farm, maps, records and reports. No changes.</td></tr>
-        <tr><td>Worker</td><td>Add and edit animals, area records, animal records, weights, photos and reminders. Cannot change farm structure, farm settings, saved views, imports, exports or backups. Cannot delete.</td></tr>
-        <tr><td>Editor</td><td>Edit daily farm records and areas, fences and gates. Cannot delete, use bulk actions, import, export or restore backups.</td></tr>
-        <tr><td>Manager</td><td>All actions: edits, deletes, bulk actions, imports, exports, backups, users, feature flags and login background.</td></tr>
+        <tr><td>Viewer</td><td>Read the farm, maps, records, reports and plant information. No changes unless a manager gives the plant option.</td></tr>
+        <tr><td>Worker</td><td>Add and edit animals, area records, animal records, weights, photos and reminders. Cannot change farm structure, farm settings, saved views, imports, exports or backups. Cannot delete. Can send plant changes only with the plant option.</td></tr>
+        <tr><td>Editor</td><td>Edit daily farm records and areas, fences and gates. Cannot delete, use bulk actions, import, export or restore backups. Can send plant changes only with the plant option.</td></tr>
+        <tr><td>Manager</td><td>All actions: edits, deletes, bulk actions, imports, exports, backups, users, feature flags and login background. Managers edit plants directly and approve or reject plant changes from other users.</td></tr>
     </tbody>
 </table>
 </div>
 
 <h2>Accounts and sign-in</h2>
 <ul>
-    <li>A manager creates and edits accounts on the Users page. An account has a username, name, email, password, role, allowed farms, active flag and two-step sign-in flag.</li>
+    <li>A manager creates and edits accounts on the Users page. An account has a username, name, email, password, role, allowed farms, active flag, two-step sign-in flag and the <strong>Allow this user to manage plants</strong> option.</li>
     <li>On the user edit page, each allowed farm has Email and Webhook options for outside-editor alerts, plus an optional user webhook URL. The email option sends the daily digest to the user email address. The webhook option posts the digest to the user webhook URL. Only active users with access to the farm receive its alerts.</li>
     <li>Allowed farms use a tag field with a dropdown of all farms. Each farm tag has a small × button to remove it. Only a manager with access to all farms can change this list.</li>
     <li>The Settings page holds your theme choice. A manager changes your name, email, password and two-step sign-in on your user edit page.</li>

@@ -202,6 +202,7 @@ final class FarmAccess
                 $raw['name'] = $account['name'] !== '' ? $account['name'] : $account['username'];
                 $raw['role'] = $account['role'];
                 $raw['farms'] = $account['farms'];
+                $raw['can_manage_plants'] = !empty($account['can_manage_plants']);
                 $raw['theme'] = $account['theme'];
             }
         }
@@ -217,6 +218,7 @@ final class FarmAccess
             'name' => $name !== '' ? $name : $username,
             'role' => in_array($role, self::ROLES, true) ? $role : 'viewer',
             'farms' => self::normalizeFarms($raw['farms'] ?? []),
+            'can_manage_plants' => !empty($raw['can_manage_plants']),
             'theme' => FarmAccounts::normalizeTheme($raw['theme'] ?? 'light'),
         ];
     }
@@ -272,6 +274,7 @@ final class FarmAccess
             'name' => $name !== '' ? $name : $username,
             'role' => in_array($role, self::ROLES, true) ? $role : 'viewer',
             'farms' => self::normalizeFarms($entry['farms'] ?? []),
+            'can_manage_plants' => !empty($entry['can_manage_plants']),
             'email' => trim((string) ($entry['email'] ?? '')),
             'two_factor' => !empty($entry['two_factor']),
         ];
@@ -289,6 +292,7 @@ final class FarmAccess
             'name' => $name !== '' ? $name : $username,
             'role' => in_array($role, self::ROLES, true) ? $role : 'viewer',
             'farms' => self::normalizeFarms($record['farms'] ?? []),
+            'can_manage_plants' => !empty($record['can_manage_plants']),
             'theme' => FarmAccounts::normalizeTheme($record['theme'] ?? 'light'),
             'auth_at' => $now,
             'seen_at' => $now,
@@ -422,6 +426,7 @@ final class FarmAccess
             'name' => $name !== '' ? $name : $username,
             'role' => in_array($role, self::ROLES, true) ? $role : 'viewer',
             'farms' => self::normalizeFarms($entry['farms'] ?? []),
+            'can_manage_plants' => !empty($entry['can_manage_plants']),
             'email' => trim((string) ($entry['email'] ?? '')),
             'two_factor' => true,
         ];
@@ -445,6 +450,7 @@ final class FarmAccess
             'name' => $user['name'],
             'role' => $user['role'],
             'farms' => $user['farms'],
+            'can_manage_plants' => !empty($user['can_manage_plants']),
             'theme' => FarmAccounts::normalizeTheme($user['theme'] ?? 'light'),
         ];
     }
@@ -460,6 +466,15 @@ final class FarmAccess
         }
         if ($action === 'edit') {
             return in_array($role, ['editor', 'manager'], true);
+        }
+        if ($action === 'plants') {
+            if ($role === 'manager') {
+                return true;
+            }
+            if ($role === 'demo') {
+                return false;
+            }
+            return in_array($role, ['viewer', 'worker', 'editor'], true) && !empty($user['can_manage_plants']);
         }
         if (in_array($action, ['delete', 'bulk', 'manage', 'export'], true)) {
             return $role === 'manager';
@@ -492,6 +507,7 @@ final class FarmAccess
             'name' => $name !== '' ? $name : (string) $account['username'],
             'role' => in_array($role, self::ROLES, true) ? $role : 'viewer',
             'farms' => self::normalizeFarms($account['farms'] ?? []),
+            'can_manage_plants' => !empty($account['can_manage_plants']),
             'email' => trim((string) ($account['email'] ?? '')),
             'two_factor' => !empty($account['two_factor']),
             'theme' => FarmAccounts::normalizeTheme($account['theme'] ?? 'light'),

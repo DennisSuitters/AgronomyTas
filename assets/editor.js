@@ -15,6 +15,7 @@ import {
   ANIMAL_CATEGORIES,
   CROP_GROUPS,
   CROP_TYPES,
+  circlePoints,
   FENCE_TYPES,
   GATE_SIZES,
   HEALTH,
@@ -549,7 +550,7 @@ function parsePermissionOverrides(raw) {
 /** Combine the host role, server role, explicit permissions and read-only locks. */
 function resolveAccess({
   role = '', serverRole = '', rawPermissions = undefined,
-  lockedReadOnly = false, runtimeReadOnly = false,
+  lockedReadOnly = false, runtimeReadOnly = false, canManagePlants = false,
 } = {}) {
   const host = roleKey(role, 'viewer') || 'manager';
   const server = serverRole ? (roleKey(serverRole, 'viewer') || 'viewer') : '';
@@ -560,15 +561,17 @@ function resolveAccess({
   const overrides = parsePermissionOverrides(rawPermissions);
   const edit = overrides === null ? false
     : (typeof overrides.edit === 'boolean' ? overrides.edit && base.edit : base.edit);
-  const next = overrides === null ? { edit: false, delete: false, bulk: false, structure: false } : {
+  const plants = overrides !== null && !lockedReadOnly && !runtimeReadOnly
+    && (chosen === 'manager' || (chosen !== 'demo' && Boolean(canManagePlants)));
+  const next = overrides === null ? { edit: false, delete: false, bulk: false, structure: false, plants: false } : {
     edit,
     delete: typeof overrides.delete === 'boolean' ? overrides.delete && base.delete : base.delete,
     bulk: typeof overrides.bulk === 'boolean' ? overrides.bulk && base.bulk : base.bulk,
     structure: Boolean(base.structure && edit),
+    plants,
   };
-  const readOnly = Boolean(lockedReadOnly || runtimeReadOnly
-    || (!next.edit && !next.delete && !next.bulk));
-  if (readOnly) return { permissions: { edit: false, delete: false, bulk: false, structure: false }, readOnly: true };
+  const readOnly = Boolean(lockedReadOnly || runtimeReadOnly || (!next.edit && !next.delete && !next.bulk));
+  if (readOnly) return { permissions: { edit: false, delete: false, bulk: false, structure: false, plants }, readOnly: true };
   return { permissions: next, readOnly: false };
 }
 
@@ -585,7 +588,8 @@ export function createFarmEditor(mount, options = {}) {
   const farmName = options.farmName || data.farmName || 'Briar Ridge Farm';
   const storageKey = options.storageKey || data.storageKey || 'farm-editor-theme';
   const pageViewRaw = String(options.page || data.page || '').trim();
-  const pageView = ['preferences', 'reports', 'rainfall', 'photos', 'chemical-stock', 'feed-stock'].includes(pageViewRaw) ? pageViewRaw : '';
+  const normalisedPageView = pageViewRaw === 'plant-settings' ? 'plants' : pageViewRaw;
+  const pageView = ['preferences', 'reports', 'rainfall', 'photos', 'chemical-stock', 'feed-stock', 'plants'].includes(normalisedPageView) ? normalisedPageView : '';
   const query = new URLSearchParams(window.location.search);
   const initialShareToken = String(query.get('share') || '').trim();
   const lockedReadOnly = options.readOnly === true
@@ -596,10 +600,13 @@ export function createFarmEditor(mount, options = {}) {
   let hostRole = String(options.role || data.role || '').trim().toLowerCase();
   let serverRole = '';
   let serverUserName = '';
+  const hostCanManagePlants = options.canManagePlants === true || data.canManagePlants === '1';
+  let serverCanManagePlants = false;
   let rawPermissionValue = options.permissions ?? data.permissions;
   let runtimeReadOnly = false;
   const initialAccess = resolveAccess({
     role: hostRole, rawPermissions: rawPermissionValue, lockedReadOnly,
+    canManagePlants: hostCanManagePlants,
   });
   const initialUrlFarm = Number(query.get('farm')) || 0;
   const urlViewLat = Number(query.get('lat'));
@@ -778,6 +785,22 @@ export function createFarmEditor(mount, options = {}) {
     chemicalEditId: 0,
     feedEditId: 0,
     rainfall: [],
+    plantTypes: [],
+    plantTypesLoaded: false,
+    plantTypesLoading: false,
+    plantTypesError: '',
+    plantGroups: [],
+    plantGroupsLoaded: false,
+    plantGroupsLoading: false,
+    plantGroupsError: '',
+    plantCopy: null,
+    plantChanges: [],
+    plantChangesLoaded: false,
+    plantChangesLoading: false,
+    plantChangesError: '',
+    plantEditKey: '',
+    plantSearch: '',
+    plantGroup: '',
     weather: null,
     weatherSettings: null,
     weatherError: '',
@@ -1550,6 +1573,7 @@ export function createFarmEditor(mount, options = {}) {
       ${stockDialogHtml('feed')}
       ${rainfallDialogHtml()}
       ${reminderDialogHtml()}
+      ${plantDialogHtml()}
 
       <dialog class="fe-dialog fe-login-dialog" data-el="login-dialog" aria-label="Sign in">
         <div class="fe-dialog-card">
@@ -1582,7 +1606,7 @@ export function createFarmEditor(mount, options = {}) {
       pagePanel.hidden = false;
       pagePanel.setAttribute('aria-label', {
         preferences: 'Farm tools panel', reports: 'Report tools', rainfall: 'Rainfall entries', photos: 'Farm photos',
-        'chemical-stock': 'Chemical stock', 'feed-stock': 'Feed stock',
+        'chemical-stock': 'Chemical stock', 'feed-stock': 'Feed stock', plants: 'Plants page',
       }[pageView]);
       pageWrap.appendChild(pagePanel);
     }
@@ -2137,6 +2161,7 @@ export function createFarmEditor(mount, options = {}) {
     const next = resolveAccess({
       role: hostRole, serverRole, rawPermissions: rawPermissionValue,
       lockedReadOnly, runtimeReadOnly,
+      canManagePlants: hostCanManagePlants || serverCanManagePlants,
     });
     state.permissions = { ...next.permissions };
     state.readOnly = next.readOnly;
@@ -2164,6 +2189,13 @@ export function createFarmEditor(mount, options = {}) {
     if (changed && nextRole === 'demo') clearBrowserFarmData();
     if (changed) applyAccess();
     else updateUserUi();
+  }
+
+  function applyServerPlants(value) {
+    const next = value === true || value === '1';
+    if (next === serverCanManagePlants) return;
+    serverCanManagePlants = next;
+    applyAccess();
   }
 
   function showLoginDialog() {
@@ -2226,6 +2258,22 @@ export function createFarmEditor(mount, options = {}) {
               errorEl.textContent = 'You can try to sign in again.';
               errorEl.hidden = false;
             }
+    state.plantTypes = [];
+    state.plantTypesLoaded = false;
+    state.plantTypesLoading = false;
+    state.plantTypesError = '';
+    state.plantGroups = [];
+    state.plantGroupsLoaded = false;
+    state.plantGroupsLoading = false;
+    state.plantGroupsError = '';
+    state.plantCopy = null;
+    state.plantChanges = [];
+    state.plantChangesLoaded = false;
+    state.plantChangesLoading = false;
+    state.plantChangesError = '';
+    state.plantEditKey = '';
+    state.plantSearch = '';
+    state.plantGroup = '';
             return;
           }
           showLock();
@@ -2526,6 +2574,7 @@ export function createFarmEditor(mount, options = {}) {
           clearOfflineRetry();
           serverRole = '';
           serverUserName = '';
+          serverCanManagePlants = false;
           csrfToken = '';
           applyAccess();
           renderAll();
@@ -2562,6 +2611,7 @@ export function createFarmEditor(mount, options = {}) {
     clearOfflineRetry();
     serverRole = '';
     serverUserName = '';
+    serverCanManagePlants = false;
     serverThemeValue = '';
     csrfToken = '';
     applyAccess();
@@ -2620,6 +2670,7 @@ export function createFarmEditor(mount, options = {}) {
       clearChangePolling();
       serverRole = '';
       serverUserName = '';
+      serverCanManagePlants = false;
       csrfToken = '';
       applyAccess();
       showLoginDialog();
@@ -2659,6 +2710,8 @@ export function createFarmEditor(mount, options = {}) {
       applyServerIdentity(roleHeader, name);
       if (!themeSavePending) applyServerTheme(response.headers.get('X-Farm-User-Theme'));
     }
+    const plantsHeader = response.headers.get('X-Farm-User-Plants');
+    if (plantsHeader !== null) applyServerPlants(plantsHeader === '1');
     const featureHeader = response.headers.get('X-Farm-Features');
     if (featureHeader) applyFeatureFlags(parseFeatureHeader(featureHeader));
 
@@ -3025,7 +3078,7 @@ export function createFarmEditor(mount, options = {}) {
       const line = category === 'fence';
       const points = Array.isArray(body.points) ? body.points : [];
       const gates = Array.isArray(body.gates) ? body.gates : [];
-      const cropType = ['crop', 'garden'].includes(category) ? String(body.crop_type || '') : '';
+      const cropType = ['crop', 'garden', 'tree'].includes(category) ? String(body.crop_type || '') : '';
       const rawAsset = ASSET_CATEGORIES.includes(category) ? String(body.asset_type || '') : '';
       const assetType = category === 'water' && rawAsset === 'Tank' ? 'Water tank' : rawAsset;
       const areaCategory = AREA_CATEGORIES.includes(category) && !line;
@@ -4093,16 +4146,23 @@ export function createFarmEditor(mount, options = {}) {
   async function request(resource, options = {}) {
     const { method = 'GET' } = options;
     if (method !== 'GET') {
-      if (state.readOnly) throw new Error('This view is read-only.');
-      if (method === 'DELETE' && !state.permissions.delete) {
-        throw new Error('You do not have permission to delete farm data.');
-      }
-      if (method !== 'DELETE' && !state.permissions.edit) {
-        throw new Error('You do not have permission to edit farm data.');
-      }
-      if (method !== 'DELETE' && state.permissions.structure === false
-        && !RECORD_ONLY_RESOURCES.includes(resource)) {
-        throw new Error('Your role can only add records, weights, photos and reminders.');
+      const plantResource = resource === 'plant-types' || resource === 'plant-groups' || resource === 'plant-type-changes';
+      if (plantResource) {
+        if (!state.permissions.plants) {
+          throw new Error(state.readOnly ? 'This view is read-only.' : 'You do not have permission to manage plants.');
+        }
+      } else {
+        if (state.readOnly) throw new Error('This view is read-only.');
+        if (method === 'DELETE' && !state.permissions.delete) {
+          throw new Error('You do not have permission to delete farm data.');
+        }
+        if (method !== 'DELETE' && !state.permissions.edit) {
+          throw new Error('You do not have permission to edit farm data.');
+        }
+        if (method !== 'DELETE' && state.permissions.structure === false
+          && !RECORD_ONLY_RESOURCES.includes(resource)) {
+          throw new Error('Your role can only add records, weights, photos and reminders.');
+        }
       }
     }
     try {
@@ -6425,7 +6485,7 @@ export function createFarmEditor(mount, options = {}) {
         syncResult = await flushOfflineQueue({ silent: true });
       }
       if (sequence !== loadSequence || state.farmId !== farmId) return;
-      const [features, animalsResult, reminders, storage, recordsResult, openIssuesResult, withholdingsResult, animalRecordsResult, photosResult, treatmentRules, rainfallResult] = await Promise.all([
+      const [features, animalsResult, reminders, storage, recordsResult, openIssuesResult, withholdingsResult, animalRecordsResult, photosResult, treatmentRules, rainfallResult, plantTypesResult, plantGroupsResult, plantChangesResult] = await Promise.all([
         request('features'),
         request('livestock', { params: { page: 1, per_page: ANIMAL_PAGE_SIZE } }),
         request('reminders').catch(() => []),
@@ -6437,6 +6497,9 @@ export function createFarmEditor(mount, options = {}) {
         request('photos', { params: { all: '1', page: 1, per_page: LIST_PAGE_SIZE } }).catch(() => []),
         request('treatment-rules').catch(() => []),
         request('rainfall', { params: { page: 1, per_page: LIST_PAGE_SIZE } }).catch(() => []),
+        request('plant-types').catch(() => []),
+        request('plant-groups').catch(() => []),
+        isManager() ? request('plant-type-changes').catch(() => []) : Promise.resolve([]),
       ]);
       if (sequence !== loadSequence || state.farmId !== farmId) return;
       const animalsPage = pagedList(animalsResult, ANIMAL_PAGE_SIZE);
@@ -6462,6 +6525,12 @@ export function createFarmEditor(mount, options = {}) {
       state.searchPhotos = photosPage.items;
       state.treatmentRules = listOf(treatmentRules);
       state.rainfall = rainfallPage.items;
+      state.plantTypes = Array.isArray(plantTypesResult) ? plantTypesResult : listOf(plantTypesResult);
+      state.plantTypesLoaded = true;
+      state.plantGroups = Array.isArray(plantGroupsResult) ? plantGroupsResult : listOf(plantGroupsResult);
+      state.plantGroupsLoaded = true;
+      state.plantChanges = Array.isArray(plantChangesResult) ? plantChangesResult : listOf(plantChangesResult);
+      state.plantChangesLoaded = true;
       state.editingRecord = null;
       state.photoStorage = storage && storage.photos ? storage : null;
       state.shareInvalid = false;
@@ -6806,6 +6875,36 @@ export function createFarmEditor(mount, options = {}) {
     engine.setPlacing({ points, closed });
     renderAll();
     showToast(message);
+  }
+
+  /** Start a tree or shrub under the pointer with a round canopy that can be resized. */
+  function startTreePlacement() {
+    if (!state.permissions.edit) {
+      showToast('You do not have permission to edit farm data.', 'error');
+      return;
+    }
+    const [lat, lng] = engine.getCenter();
+    startPlacing(
+      {
+        name: copyName({ name: 'Tree or shrub' }),
+        category: 'tree',
+        crop_type: '',
+        fence_type: 'Garden bed',
+        color: categoryColor('tree'),
+        notes: '',
+        planted_on: '',
+        harvest_on: '',
+        gates: [],
+        asset_type: '',
+        irrigation_type: '',
+        water_supply_type: '',
+        grazing_days: null,
+        rest_days: null,
+      },
+      circlePoints(lat, lng, 1.5, 24),
+      true,
+      'Click the map to place the tree or shrub. Press Esc to cancel.',
+    );
   }
 
   /**
@@ -7160,6 +7259,7 @@ export function createFarmEditor(mount, options = {}) {
     if (source === 'edge') return 'Set edge length and direction';
     if (source === 'offset') return 'Moved points by offset';
     if (source === 'turn') return 'Turned shape';
+    if (source === 'tree-resize') return 'Resized tree or shrub';
     if (source === 'resize') return 'Resized rectangle';
     if (source === 'split') return 'Split edge';
     if (source === 'shift') return 'Moved edge sideways';
@@ -8126,14 +8226,15 @@ export function createFarmEditor(mount, options = {}) {
     root.classList.toggle('is-no-delete', !state.permissions.delete);
     root.classList.toggle('is-no-bulk', !state.permissions.bulk);
     root.classList.toggle('is-records-only', recordsOnly);
-    if (el['readonly-banner']) el['readonly-banner'].hidden = !state.readOnly;
+    if (el['readonly-banner']) el['readonly-banner'].hidden = !state.readOnly || canManagePlants();
     if (el['worker-banner']) el['worker-banner'].hidden = !recordsOnly;
     const editSelectors = [
-      '.fe-form input', '.fe-form select', '.fe-form textarea',
-      '.fe-form button:not([data-delete-feature]):not([data-delete-animal]):not([data-delete-reminder]):not([data-delete-record]):not([data-delete-photo]):not([data-delete-animal-record]):not([data-open-area-report]):not([data-open-animal-report]):not([data-open-task-sheet]):not([data-copy-item-link])',
+      '.fe-form:not(.fe-plant-form) input', '.fe-form:not(.fe-plant-form) select', '.fe-form:not(.fe-plant-form) textarea',
+      '.fe-form:not(.fe-plant-form) button:not([data-delete-feature]):not([data-delete-animal]):not([data-delete-reminder]):not([data-delete-record]):not([data-delete-photo]):not([data-delete-animal-record]):not([data-open-area-report]):not([data-open-animal-report]):not([data-open-task-sheet]):not([data-copy-item-link])',
       '.fe-record-form input', '.fe-record-form select',
       '.fe-record-form button:not([data-delete-record]):not([data-delete-animal-record]):not([data-delete-photo])',
-      '.fe-left .fe-mini:not([data-action="sign-out"])', '[data-save-photo-meta]', '.fe-photo-meta input', '[data-tool="area"]', '[data-tool="rect"]', '[data-quick-draw]',
+      '.fe-left .fe-mini:not([data-action="sign-out"])', '[data-save-photo-meta]', '.fe-photo-meta input', '[data-tool="area"]', '[data-tool="rect"]', '[data-quick-draw]', '[data-add-tree]',
+      '[data-plant-group-name]', '[data-plant-group-save]', '[data-plant-group-delete]',
       '[data-quick-animal]',
       '[data-action="add-reminder"]', '[data-add-photo]', '[data-add-photo-camera]', '[data-reminder-done]',
       '[data-add-gate]', '[data-gate-remove]', '[data-gate-swing]', '[data-gate-hinge]',
@@ -8299,6 +8400,638 @@ export function createFarmEditor(mount, options = {}) {
       </div>
       <div data-rain-list class="fe-rain-list"></div>
     </section>`;
+  }
+
+  function plantGroupOverride(group) {
+    return (state.plantGroups || []).find((row) => row.builtin_key && String(row.builtin_key) === group.key) || null;
+  }
+
+  function plantGroupDisplayName(group) {
+    return plantGroupOverride(group)?.name || group.label;
+  }
+
+  function plantCatalog() {
+    const rows = new Map((state.plantTypes || []).map((row) => [String(row.name || '').toLowerCase(), row]));
+    const seen = new Set();
+    const out = [];
+    for (const group of CROP_GROUPS) {
+      const label = plantGroupDisplayName(group);
+      for (const type of group.types) {
+        const key = type.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const row = rows.get(key);
+        out.push(row
+          ? { ...row, builtin: true, group_name: row.group_name || label }
+          : { id: null, name: type, group_name: label, builtin: true });
+      }
+    }
+    for (const row of state.plantTypes || []) {
+      const key = String(row.name || '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...row, builtin: false });
+    }
+    return out;
+  }
+
+  function plantGroupNames() {
+    return [...new Set([
+      ...CROP_GROUPS.map((group) => plantGroupDisplayName(group)),
+      'Other',
+      ...(state.plantGroups || []).map((row) => String(row.name || '').trim()).filter(Boolean),
+      ...(state.plantTypes || []).map((row) => String(row.group_name || '').trim()).filter(Boolean),
+    ])].sort((a, b) => a.localeCompare(b));
+  }
+
+  function plantManagedGroups() {
+    const builtin = CROP_GROUPS.map((group) => {
+      const row = plantGroupOverride(group);
+      return {
+        id: row ? Number(row.id) : 0,
+        key: group.key,
+        builtin_key: group.key,
+        name: row ? row.name : group.label,
+        previous: group.label,
+        version: row ? Number(row.version || 1) : 1,
+        builtin: true,
+      };
+    });
+    const custom = (state.plantGroups || []).filter((row) => !row.builtin_key).map((row) => ({
+      id: Number(row.id), key: '', builtin_key: '', name: row.name, previous: row.name,
+      version: Number(row.version || 1), builtin: false,
+    }));
+    const known = new Set([...builtin.map((group) => group.name.toLowerCase()), ...custom.map((group) => group.name.toLowerCase()), 'other']);
+    for (const row of state.plantTypes || []) {
+      const name = String(row.group_name || '').trim();
+      if (!name || known.has(name.toLowerCase())) continue;
+      known.add(name.toLowerCase());
+      custom.push({ id: 0, key: '', builtin_key: '', name, previous: name, version: 1, builtin: false });
+    }
+    return [...builtin, ...custom].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function canManagePlants() {
+    return Boolean(state.permissions.plants);
+  }
+
+  function plantSettingsPageHtml() {
+    const canEdit = canManagePlants();
+    const hint = canEdit
+      ? (isManager()
+        ? 'Managers can edit plant details directly. Changes sent by other users wait below for a manager to approve.'
+        : 'Your plant changes go to a manager for approval before they apply.')
+      : 'Everyone can view plant information. Ask a manager for permission to edit plants.';
+    return `<section class="fe-layer-box" data-plant-settings-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Plants</h2><small data-plant-count></small></div>
+        ${canEdit ? '<button type="button" class="fe-btn fe-small fe-primary" data-plant-add aria-label="Add plant">Add plant</button>' : ''}
+      </div>
+      <p class="fe-block-hint">Set the growing season, sub species or cultivar, suitable regions, soil and pH, water needs, shade needs, spacings and companion plants for each garden, crop, tree or shrub plant. Built-in plants start with no details: use Edit to add them. Plants also appear in the crop, garden and tree or shrub type lists. ${hint}</p>
+      ${isManager() && canEdit ? '<div data-plant-approvals></div>' : ''}
+      <div data-plant-groups></div>
+      <div class="fe-photo-library-filters">
+        <label class="fe-field">Search
+          <input type="search" data-plant-search value="${escapeHtml(state.plantSearch || '')}" placeholder="Search plant, species, region or soil" autocomplete="off" aria-label="Search plants">
+        </label>
+        <label class="fe-field">Group
+          <select data-plant-group aria-label="Filter plants by group"></select>
+        </label>
+      </div>
+      <div data-plant-list class="fe-rules-list"></div>
+    </section>`;
+  }
+
+  function plantFormFieldValue(row, key) {
+    const value = row[key];
+    return value === null || value === undefined ? '' : String(value);
+  }
+
+  function plantDialogHtml() {
+    return `<dialog class="fe-dialog fe-plant-dialog" data-el="plant-dialog" aria-labelledby="fe-plant-dialog-title">
+      <div class="fe-dialog-card">
+        <span class="fe-eyebrow">Plants</span>
+        <h2 id="fe-plant-dialog-title" data-plant-dialog-title>Add plant</h2>
+        <div data-plant-dialog-body></div>
+      </div>
+    </dialog>`;
+  }
+
+  function plantDialogTitle() {
+    const key = String(state.plantEditKey || '');
+    if (!key) return '';
+    if (key === '__new__') return state.plantCopy ? 'Duplicate plant' : 'Add plant';
+    const row = plantCatalog().find((item) => String(item.name || '').toLowerCase() === key);
+    return row ? `Edit ${row.name}` : '';
+  }
+
+  function plantSettingsFormHtml() {
+    const key = state.plantEditKey;
+    if (!key) return '';
+    const canEdit = canManagePlants();
+    if (!canEdit) return '';
+    const isNew = key === '__new__';
+    const copy = isNew && state.plantCopy ? { ...state.plantCopy, id: null, version: null, builtin: false } : null;
+    const row = isNew ? (copy || { name: '', sub_species: '', group_name: state.plantGroup || 'Crops', builtin: false, id: null }) : plantCatalog().find((item) => String(item.name || '').toLowerCase() === key);
+    if (!row) return '';
+    const fixedName = !isNew && Boolean(row.builtin);
+    const water = plantFormFieldValue(row, 'water_needs');
+    const light = plantFormFieldValue(row, 'sun_needs');
+    const selectOptions = (values, current) => values
+      .map((value) => `<option value="${escapeHtml(value)}"${value === current ? ' selected' : ''}>${value === '' ? 'Not set' : escapeHtml(value)}</option>`)
+      .join('');
+    const groups = plantGroupNames();
+    const groupValue = plantFormFieldValue(row, 'group_name') || 'Other';
+    if (!groups.includes(groupValue)) groups.push(groupValue);
+    return `<form class="fe-form fe-plant-form" data-form="plant-type" data-id="${row.id ? Number(row.id) : ''}" data-version="${row.version ? Number(row.version) : ''}">
+      <div class="fe-form-row">
+        <label class="fe-field">Plant name
+          <input name="name" maxlength="80" required value="${escapeHtml(plantFormFieldValue(row, 'name'))}"${fixedName ? ' readonly' : ''} autocomplete="off">
+        </label>
+        <label class="fe-field">Sub species or cultivar
+          <input name="sub_species" maxlength="80" value="${escapeHtml(plantFormFieldValue(row, 'sub_species'))}" placeholder="e.g. Iceberg (Roses), Roma (Tomatoes)" autocomplete="off">
+        </label>
+      </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Group
+          <input name="group_name" maxlength="60" list="fe-plant-group-list" value="${escapeHtml(groupValue)}" placeholder="e.g. Vegetables" autocomplete="off">
+        </label>
+      </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Growing season
+          <input name="growing_season" maxlength="120" value="${escapeHtml(plantFormFieldValue(row, 'growing_season'))}" placeholder="e.g. Spring to autumn (frost-free)" autocomplete="off">
+        </label>
+        <label class="fe-field">Suitable regions
+          <input name="regions" maxlength="200" value="${escapeHtml(plantFormFieldValue(row, 'regions'))}" placeholder="e.g. Temperate, Tropical, Arid" autocomplete="off">
+        </label>
+      </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Soil types
+          <input name="soil_types" maxlength="200" value="${escapeHtml(plantFormFieldValue(row, 'soil_types'))}" placeholder="e.g. Sandy loam, Well-drained loam" autocomplete="off">
+        </label>
+        <label class="fe-field">Soil pH lowest
+          <input name="soil_ph_min" type="number" min="0" max="14" step="0.1" inputmode="decimal" value="${escapeHtml(plantFormFieldValue(row, 'soil_ph_min'))}" placeholder="e.g. 6.0">
+        </label>
+        <label class="fe-field">Soil pH highest
+          <input name="soil_ph_max" type="number" min="0" max="14" step="0.1" inputmode="decimal" value="${escapeHtml(plantFormFieldValue(row, 'soil_ph_max'))}" placeholder="e.g. 7.5">
+        </label>
+      </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Water needs
+          <select name="water_needs">${selectOptions(['', 'Low', 'Medium', 'High', 'Very high'], water)}</select>
+        </label>
+        <label class="fe-field">Shade and light needs
+          <select name="sun_needs">${selectOptions(['', 'Full sun', 'Part shade', 'Full shade', 'Filtered light'], light)}</select>
+        </label>
+      </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Plant spacing (cm)
+          <input name="spacing_cm" type="number" min="1" max="1000" step="1" inputmode="numeric" value="${escapeHtml(plantFormFieldValue(row, 'spacing_cm'))}" placeholder="e.g. 30">
+        </label>
+        <label class="fe-field">Row spacing (cm)
+          <input name="row_spacing_cm" type="number" min="1" max="1000" step="1" inputmode="numeric" value="${escapeHtml(plantFormFieldValue(row, 'row_spacing_cm'))}" placeholder="e.g. 60">
+        </label>
+        <label class="fe-field">Days to harvest
+          <input name="days_to_harvest" type="number" min="1" max="3650" step="1" inputmode="numeric" value="${escapeHtml(plantFormFieldValue(row, 'days_to_harvest'))}" placeholder="e.g. 70">
+        </label>
+      </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Companion plants
+          <input name="companions" maxlength="500" value="${escapeHtml(plantFormFieldValue(row, 'companions'))}" placeholder="e.g. Basil, Marigold, Onion" autocomplete="off">
+        </label>
+        <label class="fe-field">Keep apart from
+          <input name="avoid_plants" maxlength="500" value="${escapeHtml(plantFormFieldValue(row, 'avoid_plants'))}" placeholder="e.g. Fennel, Walnut" autocomplete="off">
+        </label>
+      </div>
+      <label class="fe-field">Notes
+        <textarea name="notes" maxlength="1000" rows="2" placeholder="Optional notes">${escapeHtml(plantFormFieldValue(row, 'notes'))}</textarea>
+      </label>
+      <p class="fe-form-error" role="alert" hidden></p>
+      <div class="fe-form-actions">
+        <button class="fe-btn fe-primary" type="submit">${isNew ? (copy ? 'Add copy' : 'Add plant') : 'Save plant'}</button>
+        <button class="fe-btn fe-ghost" type="button" data-plant-cancel>Cancel</button>
+      </div>
+      <datalist id="fe-plant-group-list">${groups.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('')}</datalist>
+    </form>`;
+  }
+
+  function plantRowHtml(row, canEdit) {
+    const key = String(row.name || '').toLowerCase();
+    const details = [];
+    if (row.sub_species) details.push(`Sub species: ${row.sub_species}`);
+    if (row.growing_season) details.push(`Season: ${row.growing_season}`);
+    if (row.regions) details.push(`Regions: ${row.regions}`);
+    const ph = row.soil_ph_min !== null && row.soil_ph_min !== undefined
+      ? (row.soil_ph_max !== null && row.soil_ph_max !== undefined ? `pH ${row.soil_ph_min}–${row.soil_ph_max}` : `pH from ${row.soil_ph_min}`)
+      : (row.soil_ph_max !== null && row.soil_ph_max !== undefined ? `pH up to ${row.soil_ph_max}` : '');
+    if (row.soil_types || ph) details.push(`Soil: ${[row.soil_types, ph ? `(${ph})` : ''].filter(Boolean).join(' ')}`);
+    if (row.water_needs) details.push(`Water: ${row.water_needs}`);
+    if (row.sun_needs) details.push(`Light: ${row.sun_needs}`);
+    if (row.spacing_cm || row.row_spacing_cm) {
+      details.push(`Spacing: ${row.spacing_cm ? `${row.spacing_cm} cm` : 'not set'}${row.row_spacing_cm ? ` (rows ${row.row_spacing_cm} cm)` : ''}`);
+    }
+    if (row.days_to_harvest) details.push(`Harvest: about ${row.days_to_harvest} days`);
+    if (row.companions) details.push(`Companions: ${row.companions}`);
+    if (row.avoid_plants) details.push(`Keep apart: ${row.avoid_plants}`);
+    if (row.notes) details.push(`Notes: ${row.notes}`);
+    const meta = details.length
+      ? details.map((line) => `<span>${escapeHtml(line)}</span>`).join('')
+      : '<span>No details yet. Use Edit to add details.</span>';
+    const resetLabel = row.builtin ? 'Reset details' : 'Delete plant';
+    return `<article class="fe-row fe-plant-row" data-plant-row="${escapeHtml(key)}">
+      <div class="fe-row-main fe-plant-main">
+        <strong>${escapeHtml(row.name)}</strong>
+        <small>${escapeHtml(row.group_name || 'Other')}</small>
+        <div class="fe-plant-meta">${meta}</div>
+      </div>
+      ${canEdit ? `<div class="fe-plant-actions">
+        <button type="button" class="fe-btn fe-small fe-ghost" data-plant-edit="${escapeHtml(key)}" aria-label="Edit ${escapeHtml(row.name)}">Edit</button>
+        <button type="button" class="fe-btn fe-small fe-ghost" data-plant-duplicate="${escapeHtml(key)}" aria-label="Duplicate ${escapeHtml(row.name)}">Duplicate</button>
+        ${row.id ? `<button type="button" class="fe-btn fe-small fe-ghost" data-plant-delete="${Number(row.id)}" data-plant-name="${escapeHtml(row.name)}" data-plant-builtin="${row.builtin ? '1' : ''}" aria-label="${resetLabel}: ${escapeHtml(row.name)}">${resetLabel}</button>` : ''}
+      </div>` : ''}
+    </article>`;
+  }
+
+  function renderPlantSettingsList() {
+    const panel = el['layers-panel'];
+    const box = panel?.querySelector('[data-plant-settings-box]');
+    if (!box) return;
+    const canEdit = canManagePlants();
+    const catalog = plantCatalog();
+    const query = String(state.plantSearch || '').trim().toLowerCase();
+    const groupFilter = state.plantGroup || '';
+    const visible = catalog.filter((row) => {
+      if (groupFilter && String(row.group_name || 'Other') !== groupFilter) return false;
+      if (!query) return true;
+      return [row.name, row.sub_species, row.group_name, row.growing_season, row.regions, row.soil_types, row.soil_ph_min, row.soil_ph_max, row.water_needs, row.sun_needs, row.companions, row.avoid_plants, row.notes]
+        .some((value) => String(value ?? '').toLowerCase().includes(query));
+    }).sort((a, b) => String(a.group_name || 'Other').localeCompare(String(b.group_name || 'Other')) || String(a.name || '').localeCompare(String(b.name || '')));
+    const count = box.querySelector('[data-plant-count]');
+    if (count) {
+      count.textContent = state.plantTypesLoading && !state.plantTypesLoaded
+        ? 'Loading…'
+        : `${visible.length} shown · ${catalog.length} ${catalog.length === 1 ? 'plant' : 'plants'}`;
+    }
+    const list = box.querySelector('[data-plant-list]');
+    if (!list) return;
+    if (state.plantTypesError) {
+      list.innerHTML = `<p class="fe-form-error" role="alert">${escapeHtml(state.plantTypesError)}</p>`;
+      return;
+    }
+    list.innerHTML = visible.length
+      ? visible.map((row) => plantRowHtml(row, canEdit)).join('')
+      : '<p class="fe-block-hint">No plants match this search or group.</p>';
+  }
+
+  function plantGroupRowHtml(group, canEdit) {
+    const nameAttr = escapeHtml(group.name);
+    return `<div class="fe-plant-group-row" data-plant-group-row data-group-key="${escapeHtml(group.key || '')}" data-group-builtin="${group.builtin ? '1' : '0'}">
+      <input type="text" maxlength="60" value="${nameAttr}" data-plant-group-name aria-label="Plant group name ${nameAttr}"${canEdit ? '' : ' readonly'}>
+      ${canEdit ? `<button type="button" class="fe-btn fe-small fe-ghost" data-plant-group-save="${group.id || 0}" data-plant-group-version="${group.version || 1}" data-plant-group-label="${nameAttr}">Save</button>` : ''}
+      ${canEdit && !group.builtin && group.id ? `<button type="button" class="fe-btn fe-small fe-ghost" data-plant-group-delete="${group.id}" data-plant-group-label="${nameAttr}">Delete</button>` : ''}
+    </div>`;
+  }
+
+  function plantGroupsBoxHtml() {
+    const canEdit = canManagePlants();
+    const groups = plantManagedGroups();
+    return `<section class="fe-block fe-plant-groups-block" data-plant-groups-box>
+      <div class="fe-block-head fe-block-sub"><h3>Plant groups</h3><small>${groups.length} ${groups.length === 1 ? 'group' : 'groups'}</small></div>
+      <p class="fe-block-hint">Rename a group or add a group. A plant group name change moves the plants in that group to the new name.</p>
+      ${state.plantGroupsError ? `<p class="fe-form-error" role="alert">${escapeHtml(state.plantGroupsError)}</p>` : ''}
+      ${canEdit ? `<form class="fe-form fe-plant-form fe-plant-group-form" data-form="plant-group-add">
+        <div class="fe-form-row fe-plant-group-add">
+          <label class="fe-field">New group
+            <input name="name" maxlength="60" required placeholder="e.g. Cottage garden" autocomplete="off">
+          </label>
+          <button class="fe-btn fe-small fe-primary" type="submit">Add group</button>
+        </div>
+      </form>` : ''}
+      <div class="fe-plant-groups-list">${groups.map((group) => plantGroupRowHtml(group, canEdit)).join('')}</div>
+    </section>`;
+  }
+
+  function renderPlantGroups(box, force = false) {
+    const node = box?.querySelector('[data-plant-groups]');
+    if (!node) return;
+    const signature = JSON.stringify([state.plantGroups || [], (state.plantTypes || []).map((row) => row.group_name || ''), canManagePlants()]);
+    if (!force && node.dataset.plantGroupsKey === signature) return;
+    node.innerHTML = plantGroupsBoxHtml();
+    node.dataset.plantGroupsKey = signature;
+  }
+
+  function plantChangeSummary(change) {
+    const row = change.payload || {};
+    const details = [];
+    if (row.group_name) details.push(`Group: ${row.group_name}`);
+    if (row.sub_species) details.push(`Sub species: ${row.sub_species}`);
+    if (change.action === 'group-create' || change.action === 'group-update') {
+      details.push(`Group name: ${row.name || ''}${row.builtin_key ? ` (${row.builtin_key})` : ''}`);
+    }
+    if (row.growing_season) details.push(`Season: ${row.growing_season}`);
+    if (row.water_needs) details.push(`Water: ${row.water_needs}`);
+    if (row.sun_needs) details.push(`Light: ${row.sun_needs}`);
+    if (row.spacing_cm) details.push(`Spacing: ${row.spacing_cm} cm`);
+    if (row.notes) details.push(`Notes: ${row.notes}`);
+    return details.join(' · ');
+  }
+
+  function plantChangeRowHtml(change) {
+    const labels = {
+      create: 'Add plant', update: 'Edit plant', delete: 'Delete or reset plant',
+      'group-create': 'Add group', 'group-update': 'Rename group', 'group-delete': 'Delete group',
+    };
+    const label = labels[change.action] || change.action || 'Change';
+    const summary = plantChangeSummary(change);
+    return `<article class="fe-row fe-plant-row" data-plant-change="${Number(change.id)}">
+      <div class="fe-row-main fe-plant-main">
+        <strong>${escapeHtml(change.plant_name || 'Plant')}</strong>
+        <small>${escapeHtml(label)} by ${escapeHtml(change.submitted_by || 'User')}</small>
+        ${summary ? `<div class="fe-plant-meta"><span>${escapeHtml(summary)}</span></div>` : ''}
+      </div>
+      <div class="fe-plant-actions">
+        <button type="button" class="fe-btn fe-small fe-primary" data-plant-change-approve="${Number(change.id)}">Approve</button>
+        <button type="button" class="fe-btn fe-small fe-ghost" data-plant-change-reject="${Number(change.id)}">Reject</button>
+      </div>
+    </article>`;
+  }
+
+  function renderPlantApprovals(box) {
+    const node = box?.querySelector('[data-plant-approvals]');
+    if (!node || !isManager() || !canManagePlants()) return;
+    const changes = Array.isArray(state.plantChanges) ? state.plantChanges : [];
+    node.innerHTML = `<section class="fe-rules-list" data-plant-change-box>
+      <div class="fe-block-head fe-block-sub"><h3>Plant changes for approval</h3><small>${changes.length} waiting</small></div>
+      ${changes.length
+        ? changes.map(plantChangeRowHtml).join('')
+        : '<p class="fe-block-hint">No plant changes wait for approval.</p>'}
+    </section>`;
+  }
+
+  function renderPlantSettings(force = false) {
+    const panel = el['layers-panel'];
+    const box = panel?.querySelector('[data-plant-settings-box]');
+    if (!box) return;
+    renderPlantApprovals(box);
+    renderPlantGroups(box, force);
+    const groupSelect = box.querySelector('[data-plant-group]');
+    if (groupSelect) {
+      const groups = plantGroupNames();
+      const current = state.plantGroup || '';
+      const options = ['<option value="">All groups</option>', ...groups.map((name) => `<option value="${escapeHtml(name)}"${name === current ? ' selected' : ''}>${escapeHtml(name)}</option>`)].join('');
+      if (groupSelect.dataset.plantGroupOptions !== options) {
+        groupSelect.innerHTML = options;
+        groupSelect.dataset.plantGroupOptions = options;
+      }
+      groupSelect.value = current;
+    }
+    renderPlantSettingsList();
+  }
+
+  async function savePlantType(form) {
+    if (!canManagePlants()) throw new Error('You do not have permission to manage plants.');
+    const data = new FormData(form);
+    const numberOrNull = (key) => {
+      const text = String(data.get(key) ?? '').trim();
+      return text === '' ? null : Number(text);
+    };
+    const payload = {
+      name: String(data.get('name') || '').trim(),
+      sub_species: String(data.get('sub_species') || '').trim(),
+      group_name: String(data.get('group_name') || '').trim() || 'Other',
+      growing_season: String(data.get('growing_season') || '').trim(),
+      regions: String(data.get('regions') || '').trim(),
+      soil_types: String(data.get('soil_types') || '').trim(),
+      soil_ph_min: numberOrNull('soil_ph_min'),
+      soil_ph_max: numberOrNull('soil_ph_max'),
+      water_needs: String(data.get('water_needs') || ''),
+      sun_needs: String(data.get('sun_needs') || ''),
+      spacing_cm: numberOrNull('spacing_cm'),
+      row_spacing_cm: numberOrNull('row_spacing_cm'),
+      days_to_harvest: numberOrNull('days_to_harvest'),
+      companions: String(data.get('companions') || '').trim(),
+      avoid_plants: String(data.get('avoid_plants') || '').trim(),
+      notes: String(data.get('notes') || '').trim(),
+    };
+    if (!payload.name) throw new Error('Enter the plant name.');
+    const id = Number(form.dataset.id || 0);
+    const body = { ...payload };
+    if (id && form.dataset.version) body.base_version = Number(form.dataset.version);
+    const saved = id
+      ? await request('plant-types', { method: 'PATCH', id, body })
+      : await request('plant-types', { method: 'POST', body });
+    state.plantEditKey = '';
+    state.plantCopy = null;
+    closeModal('plant-dialog');
+    if (saved?.pending) {
+      renderPlantSettings(true);
+      showToast('Plant change sent for manager approval.', 'ok');
+      return;
+    }
+    if (id) {
+      state.plantTypes = (state.plantTypes || []).map((row) => Number(row.id) === id ? saved : row);
+    } else {
+      state.plantTypes = [...(state.plantTypes || []), saved];
+    }
+    state.plantTypesLoaded = true;
+    renderPlantSettings(true);
+    showToast(id ? 'Plant details saved.' : 'Plant added.');
+  }
+
+  function freshPlantCopyName(name) {
+    const used = new Set(plantCatalog().map((row) => String(row.name || '').toLowerCase()));
+    const base = `${name} copy`;
+    if (!used.has(base.toLowerCase())) return base;
+    let index = 2;
+    while (used.has(`${base} ${index}`.toLowerCase())) index += 1;
+    return `${base} ${index}`;
+  }
+
+  function plantDialogRoot() {
+    const dialog = el['plant-dialog'];
+    return activeSession?.dialog === dialog && activeSession.card ? activeSession.card : dialog;
+  }
+
+  function renderPlantDialog() {
+    const dialog = el['plant-dialog'];
+    const body = dialog?.querySelector('[data-plant-dialog-body]');
+    const title = dialog?.querySelector('[data-plant-dialog-title]');
+    if (title) title.textContent = plantDialogTitle();
+    if (body) body.innerHTML = plantSettingsFormHtml();
+  }
+
+  function openPlantDialog() {
+    renderPlantDialog();
+    openModal('plant-dialog');
+    const form = plantDialogRoot()?.querySelector('form[data-form="plant-type"]');
+    const nameInput = form?.querySelector('input[name="name"]');
+    window.setTimeout(() => {
+      if (nameInput && !nameInput.readOnly) nameInput.focus();
+      else form?.querySelector('input, select, textarea')?.focus();
+    }, 0);
+  }
+
+  function handlePlantDialogClose(dialog) {
+    state.plantEditKey = '';
+    state.plantCopy = null;
+    const body = dialog?.querySelector('[data-plant-dialog-body]');
+    if (body) body.innerHTML = '';
+  }
+
+  function openPlantSettingsEdit(key) {
+    if (!canManagePlants()) return;
+    state.plantCopy = null;
+    state.plantEditKey = key;
+    openPlantDialog();
+  }
+
+  function openPlantDuplicate(key) {
+    if (!canManagePlants()) return;
+    const row = plantCatalog().find((item) => String(item.name || '').toLowerCase() === key);
+    if (!row) return;
+    state.plantCopy = { ...row, name: freshPlantCopyName(row.name), builtin: false };
+    state.plantEditKey = '__new__';
+    openPlantDialog();
+  }
+
+  async function addPlantGroup(form) {
+    if (!canManagePlants()) throw new Error('You do not have permission to manage plants.');
+    const data = new FormData(form);
+    const name = String(data.get('name') || '').trim();
+    if (!name) throw new Error('Enter the plant group name.');
+    const saved = await request('plant-groups', { method: 'POST', body: { name } });
+    if (saved?.pending) {
+      form.reset();
+      showToast('Plant group change sent for manager approval.', 'ok');
+      return;
+    }
+    state.plantGroups = [...(state.plantGroups || []), saved];
+    state.plantGroupsLoaded = true;
+    renderPlantSettings(true);
+    showToast('Plant group added.');
+  }
+
+  async function savePlantGroupRow(button) {
+    if (!canManagePlants()) return;
+    const row = button.closest('[data-plant-group-row]');
+    const input = row?.querySelector('[data-plant-group-name]');
+    const name = String(input?.value || '').trim();
+    if (!name) {
+      showToast('Enter the plant group name.', 'error');
+      return;
+    }
+    const id = Number(button.dataset.plantGroupSave || 0);
+    const previous = String(button.dataset.plantGroupLabel || '');
+    const builtinKey = String(row?.dataset.groupKey || '');
+    const body = { name };
+    if (id) {
+      body.base_version = Number(button.dataset.plantGroupVersion || 0);
+    } else {
+      if (builtinKey) body.builtin_key = builtinKey;
+      if (previous && previous !== name) body.previous_name = previous;
+    }
+    try {
+      const saved = id
+        ? await request('plant-groups', { method: 'PATCH', id, body })
+        : await request('plant-groups', { method: 'POST', body });
+      if (saved?.pending) {
+        showToast('Plant group change sent for manager approval.', 'ok');
+        return;
+      }
+      if (id) {
+        state.plantGroups = (state.plantGroups || []).map((group) => Number(group.id) === id ? saved : group);
+      } else {
+        state.plantGroups = [...(state.plantGroups || []), saved];
+      }
+      if (previous && previous !== name) {
+        state.plantTypes = (state.plantTypes || []).map((plant) => String(plant.group_name || '') === previous ? { ...plant, group_name: name } : plant);
+      }
+      state.plantGroupsLoaded = true;
+      renderPlantSettings(true);
+      showToast('Plant group saved.');
+    } catch (error) {
+      showToast(error.message || 'Could not save the plant group.', 'error');
+    }
+  }
+
+  async function deletePlantGroup(button) {
+    if (!canManagePlants()) return;
+    const id = Number(button.dataset.plantGroupDelete || 0);
+    const label = String(button.dataset.plantGroupLabel || 'this group');
+    if (!id || (typeof window.confirm === 'function' && !window.confirm(`Delete the plant group ${label}? Plants in this group move to Other.`))) return;
+    try {
+      const result = await request('plant-groups', { method: 'DELETE', id });
+      if (result?.pending) {
+        showToast('Plant group change sent for manager approval.', 'ok');
+        return;
+      }
+      state.plantGroups = (state.plantGroups || []).filter((group) => Number(group.id) !== id);
+      state.plantTypes = (state.plantTypes || []).map((plant) => String(plant.group_name || '') === label ? { ...plant, group_name: 'Other' } : plant);
+      renderPlantSettings(true);
+      showToast('Plant group deleted.');
+    } catch (error) {
+      showToast(error.message || 'Could not delete the plant group.', 'error');
+    }
+  }
+
+  async function deletePlantType(button) {
+    if (!canManagePlants()) return;
+    const id = Number(button.dataset.plantDelete || 0);
+    const name = String(button.dataset.plantName || 'this plant');
+    const builtin = button.dataset.plantBuiltin === '1';
+          const message = builtin
+        ? `Reset the saved details for ${name} to the built-in defaults?`
+        : `Delete ${name} from the Plants page?`;
+    if (!id || (typeof window.confirm === 'function' && !window.confirm(message))) return;
+    try {
+      const result = await request('plant-types', { method: 'DELETE', id });
+      if (result?.pending) {
+        renderPlantSettings(true);
+        showToast('Plant change sent for manager approval.', 'ok');
+        return;
+      }
+      state.plantTypes = (state.plantTypes || []).filter((row) => Number(row.id) !== id);
+      if (state.plantEditKey === name.toLowerCase()) state.plantEditKey = '';
+      renderPlantSettings(true);
+      showToast(builtin ? 'Plant details reset.' : 'Plant deleted.');
+    } catch (error) {
+      showToast(error.message || 'Could not delete the plant.');
+    }
+  }
+
+  async function decidePlantChange(id, decision) {
+    if (!isManager() || !state.permissions.plants) return;
+    try {
+      const result = await request('plant-type-changes', { method: 'POST', id, body: { decision } });
+      const changeId = Number(id);
+      state.plantChanges = (state.plantChanges || []).filter((change) => Number(change.id) !== changeId);
+      if (decision === 'approve' && result?.approved) {
+        if (String(result.action || '').startsWith('group-')) {
+          const [groups, plants] = await Promise.all([
+            request('plant-groups').catch(() => state.plantGroups),
+            request('plant-types').catch(() => state.plantTypes),
+          ]);
+          state.plantGroups = Array.isArray(groups) ? groups : listOf(groups);
+          state.plantGroupsLoaded = true;
+          state.plantTypes = Array.isArray(plants) ? plants : listOf(plants);
+          state.plantTypesLoaded = true;
+        } else {
+          const plant = result.plant;
+          if (result.action === 'create' && plant) {
+            state.plantTypes = [...(state.plantTypes || []), plant];
+          } else if (result.action === 'update' && plant) {
+            state.plantTypes = (state.plantTypes || []).map((row) => Number(row.id) === Number(plant.id) ? plant : row);
+          } else if (result.action === 'delete') {
+            state.plantTypes = (state.plantTypes || []).filter((row) => Number(row.id) !== Number(result.plant_id));
+          }
+          state.plantTypesLoaded = true;
+        }
+      }
+      renderPlantSettings(true);
+      showToast(decision === 'approve' ? 'Plant change approved.' : 'Plant change rejected.', 'ok');
+    } catch (error) {
+      showToast(error.message || 'Could not update the plant change.', 'error');
+    }
   }
 
   function reminderDialogHtml() {
@@ -8914,6 +9647,52 @@ export function createFarmEditor(mount, options = {}) {
       renderLayersExtras();
       return;
     }
+    if (pageView === 'plants') {
+      if (!panel.querySelector('[data-plant-settings-box]')) {
+        panel.innerHTML = pageShellHtml(plantSettingsPageHtml(), false);
+      }
+      renderPlantSettings();
+      if (!state.plantTypesLoaded && !state.plantTypesLoading) {
+        state.plantTypesLoading = true;
+        request('plant-types').then((rows) => {
+          state.plantTypes = Array.isArray(rows) ? rows : listOf(rows);
+          state.plantTypesLoaded = true;
+          state.plantTypesError = '';
+        }).catch((error) => {
+          state.plantTypesError = error.message || 'Could not load plants.';
+        }).finally(() => {
+          state.plantTypesLoading = false;
+          renderPlantSettings();
+        });
+      }
+      if (!state.plantGroupsLoaded && !state.plantGroupsLoading) {
+        state.plantGroupsLoading = true;
+        request('plant-groups').then((rows) => {
+          state.plantGroups = Array.isArray(rows) ? rows : listOf(rows);
+          state.plantGroupsLoaded = true;
+          state.plantGroupsError = '';
+        }).catch((error) => {
+          state.plantGroupsError = error.message || 'Could not load plant groups.';
+        }).finally(() => {
+          state.plantGroupsLoading = false;
+          renderPlantSettings();
+        });
+      }
+      if (isManager() && !state.plantChangesLoaded && !state.plantChangesLoading) {
+        state.plantChangesLoading = true;
+        request('plant-type-changes').then((rows) => {
+          state.plantChanges = Array.isArray(rows) ? rows : listOf(rows);
+          state.plantChangesLoaded = true;
+          state.plantChangesError = '';
+        }).catch((error) => {
+          state.plantChangesError = error.message || 'Could not load plant changes.';
+        }).finally(() => {
+          state.plantChangesLoading = false;
+          renderPlantSettings();
+        });
+      }
+      return;
+    }
     panel.innerHTML = preferencesPageHtml();
     renderQueueList();
     renderOfflineMapsList();
@@ -8925,6 +9704,7 @@ export function createFarmEditor(mount, options = {}) {
 
   function loadPageViewData() {
     if (pageView === 'preferences' || pageView === 'rainfall' || pageView === 'chemical-stock' || pageView === 'feed-stock') void loadLayersExtras();
+    if (pageView === 'plants') renderPlantSettings();
     if (pageView === 'preferences') void loadTrash();
     if (pageView === 'photos') void loadPhotoLibrary();
   }
@@ -10247,11 +11027,40 @@ export function createFarmEditor(mount, options = {}) {
     return options.join('');
   }
 
+  function cropCatalogGroups() {
+    const groups = CROP_GROUPS.map((group) => ({ label: plantGroupDisplayName(group), types: [...group.types] }));
+    for (const row of state.plantTypes || []) {
+      const name = String(row.name || '').trim();
+      if (!name) continue;
+      const lower = name.toLowerCase();
+      if (groups.some((group) => group.types.some((type) => type.toLowerCase() === lower))) continue;
+      const label = String(row.group_name || 'Other').trim() || 'Other';
+      let group = groups.find((item) => item.label.toLowerCase() === label.toLowerCase());
+      if (!group) {
+        group = { label, types: [] };
+        groups.push(group);
+      }
+      group.types.push(name);
+    }
+    return groups;
+  }
+
+  function cropCatalogNames() {
+    return [...new Set([...cropCatalogGroups().flatMap((group) => group.types), 'Other'])];
+  }
+
+  function cropDatalistHtml() {
+    return cropCatalogNames()
+      .map((name) => `<option value="${escapeHtml(name)}"></option>`)
+      .join('');
+  }
+
   function cropTypeOptions(selected) {
-    const custom = selected && !CROP_TYPES.includes(selected) ? selected : '';
+    const known = cropCatalogNames();
+    const custom = selected && !known.includes(selected) ? selected : '';
     const choice = custom ? '' : selected;
     const options = ['<option value="">Not set</option>'];
-    for (const group of CROP_GROUPS) {
+    for (const group of cropCatalogGroups()) {
       const rows = group.types
         .map((type) => `<option value="${escapeHtml(type)}"${type === choice ? ' selected' : ''}>${escapeHtml(type)}</option>`)
         .join('');
@@ -12559,7 +13368,10 @@ export function createFarmEditor(mount, options = {}) {
       irrigation_type: '', water_supply_type: '', color: categoryColor(startCategory), notes: '',
     };
     const value = isNew ? defaults : feature;
-    const cropVisible = ['crop', 'garden'].includes(value.category);
+    const cropVisible = ['crop', 'garden', 'tree'].includes(value.category);
+    const cropDatesVisible = ['crop', 'garden'].includes(value.category);
+    const cropLabel = value.category === 'tree' ? 'Tree or shrub type' : 'Crop or garden type';
+    const cropCustomLabel = value.category === 'tree' ? 'Custom tree or shrub type' : 'Custom crop or garden type';
     const assetVisible = ASSET_CATEGORIES.includes(value.category) && !isLine;
     const wateringVisible = AREA_CATEGORIES.includes(value.category) && !isLine;
     const assetValue = value.category === 'water' && value.asset_type === 'Tank' ? 'Water tank' : (value.asset_type || '');
@@ -12593,13 +13405,14 @@ export function createFarmEditor(mount, options = {}) {
             <input name="color" type="color" value="${escapeHtml(value.color)}">
           </label>
         </div>
-        <label class="fe-field" data-crop-field ${cropVisible ? '' : 'hidden'}>Crop or garden type
+        <label class="fe-field" data-crop-field ${cropVisible ? '' : 'hidden'}><span data-crop-label>${cropLabel}</span>
           <select name="crop_type" data-crop-type>${cropOptions}</select>
         </label>
-        <label class="fe-field" data-crop-custom-field ${cropCustom ? '' : 'hidden'}>Custom crop or garden type
-          <input name="crop_type_custom" maxlength="60" value="${escapeHtml(cropCustom)}" placeholder="e.g. Rhubarb" autocomplete="off">
+        <label class="fe-field" data-crop-custom-field ${cropCustom ? '' : 'hidden'}><span data-crop-custom-label>${cropCustomLabel}</span>
+          <input name="crop_type_custom" maxlength="60" value="${escapeHtml(cropCustom)}" placeholder="${value.category === 'tree' ? 'e.g. Iceberg rose' : 'e.g. Rhubarb'}" autocomplete="off">
         </label>
-        <div class="fe-form-row" data-crop-dates ${cropVisible ? '' : 'hidden'}>
+        <p class="fe-block-hint" data-tree-resize-hint ${value.category === 'tree' && !isNew ? '' : 'hidden'}>Drag the round handle on the edge of the canopy to resize this tree or shrub.</p>
+        <div class="fe-form-row" data-crop-dates ${cropDatesVisible ? '' : 'hidden'}>
           <label class="fe-field">Planted
             <input name="planted_on" type="date" value="${escapeHtml(value.planted_on || '')}">
           </label>
@@ -12944,6 +13757,7 @@ export function createFarmEditor(mount, options = {}) {
       <p class="fe-muted">Select an area or animal, or add a new area on the map.</p>
       <div class="fe-quick-actions">
         <button class="fe-btn fe-primary" type="button" data-quick-draw="area">Add Area</button>
+        ${state.permissions.edit ? '<button class="fe-btn fe-ghost" type="button" data-add-tree>Place tree or shrub</button>' : ''}
         <button class="fe-btn fe-ghost" type="button" data-quick-animal>Add animal</button>
         <button class="fe-btn fe-ghost" type="button" data-action="locate">My location</button>
         <button class="fe-btn fe-ghost" type="button" data-action="offline">Save offline</button>
@@ -12951,7 +13765,7 @@ export function createFarmEditor(mount, options = {}) {
         <button class="fe-btn fe-ghost" type="button" data-action="share">Share view</button>
         <button class="fe-btn fe-ghost" type="button" data-action="print">Print map</button>
       </div>
-      <div class="fe-tip"><h3>Pastures, crops and gardens</h3><p>Draw any size. Add a crop or garden type for vegetables, fodder crops and small house beds.</p></div>
+      <div class="fe-tip"><h3>Pastures, crops and gardens</h3><p>Draw any size. Add a crop or garden type for vegetables, fodder crops and small house beds. Place a tree or shrub for a round canopy that you can resize with its handle.</p></div>
       <div class="fe-tip"><h3>Buildings and roads</h3><p>Draw a polygon, then set its type to Building or Road area. Each one is stored separately.</p></div>
       <div class="fe-tip"><h3>Boundaries</h3><p>Each area boundary is a fence. Choose Electric, Barbed wire, Wallaby mesh, Garden bed or Custom.</p></div>
       <div class="fe-tip"><h3>Livestock</h3><p>Drag one animal to a new area, or select several and drag the group. Every change saves by AJAX.</p></div>
@@ -18671,6 +19485,7 @@ export function createFarmEditor(mount, options = {}) {
     if (session.dialog?.dataset.stockDialog) handleStockDialogClose(session.dialog);
     if (session.name === 'rainfall-dialog') handleRainfallDialogClose(session.dialog);
     if (session.name === 'reminder-dialog') handleReminderDialogClose(session.dialog);
+    if (session.name === 'plant-dialog') handlePlantDialogClose(session.dialog);
     if (activeSession === session) activeSession = null;
     if (closingSession === session) closingSession = null;
     if (session.name === 'entity-conflict-dialog' && state.entityConflict) {
@@ -18775,6 +19590,7 @@ export function createFarmEditor(mount, options = {}) {
     if (dialog.dataset.stockDialog) handleStockDialogClose(dialog);
     else if (name === 'rainfall-dialog') handleRainfallDialogClose(dialog);
     else if (name === 'reminder-dialog') handleReminderDialogClose(dialog);
+    else if (name === 'plant-dialog') handlePlantDialogClose(dialog);
   }
 
   function closeModal(name = null) {
@@ -18788,7 +19604,7 @@ export function createFarmEditor(mount, options = {}) {
       dialog.close();
       // Clean up at once, as AuroraBox does. The close event still resets a
       // native dialog closed with Escape.
-      if (dialog.dataset.stockDialog || name === 'rainfall-dialog' || name === 'reminder-dialog') {
+      if (dialog.dataset.stockDialog || name === 'rainfall-dialog' || name === 'reminder-dialog' || name === 'plant-dialog') {
         skipNativeCloseCleanup.add(dialog);
         nativeCloseCleanup(name, dialog);
       }
@@ -18920,6 +19736,49 @@ export function createFarmEditor(mount, options = {}) {
     const openStockButton = event.target.closest('[data-open-stock-form]');
     if (openStockButton) {
       prepareStockDialog(openStockButton.dataset.openStockForm);
+      return;
+    }
+    const plantApprove = event.target.closest('[data-plant-change-approve]');
+    if (plantApprove) {
+      void decidePlantChange(Number(plantApprove.dataset.plantChangeApprove), 'approve');
+      return;
+    }
+    const plantReject = event.target.closest('[data-plant-change-reject]');
+    if (plantReject) {
+      void decidePlantChange(Number(plantReject.dataset.plantChangeReject), 'reject');
+      return;
+    }
+    if (event.target.closest('[data-plant-add]')) {
+      openPlantSettingsEdit('__new__');
+      return;
+    }
+    const plantEdit = event.target.closest('[data-plant-edit]');
+    if (plantEdit) {
+      openPlantSettingsEdit(plantEdit.dataset.plantEdit);
+      return;
+    }
+    const plantDuplicate = event.target.closest('[data-plant-duplicate]');
+    if (plantDuplicate) {
+      openPlantDuplicate(plantDuplicate.dataset.plantDuplicate);
+      return;
+    }
+    if (event.target.closest('[data-plant-cancel]')) {
+      closeModal('plant-dialog');
+      return;
+    }
+    const plantDelete = event.target.closest('[data-plant-delete]');
+    if (plantDelete) {
+      void deletePlantType(plantDelete);
+      return;
+    }
+    const plantGroupSave = event.target.closest('[data-plant-group-save]');
+    if (plantGroupSave) {
+      void savePlantGroupRow(plantGroupSave);
+      return;
+    }
+    const plantGroupDelete = event.target.closest('[data-plant-group-delete]');
+    if (plantGroupDelete) {
+      void deletePlantGroup(plantGroupDelete);
       return;
     }
     if (event.target.closest('[data-open-rain-form]')) {
@@ -19444,6 +20303,10 @@ export function createFarmEditor(mount, options = {}) {
     const turn = event.target.closest('[data-turn]');
     if (turn) {
       await turnFeature(featureById(state.selectedFeatureId), Number(turn.dataset.turn));
+      return;
+    }
+    if (event.target.closest('[data-add-tree]')) {
+      startTreePlacement();
       return;
     }
     if (event.target.closest('[data-save-shape]')) {
@@ -20436,6 +21299,12 @@ export function createFarmEditor(mount, options = {}) {
   });
 
   listen(el['layers-panel'], 'input', (event) => {
+    const plantSearch = event.target.closest('[data-plant-search]');
+    if (plantSearch) {
+      state.plantSearch = plantSearch.value;
+      renderPlantSettingsList();
+      return;
+    }
     const search = event.target.closest('[data-photo-filter-search]');
     if (!search) return;
     state.photosLibrary.query = search.value;
@@ -20444,6 +21313,12 @@ export function createFarmEditor(mount, options = {}) {
   });
 
   listen(el['layers-panel'], 'change', (event) => {
+    const plantGroup = event.target.closest('[data-plant-group]');
+    if (plantGroup) {
+      state.plantGroup = plantGroup.value;
+      renderPlantSettingsList();
+      return;
+    }
     const photoSelect = event.target.closest('[data-library-photo-select]');
     if (photoSelect) {
       const id = Number(photoSelect.dataset.libraryPhotoSelect);
@@ -24159,6 +25034,13 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   async function handleModalSubmit(event) {
+    const plantForm = event.target.closest('form[data-form="plant-type"]');
+    if (plantForm) {
+      event.preventDefault();
+      if (!canManagePlants()) return;
+      await submitModalForm(plantForm, () => savePlantType(plantForm));
+      return;
+    }
     const stockForm = event.target.closest('form[data-form="chemical"], form[data-form="feed-stock"]');
     if (stockForm) {
       event.preventDefault();
@@ -24290,6 +25172,20 @@ export function createFarmEditor(mount, options = {}) {
   listen(el['share-passcode-dialog'], 'cancel', (event) => event.preventDefault());
   listen(el['quick-dialog'], 'submit', handleModalSubmit);
   listen(el['reminder-dialog'], 'submit', handleModalSubmit);
+  listen(el['plant-dialog'], 'submit', handleModalSubmit);
+  listen(el['plant-dialog'], 'cancel', () => {
+    const dialog = el['plant-dialog'];
+    skipNativeCloseCleanup.add(dialog);
+    handlePlantDialogClose(dialog);
+    if (dialog.open) dialog.close();
+  });
+  listen(el['plant-dialog'], 'close', () => {
+    if (skipNativeCloseCleanup.has(el['plant-dialog'])) {
+      skipNativeCloseCleanup.delete(el['plant-dialog']);
+      return;
+    }
+    handlePlantDialogClose(el['plant-dialog']);
+  });
   for (const name of ['farm-dialog', 'archive-dialog', 'quick-dialog', 'import-dialog', 'restore-preview-dialog']) {
     const dialog = el[name];
     if (!dialog) continue;
@@ -24447,7 +25343,9 @@ export function createFarmEditor(mount, options = {}) {
     clearFormError(form, errorEl);
     if (submit) submit.disabled = true;
     try {
-      if (form.dataset.form === 'treatment-rule') await addTreatmentRule(form);
+      if (form.dataset.form === 'plant-type') await savePlantType(form);
+      else if (form.dataset.form === 'plant-group-add') await addPlantGroup(form);
+      else if (form.dataset.form === 'treatment-rule') await addTreatmentRule(form);
       else if (form.dataset.form === 'api-token') await createApiToken(form);
       else if (form.dataset.form === 'webhook') await addWebhook(form);
       else if (form.dataset.form === 'app-lock') await setAppLock(form);
@@ -24645,11 +25543,17 @@ export function createFarmEditor(mount, options = {}) {
     if (!form) return;
     const category = categorySelect.value;
     const cropField = form.querySelector('[data-crop-field]');
-    if (cropField) cropField.hidden = !['crop', 'garden'].includes(category);
+    if (cropField) cropField.hidden = !['crop', 'garden', 'tree'].includes(category);
+    const cropLabel = form.querySelector('[data-crop-label]');
+    if (cropLabel) cropLabel.textContent = category === 'tree' ? 'Tree or shrub type' : 'Crop or garden type';
+    const cropCustomLabel = form.querySelector('[data-crop-custom-label]');
+    if (cropCustomLabel) cropCustomLabel.textContent = category === 'tree' ? 'Custom tree or shrub type' : 'Custom crop or garden type';
     const cropDates = form.querySelector('[data-crop-dates]');
     if (cropDates) cropDates.hidden = !['crop', 'garden'].includes(category);
     const cropCustomField = form.querySelector('[data-crop-custom-field]');
     if (cropCustomField && cropField?.hidden) cropCustomField.hidden = true;
+    const treeHint = form.querySelector('[data-tree-resize-hint]');
+    if (treeHint) treeHint.hidden = category !== 'tree' || form.dataset.id === '';
     const assetField = form.querySelector('[data-asset-field]');
     if (assetField) assetField.hidden = !ASSET_CATEGORIES.includes(category);
     const assetLabel = form.querySelector('[data-asset-label]');
@@ -24785,7 +25689,7 @@ export function createFarmEditor(mount, options = {}) {
         if (fenceChoice === 'Custom' && !fenceType) throw new Error('Enter a custom fence type.');
         const cropChoice = String(formData.get('crop_type') || '');
         const cropCustom = String(formData.get('crop_type_custom') || '').trim();
-        if (cropChoice === '__custom' && !cropCustom) throw new Error('Enter the crop or garden type.');
+        if (cropChoice === '__custom' && !cropCustom) throw new Error('Enter the crop, garden or tree type.');
         const rawGrazing = String(formData.get('grazing_days') || '').trim();
         const rawRest = String(formData.get('rest_days') || '').trim();
         const values = {

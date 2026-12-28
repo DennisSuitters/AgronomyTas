@@ -930,11 +930,16 @@ const setDistance = async (unit) => {
       [...cropSelect.options].map((option) => option.value).join(', '),
     );
     check(
-      'the crop list groups crops, vegetables, and fruit',
-      Object.keys(cropGroups).join(', ') === 'Crops, Vegetables, Fruit'
+      'the crop list groups crops, vegetables, herbs, fruit, flowers, trees and cover crops',
+      Object.keys(cropGroups).join(', ') === 'Crops, Vegetables, Herbs, Fruit, Flowers and natives, Trees and shrubs, Cover crops'
         && cropGroups.Crops.includes('Oats')
         && cropGroups.Vegetables.includes('Tomatoes')
-        && cropGroups.Fruit.includes('Apples'),
+        && cropGroups.Herbs.includes('Basil')
+        && cropGroups.Fruit.includes('Apples')
+        && cropGroups['Flowers and natives'].includes('Lavender')
+        && cropGroups['Flowers and natives'].includes('Tulips')
+        && cropGroups['Trees and shrubs'].includes('Ornamental shrubs')
+        && cropGroups['Cover crops'].includes('Mustard'),
       Object.keys(cropGroups).join(', '),
     );
     check(
@@ -948,10 +953,10 @@ const setDistance = async (unit) => {
     const cropCustom = gardenForm.querySelector('[data-crop-custom-field]');
     check('choosing Custom shows the crop text field', cropCustom.hidden === false);
     gardenForm.querySelector('input[name="name"]').value = 'Bed 3';
-    cropCustom.querySelector('input').value = 'Rhubarb';
+    cropCustom.querySelector('input').value = 'Yacon';
     gardenForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     const savedBed = await until(() => features.find((feature) => feature.name === 'Bed 3'), 'garden bed saved');
-    check('the custom crop is saved', savedBed.crop_type === 'Rhubarb', savedBed.crop_type);
+    check('the custom crop is saved', savedBed.crop_type === 'Yacon', savedBed.crop_type);
     const bedRow = await until(
       () => [...document.querySelectorAll('[data-feature-row]')].find((row) => row.textContent.includes('Bed 3')),
       'garden bed row',
@@ -961,7 +966,7 @@ const setDistance = async (unit) => {
     check(
       'the saved custom crop shows again',
       reopened.querySelector('[data-crop-type]')?.value === '__custom'
-        && reopened.querySelector('[data-crop-custom-field] input')?.value === 'Rhubarb',
+        && reopened.querySelector('[data-crop-custom-field] input')?.value === 'Yacon',
       `${reopened.querySelector('[data-crop-type]')?.value}, ${reopened.querySelector('[data-crop-custom-field] input')?.value}`,
     );
 
@@ -4564,6 +4569,86 @@ const setDistance = async (unit) => {
       batchFailHost.remove();
       clearKeys(batchFailKey);
     }
+
+    const presetFarm = document.getElementById('farm');
+    const presetCanvas = presetFarm.querySelector('[data-el="canvas"]');
+
+    /* -------------------- tree or shrub placement and resize -------------------- */
+    presetCanvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => editor.getState().selectedFeatureId === null || !editor.getState().selectedFeatureId, 'empty selection for tree');
+    const treeButton = await until(() => presetFarm.querySelector('[data-add-tree]'), 'tree placement button');
+    click(treeButton);
+    const treeToastText = () => [...document.querySelectorAll('.aurora-toast')].map((node) => node.textContent || '').join(' ');
+    await until(() => treeToastText().includes('Click the map to place the tree or shrub'), 'tree placement toast');
+    check(
+      'the tree or shrub button waits for a click on the map',
+      treeToastText().includes('Click the map to place the tree or shrub'),
+      treeToastText() || 'no toast',
+    );
+    const treeCanvas = presetFarm.querySelector('[data-el="canvas"]');
+    const treeBox = treeCanvas.getBoundingClientRect();
+    const treeCentreX = treeBox.width / 2;
+    const treeCentreY = treeBox.height / 2;
+    treeCanvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, clientX: treeBox.left + treeCentreX, clientY: treeBox.top + treeCentreY,
+    }));
+    const treeFeature = await until(() => features.find((feature) => feature.category === 'tree'), 'tree placed');
+    tempIds.push(treeFeature.id);
+    check(
+      'a tree or shrub is placed as a round canopy with 24 points and a small default size',
+      treeFeature.category === 'tree' && treeFeature.points.length === 24
+        && Math.abs(treeFeature.area_sqm - Math.PI * 1.5 * 1.5) < 0.6,
+      `${treeFeature.points.length} points, ${treeFeature.area_sqm?.toFixed(2)} m²`,
+    );
+    const treeForm = await until(() => {
+      const form = presetFarm.querySelector('form[data-form="feature"]');
+      return form?.dataset.id === String(treeFeature.id) ? form : null;
+    }, 'tree form');
+    const treeTypeSelect = treeForm.querySelector('[data-crop-type]');
+    const treeTypeValues = [...(treeTypeSelect?.options || [])].map((option) => option.value);
+    check(
+      'a placed tree or shrub has the tree type options from the Plants page',
+      treeForm.querySelector('[data-crop-label]')?.textContent.includes('Tree or shrub type')
+        && ['Roses', 'Tulips', 'Ornamental shrubs', 'Lavender'].every((value) => treeTypeValues.includes(value))
+        && treeForm.querySelector('[data-tree-resize-hint]')?.hidden === false,
+      `${treeForm.querySelector('[data-crop-label]')?.textContent} :: ${treeTypeValues.length} options`,
+    );
+    change(treeTypeSelect, 'Roses');
+    treeForm.querySelector('input[name="name"]').value = 'Garden rose';
+    treeForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => features.find((feature) => feature.id === treeFeature.id && feature.crop_type === 'Roses'), 'tree type saved');
+    const treeSaved = features.find((feature) => feature.id === treeFeature.id);
+    check('the selected tree or shrub type is saved', treeSaved.crop_type === 'Roses', treeSaved.crop_type);
+    const editToolButton = await until(() => document.querySelector('[data-tool="edit"]'), 'edit tool for tree resize');
+    click(editToolButton);
+    await wait(60);
+
+    const treeView = editor.getState().view;
+    const treeMpp = (156543.03392 * Math.cos((treeView.lat * Math.PI) / 180)) / 2 ** treeView.zoom;
+    const treeRadiusPx = 1.5 / treeMpp;
+    const treeCentreLng = treeSaved.points.reduce((sum, point) => sum + point[1], 0) / treeSaved.points.length;
+    const treeCentreLat = treeSaved.points.reduce((sum, point) => sum + point[0], 0) / treeSaved.points.length;
+    const mercY = (lat) => (1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2 * 256 * 2 ** treeView.zoom;
+    const currentTreeBox = treeCanvas.getBoundingClientRect();
+    const treeScreenX = currentTreeBox.width / 2 + (treeCentreLng - treeView.lng) * (256 * 2 ** treeView.zoom / 360);
+    const treeScreenY = currentTreeBox.height / 2 + mercY(treeCentreLat) - mercY(treeView.lat);
+    const dragTreePointer = (type, x, y) => (type === 'pointerdown' ? treeCanvas : window).dispatchEvent(new PointerEvent(type, {
+      bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 17,
+      clientX: currentTreeBox.left + x, clientY: currentTreeBox.top + y,
+    }));
+    const treeAreaBefore = treeSaved.area_sqm;
+    dragTreePointer('pointerdown', treeScreenX + treeRadiusPx, treeScreenY);
+    dragTreePointer('pointermove', treeScreenX + treeRadiusPx + 60, treeScreenY);
+    dragTreePointer('pointerup', treeScreenX + treeRadiusPx + 60, treeScreenY);
+    const treeResized = await until(
+      () => features.find((feature) => feature.id === treeFeature.id && feature.area_sqm > treeAreaBefore * 1.5),
+      'tree resized by handle',
+    );
+    check(
+      'dragging the tree handle resizes the round canopy and records the change',
+      treeResized.points.length === 24 && treeResized.area_sqm > treeAreaBefore,
+      `${treeAreaBefore.toFixed(2)} m² to ${treeResized.area_sqm.toFixed(2)} m²`,
+    );
 
     features = features.filter((feature) => !tempIds.includes(feature.id));
     rejectNextFeaturePatch = false;

@@ -121,7 +121,7 @@ try {
     $pageFiles = [
         'api.php', 'config.php', 'login.php', 'logout.php', 'install.php',
         'account.php', 'forgot-password.php', 'reset-password.php', 'login-background.php',
-        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'chemical-stock.php', 'feed-stock.php', 'rainfall.php', 'photos.php', 'docs.php', 'router.php',
+        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'chemical-stock.php', 'feed-stock.php', 'rainfall.php', 'plant-settings.php', 'photos.php', 'docs.php', 'router.php',
     ];
     foreach ($pageFiles as $file) {
         if (!copy($root . '/core/' . $file, $tempRoot . '/core/' . $file)) {
@@ -825,6 +825,7 @@ try {
         'farms' => '1',
         'active' => '1',
         'two_factor' => '0',
+        'can_manage_plants' => '1',
         'password' => 'EditorPass123',
         'password_confirm' => 'EditorPass123',
     ]);
@@ -836,6 +837,7 @@ try {
             && $editorRow['role'] === 'editor'
             && $editorRow['email'] === 'editor@example.test'
             && (int) $editorRow['active'] === 1
+            && (int) $editorRow['can_manage_plants'] === 1
             && farm_password_verify('EditorPass123', (string) $editorRow['password_hash'])
             && !str_contains($newUser['body'], 'EditorPass123'),
         'status ' . $newUser['status'] . ' user id ' . $editorId,
@@ -860,6 +862,8 @@ try {
             && str_contains($r['body'], 'Email address')
             && str_contains($r['body'], 'name="role"')
             && str_contains($r['body'], 'Account is active')
+            && str_contains($r['body'], 'Allow this user to manage plants')
+            && str_contains($r['body'], 'name="can_manage_plants" value="1" checked')
             && str_contains($r['body'], 'New password (optional)')
             && str_contains($r['body'], 'data-show-password')
             && str_contains($r['body'], 'data-farms-input')
@@ -965,6 +969,32 @@ try {
         'manager can enable a user again and that user can sign in',
         $enable['status'] === 303 && $editorLogin['status'] === 303,
         'enable ' . $enable['status'] . ' login ' . $editorLogin['status'],
+    );
+
+    $plantFlagPage = $http('admin', 'GET', '/users/' . $editorId);
+    $plantFlagCsrf = $csrfFrom($plantFlagPage['body']);
+    $plantFlagSave = $http('admin', 'POST', '/users/' . $editorId, [
+        'csrf_token' => $plantFlagCsrf,
+        'id' => (string) $editorId,
+        'username' => 'editor',
+        'name' => 'Editor One',
+        'email' => 'editor@example.test',
+        'role' => 'editor',
+        'farms' => '1',
+        'active' => '1',
+        'two_factor' => '0',
+        'can_manage_plants' => '1',
+        'password' => '',
+        'password_confirm' => '',
+    ]);
+    $plantFlagRow = (int) $pdo->query("SELECT can_manage_plants FROM `{$prefix}users` WHERE id = " . $editorId)->fetchColumn();
+    $check(
+        'manager can allow a user to manage plants from the user edit page',
+        $plantFlagPage['status'] === 200
+            && $plantFlagPage['body'] !== ''
+            && $plantFlagSave['status'] === 303
+            && $plantFlagRow === 1,
+        'status ' . $plantFlagSave['status'] . ' flag ' . $plantFlagRow,
     );
 
     /* Per-farm alert channels and webhook URL on a user account. */
@@ -1352,6 +1382,8 @@ try {
     $chemicalStockPage = $http('admin', 'GET', '/chemical-stock');
     $feedStockPage = $http('admin', 'GET', '/feed-stock');
     $rainfallPage = $http('admin', 'GET', '/rainfall');
+    $plantSettingsPage = $http('admin', 'GET', '/plants');
+    $oldPlantSettingsPage = $http('admin', 'GET', '/plant-settings');
     $photosPage = $http('admin', 'GET', '/photos');
     $check(
         'reports, stock, rainfall, photos and preferences mount their own editor pages',
@@ -1359,10 +1391,13 @@ try {
             && $chemicalStockPage['status'] === 200 && str_contains($chemicalStockPage['body'], 'data-page="chemical-stock"')
             && $feedStockPage['status'] === 200 && str_contains($feedStockPage['body'], 'data-page="feed-stock"')
             && $rainfallPage['status'] === 200 && str_contains($rainfallPage['body'], 'data-page="rainfall"')
+            && $plantSettingsPage['status'] === 200 && str_contains($plantSettingsPage['body'], 'data-page="plants"')
+            && str_contains($plantSettingsPage['body'], '<title>Plants')
+            && $oldPlantSettingsPage['status'] === 200 && str_contains($oldPlantSettingsPage['body'], 'data-page="plants"')
             && $photosPage['status'] === 200 && str_contains($photosPage['body'], 'data-page="photos"')
             && $prefPage['status'] === 200 && str_contains($prefPage['body'], 'data-page="preferences"'),
         'reports ' . $reportsPage['status'] . ' chemicals ' . $chemicalStockPage['status'] . ' feed ' . $feedStockPage['status']
-            . ' rainfall ' . $rainfallPage['status'] . ' photos ' . $photosPage['status'] . ' pref ' . $prefPage['status'],
+            . ' rainfall ' . $rainfallPage['status'] . ' plants ' . $plantSettingsPage['status'] . ' photos ' . $photosPage['status'] . ' pref ' . $prefPage['status'],
     );
     $check(
         'the mounted editor pages load the AuroraBox stylesheet',
@@ -1370,6 +1405,7 @@ try {
             && str_contains($chemicalStockPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($feedStockPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($rainfallPage['body'], 'vendor/aurorabox.min.css')
+            && str_contains($plantSettingsPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($photosPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($prefPage['body'], 'vendor/aurorabox.min.css'),
         'missing AuroraBox stylesheet link',

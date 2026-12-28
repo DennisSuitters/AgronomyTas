@@ -6,8 +6,8 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 35;
-    public const CATEGORIES = ['pasture', 'crop', 'garden', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
+    public const SCHEMA_VERSION = 40;
+    public const CATEGORIES = ['pasture', 'crop', 'garden', 'tree', 'building', 'road', 'fence', 'other', 'water', 'structure', 'irrigator'];
     public const ASSET_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Shed', 'Sprinkler', 'Drip line', 'Pivot', 'Gun', 'Hose reel', 'Other'];
     public const WATER_SUPPLY_TYPES = ['Mains water', 'Water tank', 'Dam', 'Bore', 'Trough', 'Pump', 'Pipe', 'Creek', 'Other'];
     public const IRRIGATION_TYPES = ['Drip', 'Sprinkler', 'Pivot', 'Flood', 'Hose reel', 'Other'];
@@ -30,6 +30,7 @@ final class FarmStore
         'pasture' => '#8a9a5b',
         'crop' => '#c9a227',
         'garden' => '#a47148',
+        'tree' => '#4f8a4b',
         'building' => '#6b7280',
         'road' => '#9096a1',
         'fence' => '#b06a2c',
@@ -58,6 +59,9 @@ final class FarmStore
     private string $feedStock;
     private string $animalMovements;
     private string $rainfall;
+    private string $plantTypes;
+    private string $plantGroups;
+    private string $plantTypeChanges;
     private string $apiTokens;
     private string $webhooks;
     private string $notificationDeliveries;
@@ -97,6 +101,9 @@ final class FarmStore
         $this->feedStock = $prefix . 'feed_stock';
         $this->animalMovements = $prefix . 'animal_movements';
         $this->rainfall = $prefix . 'rainfall';
+        $this->plantTypes = $prefix . 'plant_types';
+        $this->plantGroups = $prefix . 'plant_groups';
+        $this->plantTypeChanges = $prefix . 'plant_type_changes';
         $this->apiTokens = $prefix . 'api_tokens';
         $this->webhooks = $prefix . 'webhooks';
         $this->notificationDeliveries = $prefix . 'notification_deliveries';
@@ -183,7 +190,7 @@ CREATE TABLE IF NOT EXISTS `$features` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
     `name` VARCHAR(120) NOT NULL,
-    `category` ENUM('pasture','crop','garden','building','road','fence','other','water','structure','irrigator') NOT NULL DEFAULT 'pasture',
+    `category` ENUM('pasture','crop','garden','tree','building','road','fence','other','water','structure','irrigator') NOT NULL DEFAULT 'pasture',
     `geometry_type` ENUM('polygon','line') NOT NULL DEFAULT 'polygon',
     `crop_type` VARCHAR(60) NOT NULL DEFAULT '',
     `planted_on` DATE NULL DEFAULT NULL,
@@ -282,7 +289,7 @@ SQL);
             $this->pdo->exec("ALTER TABLE `$features` ADD COLUMN `water_supply_type` VARCHAR(40) NOT NULL DEFAULT '' AFTER `irrigation_type`");
         }
         $this->pdo->exec(
-            "ALTER TABLE `$features` MODIFY COLUMN `category` ENUM('pasture','crop','garden','building','road','fence','other','water','structure','irrigator') NOT NULL DEFAULT 'pasture'"
+            "ALTER TABLE `$features` MODIFY COLUMN `category` ENUM('pasture','crop','garden','tree','building','road','fence','other','water','structure','irrigator') NOT NULL DEFAULT 'pasture'"
         );
         $this->pdo->exec(
             "UPDATE `$features` SET `asset_type` = 'Water tank' WHERE `category` = 'water' AND `asset_type` = 'Tank'"
@@ -801,6 +808,71 @@ CREATE TABLE IF NOT EXISTS `$this->rainfall` (
 SQL);
 
         $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->plantTypes` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(80) NOT NULL DEFAULT '',
+    `sub_species` VARCHAR(80) NOT NULL DEFAULT '',
+    `group_name` VARCHAR(60) NOT NULL DEFAULT 'Other',
+    `growing_season` VARCHAR(120) NOT NULL DEFAULT '',
+    `regions` VARCHAR(200) NOT NULL DEFAULT '',
+    `soil_types` VARCHAR(200) NOT NULL DEFAULT '',
+    `soil_ph_min` DOUBLE NULL DEFAULT NULL,
+    `soil_ph_max` DOUBLE NULL DEFAULT NULL,
+    `water_needs` VARCHAR(60) NOT NULL DEFAULT '',
+    `sun_needs` VARCHAR(60) NOT NULL DEFAULT '',
+    `spacing_cm` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `row_spacing_cm` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `days_to_harvest` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `companions` VARCHAR(500) NOT NULL DEFAULT '',
+    `avoid_plants` VARCHAR(500) NOT NULL DEFAULT '',
+    `notes` VARCHAR(1000) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `name_idx` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        if (!$this->columnExists($this->plantTypes, 'sub_species')) {
+            $this->pdo->exec("ALTER TABLE `{$this->plantTypes}` ADD COLUMN `sub_species` VARCHAR(80) NOT NULL DEFAULT '' AFTER `name`");
+        }
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->plantGroups` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(60) NOT NULL DEFAULT '',
+    `builtin_key` VARCHAR(40) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `name_idx` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->plantTypeChanges` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `plant_id` INT UNSIGNED NOT NULL DEFAULT 0,
+    `action` VARCHAR(12) NOT NULL DEFAULT 'update',
+    `plant_name` VARCHAR(80) NOT NULL DEFAULT '',
+    `payload` LONGTEXT NULL DEFAULT NULL,
+    `base_version` INT UNSIGNED NULL DEFAULT NULL,
+    `submitted_by` VARCHAR(120) NOT NULL DEFAULT '',
+    `submitted_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `plant_idx` (`plant_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
 CREATE TABLE IF NOT EXISTS `$this->apiTokens` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
@@ -873,6 +945,7 @@ CREATE TABLE IF NOT EXISTS `$this->users` (
     `farms` VARCHAR(500) NOT NULL DEFAULT '[]',
     `active` TINYINT(1) NOT NULL DEFAULT 1,
     `two_factor` TINYINT(1) NOT NULL DEFAULT 0,
+    `can_manage_plants` TINYINT(1) NOT NULL DEFAULT 0,
     `theme` VARCHAR(8) NOT NULL DEFAULT 'light',
     `webhook_url` VARCHAR(500) NOT NULL DEFAULT '',
     `notify` TEXT NULL DEFAULT NULL,
@@ -885,8 +958,11 @@ CREATE TABLE IF NOT EXISTS `$this->users` (
     KEY `active_idx` (`active`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
+        if (!$this->columnExists($this->users, 'can_manage_plants')) {
+            $this->pdo->exec("ALTER TABLE `{$this->users}` ADD COLUMN `can_manage_plants` TINYINT(1) NOT NULL DEFAULT 0 AFTER `two_factor`");
+        }
         if (!$this->columnExists($this->users, 'theme')) {
-            $this->pdo->exec("ALTER TABLE `{$this->users}` ADD COLUMN `theme` VARCHAR(8) NOT NULL DEFAULT 'light' AFTER `two_factor`");
+            $this->pdo->exec("ALTER TABLE `{$this->users}` ADD COLUMN `theme` VARCHAR(8) NOT NULL DEFAULT 'light' AFTER `can_manage_plants`");
         }
         if (!$this->columnExists($this->users, 'webhook_url')) {
             $this->pdo->exec("ALTER TABLE `{$this->users}` ADD COLUMN `webhook_url` VARCHAR(500) NOT NULL DEFAULT '' AFTER `theme`");
@@ -3420,7 +3496,7 @@ SQL);
         $cropType = array_key_exists('crop_type', $body)
             ? mb_substr(trim((string) $body['crop_type']), 0, 60)
             : ($existing['crop_type'] ?? '');
-        if (!in_array($category, ['crop', 'garden'], true)) {
+        if (!in_array($category, ['crop', 'garden', 'tree'], true)) {
             $cropType = '';
         }
 
@@ -8206,6 +8282,8 @@ SQL);
             'feed_stock' => $this->feedStock(),
             'animal_movements' => $this->animalMovements(),
             'rainfall' => $this->rainfall(),
+            'plant_types' => $this->plantTypes(),
+            'plant_groups' => $this->plantGroups(),
             'history' => $history,
         ];
     }
@@ -8500,6 +8578,8 @@ SQL);
             'animal_records' => $count($this->animalRecords, true),
             'animal_movements' => $count($this->animalMovements, false),
             'rainfall' => $count($this->rainfall, false),
+            'plant_types' => $count($this->plantTypes, false),
+            'plant_groups' => $count($this->plantGroups, false),
             'treatment_rules' => $count($this->treatmentRules, false),
             'chemicals' => $count($this->chemicals, false),
             'feed_stock' => $count($this->feedStock, false),
@@ -8532,6 +8612,8 @@ SQL);
             'animal_records' => is_array($payload['animal_records'] ?? null) ? count($payload['animal_records']) : 0,
             'animal_movements' => is_array($payload['animal_movements'] ?? null) ? count($payload['animal_movements']) : 0,
             'rainfall' => is_array($payload['rainfall'] ?? null) ? count($payload['rainfall']) : 0,
+            'plant_types' => is_array($payload['plant_types'] ?? null) ? count($payload['plant_types']) : 0,
+            'plant_groups' => is_array($payload['plant_groups'] ?? null) ? count($payload['plant_groups']) : 0,
             'treatment_rules' => is_array($payload['treatment_rules'] ?? null) ? count($payload['treatment_rules']) : 0,
             'chemicals' => is_array($payload['chemicals'] ?? null) ? count($payload['chemicals']) : 0,
             'feed_stock' => is_array($payload['feed_stock'] ?? null) ? count($payload['feed_stock']) : 0,
@@ -8577,6 +8659,8 @@ SQL);
         $feedStock = is_array($payload['feed_stock'] ?? null) ? $payload['feed_stock'] : [];
         $movements = is_array($payload['animal_movements'] ?? null) ? $payload['animal_movements'] : [];
         $rainfall = is_array($payload['rainfall'] ?? null) ? $payload['rainfall'] : [];
+        $plantTypes = is_array($payload['plant_types'] ?? null) ? $payload['plant_types'] : [];
+        $plantGroups = is_array($payload['plant_groups'] ?? null) ? $payload['plant_groups'] : [];
         $historyRows = is_array($payload['history'] ?? null) ? $payload['history'] : [];
         $farmSettings = [];
         if (is_array($payload['farm'] ?? null)) {
@@ -8593,7 +8677,7 @@ SQL);
             if ($farmSettings) {
                 $this->updateFarm($this->farmId, $farmSettings);
             }
-            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall, $this->notificationDeliveries] as $clearTable) {
+            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
                 $clear = $this->pdo->prepare("DELETE FROM `{$clearTable}` WHERE farm_id = ?");
                 $clear->execute([$this->farmId]);
             }
@@ -8992,6 +9076,30 @@ SQL);
                     continue;
                 }
             }
+            $plantGroupCount = 0;
+            foreach ($plantGroups as $plantGroup) {
+                if (!is_array($plantGroup)) {
+                    continue;
+                }
+                try {
+                    $this->createPlantGroup($plantGroup);
+                    $plantGroupCount += 1;
+                } catch (Throwable) {
+                    continue;
+                }
+            }
+            $plantTypeCount = 0;
+            foreach ($plantTypes as $plantType) {
+                if (!is_array($plantType)) {
+                    continue;
+                }
+                try {
+                    $this->createPlantType($plantType);
+                    $plantTypeCount += 1;
+                } catch (Throwable) {
+                    continue;
+                }
+            }
             $movementCount = 0;
             foreach ($movements as $move) {
                 if (!is_array($move)) {
@@ -9039,7 +9147,7 @@ SQL);
                 'reminder' => $reminderIdByOld,
                 'animal_record' => $animalRecordIdByOld,
             ]);
-            $this->log('farm', $this->farmId, 'restore', "Restored a backup: {$featureCount} features, {$animalCount} animals, {$animalRecordCount} animal records, {$reminderCount} reminders, {$ruleCount} rules, {$rainCount} rain records, {$movementCount} movements, {$historyCount} history changes.");
+            $this->log('farm', $this->farmId, 'restore', "Restored a backup: {$featureCount} features, {$animalCount} animals, {$animalRecordCount} animal records, {$reminderCount} reminders, {$ruleCount} rules, {$rainCount} rain records, {$plantTypeCount} plant types, {$plantGroupCount} plant groups, {$movementCount} movements, {$historyCount} history changes.");
             $this->pdo->commit();
             $this->endHistoryBatch();
         } catch (Throwable $error) {
@@ -12538,6 +12646,472 @@ SQL);
         } finally {
             $this->farmId = $previous;
         }
+    }
+
+    /* ----------------------------- plant types ----------------------------- */
+
+    private function plantTypeRow(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'name' => (string) $row['name'],
+            'sub_species' => (string) ($row['sub_species'] ?? ''),
+            'group_name' => (string) $row['group_name'],
+            'growing_season' => (string) $row['growing_season'],
+            'regions' => (string) $row['regions'],
+            'soil_types' => (string) $row['soil_types'],
+            'soil_ph_min' => $row['soil_ph_min'] === null ? null : (float) $row['soil_ph_min'],
+            'soil_ph_max' => $row['soil_ph_max'] === null ? null : (float) $row['soil_ph_max'],
+            'water_needs' => (string) $row['water_needs'],
+            'sun_needs' => (string) $row['sun_needs'],
+            'spacing_cm' => $row['spacing_cm'] === null ? null : (int) $row['spacing_cm'],
+            'row_spacing_cm' => $row['row_spacing_cm'] === null ? null : (int) $row['row_spacing_cm'],
+            'days_to_harvest' => $row['days_to_harvest'] === null ? null : (int) $row['days_to_harvest'],
+            'companions' => (string) $row['companions'],
+            'avoid_plants' => (string) $row['avoid_plants'],
+            'notes' => (string) $row['notes'],
+            'version' => (int) $row['version'],
+            'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'],
+        ];
+    }
+
+    public function plantTypes(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->plantTypes}` WHERE farm_id = ? ORDER BY group_name ASC, name ASC, id ASC"
+        );
+        $stmt->execute([$this->farmId]);
+        return array_map(fn (array $row): array => $this->plantTypeRow($row), $stmt->fetchAll());
+    }
+
+    private function plantTypeById(int $id): array
+    {
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->plantTypes}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Plant type not found.');
+        }
+        return $this->plantTypeRow($row);
+    }
+
+    private function plantNameList(mixed $value, int $maxLength): string
+    {
+        $parts = preg_split('/[,\n]+/', (string) ($value ?? '')) ?: [];
+        $seen = [];
+        $out = [];
+        foreach ($parts as $part) {
+            $text = trim((string) preg_replace('/\s+/', ' ', $part));
+            if ($text === '') {
+                continue;
+            }
+            $key = mb_strtolower($text);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out[] = mb_substr($text, 0, 80);
+            if (count($out) >= 30) {
+                break;
+            }
+        }
+        return mb_substr(implode(', ', $out), 0, $maxLength);
+    }
+
+    private function plantTypeInput(array $body, ?array $existing = null): array
+    {
+        $pick = static fn (string $key) => array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+        $name = mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) $pick('name'))), 0, 80);
+        if ($name === '') {
+            throw new FarmStoreError(400, 'Enter the plant name.');
+        }
+        $check = $this->pdo->prepare(
+            "SELECT id FROM `{$this->plantTypes}` WHERE farm_id = ? AND LOWER(name) = LOWER(?) AND id <> ? LIMIT 1"
+        );
+        $check->execute([$this->farmId, $name, $existing['id'] ?? 0]);
+        if ($check->fetchColumn() !== false) {
+            throw new FarmStoreError(400, 'A plant with that name already exists on the Plants page.');
+        }
+        $group = mb_substr(trim((string) $pick('group_name')), 0, 60);
+        if ($group === '') {
+            $group = 'Other';
+        }
+        $phValue = static function (mixed $value, string $label): ?float {
+            $text = trim((string) ($value ?? ''));
+            if ($text === '') {
+                return null;
+            }
+            if (!is_numeric($text) || (float) $text < 0 || (float) $text > 14) {
+                throw new FarmStoreError(400, 'Enter a soil pH from 0 to 14.');
+            }
+            return round((float) $text, 1);
+        };
+        $phMin = $phValue($pick('soil_ph_min'), 'minimum');
+        $phMax = $phValue($pick('soil_ph_max'), 'maximum');
+        if ($phMin !== null && $phMax !== null && $phMin > $phMax) {
+            throw new FarmStoreError(400, 'The lowest soil pH must not be higher than the highest soil pH.');
+        }
+        $wholeNumber = static function (mixed $value, int $min, int $max, string $message): ?int {
+            $text = trim((string) ($value ?? ''));
+            if ($text === '') {
+                return null;
+            }
+            if (!is_numeric($text) || (float) $text < $min || (float) $text > $max) {
+                throw new FarmStoreError(400, $message);
+            }
+            return (int) round((float) $text);
+        };
+        $choice = static function (mixed $value, array $allowed, string $label): string {
+            $text = trim((string) ($value ?? ''));
+            if ($text === '') {
+                return '';
+            }
+            if (!in_array($text, $allowed, true)) {
+                throw new FarmStoreError(400, 'Choose a valid ' . $label . '.');
+            }
+            return $text;
+        };
+        return [
+            'name' => $name,
+            'sub_species' => mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) $pick('sub_species'))), 0, 80),
+            'group_name' => $group,
+            'growing_season' => mb_substr(trim((string) $pick('growing_season')), 0, 120),
+            'regions' => $this->plantNameList($pick('regions'), 200),
+            'soil_types' => $this->plantNameList($pick('soil_types'), 200),
+            'soil_ph_min' => $phMin,
+            'soil_ph_max' => $phMax,
+            'water_needs' => $choice($pick('water_needs'), ['Low', 'Medium', 'High', 'Very high', ''], 'water need'),
+            'sun_needs' => $choice($pick('sun_needs'), ['Full sun', 'Part shade', 'Full shade', 'Filtered light', ''], 'shade need'),
+            'spacing_cm' => $wholeNumber($pick('spacing_cm'), 1, 1000, 'Enter plant spacing from 1 to 1000 cm.'),
+            'row_spacing_cm' => $wholeNumber($pick('row_spacing_cm'), 1, 1000, 'Enter row spacing from 1 to 1000 cm.'),
+            'days_to_harvest' => $wholeNumber($pick('days_to_harvest'), 1, 3650, 'Enter days to harvest from 1 to 3650.'),
+            'companions' => $this->plantNameList($pick('companions'), 500),
+            'avoid_plants' => $this->plantNameList($pick('avoid_plants'), 500),
+            'notes' => mb_substr(trim((string) $pick('notes')), 0, 1000),
+        ];
+    }
+
+    public function createPlantType(array $body): array
+    {
+        $data = $this->plantTypeInput($body);
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->plantTypes}` (farm_id, name, sub_species, group_name, growing_season, regions, soil_types, soil_ph_min, soil_ph_max, water_needs, sun_needs, spacing_cm, row_spacing_cm, days_to_harvest, companions, avoid_plants, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $data['name'], $data['sub_species'], $data['group_name'], $data['growing_season'], $data['regions'],
+            $data['soil_types'], $data['soil_ph_min'], $data['soil_ph_max'], $data['water_needs'], $data['sun_needs'],
+            $data['spacing_cm'], $data['row_spacing_cm'], $data['days_to_harvest'], $data['companions'],
+            $data['avoid_plants'], $data['notes'],
+        ]);
+        return $this->plantTypeById((int) $this->pdo->lastInsertId());
+    }
+
+    public function updatePlantType(int $id, array $body): array
+    {
+        $existing = $this->plantTypeById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->plantTypeInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->plantTypes}` SET name = ?, sub_species = ?, group_name = ?, growing_season = ?, regions = ?, soil_types = ?,
+             soil_ph_min = ?, soil_ph_max = ?, water_needs = ?, sun_needs = ?, spacing_cm = ?, row_spacing_cm = ?,
+             days_to_harvest = ?, companions = ?, avoid_plants = ?, notes = ?, version = version + 1
+             WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['name'], $data['sub_species'], $data['group_name'], $data['growing_season'], $data['regions'], $data['soil_types'],
+            $data['soil_ph_min'], $data['soil_ph_max'], $data['water_needs'], $data['sun_needs'],
+            $data['spacing_cm'], $data['row_spacing_cm'], $data['days_to_harvest'], $data['companions'],
+            $data['avoid_plants'], $data['notes'], $id, $this->farmId,
+        ]);
+        return $this->plantTypeById($id);
+    }
+
+    public function deletePlantType(int $id): void
+    {
+        $this->plantTypeById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->plantTypes}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+    }
+
+    private function plantGroupRow(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'name' => (string) $row['name'],
+            'builtin_key' => (string) $row['builtin_key'],
+            'version' => (int) $row['version'],
+            'created_at' => (string) $row['created_at'],
+            'updated_at' => (string) $row['updated_at'],
+        ];
+    }
+
+    public function plantGroups(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->plantGroups}` WHERE farm_id = ? ORDER BY name ASC, id ASC"
+        );
+        $stmt->execute([$this->farmId]);
+        return array_map(fn (array $row): array => $this->plantGroupRow($row), $stmt->fetchAll());
+    }
+
+    private function plantGroupById(int $id): array
+    {
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->plantGroups}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Plant group not found.');
+        }
+        return $this->plantGroupRow($row);
+    }
+
+    private function plantGroupInput(array $body, ?array $existing = null): array
+    {
+        $pick = static fn (string $key) => array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+        $name = mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) $pick('name'))), 0, 60);
+        if ($name === '') {
+            throw new FarmStoreError(400, 'Enter the plant group name.');
+        }
+        if (mb_strtolower($name) === 'other') {
+            throw new FarmStoreError(400, 'Other is a fixed group name.');
+        }
+        $check = $this->pdo->prepare(
+            "SELECT id FROM `{$this->plantGroups}` WHERE farm_id = ? AND LOWER(name) = LOWER(?) AND id <> ? LIMIT 1"
+        );
+        $check->execute([$this->farmId, $name, $existing['id'] ?? 0]);
+        if ($check->fetchColumn() !== false) {
+            throw new FarmStoreError(400, 'A plant group with that name already exists.');
+        }
+        $builtinKey = mb_strtolower(trim((string) $pick('builtin_key')));
+        if ($builtinKey !== '' && !preg_match('/^[a-z0-9-]{1,40}$/', $builtinKey)) {
+            throw new FarmStoreError(400, 'Choose a valid plant group key.');
+        }
+        return ['name' => $name, 'builtin_key' => $builtinKey];
+    }
+
+    public function createPlantGroup(array $body): array
+    {
+        $data = $this->plantGroupInput($body);
+        $previous = mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) ($body['previous_name'] ?? ''))), 0, 60);
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->plantGroups}` (farm_id, name, builtin_key) VALUES (?, ?, ?)"
+        );
+        $stmt->execute([$this->farmId, $data['name'], $data['builtin_key']]);
+        $id = (int) $this->pdo->lastInsertId();
+        if ($previous !== '' && $previous !== $data['name']) {
+            $rename = $this->pdo->prepare(
+                "UPDATE `{$this->plantTypes}` SET group_name = ? WHERE farm_id = ? AND group_name = ?"
+            );
+            $rename->execute([$data['name'], $this->farmId, $previous]);
+        }
+        return $this->plantGroupById($id);
+    }
+
+    public function updatePlantGroup(int $id, array $body): array
+    {
+        $existing = $this->plantGroupById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->plantGroupInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->plantGroups}` SET name = ?, builtin_key = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([$data['name'], $data['builtin_key'], $id, $this->farmId]);
+        if ($existing['name'] !== $data['name']) {
+            $rename = $this->pdo->prepare(
+                "UPDATE `{$this->plantTypes}` SET group_name = ? WHERE farm_id = ? AND group_name = ?"
+            );
+            $rename->execute([$data['name'], $this->farmId, $existing['name']]);
+        }
+        return $this->plantGroupById($id);
+    }
+
+    public function deletePlantGroup(int $id): void
+    {
+        $existing = $this->plantGroupById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->plantGroups}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        if ($existing['name'] !== 'Other') {
+            $move = $this->pdo->prepare(
+                "UPDATE `{$this->plantTypes}` SET group_name = 'Other' WHERE farm_id = ? AND group_name = ?"
+            );
+            $move->execute([$this->farmId, $existing['name']]);
+        }
+    }
+
+    public function submitPlantGroupChange(string $action, int $groupId, array $body, string $submittedBy): array
+    {
+        $action = strtolower(trim($action));
+        if ($action === 'create') {
+            $data = $this->plantGroupInput($body);
+            $previous = mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) ($body['previous_name'] ?? ''))), 0, 60);
+            if ($previous !== '') {
+                $data['previous_name'] = $previous;
+            }
+            return $this->queuePlantTypeChange(0, 'group-create', $data['name'], $data, null, $submittedBy);
+        }
+        $existing = $this->plantGroupById($groupId);
+        if ($action === 'update') {
+            $this->assertFresh($existing, $body);
+            $data = $this->plantGroupInput($body, $existing);
+            return $this->queuePlantTypeChange(
+                $groupId, 'group-update', $data['name'], $data, (int) $existing['version'], $submittedBy
+            );
+        }
+        if ($action === 'delete') {
+            return $this->queuePlantTypeChange(
+                $groupId, 'group-delete', (string) $existing['name'], null, (int) $existing['version'], $submittedBy
+            );
+        }
+        throw new FarmStoreError(400, 'Choose a plant group change action.');
+    }
+
+    private function plantTypeChangeRow(array $row): array
+    {
+        $payload = [];
+        if (isset($row['payload']) && $row['payload'] !== null && $row['payload'] !== '') {
+            $decoded = json_decode((string) $row['payload'], true);
+            $payload = is_array($decoded) ? $decoded : [];
+        }
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'plant_id' => (int) $row['plant_id'],
+            'action' => (string) $row['action'],
+            'plant_name' => (string) $row['plant_name'],
+            'payload' => $payload,
+            'base_version' => $row['base_version'] === null ? null : (int) $row['base_version'],
+            'submitted_by' => (string) $row['submitted_by'],
+            'submitted_at' => (string) $row['submitted_at'],
+        ];
+    }
+
+    public function plantTypeChanges(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->plantTypeChanges}` WHERE farm_id = ? ORDER BY id ASC"
+        );
+        $stmt->execute([$this->farmId]);
+        return array_map(fn (array $row): array => $this->plantTypeChangeRow($row), $stmt->fetchAll());
+    }
+
+    private function plantTypeChangeById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->plantTypeChanges}` WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Plant change not found.');
+        }
+        return $this->plantTypeChangeRow($row);
+    }
+
+    private function queuePlantTypeChange(
+        int $plantId, string $action, string $plantName, ?array $payload, ?int $baseVersion, string $submittedBy
+    ): array {
+        $name = trim($submittedBy) !== '' ? trim($submittedBy) : 'Local user';
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->plantTypeChanges}` (farm_id, plant_id, action, plant_name, payload, base_version, submitted_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $plantId, $action, mb_substr($plantName, 0, 80),
+            $payload === null ? null : json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            $baseVersion, mb_substr($name, 0, 120),
+        ]);
+        return $this->plantTypeChangeById((int) $this->pdo->lastInsertId());
+    }
+
+    public function submitPlantTypeChange(string $action, int $plantId, array $body, string $submittedBy): array
+    {
+        $action = strtolower(trim($action));
+        if ($action === 'create') {
+            $data = $this->plantTypeInput($body);
+            return $this->queuePlantTypeChange(0, 'create', $data['name'], $data, null, $submittedBy);
+        }
+        $existing = $this->plantTypeById($plantId);
+        if ($action === 'update') {
+            $this->assertFresh($existing, $body);
+            $data = $this->plantTypeInput($body, $existing);
+            return $this->queuePlantTypeChange(
+                $plantId, 'update', $data['name'], $data, (int) $existing['version'], $submittedBy
+            );
+        }
+        if ($action === 'delete') {
+            return $this->queuePlantTypeChange(
+                $plantId, 'delete', (string) $existing['name'], null, (int) $existing['version'], $submittedBy
+            );
+        }
+        throw new FarmStoreError(400, 'Choose a plant change action.');
+    }
+
+    public function approvePlantTypeChange(int $id): array
+    {
+        $change = $this->plantTypeChangeById($id);
+        $plant = null;
+        $group = null;
+        $this->pdo->beginTransaction();
+        try {
+            if ($change['action'] === 'create') {
+                $plant = $this->createPlantType($change['payload']);
+            } elseif ($change['action'] === 'update') {
+                $body = $change['payload'];
+                if ($change['base_version'] !== null) {
+                    $body['base_version'] = $change['base_version'];
+                }
+                $plant = $this->updatePlantType((int) $change['plant_id'], $body);
+            } elseif ($change['action'] === 'delete') {
+                $this->deletePlantType((int) $change['plant_id']);
+            } elseif ($change['action'] === 'group-create') {
+                $group = $this->createPlantGroup($change['payload']);
+            } elseif ($change['action'] === 'group-update') {
+                $body = $change['payload'];
+                if ($change['base_version'] !== null) {
+                    $body['base_version'] = $change['base_version'];
+                }
+                $group = $this->updatePlantGroup((int) $change['plant_id'], $body);
+            } elseif ($change['action'] === 'group-delete') {
+                $this->deletePlantGroup((int) $change['plant_id']);
+            } else {
+                throw new FarmStoreError(400, 'Choose a plant change action.');
+            }
+            $stmt = $this->pdo->prepare("DELETE FROM `{$this->plantTypeChanges}` WHERE id = ? AND farm_id = ?");
+            $stmt->execute([$id, $this->farmId]);
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        return [
+            'approved' => true,
+            'id' => $id,
+            'action' => $change['action'],
+            'plant_id' => (int) $change['plant_id'],
+            'plant_name' => (string) $change['plant_name'],
+            'plant' => $plant,
+            'group' => $group,
+            'change' => $change,
+        ];
+    }
+
+    public function rejectPlantTypeChange(int $id): array
+    {
+        $change = $this->plantTypeChangeById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->plantTypeChanges}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        return [
+            'rejected' => true,
+            'id' => $id,
+            'action' => $change['action'],
+            'plant_name' => (string) $change['plant_name'],
+        ];
     }
 
 }

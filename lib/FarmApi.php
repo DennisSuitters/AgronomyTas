@@ -88,6 +88,7 @@ final class FarmApi
                 $tokenResources = [
                     'features', 'livestock', 'records', 'animal-records', 'reminders', 'photos',
                     'rainfall', 'animal-movements', 'treatment-rules', 'chemicals', 'feed-stock',
+                    'plant-types', 'plant-groups',
                 ];
                 if ($method === 'GET' || $method === 'HEAD') {
                     $tokenResources[] = 'farms';
@@ -107,6 +108,7 @@ final class FarmApi
                     'name' => 'API token ' . $tokenInfo['label'],
                     'role' => $scope === 'write' ? 'editor' : 'viewer',
                     'farms' => [$shareFarmId],
+                    'can_manage_plants' => $scope === 'write',
                 ];
             }
 
@@ -149,6 +151,7 @@ final class FarmApi
                     header('X-Farm-User-Role: ' . $user['role']);
                     header('X-Farm-User-Name: ' . rawurlencode($user['name']));
                     header('X-Farm-User-Theme: ' . FarmAccounts::normalizeTheme($user['theme'] ?? 'light'));
+                    header('X-Farm-User-Plants: ' . ($this->access->can('plants', $user) ? '1' : '0'));
                     header('X-Farm-CSRF: ' . $this->access->csrfToken());
                     $this->sendFeatureHeader();
                     $display = $user['name'] !== '' ? $user['name'] : $user['username'];
@@ -384,6 +387,18 @@ final class FarmApi
                     $this->handleRainfall($method, $id);
                     return;
 
+                case 'plant-types':
+                    $this->handlePlantTypes($method, $id);
+                    return;
+
+                case 'plant-groups':
+                    $this->handlePlantGroups($method, $id);
+                    return;
+
+                case 'plant-type-changes':
+                    $this->handlePlantTypeChanges($method, $id);
+                    return;
+
                 case 'api-tokens':
                     $this->handleApiTokens($method, $id);
                     return;
@@ -581,6 +596,12 @@ final class FarmApi
         if ($resource === 'calendar') {
             return ($method === 'GET' || $method === 'HEAD') ? 'read' : 'edit';
         }
+        if ($resource === 'plant-type-changes') {
+            return 'manage';
+        }
+        if ($resource === 'plant-types' || $resource === 'plant-groups') {
+            return ($method === 'GET' || $method === 'HEAD') ? 'read' : 'plants';
+        }
         if ($method === 'GET' || $method === 'HEAD') {
             if ($resource === 'export') {
                 return 'manage';
@@ -635,6 +656,7 @@ final class FarmApi
             'bulk' => 'Your role cannot use bulk actions.',
             'edit' => 'Your role cannot edit farm data.',
             'record' => 'Your role cannot add records.',
+            'plants' => 'Your role cannot manage plant information.',
             'manage' => 'Only a manager can do that.',
             default => 'Your role cannot open this farm.',
         };
@@ -742,6 +764,7 @@ final class FarmApi
             header('X-Farm-User-Role: ' . $user['role']);
             header('X-Farm-User-Name: ' . rawurlencode($user['name']));
             header('X-Farm-User-Theme: ' . FarmAccounts::normalizeTheme($user['theme'] ?? 'light'));
+            header('X-Farm-User-Plants: ' . ($this->access->can('plants', $user) ? '1' : '0'));
             header('X-Farm-CSRF: ' . $this->access->csrfToken());
             $this->sendFeatureHeader();
             $this->respond([
@@ -854,6 +877,7 @@ final class FarmApi
         header('X-Farm-User-Role: ' . $user['role']);
         header('X-Farm-User-Name: ' . rawurlencode($user['name']));
         header('X-Farm-User-Theme: ' . FarmAccounts::normalizeTheme($user['theme'] ?? 'light'));
+        header('X-Farm-User-Plants: ' . ($this->access->can('plants', $user) ? '1' : '0'));
         header('X-Farm-CSRF: ' . $this->access->csrfToken());
         $this->sendFeatureHeader();
         $this->respond(['user' => $this->access->publicUser($user)]);
@@ -1861,6 +1885,123 @@ final class FarmApi
             }
             $this->store->deleteRainfall($id);
             $this->noContent();
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handlePlantTypes(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $this->respond($this->store->plantTypes());
+            return;
+        }
+        $isManager = $this->access->mode() === 'open' || ($this->user['role'] ?? '') === 'manager';
+        $actor = trim((string) ($this->user['name'] ?? $this->user['username'] ?? ''));
+        if ($method === 'POST') {
+            if ($isManager) {
+                $this->respond($this->store->createPlantType($this->body()), 201);
+                return;
+            }
+            $change = $this->store->submitPlantTypeChange('create', 0, $this->body(), $actor);
+            $this->respond(['pending' => true, 'change' => $change], 202);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Plant type id is required.');
+            }
+            if ($isManager) {
+                $this->respond($this->store->updatePlantType($id, $this->body()));
+                return;
+            }
+            $change = $this->store->submitPlantTypeChange('update', $id, $this->body(), $actor);
+            $this->respond(['pending' => true, 'change' => $change], 202);
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Plant type id is required.');
+            }
+            if ($isManager) {
+                $this->store->deletePlantType($id);
+                $this->noContent();
+                return;
+            }
+            $change = $this->store->submitPlantTypeChange('delete', $id, [], $actor);
+            $this->respond(['pending' => true, 'change' => $change], 202);
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handlePlantGroups(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $this->respond($this->store->plantGroups());
+            return;
+        }
+        $isManager = $this->access->mode() === 'open' || ($this->user['role'] ?? '') === 'manager';
+        $actor = trim((string) ($this->user['name'] ?? $this->user['username'] ?? ''));
+        if ($method === 'POST') {
+            if ($isManager) {
+                $this->respond($this->store->createPlantGroup($this->body()), 201);
+                return;
+            }
+            $change = $this->store->submitPlantGroupChange('create', 0, $this->body(), $actor);
+            $this->respond(['pending' => true, 'change' => $change], 202);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Plant group id is required.');
+            }
+            if ($isManager) {
+                $this->respond($this->store->updatePlantGroup($id, $this->body()));
+                return;
+            }
+            $change = $this->store->submitPlantGroupChange('update', $id, $this->body(), $actor);
+            $this->respond(['pending' => true, 'change' => $change], 202);
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Plant group id is required.');
+            }
+            if ($isManager) {
+                $this->store->deletePlantGroup($id);
+                $this->noContent();
+                return;
+            }
+            $change = $this->store->submitPlantGroupChange('delete', $id, [], $actor);
+            $this->respond(['pending' => true, 'change' => $change], 202);
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handlePlantTypeChanges(string $method, int $id): void
+    {
+        $this->requireManager('Plants page');
+        if ($method === 'GET') {
+            $this->respond($this->store->plantTypeChanges());
+            return;
+        }
+        if ($method === 'POST') {
+            $body = $this->body();
+            $changeId = $id > 0 ? $id : (int) ($body['id'] ?? 0);
+            if ($changeId <= 0) {
+                $this->fail(400, 'Plant change id is required.');
+            }
+            $decision = strtolower(trim((string) ($body['decision'] ?? 'approve')));
+            if ($decision === 'reject') {
+                $this->respond($this->store->rejectPlantTypeChange($changeId));
+                return;
+            }
+            if ($decision !== 'approve') {
+                $this->fail(400, 'Choose approve or reject.');
+            }
+            $this->respond($this->store->approvePlantTypeChange($changeId));
             return;
         }
         $this->fail(405, 'That method is not allowed.');

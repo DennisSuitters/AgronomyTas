@@ -222,6 +222,7 @@ final class FarmAccounts
         self::assertNotifyWebhookReady($notify, $webhookUrl);
         $active = array_key_exists('active', $data) ? (bool) $data['active'] : true;
         $twoFactor = array_key_exists('two_factor', $data) ? (bool) $data['two_factor'] : false;
+        $canManagePlants = array_key_exists('can_manage_plants', $data) ? (bool) $data['can_manage_plants'] : false;
         if ($this->usernameTaken($username)) {
             throw new InvalidArgumentException('That username is already in use.');
         }
@@ -232,12 +233,12 @@ final class FarmAccounts
         try {
             $stmt = $this->pdo->prepare(
                 "INSERT INTO `{$this->users}`
-                    (`username`, `name`, `email`, `password_hash`, `role`, `farms`, `active`, `two_factor`, `webhook_url`, `notify`)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    (`username`, `name`, `email`, `password_hash`, `role`, `farms`, `active`, `two_factor`, `can_manage_plants`, `webhook_url`, `notify`)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $stmt->execute([
                 $username, $name, $email, $hash, $role, $farms,
-                $active ? 1 : 0, $twoFactor ? 1 : 0,
+                $active ? 1 : 0, $twoFactor ? 1 : 0, $canManagePlants ? 1 : 0,
                 $webhookUrl, self::encodeNotify($notify),
             ]);
         } catch (PDOException $error) {
@@ -283,6 +284,8 @@ final class FarmAccounts
         self::assertNotifyWebhookReady($notify, $webhookUrl);
         $active = array_key_exists('active', $data) ? (bool) $data['active'] : (bool) $current['active'];
         $twoFactor = array_key_exists('two_factor', $data) ? (bool) $data['two_factor'] : (bool) $current['two_factor'];
+        $canManagePlants = array_key_exists('can_manage_plants', $data)
+            ? (bool) $data['can_manage_plants'] : (bool) ($current['can_manage_plants'] ?? false);
         if ($twoFactor && $email === '') {
             throw new InvalidArgumentException('Add an email address before you turn on email two-step sign-in.');
         }
@@ -294,12 +297,12 @@ final class FarmAccounts
         }
         $sql = "UPDATE `{$this->users}`
                 SET `name` = ?, `email` = ?, `role` = ?, `farms` = ?, `active` = ?, `two_factor` = ?,
-                    `webhook_url` = ?, `notify` = ?"
+                    `can_manage_plants` = ?, `webhook_url` = ?, `notify` = ?"
             . ($hash !== null ? ', `password_hash` = ?' : '')
             . ' WHERE `id` = ?';
         $params = [
             $name, $email, $role, $farms, $active ? 1 : 0, $twoFactor ? 1 : 0,
-            $webhookUrl, self::encodeNotify($notify),
+            $canManagePlants ? 1 : 0, $webhookUrl, self::encodeNotify($notify),
         ];
         if ($hash !== null) {
             $params[] = $hash;
@@ -428,7 +431,7 @@ final class FarmAccounts
         $stmt = $this->pdo->prepare(
             "SELECT r.`id` AS `reset_id`, r.`user_id`, r.`expires_at`, r.`used_at`,
                     u.`id`, u.`username`, u.`name`, u.`email`, u.`password_hash`, u.`role`,
-                    u.`farms`, u.`active`, u.`two_factor`, u.`last_login_at`, u.`created_at`, u.`updated_at`
+                    u.`farms`, u.`active`, u.`two_factor`, u.`can_manage_plants`, u.`last_login_at`, u.`created_at`, u.`updated_at`
              FROM `{$this->resets}` r
              JOIN `{$this->users}` u ON u.`id` = r.`user_id`
              WHERE r.`token_hash` = ? LIMIT 1"
@@ -700,6 +703,7 @@ final class FarmAccounts
             'farms' => $farms,
             'active' => (bool) (int) ($row['active'] ?? 1),
             'two_factor' => (bool) (int) ($row['two_factor'] ?? 0),
+            'can_manage_plants' => (bool) (int) ($row['can_manage_plants'] ?? 0),
             'theme' => self::normalizeTheme($row['theme'] ?? 'light'),
             'webhook_url' => (string) ($row['webhook_url'] ?? ''),
             'notify' => self::normalizeNotify($row['notify'] ?? null),

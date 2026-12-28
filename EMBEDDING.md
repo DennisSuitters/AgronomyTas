@@ -186,7 +186,7 @@ JavaScript option wins.
 | `iconsUrl` | `data-icons` | string | `'icons'` | Base URL of the icon folder. The editor loads `<iconsUrl>/<name>.svg`. Use this when the icons are not under `icons/` next to the page. |
 | `logoUrl` | `data-logo` | string | `'assets/logo.svg'` | URL of the logo shown next to the title at the top of the left panel. |
 | `version` | `data-version` | string | `''` | App version shown next to the title at the top of the left panel. Empty shows no version. |
-| `page` | `data-page` | string | `''` | Standalone page view: `'preferences'`, `'reports'`, `'rainfall'`, `'photos'`, `'chemical-stock'` or `'feed-stock'`. Any other value shows the map editor. |
+| `page` | `data-page` | string | `''` | Standalone page view: `'preferences'`, `'reports'`, `'rainfall'`, `'photos'`, `'chemical-stock'`, `'feed-stock'` or `'plants'` (`'plant-settings'` still opens the Plants page). Any other value shows the map editor. |
 | `farmName` | `data-farm-name` | string | `'Briar Ridge Farm'` | Fallback farm name. It shows only before the farm list loads, when the API is not ready, or when there are no farms. The API farm name replaces it. |
 | `storageKey` | `data-storage-key` | string | `'farm-editor-theme'` | Prefix for browser storage: theme, map style, area and distance units, labels, saved shapes, side panel state and widths, last farm, offline cache and queue. Use a different key for each independent editor on the same origin. |
 | `role` | `data-role` | string | `''` (manager) | Host role: `'viewer'`, `'worker'`, `'editor'` or `'manager'`. An empty value or no role means manager. An unknown value falls back to viewer and becomes read-only. See the role table below. |
@@ -299,7 +299,7 @@ Valid values: `area_unit` is `acres`, `hectares` or `sqm`; `distance_unit` is
 
 Set the `page` option to mount the editor in a full page view instead of the
 map. The values are `preferences`, `reports`, `rainfall`, `photos`,
-`chemical-stock` and `feed-stock`. The mount must fill the page height.
+`chemical-stock`, `feed-stock` and `plants` (`plant-settings` still opens the Plants page). The mount must fill the page height.
 
 ```html
 <style>html, body, #rainfall { height: 100%; margin: 0; }</style>
@@ -312,7 +312,7 @@ map. The values are `preferences`, `reports`, `rainfall`, `photos`,
 ```
 
 Use the same pattern for `preferences`, `reports`, `rainfall`, `photos`,
-`chemical-stock` and `feed-stock`. Each page view has a **Back to map** link to
+`chemical-stock`, `feed-stock` and `plants`. Each page view has a **Back to map** link to
 `./`. The standalone app serves `preferences` as the **Farm tools** section of
 the Settings page at `core/account.php` (`/account`), serves reports and rainfall
 at `core/reports.php` and `core/rainfall.php` (`/reports` and `/rainfall`), serves

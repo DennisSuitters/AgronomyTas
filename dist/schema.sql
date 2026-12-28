@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}features` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
     `name` VARCHAR(120) NOT NULL,
-    `category` ENUM('pasture','crop','garden','building','road','fence','other','water','structure','irrigator')
+    `category` ENUM('pasture','crop','garden','tree','building','road','fence','other','water','structure','irrigator')
         NOT NULL DEFAULT 'pasture',
     `geometry_type` ENUM('polygon','line') NOT NULL DEFAULT 'polygon',
     `crop_type` VARCHAR(60) NOT NULL DEFAULT '',
@@ -439,6 +439,66 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}rainfall` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- API tokens for one farm. scope is read (GET only) or write (GET and edits).
+-- Plants for garden, crop, tree and shrub plant types on one farm.
+CREATE TABLE IF NOT EXISTS `{{prefix}}plant_types` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(80) NOT NULL DEFAULT '',
+    `sub_species` VARCHAR(80) NOT NULL DEFAULT '',
+    `group_name` VARCHAR(60) NOT NULL DEFAULT 'Other',
+    `growing_season` VARCHAR(120) NOT NULL DEFAULT '',
+    `regions` VARCHAR(200) NOT NULL DEFAULT '',
+    `soil_types` VARCHAR(200) NOT NULL DEFAULT '',
+    `soil_ph_min` DOUBLE NULL DEFAULT NULL,
+    `soil_ph_max` DOUBLE NULL DEFAULT NULL,
+    `water_needs` VARCHAR(60) NOT NULL DEFAULT '',
+    `sun_needs` VARCHAR(60) NOT NULL DEFAULT '',
+    `spacing_cm` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `row_spacing_cm` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `days_to_harvest` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `companions` VARCHAR(500) NOT NULL DEFAULT '',
+    `avoid_plants` VARCHAR(500) NOT NULL DEFAULT '',
+    `notes` VARCHAR(1000) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `name_idx` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Editable plant groups. builtin_key links a row to one built-in group label.
+CREATE TABLE IF NOT EXISTS `{{prefix}}plant_groups` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(60) NOT NULL DEFAULT '',
+    `builtin_key` VARCHAR(40) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `name_idx` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Plant changes sent by a user who is not a manager, waiting for manager approval.
+-- action is create, update or delete. payload is JSON for the plant fields.
+CREATE TABLE IF NOT EXISTS `{{prefix}}plant_type_changes` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `plant_id` INT UNSIGNED NOT NULL DEFAULT 0,
+    `action` VARCHAR(12) NOT NULL DEFAULT 'update',
+    `plant_name` VARCHAR(80) NOT NULL DEFAULT '',
+    `payload` LONGTEXT NULL DEFAULT NULL,
+    `base_version` INT UNSIGNED NULL DEFAULT NULL,
+    `submitted_by` VARCHAR(120) NOT NULL DEFAULT '',
+    `submitted_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `plant_idx` (`plant_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- API tokens for one farm. scope is read (GET only) or write (GET and edits).
 CREATE TABLE IF NOT EXISTS `{{prefix}}api_tokens` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
@@ -496,6 +556,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}users` (
     `farms` VARCHAR(500) NOT NULL DEFAULT '[]',
     `active` TINYINT(1) NOT NULL DEFAULT 1,
     `two_factor` TINYINT(1) NOT NULL DEFAULT 0,
+    `can_manage_plants` TINYINT(1) NOT NULL DEFAULT 0,
     `theme` VARCHAR(8) NOT NULL DEFAULT 'light',
     `webhook_url` VARCHAR(500) NOT NULL DEFAULT '',
     `notify` TEXT NULL DEFAULT NULL,

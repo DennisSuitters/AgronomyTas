@@ -74,6 +74,8 @@ $cleanRoutes = [
     '/chemical-stock' => 'chemical-stock.php',
     '/feed-stock' => 'feed-stock.php',
     '/rainfall' => 'rainfall.php',
+    '/plants' => 'plant-settings.php',
+    '/plant-settings' => 'plant-settings.php',
     '/photos' => 'photos.php',
     '/docs' => 'docs.php',
     '/api' => 'api.php',
@@ -129,6 +131,7 @@ $legacyRedirects = [
     '/chemical-stock.php' => '/chemical-stock',
     '/feed-stock.php' => '/feed-stock',
     '/rainfall.php' => '/rainfall',
+    '/plant-settings.php' => '/plants',
     '/photos.php' => '/photos',
     '/docs.php' => '/docs',
 ];

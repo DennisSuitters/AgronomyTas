@@ -122,6 +122,19 @@ try {
             'role' => 'editor',
             'farms' => '*',
         ],
+        'viewer' => [
+            'name' => 'Viewer Four',
+            'password_hash' => password_hash('viewer-pass', PASSWORD_DEFAULT),
+            'role' => 'viewer',
+            'farms' => '*',
+        ],
+        'plant-editor' => [
+            'name' => 'Plant Editor',
+            'password_hash' => password_hash('plant-editor-pass', PASSWORD_DEFAULT),
+            'role' => 'editor',
+            'farms' => '*',
+            'can_manage_plants' => true,
+        ],
     ];
     $env = getenv();
     if (!is_array($env)) {
@@ -243,6 +256,11 @@ try {
     [$status] = $login('manager', 'manager', 'manager-pass');
     if ($status !== 200) {
         throw new RuntimeException('The manager could not sign in: ' . $status);
+    }
+    [$viewerLogin] = $login('viewer', 'viewer', 'viewer-pass');
+    [$plantEditorLogin] = $login('plant-editor', 'plant-editor', 'plant-editor-pass');
+    if ($viewerLogin !== 200 || $plantEditorLogin !== 200) {
+        throw new RuntimeException('The plant access users could not sign in: ' . $viewerLogin . '/' . $plantEditorLogin);
     }
 
     /* ------------------------- treatment rules and animals ------------------ */
@@ -598,6 +616,234 @@ try {
             && ($exportData['farm']['name'] ?? '') === $archiveName
             && $badDeleteStatus === 400 && $deleteStatus === 200 && ($exportData['farm']['archived_at'] ?? null) !== null,
         "create {$farmCreateStatus}, archive " . json_encode($farmArchived['archived'] ?? null) . ", export {$exportStatus}, bad delete {$badDeleteStatus}, delete {$deleteStatus}",
+    );
+
+    [$editorLogin] = $login('editor', 'editor', 'editor-pass');
+
+    /* ------------------------------ plant settings --------------------------- */
+    $plantName = 'Blueberry ' . $suffix;
+    [$plantCreateStatus, $plantCreated] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', [
+        'name' => $plantName, 'sub_species' => 'Bluecrop', 'group_name' => 'Fruit', 'growing_season' => 'Spring to summer',
+        'regions' => 'Temperate, Cool, Tropical', 'soil_types' => 'Sandy loam, Peat',
+        'soil_ph_min' => 4.5, 'soil_ph_max' => 5.5, 'water_needs' => 'Medium', 'sun_needs' => 'Full sun',
+        'spacing_cm' => 120, 'row_spacing_cm' => 200, 'days_to_harvest' => 90,
+        'companions' => 'Clover', 'avoid_plants' => 'Lawn grass', 'notes' => 'Needs acid soil',
+    ], $write);
+    $plantId = (int) ($plantCreated['id'] ?? 0);
+    [$plantListStatus, $plantList] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    $foundPlant = null;
+    foreach (is_array($plantList) ? $plantList : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $plantId) { $foundPlant = $row; break; }
+    }
+    [$plantDupStatus, $plantDup] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => strtoupper($plantName)], $write);
+    [$plantPhStatus] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => 'Bad pH ' . $suffix, 'soil_ph_min' => 7, 'soil_ph_max' => 5], $write);
+    [$plantSunStatus] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', ['name' => 'Bad sun ' . $suffix, 'sun_needs' => 'Moonlight'], $write);
+    $check(
+        'plant settings add and validate a plant with sub species, season, regions, soil pH, water, shade and spacing',
+        $plantCreateStatus === 201 && is_array($foundPlant)
+            && ($foundPlant['sub_species'] ?? '') === 'Bluecrop'
+            && ($foundPlant['regions'] ?? '') === 'Temperate, Cool, Tropical'
+            && (float) ($foundPlant['soil_ph_min'] ?? 0) === 4.5 && (float) ($foundPlant['soil_ph_max'] ?? 0) === 5.5
+            && ($foundPlant['water_needs'] ?? '') === 'Medium' && ($foundPlant['sun_needs'] ?? '') === 'Full sun'
+            && (int) ($foundPlant['spacing_cm'] ?? 0) === 120 && (int) ($foundPlant['row_spacing_cm'] ?? 0) === 200
+            && ($foundPlant['companions'] ?? '') === 'Clover' && $plantListStatus === 200
+            && $plantDupStatus === 400 && $plantPhStatus === 400 && $plantSunStatus === 400,
+        "create {$plantCreateStatus}, list {$plantListStatus}, dup {$plantDupStatus}, pH {$plantPhStatus}, sun {$plantSunStatus}",
+    );
+    [$plantPatchStatus, $plantPatched] = $http('manager', 'PATCH', '/api.php?resource=plant-types&farm=1&id=' . $plantId, [
+        'sub_species' => 'Bluecrop Improved', 'companions' => 'clover, Basil, clover', 'water_needs' => 'High', 'spacing_cm' => 100,
+        'base_version' => (int) ($plantCreated['version'] ?? 1),
+    ], $write);
+    [$plantCopyStatus, $plantCopy] = $http('manager', 'POST', '/api.php?resource=plant-types&farm=1', [
+        'name' => $plantName . ' copy', 'sub_species' => $plantPatched['sub_species'] ?? '',
+        'group_name' => $plantPatched['group_name'] ?? 'Fruit', 'companions' => $plantPatched['companions'] ?? '',
+    ], $write);
+    [$plantStaleStatus, $plantStale] = $http('manager', 'PATCH', '/api.php?resource=plant-types&farm=1&id=' . $plantId, [
+        'notes' => 'Stale edit', 'base_version' => 1,
+    ], $write);
+    $check(
+        'plant settings edit sub species manually, copy a plant and reject a stale version',
+        $plantPatchStatus === 200 && ($plantPatched['sub_species'] ?? '') === 'Bluecrop Improved'
+            && ($plantPatched['companions'] ?? '') === 'clover, Basil'
+            && $plantCopyStatus === 201 && ($plantCopy['name'] ?? '') === $plantName . ' copy'
+            && ($plantCopy['sub_species'] ?? '') === 'Bluecrop Improved'
+            && ($plantPatched['water_needs'] ?? '') === 'High' && (int) ($plantPatched['spacing_cm'] ?? 0) === 100
+            && (int) ($plantPatched['version'] ?? 0) === 2
+            && $plantStaleStatus === 409 && ($plantStale['code'] ?? '') === 'stale_version',
+        "patch {$plantPatchStatus}, stale {$plantStaleStatus}",
+    );
+
+    /* --------------------------- plant groups -------------------------------- */
+    $groupName = 'Berry group ' . $suffix;
+    $renamedGroup = 'Small fruit ' . $suffix;
+    [$groupCreateStatus, $groupCreated] = $http('manager', 'POST', '/api.php?resource=plant-groups&farm=1', [
+        'name' => $groupName,
+    ], $write);
+    $groupId = (int) ($groupCreated['id'] ?? 0);
+    [$groupDupStatus] = $http('manager', 'POST', '/api.php?resource=plant-groups&farm=1', ['name' => strtoupper($groupName)], $write);
+    [$groupAssignStatus, $groupAssignedPlant] = $http('manager', 'PATCH', '/api.php?resource=plant-types&farm=1&id=' . $plantId, [
+        'group_name' => $groupName, 'base_version' => (int) ($plantPatched['version'] ?? 2),
+    ], $write);
+    [$groupRenameStatus, $groupRenamed] = $http('manager', 'PATCH', '/api.php?resource=plant-groups&farm=1&id=' . $groupId, [
+        'name' => $renamedGroup, 'base_version' => 1,
+    ], $write);
+    [, $plantsAfterGroupRename] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    $plantAfterGroupRename = null;
+    foreach (is_array($plantsAfterGroupRename) ? $plantsAfterGroupRename : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $plantId) { $plantAfterGroupRename = $row; break; }
+    }
+    [$groupDeleteStatus] = $http('manager', 'DELETE', '/api.php?resource=plant-groups&farm=1&id=' . $groupId, [], $write);
+    [, $groupsAfterDelete] = $http('manager', 'GET', '/api.php?resource=plant-groups&farm=1');
+    $groupStillThere = false;
+    foreach (is_array($groupsAfterDelete) ? $groupsAfterDelete : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $groupId) { $groupStillThere = true; break; }
+    }
+    [, $plantsAfterGroupDelete] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    $plantAfterGroupDelete = null;
+    foreach (is_array($plantsAfterGroupDelete) ? $plantsAfterGroupDelete : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $plantId) { $plantAfterGroupDelete = $row; break; }
+    }
+    $check(
+        'plant groups can be added, renamed and deleted, and a group rename moves its plants',
+        $groupCreateStatus === 201 && $groupId > 0 && ($groupCreated['name'] ?? '') === $groupName
+            && $groupDupStatus === 400
+            && $groupAssignStatus === 200 && ($groupAssignedPlant['group_name'] ?? '') === $groupName
+            && $groupRenameStatus === 200 && ($groupRenamed['name'] ?? '') === $renamedGroup
+            && is_array($plantAfterGroupRename) && ($plantAfterGroupRename['group_name'] ?? '') === $renamedGroup
+            && $groupDeleteStatus === 204 && !$groupStillThere
+            && is_array($plantAfterGroupDelete) && ($plantAfterGroupDelete['group_name'] ?? '') === 'Other',
+        "create {$groupCreateStatus}, dup {$groupDupStatus}, assign {$groupAssignStatus}, rename {$groupRenameStatus}, delete {$groupDeleteStatus}, plant " . json_encode($plantAfterGroupDelete),
+    );
+    $backupGroupName = 'Backup group ' . $suffix;
+    [$backupGroupCreateStatus, $backupGroupCreated] = $http('manager', 'POST', '/api.php?resource=plant-groups&farm=1', [
+        'name' => $backupGroupName,
+    ], $write);
+    $backupGroupId = (int) ($backupGroupCreated['id'] ?? 0);
+
+    /* ------------------- plant access and manager approval ------------------ */
+    $plantReaders = [];
+    foreach (['manager', 'editor', 'viewer', 'plant-editor'] as $who) {
+        [$readerStatus, $readerRows] = $http($who, 'GET', '/api.php?resource=plant-types&farm=1');
+        $plantReaders[$who] = $readerStatus === 200 && is_array($readerRows);
+    }
+    [$editorPlantWriteStatus, $editorPlantWrite] = $http('editor', 'POST', '/api.php?resource=plant-types&farm=1', [
+        'name' => 'Editor no plant ' . $suffix,
+    ], $write);
+    [, $groupReaderRows] = $http('viewer', 'GET', '/api.php?resource=plant-groups&farm=1');
+    [$editorGroupWriteStatus] = $http('editor', 'POST', '/api.php?resource=plant-groups&farm=1', ['name' => 'No access ' . $suffix], $write);
+    [$pendingGroupStatus, $pendingGroup] = $http('plant-editor', 'POST', '/api.php?resource=plant-groups&farm=1', [
+        'name' => 'Pending group ' . $suffix,
+    ], $write);
+    $pendingGroupChangeId = (int) ($pendingGroup['change']['id'] ?? 0);
+    [$pendingGroupApproveStatus, $pendingGroupApproved] = $http('manager', 'POST', '/api.php?resource=plant-type-changes&farm=1&id=' . $pendingGroupChangeId, [
+        'decision' => 'approve',
+    ], $write);
+    $pendingGroupId = (int) ($pendingGroupApproved['group']['id'] ?? 0);
+    [$pendingGroupDeleteStatus, $pendingGroupDelete] = $http('plant-editor', 'DELETE', '/api.php?resource=plant-groups&farm=1&id=' . $pendingGroupId, [], $write);
+    [$pendingGroupDeleteApproveStatus] = $http('manager', 'POST', '/api.php?resource=plant-type-changes&farm=1&id=' . (int) ($pendingGroupDelete['change']['id'] ?? 0), [
+        'decision' => 'approve',
+    ], $write);
+    [, $groupsAfterPendingApprove] = $http('manager', 'GET', '/api.php?resource=plant-groups&farm=1');
+    $pendingGroupGone = true;
+    foreach (is_array($groupsAfterPendingApprove) ? $groupsAfterPendingApprove : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $pendingGroupId) { $pendingGroupGone = false; break; }
+    }
+    [, , , $plantEditorAuthHeaders] = $http('plant-editor', 'GET', '/api.php?resource=auth&farm=1');
+    [, , , $editorAuthHeaders] = $http('editor', 'GET', '/api.php?resource=auth&farm=1');
+    $check(
+        'all signed-in roles read plant information and groups, and a user without the plant option cannot write',
+        $plantReaders === ['manager' => true, 'editor' => true, 'viewer' => true, 'plant-editor' => true]
+            && is_array($groupReaderRows) && $groupReaderRows !== []
+            && $editorPlantWriteStatus === 403 && $editorGroupWriteStatus === 403
+            && $pendingGroupStatus === 202 && ($pendingGroup['change']['action'] ?? '') === 'group-create'
+            && $pendingGroupApproveStatus === 200 && $pendingGroupId > 0
+            && $pendingGroupDeleteStatus === 202 && ($pendingGroupDelete['change']['action'] ?? '') === 'group-delete'
+            && $pendingGroupDeleteApproveStatus === 200 && $pendingGroupGone
+            && preg_match('/^X-Farm-User-Plants:\s*1\s*$/mi', $plantEditorAuthHeaders) === 1
+            && preg_match('/^X-Farm-User-Plants:\s*0\s*$/mi', $editorAuthHeaders) === 1,
+        'readers ' . json_encode($plantReaders) . ", editor write {$editorPlantWriteStatus} " . json_encode($editorPlantWrite),
+    );
+    $pendingName = 'Pending herb ' . $suffix;
+    [$pendingCreateStatus, $pendingCreate] = $http('plant-editor', 'POST', '/api.php?resource=plant-types&farm=1', [
+        'name' => $pendingName, 'group_name' => 'Herbs', 'water_needs' => 'Medium', 'sun_needs' => 'Part shade',
+    ], $write);
+    $pendingCreateId = (int) ($pendingCreate['change']['id'] ?? 0);
+    $pendingCreateInList = false;
+    [, $plantsWhilePending] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    foreach (is_array($plantsWhilePending) ? $plantsWhilePending : [] as $row) {
+        if (($row['name'] ?? '') === $pendingName) { $pendingCreateInList = true; break; }
+    }
+    [$changeListStatus, $changeList] = $http('manager', 'GET', '/api.php?resource=plant-type-changes&farm=1');
+    $pendingListed = false;
+    foreach (is_array($changeList) ? $changeList : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $pendingCreateId) { $pendingListed = true; break; }
+    }
+    [$changeDeniedStatus] = $http('plant-editor', 'GET', '/api.php?resource=plant-type-changes&farm=1');
+    [$pendingCreateApproveStatus, $pendingCreateApproved] = $http('manager', 'POST', '/api.php?resource=plant-type-changes&farm=1&id=' . $pendingCreateId, [
+        'decision' => 'approve',
+    ], $write);
+    [, $plantsAfterApprove] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    $approvedPlant = null;
+    foreach (is_array($plantsAfterApprove) ? $plantsAfterApprove : [] as $row) {
+        if (($row['name'] ?? '') === $pendingName) { $approvedPlant = $row; break; }
+    }
+    $check(
+        'a non-manager with the plant option sends a change that waits for manager approval, then applies',
+        $pendingCreateStatus === 202 && ($pendingCreate['pending'] ?? false) === true
+            && $pendingCreateId > 0 && ($pendingCreate['change']['submitted_by'] ?? '') === 'Plant Editor'
+            && ($pendingCreate['change']['action'] ?? '') === 'create'
+            && !$pendingCreateInList && $changeListStatus === 200 && $pendingListed
+            && $changeDeniedStatus === 403
+            && $pendingCreateApproveStatus === 200 && ($pendingCreateApproved['approved'] ?? false) === true
+            && is_array($approvedPlant) && ($approvedPlant['group_name'] ?? '') === 'Herbs'
+            && (int) ($approvedPlant['version'] ?? 0) === 1,
+        "create {$pendingCreateStatus}, list {$changeListStatus}, listed " . ($pendingListed ? 'yes' : 'no')
+            . ", denied {$changeDeniedStatus}, approve {$pendingCreateApproveStatus}, plant " . json_encode($approvedPlant),
+    );
+    $pendingPlantId = (int) ($approvedPlant['id'] ?? 0);
+    [$pendingPatchStatus, $pendingPatch] = $http('plant-editor', 'PATCH', '/api.php?resource=plant-types&farm=1&id=' . $pendingPlantId, [
+        'notes' => 'Pending note', 'water_needs' => 'High', 'base_version' => 1,
+    ], $write);
+    $pendingPatchId = (int) ($pendingPatch['change']['id'] ?? 0);
+    [$pendingStaleStatus, $pendingStale] = $http('plant-editor', 'PATCH', '/api.php?resource=plant-types&farm=1&id=' . $pendingPlantId, [
+        'notes' => 'Stale pending note', 'base_version' => 99,
+    ], $write);
+    [$pendingRejectStatus, $pendingRejected] = $http('manager', 'POST', '/api.php?resource=plant-type-changes&farm=1&id=' . $pendingPatchId, [
+        'decision' => 'reject',
+    ], $write);
+    [, $plantAfterRejectList] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    $plantAfterReject = null;
+    foreach (is_array($plantAfterRejectList) ? $plantAfterRejectList : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $pendingPlantId) { $plantAfterReject = $row; break; }
+    }
+    $check(
+        'a pending plant edit can be rejected and a stale pending edit is refused',
+        $pendingPatchStatus === 202 && $pendingPatchId > 0 && ($pendingPatch['change']['action'] ?? '') === 'update'
+            && ($pendingPatch['change']['base_version'] ?? 0) === 1
+            && $pendingStaleStatus === 409 && ($pendingStale['code'] ?? '') === 'stale_version'
+            && $pendingRejectStatus === 200 && ($pendingRejected['rejected'] ?? false) === true
+            && is_array($plantAfterReject) && ($plantAfterReject['notes'] ?? '') === ''
+            && ($plantAfterReject['water_needs'] ?? '') === 'Medium' && (int) ($plantAfterReject['version'] ?? 0) === 1,
+        "patch {$pendingPatchStatus}, stale {$pendingStaleStatus}, reject {$pendingRejectStatus}, plant " . json_encode($plantAfterReject),
+    );
+    [$pendingDeleteStatus, $pendingDelete] = $http('plant-editor', 'DELETE', '/api.php?resource=plant-types&farm=1&id=' . $pendingPlantId, [], $write);
+    $pendingDeleteId = (int) ($pendingDelete['change']['id'] ?? 0);
+    [$pendingDeleteApproveStatus, $pendingDeleteApproved] = $http('manager', 'POST', '/api.php?resource=plant-type-changes&farm=1&id=' . $pendingDeleteId, [
+        'decision' => 'approve',
+    ], $write);
+    [, $plantsAfterDeleteApprove] = $http('manager', 'GET', '/api.php?resource=plant-types&farm=1');
+    $deletedPlantStillThere = false;
+    foreach (is_array($plantsAfterDeleteApprove) ? $plantsAfterDeleteApprove : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $pendingPlantId) { $deletedPlantStillThere = true; break; }
+    }
+    [, $changesAfterApprove] = $http('manager', 'GET', '/api.php?resource=plant-type-changes&farm=1');
+    $check(
+        'a pending plant delete applies after manager approval and leaves the queue empty',
+        $pendingDeleteStatus === 202 && ($pendingDelete['change']['action'] ?? '') === 'delete'
+            && $pendingDeleteApproveStatus === 200 && ($pendingDeleteApproved['approved'] ?? false) === true
+            && !$deletedPlantStillThere && is_array($changesAfterApprove) && count($changesAfterApprove) === 0,
+        "delete {$pendingDeleteStatus}, approve {$pendingDeleteApproveStatus}, still there " . ($deletedPlantStillThere ? 'yes' : 'no')
+            . ', queue ' . json_encode($changesAfterApprove),
     );
 
     /* -------------------- backup restore keeps parent links ----------------- */

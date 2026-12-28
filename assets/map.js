@@ -17,6 +17,9 @@ import {
   gateLabel,
   perimeterFractionNear,
   shapeCheck,
+  circlePoints,
+  circleRadiusMetres,
+  isTreeFeature,
 } from './geo.js';
 
 const TILE = 256;
@@ -27,6 +30,7 @@ const WHEEL_ZOOM_COOLDOWN = 220;
 const GRID_MAX_MPP = 0.12;
 const VEIL_MAX_MPP = 0.04;
 const GATE_HANDLE_RADIUS = 7;
+const TREE_HANDLE_RADIUS = 10;
 const LABEL_PHOTO = 32;
 const LABEL_PHOTO_PAD = 4;
 const LABEL_PHOTO_GAP = 6;
@@ -455,14 +459,58 @@ export class MapEngine {
   /** The selected features that show point handles in the edit tool. */
   handleIds() {
     if (this.state.tool !== 'edit') return [];
-    if (this.state.selectedFeatureId !== null) return [this.state.selectedFeatureId];
-    return this.state.selectedFeatureIds.length > 1 ? [...this.state.selectedFeatureIds] : [];
+    const ids = this.state.selectedFeatureId !== null
+      ? [this.state.selectedFeatureId]
+      : (this.state.selectedFeatureIds.length > 1 ? [...this.state.selectedFeatureIds] : []);
+    return ids.filter((id) => {
+      const feature = this.state.features.find((item) => item.id === id);
+      return !isTreeFeature(feature);
+    });
   }
 
   /** The points to draw for a feature's handles, including a live drag. */
   handlePoints(feature) {
     if (this.liveGeometry && feature.id === this.activeFeatureId()) return this.liveGeometry;
     return feature.points;
+  }
+
+  /** The selected tree or shrub with one round resize handle, or null. */
+  treeResizeTarget() {
+    if (this.state.tool !== 'edit' || this.state.removingVertex || this.state.groupPick) return null;
+    if (this.placing || this.rect || this.measure.length) return null;
+    let feature = null;
+    if (this.state.selectedFeatureId !== null) {
+      feature = this.state.features.find((item) => item.id === this.state.selectedFeatureId) || null;
+    } else if (this.state.selectedFeatureIds.length === 1) {
+      feature = this.state.features.find((item) => item.id === this.state.selectedFeatureIds[0]) || null;
+    }
+    if (!isTreeFeature(feature) || !feature.points || feature.points.length < 3) return null;
+    return { feature, points: this.handlePoints(feature) };
+  }
+
+  /** The screen place of the tree or shrub resize handle, on the east edge of the canopy. */
+  treeResizeHandle(points) {
+    const centre = polygonCentroid(points);
+    const centreScreen = this.toScreen(centre);
+    const radius = circleRadiusMetres(points);
+    const cosLat = Math.max(Math.cos((centre[0] * Math.PI) / 180), 0.01);
+    const east = this.toScreen([centre[0], centre[1] + radius / (111320 * cosLat)]);
+    return {
+      x: east.x,
+      y: centreScreen.y,
+      centre,
+      centreScreen,
+      radiusMetres: radius,
+    };
+  }
+
+  /** The tree or shrub resize handle under the pointer, if any. */
+  treeResizeHandleAt(x, y, reach = 16) {
+    const target = this.treeResizeTarget();
+    if (!target) return null;
+    const handle = this.treeResizeHandle(target.points);
+    if (Math.hypot(handle.x - x, handle.y - y) >= reach) return null;
+    return { ...handle, featureId: target.feature.id, points: target.points };
   }
 
   /** Other visible shapes with a corner at each point, within 5 cm. */
@@ -1941,6 +1989,35 @@ export class MapEngine {
       });
       ctx.restore();
     });
+
+    // A tree or shrub has one round resize handle on the edge of its canopy.
+    const treeResize = this.treeResizeTarget();
+    if (treeResize) {
+      const handle = this.treeResizeHandle(treeResize.points);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(handle.x, handle.y, TREE_HANDLE_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.vertexFill;
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = this.palette.accent;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(handle.x - 4.5, handle.y + 3);
+      ctx.lineTo(handle.x + 4.5, handle.y - 3);
+      ctx.moveTo(handle.x - 4.5, handle.y - 3);
+      ctx.lineTo(handle.x - 1.5, handle.y - 3);
+      ctx.moveTo(handle.x - 4.5, handle.y - 3);
+      ctx.lineTo(handle.x - 4.5, handle.y);
+      ctx.moveTo(handle.x + 4.5, handle.y + 3);
+      ctx.lineTo(handle.x + 1.5, handle.y + 3);
+      ctx.moveTo(handle.x + 4.5, handle.y + 3);
+      ctx.lineTo(handle.x + 4.5, handle.y);
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+
   }
 
 
@@ -3300,6 +3377,27 @@ export class MapEngine {
       return;
     }
 
+    const treeResizeHit = event.button === 0 ? this.treeResizeHandleAt(x, y, touch ? 30 : 18) : null;
+    if (treeResizeHit) {
+      this.cancelLongPress();
+      this.syncLiveGeometry();
+      this.setSelectedVertices([]);
+      this.drag = {
+        type: 'tree-resize',
+        featureId: treeResizeHit.featureId,
+        centre: treeResizeHit.centre,
+        startPoints: treeResizeHit.points.map((point) => [point[0], point[1]]),
+        startX: x,
+        startY: y,
+        moved: false,
+      };
+      this.snapMark = null;
+      this.guide = null;
+      this.canvas.style.cursor = 'grabbing';
+      this.requestDraw();
+      return;
+    }
+
     // A point or edge in work wins over a gate, so a point can sit at a gate.
     const vertexHit = event.button === 0 ? this.handleAt(x, y, touch ? 20 : 11) : null;
     let gateHit = event.button === 0 && this.tapVertex === null
@@ -3647,6 +3745,22 @@ export class MapEngine {
       return;
     }
 
+    if (this.drag.type === 'tree-resize') {
+      const drag = this.drag;
+      const target = this.latLngAt(x, y);
+      const cosLat = Math.max(Math.cos((drag.centre[0] * Math.PI) / 180), 0.01);
+      const north = (target[0] - drag.centre[0]) * 110574;
+      const east = (target[1] - drag.centre[1]) * 111320 * cosLat;
+      const radius = clamp(Math.hypot(north, east), 0.25, 250);
+      this.liveGeometry = circlePoints(drag.centre[0], drag.centre[1], radius, drag.startPoints.length || 24);
+      if (Math.hypot(x - drag.startX, y - drag.startY) > 1) drag.moved = true;
+      this.snapMark = null;
+      this.guide = null;
+      this.pointer = target;
+      this.requestDraw();
+      return;
+    }
+
     if (this.drag.type === 'vertex') {
       if (!this.liveGeometry) return;
       const nextPoint = this.latLngAt(x, y);
@@ -3748,6 +3862,19 @@ export class MapEngine {
       this.requestDraw();
       if (moved) {
         this.cb.onGateMoved?.({ featureId: drag.featureId, index: drag.index, at: moved.at });
+      }
+      this.refreshHoverAt(x, y);
+      return;
+    }
+
+    if (drag.type === 'tree-resize') {
+      const points = this.liveGeometry ? this.liveGeometry.map((point) => [point[0], point[1]]) : null;
+      this.snapMark = null;
+      this.guide = null;
+      this.updateCursor();
+      this.requestDraw();
+      if (drag.moved && points) {
+        this.cb.onFeatureGeometry?.(drag.featureId, points, 'tree-resize');
       }
       this.refreshHoverAt(x, y);
       return;

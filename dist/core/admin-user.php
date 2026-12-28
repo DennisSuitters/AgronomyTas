@@ -56,6 +56,7 @@ $values = [
     'notify' => $editing['notify'] ?? [],
     'active' => $editing['active'] ?? true,
     'two_factor' => $editing['two_factor'] ?? false,
+    'can_manage_plants' => $editing['can_manage_plants'] ?? false,
 ];
 $farms = [];
 try {
@@ -79,6 +80,7 @@ if ($isPost) {
         'notify' => isset($_POST['notify']) && is_array($_POST['notify']) ? $_POST['notify'] : [],
         'active' => isset($_POST['active']) && (string) $_POST['active'] === '1',
         'two_factor' => isset($_POST['two_factor']) && (string) $_POST['two_factor'] === '1',
+        'can_manage_plants' => isset($_POST['can_manage_plants']) && (string) $_POST['can_manage_plants'] === '1',
     ];
     $postedFarms = $canManageFarms ? FarmAccounts::normalizeFarms($values['farms']) : [];
     $effectiveFarms = FarmAccounts::normalizeFarms($values['farms']);
@@ -124,6 +126,7 @@ if ($isPost) {
                     'notify' => $values['notify'],
                     'active' => $values['active'],
                     'two_factor' => $values['two_factor'],
+                    'can_manage_plants' => $values['can_manage_plants'],
                 ]);
                 $store->audit((string) $user['username'], 'user_created', 'Created user ' . $created['username'], 0, FarmRuntime::clientIp());
                 FarmRuntime::flash('ok', 'User ' . $created['username'] . ' was created.', 'users');
@@ -178,6 +181,7 @@ if ($isPost) {
                     'notify' => $values['notify'],
                     'active' => $values['active'],
                     'two_factor' => $values['two_factor'],
+                    'can_manage_plants' => $values['can_manage_plants'],
                 ];
                 if ($password !== '') {
                     $data['password'] = $password;
@@ -351,6 +355,12 @@ FarmPage::begin($editing === null ? 'Add user' : 'Edit ' . $editing['username'],
             <input type="checkbox" name="two_factor" value="1"<?= $values['two_factor'] ? ' checked' : '' ?>>
             <span>Require an email code when this user signs in</span>
             <small>The server must be able to send email for the code to arrive.</small>
+        </label>
+        <input type="hidden" name="can_manage_plants" value="0">
+        <label class="checkbox-field">
+            <input type="checkbox" name="can_manage_plants" value="1"<?= $values['can_manage_plants'] ? ' checked' : '' ?>>
+            <span>Allow this user to manage plants</span>
+            <small>Plant changes by this user wait for a manager to approve them before they apply.</small>
         </label>
         <div class="actions">
             <button type="submit" class="btn"><?= $editing === null ? 'Create user' : 'Save user' ?></button>

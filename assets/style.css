@@ -3901,6 +3901,10 @@ dialog.aurorabox .fe-ab-panel .ab-close.ab-in-panel:focus-visible {
 .fe-app.is-readonly .fe-form input,
 .fe-app.is-readonly .fe-form select,
 .fe-app.is-readonly .fe-form textarea { pointer-events: none; opacity: 0.78; }
+.fe-app.is-readonly .fe-plant-form .fe-form-actions { display: flex !important; }
+.fe-app.is-readonly .fe-plant-form input,
+.fe-app.is-readonly .fe-plant-form select,
+.fe-app.is-readonly .fe-plant-form textarea { pointer-events: auto; opacity: 1; }
 .fe-app.is-readonly .fe-quick-actions [data-action="offline"] { display: none; }
 
 @media (max-width: 700px) {
@@ -5238,3 +5242,43 @@ body[data-theme="hc"] .fe-due-alert { background: #000; color: #fff; border: 1px
   padding: 20px;
 }
 .fe-page-mode .fe-report-card { max-width: 980px; }
+
+/* Plants page */
+.fe-plant-dialog { width: min(760px, calc(100vw - 32px)); }
+.fe-plant-dialog .fe-dialog-card { max-height: min(90vh, 820px); overflow-y: auto; padding-bottom: 0; }
+dialog.aurorabox[data-fe-modal="plant-dialog"] .ab-panel.fe-ab-panel {
+  width: min(760px, calc(100% - 24px));
+  max-width: min(760px, calc(100% - 24px));
+}
+dialog.aurorabox[data-fe-modal="plant-dialog"] .fe-dialog-card { padding-bottom: 0; }
+.fe-plant-dialog .fe-plant-form,
+dialog.aurorabox[data-fe-modal="plant-dialog"] .fe-plant-form { border-top: 0; margin-top: 0; padding-top: 0; }
+.fe-plant-dialog .fe-plant-form textarea,
+dialog.aurorabox[data-fe-modal="plant-dialog"] .fe-plant-form textarea { height: auto; min-height: 68px; font-family: inherit; font-size: 0.78125rem; line-height: 1.35; }
+.fe-plant-dialog .fe-form-actions,
+dialog.aurorabox[data-fe-modal="plant-dialog"] .fe-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  justify-content: flex-end;
+  padding: 10px 0 22px;
+  border-top: 1px solid var(--fe-line);
+  background: var(--fe-panel);
+}
+@media (max-width: 560px) {
+  .fe-plant-dialog .fe-form-row,
+  dialog.aurorabox[data-fe-modal="plant-dialog"] .fe-form-row {
+    grid-template-columns: 1fr;
+  }
+}
+.fe-plant-groups-block { margin: 12px 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft, transparent); }
+.fe-plant-group-add { align-items: end; margin-bottom: 8px; }
+.fe-plant-group-add .fe-field { flex: 1 1 220px; }
+.fe-plant-groups-list { display: grid; gap: 6px; }
+.fe-plant-group-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fe-plant-group-row input { flex: 1 1 180px; min-width: 120px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--field, #fff); color: inherit; font: inherit; }
+.fe-plant-row { align-items: flex-start; flex-wrap: wrap; gap: 0.5rem; }
+.fe-plant-main { flex: 1 1 220px; min-width: 0; }
+.fe-plant-meta { display: flex; flex-wrap: wrap; gap: 0.25rem 0.85rem; margin: 0.35rem 0 0; font-size: 0.8rem; opacity: 0.82; }
+.fe-plant-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-left: auto; }
+.fe-plant-form { border-top: 1px solid rgba(127, 127, 127, 0.25); margin-top: 0.75rem; padding-top: 0.75rem; }

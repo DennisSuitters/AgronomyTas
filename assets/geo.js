@@ -4,6 +4,7 @@ export const CATEGORIES = {
   pasture: { label: 'Pasture', color: '#8a9a5b', icon: 'pasture' },
   crop: { label: 'Crop', color: '#c9a227', icon: 'crop' },
   garden: { label: 'Garden', color: '#a47148', icon: 'garden' },
+  tree: { label: 'Tree or shrub', color: '#4f8a4b', icon: 'tree' },
   building: { label: 'Building', color: '#6b7280', icon: 'building' },
   road: { label: 'Road area', color: '#9096a1', icon: 'road' },
   fence: { label: 'Fence', color: '#b06a2c', icon: 'fence' },
@@ -29,45 +30,98 @@ export const ANIMAL_CATEGORIES = ['pasture', 'crop', 'garden', 'other'];
 
 export const CROP_GROUPS = [
   {
-    label: 'Crops',
+    key: 'crops', label: 'Crops',
     types: ['Grass', 'Clover', 'Lucerne', 'Oats', 'Wheat', 'Barley', 'Canola'],
   },
   {
-    label: 'Vegetables',
+    key: 'vegetables', label: 'Vegetables',
     types: [
       'Vegetables',
       'Beans',
+      'Beetroot',
+      'Broad beans',
       'Broccoli',
       'Cabbage',
+      'Capsicum',
       'Carrots',
+      'Cauliflower',
+      'Celery',
+      'Chilli',
       'Cucumber',
+      'Eggplant',
       'Garlic',
       'Herbs',
+      'Kale',
+      'Leek',
       'Lettuce',
       'Onions',
       'Peas',
       'Potatoes',
       'Pumpkin',
+      'Radish',
+      'Rocket',
       'Spinach',
+      'Spring onion',
       'Sweet corn',
+      'Sweet potato',
       'Tomatoes',
+      'Turnip',
       'Zucchini',
     ],
   },
   {
-    label: 'Fruit',
+    key: 'herbs', label: 'Herbs',
+    types: [
+      'Basil', 'Chives', 'Coriander', 'Dill', 'Lemongrass', 'Marjoram',
+      'Mint', 'Oregano', 'Parsley', 'Rosemary', 'Sage', 'Thyme',
+    ],
+  },
+  {
+    key: 'fruit', label: 'Fruit',
     types: [
       'Fruit trees',
       'Apples',
+      'Apricots',
+      'Avocado',
+      'Blackberries',
       'Blueberries',
       'Cherries',
+      'Figs',
       'Grapes',
       'Lemons',
+      'Mango',
+      'Nectarines',
       'Oranges',
       'Peaches',
       'Pears',
       'Plums',
+      'Raspberries',
+      'Rhubarb',
       'Strawberries',
+    ],
+  },
+  {
+    key: 'flowers', label: 'Flowers and natives',
+    types: [
+      'Lavender', 'Marigold', 'Sunflower', 'Roses', 'Nasturtium',
+      'Tulips', 'Daffodils', 'Dahlias', 'Petunias', 'Geraniums', 'Begonias',
+      'Hydrangeas', 'Chrysanthemums', 'Poppies', 'Peonies', 'Irises',
+      'Camellias', 'Azaleas', 'Gardenias', 'Agapanthus', 'Ornamental grasses', 'Ferns',
+      'Grevillea', 'Kangaroo paw', 'Native shrubs', 'Tea tree', 'Wattles',
+    ],
+  },
+  {
+    key: 'trees-shrubs', label: 'Trees and shrubs',
+    types: [
+      'Trees', 'Shrubs', 'Ornamental trees', 'Ornamental shrubs', 'Hedges',
+      'Maple', 'Birch', 'Magnolia', 'Crepe myrtle', 'Bottlebrush', 'Frangipani',
+      'Olive', 'Boxwood', 'Photinia', 'Viburnum', 'Nandina', 'Loropetalum', 'Hebe',
+    ],
+  },
+  {
+    key: 'cover-crops', label: 'Cover crops',
+    types: [
+      'Buckwheat', 'Comfrey', 'Mustard', 'Rye', 'Vetch', 'Green manure',
     ],
   },
 ];
@@ -138,6 +192,36 @@ export function polylineLengthM(points) {
     total += EARTH_RADIUS * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
   }
   return total;
+}
+
+export function circlePoints(lat, lng, radiusMetres, steps = 24) {
+  const radius = Math.max(0.05, Number(radiusMetres) || 0);
+  const count = Math.max(8, Math.min(64, Math.round(Number(steps) || 24)));
+  const cosLat = Math.max(Math.cos((lat * Math.PI) / 180), 0.01);
+  const dLat = radius / (EARTH_RADIUS * Math.PI / 180);
+  const dLng = radius / (EARTH_RADIUS * Math.PI / 180 * cosLat);
+  return Array.from({ length: count }, (_, index) => {
+    const angle = (index / count) * Math.PI * 2;
+    return [lat + Math.cos(angle) * dLat, lng + Math.sin(angle) * dLng];
+  });
+}
+
+/** Mean radius in metres of a tree or shrub canopy from its points. */
+export function circleRadiusMetres(points) {
+  if (!Array.isArray(points) || points.length < 3) return 0;
+  const [lat, lng] = polygonCentroid(points);
+  const cosLat = Math.max(Math.cos((lat * Math.PI) / 180), 0.01);
+  let total = 0;
+  for (const point of points) {
+    const north = (Number(point[0]) - lat) * (EARTH_RADIUS * Math.PI / 180);
+    const east = (Number(point[1]) - lng) * (EARTH_RADIUS * Math.PI / 180 * cosLat);
+    total += Math.hypot(north, east);
+  }
+  return total / points.length;
+}
+
+export function isTreeFeature(feature) {
+  return Boolean(feature) && feature.category === 'tree' && feature.geometry_type !== 'line';
 }
 
 export function polygonCentroid(points) {
@@ -313,6 +397,9 @@ export function featureDetail(feature) {
     feature.water_supply_type || '',
   ].filter(Boolean);
   const water = watering.length ? ` · ${watering.join(' · ')}` : '';
+  if (feature.category === 'tree') {
+    return `Tree or shrub${feature.crop_type ? ` · ${feature.crop_type}` : ''} · ${formatAreaAuto(feature.area_sqm)}`;
+  }
   if (feature.category === 'crop') {
     return `Crop${feature.crop_type ? ` · ${feature.crop_type}` : ''} · ${formatAreaAuto(feature.area_sqm)}${water}${fence}`;
   }

@@ -21,6 +21,7 @@ Files
   core/chemical-stock.php   Chemical stock page
   core/feed-stock.php   Feed stock page
   core/rainfall.php     Rainfall log page
+  core/plant-settings.php Plants page
   core/logout.php       Sign out
   .htaccess             Apache mod_rewrite rules for clean URLs and the gate
   farm-editor.js        Editor scripts, combined and minified

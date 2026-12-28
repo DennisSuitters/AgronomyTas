@@ -108,6 +108,7 @@ final class FarmPage
             <a href="<?= $base ?>account">Settings</a>
             <a href="<?= $base ?>reports">Reports</a>
             <a href="<?= $base ?>rainfall">Rainfall</a>
+            <a href="<?= $base ?>plants">Plants</a>
             <?php if (($user['role'] ?? '') === 'manager'): ?>
                 <a href="<?= $base ?>users">Users</a>
             <?php endif; ?>

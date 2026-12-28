@@ -2,6 +2,7 @@ const CATEGORY_COLORS = {
   pasture: '#8a9a5b',
   crop: '#c9a227',
   garden: '#a47148',
+  tree: '#4f8a4b',
   building: '#6b7280',
   road: '#9096a1',
   fence: '#b06a2c',
@@ -87,7 +88,7 @@ export function featuresToKml(features, farmName) {
       const line = isLine(feature);
       const details = [
         `Category: ${feature.category || (line ? 'fence' : 'other')}`,
-        feature.crop_type ? `Crop or garden type: ${feature.crop_type}` : '',
+        feature.crop_type ? `Crop, garden or tree type: ${feature.crop_type}` : '',
         feature.fence_type ? `Fence type: ${feature.fence_type}` : '',
         feature.notes ? `Notes: ${feature.notes}` : '',
       ].filter(Boolean);
@@ -231,7 +232,7 @@ export function parseGeoJsonFeatures(text) {
     features.push({
       name: name.slice(0, 120),
       category,
-      crop_type: ['crop', 'garden'].includes(category)
+      crop_type: ['crop', 'garden', 'tree'].includes(category)
         ? String(properties.crop_type ?? '').trim().slice(0, 60)
         : '',
       fence_type: String(properties.fence_type ?? '').trim().slice(0, 60),
