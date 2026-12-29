@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gate and pest follow-ups browser check</title>
+<!--
+  Focused browser check for the ten gate and pest follow-ups:
+  chemical stock subtraction and restore, editable gate inspection report save,
+  service task date update, multiple pest photos, pest pressure trends, chemical
+  presets, bulk pest update, pest filters and overdue checks, gate search and
+  gate connections with a fence line and side labels.
+  Run: bin/check-all.sh browser:gate-pest-followups.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>
+html,body{height:100%;margin:0}#farm{height:1000px}
+#stock-host{position:fixed;left:0;top:0;width:900px;height:800px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}
+</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Follow-up farm" data-storage-key="check-gate-pest-followups"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 10000) => {
+  const start = Date.now();
+  let lastError = null;
+  while (Date.now() - start < ms) {
+    try {
+      const value = fn();
+      if (value) return value;
+    } catch (error) { lastError = error; }
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label + (lastError ? ' :: ' + lastError.message : ''));
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const today = new Date().toISOString().slice(0, 10);
+const addDays = (iso, days) => {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+function box(lat, lng, widthM, heightM) {
+  const dLat = heightM / 110574;
+  const dLng = widthM / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function areaSqm(points) {
+  const [lat0, lng0] = points[0];
+  const xy = points.map(([lat, lng]) => [(lng - lng0) * perLng(lat0), (lat - lat0) * 110574]);
+  let sum = 0;
+  for (let i = 0; i < xy.length; i += 1) {
+    const [x1, y1] = xy[i];
+    const [x2, y2] = xy[(i + 1) % xy.length];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum / 2);
+}
+const gate = (extra = {}) => ({
+  id: 'g-' + Math.random().toString(36).slice(2, 7), at: 0.05, width: 2.4,
+  swing: 'in', hinge: 'left', name: '', notes: '', gate_type: '', hinge_type: '',
+  lock_type: '', condition: 'Good', condition_log: [], service_on: '', service_days: 30,
+  ...extra,
+});
+const makeFeature = (id, name, category, lat, lng, width, height, gates = []) => {
+  const points = box(lat, lng, width, height);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    fence_type: '', color: '#8a9a5b', notes: '', points, gates,
+    area_sqm: areaSqm(points), length_m: 0, svg: '', version: 1,
+    created_at: '', updated_at: '',
+  };
+};
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const pngBytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), (char) => char.charCodeAt(0));
+
+const features = [
+  makeFeature(1, 'North pasture', 'pasture', -37.65, 144.75, 40, 30, [
+    gate({ id: 'g-yard', at: 0.05, name: 'Yard gate', gate_type: 'Stock', lock_type: 'Chain and padlock', notes: 'Main access' }),
+    gate({ id: 'g-back', at: 0.25, name: 'Back gate', gate_type: 'Vehicle' }),
+  ]),
+  makeFeature(2, 'Home crop', 'crop', -37.65 - 20 / 110574, 144.75, 20, 20),
+  {
+    id: 3, farm_id: 1, name: 'Lane fence', category: 'fence', geometry_type: 'line',
+    crop_type: '', fence_type: 'Ringlock', color: '#8a9a5b', notes: '',
+    points: [[-37.65, 144.75 + 5 / perLng(-37.65)], [-37.65, 144.75 + 9 / perLng(-37.65)]],
+    gates: [], area_sqm: 0, length_m: 4, svg: '', version: 1,
+    created_at: '', updated_at: '',
+  },
+];
+const farms = [{
+  id: 1, name: 'Follow-up farm', area_unit: 'sqm', distance_unit: 'm',
+  label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [],
+  version: 1, created_at: '', feature_count: 3, animal_count: 0,
+}];
+
+const d20 = addDays(today, -20);
+const d15 = addDays(today, -15);
+const d10 = addDays(today, -10);
+const d05 = addDays(today, -5);
+const d02 = addDays(today, -2);
+const records = [
+  { id: 101, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue', record_date: d20, note: 'Scotch thistle first', issue_type: 'Weed', severity: 'medium', issue_status: 'open', pest_name: 'Scotch thistle', affected_pct: 10, pest_count: 5, product: '', chemical_id: null, chemical_qty: 0, rate: '', follow_up_on: null, version: 1, created_at: d20 },
+  { id: 102, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue', record_date: d10, note: 'Scotch thistle later', issue_type: 'Weed', severity: 'high', issue_status: 'open', pest_name: 'Scotch thistle', affected_pct: 20, pest_count: 8, product: '', chemical_id: null, chemical_qty: 0, rate: '', follow_up_on: null, version: 1, created_at: d10 },
+  { id: 103, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue', record_date: d20, note: 'Blackberry first', issue_type: 'Weed', severity: 'high', issue_status: 'open', pest_name: 'Blackberry', affected_pct: 30, pest_count: null, product: 'Preset spray', chemical_id: 9, chemical_qty: 0, rate: '2 L/ha', follow_up_on: null, version: 1, created_at: d20 },
+  { id: 104, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue', record_date: d05, note: 'Blackberry later', issue_type: 'Weed', severity: 'low', issue_status: 'resolved', pest_name: 'Blackberry', affected_pct: 12, pest_count: null, product: 'Preset spray', chemical_id: 9, chemical_qty: 0, rate: '2 L/ha', follow_up_on: null, version: 1, created_at: d05 },
+  { id: 105, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue', record_date: d20, note: 'Gorse first', issue_type: 'Invasive weed', severity: 'medium', issue_status: 'open', pest_name: 'Gorse', affected_pct: null, pest_count: 4, product: '', chemical_id: null, chemical_qty: 0, rate: '', follow_up_on: null, version: 1, created_at: d20 },
+  { id: 106, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue', record_date: d05, note: 'Gorse later', issue_type: 'Invasive weed', severity: 'medium', issue_status: 'open', pest_name: 'Gorse', affected_pct: null, pest_count: 4, product: '', chemical_id: null, chemical_qty: 0, rate: '', follow_up_on: null, version: 1, created_at: d05 },
+  { id: 107, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue', record_date: d15, note: 'Rabbits at the fence', issue_type: 'Animal pest', severity: 'high', issue_status: 'open', pest_name: 'Rabbit', affected_pct: null, pest_count: 3, product: '', chemical_id: null, chemical_qty: 0, rate: '', follow_up_on: '2020-01-01', version: 1, created_at: d15 },
+];
+const recordPhotos = new Map([
+  [101, [
+    { id: 301, caption: 'Before treatment', data_url: pixel, thumb_url: pixel },
+    { id: 302, caption: 'After treatment', data_url: pixel, thumb_url: pixel },
+  ]],
+]);
+let nextRecordId = 1000;
+let nextPhotoId = 400;
+let nextChemicalId = 200;
+let nextReminderId = 600;
+const chemicals = [
+  { id: 9, farm_id: 1, name: 'Preset spray', active_ingredient: 'Metsulfuron', batch: '', quantity: 10, unit: 'L', low_level: 0, expiry_on: null, note: '', default_rate: '2 L/ha', reentry_days: 3, withhold_days: 7, version: 1, created_at: '' },
+];
+const reminders = [
+  { id: 501, farm_id: 1, title: 'Service Yard gate: North pasture', kind: 'maintenance', due_on: today, note: 'Gate service', done: false, repeat_days: null, entity_type: 'feature', entity_id: 1, assignee: '', done_by: '', done_at: null, version: 1, created_at: today },
+];
+const uploadedPhotos = [];
+const calls = [];
+const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json', ...headers },
+});
+const adjustStock = (id, delta) => {
+  const row = chemicals.find((item) => Number(item.id) === Number(id));
+  if (!row) return;
+  row.quantity = Math.round(Math.max(0, Number(row.quantity) + delta) * 1000) / 1000;
+  row.version = (row.version || 1) + 1;
+};
+const recordOut = (row) => ({
+  ...row,
+  photo_thumb: (recordPhotos.get(Number(row.id)) || []).at(-1)?.thumb_url || row.photo_thumb || '',
+  photos: recordPhotos.get(Number(row.id)) || [],
+});
+
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const id = Number(url.searchParams.get('id')) || 0;
+  const body = init.body ? JSON.parse(init.body) : null;
+  const params = Object.fromEntries(url.searchParams.entries());
+  if (resource !== 'changes') calls.push({ resource, method, id, params, body });
+
+  if (resource === 'auth') {
+    return json({ mode: 'login', user: { username: 'check', name: 'Check Manager', role: 'manager', farms: '*', theme: 'light' } });
+  }
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const feature = features.find((item) => Number(item.id) === id);
+      if (!feature) return json({ error: 'Area not found.' }, 404);
+      Object.assign(feature, body);
+      delete feature.base_version;
+      feature.version = (feature.version || 1) + 1;
+      return json(feature);
+    }
+    return json(features);
+  }
+  if (resource === 'records') {
+    if (method === 'POST') {
+      const feature = features.find((item) => Number(item.id) === Number(body.feature_id));
+      const created = {
+        id: nextRecordId += 1, farm_id: 1, feature_id: body.feature_id,
+        feature_name: feature?.name || '', note: '', product: '', rate: '',
+        issue_type: '', severity: '', issue_status: '', lat: null, lng: null,
+        affected_pct: null, pest_count: null, follow_up_on: null,
+        photo_thumb: '', version: 1, created_at: today, ...body,
+      };
+      records.unshift(created);
+      if (created.chemical_id && Number(created.chemical_qty) > 0) adjustStock(created.chemical_id, -Number(created.chemical_qty));
+      return json(recordOut(created), 201);
+    }
+    if (method === 'PATCH') {
+      const row = records.find((item) => Number(item.id) === id);
+      if (!row) return json({ error: 'Record not found.' }, 404);
+      const oldChemical = row.chemical_id;
+      const oldQty = Number(row.chemical_qty) || 0;
+      Object.assign(row, body);
+      delete row.base_version;
+      row.version = (row.version || 1) + 1;
+      if (oldChemical) adjustStock(oldChemical, oldQty);
+      if (row.chemical_id) adjustStock(row.chemical_id, -(Number(row.chemical_qty) || 0));
+      return json(recordOut(row));
+    }
+    if (method === 'DELETE') {
+      const index = records.findIndex((item) => Number(item.id) === id);
+      if (index >= 0) {
+        const row = records[index];
+        if (row.chemical_id) adjustStock(row.chemical_id, Number(row.chemical_qty) || 0);
+        recordPhotos.delete(id);
+        records.splice(index, 1);
+      }
+      return json({ ok: true });
+    }
+    if (params.suggestions) return json(['Scotch thistle', 'Blackberry', 'Gorse', 'Rabbit']);
+    if (params.issues) return json(records.filter((row) => row.kind === 'issue' && row.issue_status !== 'resolved').map(recordOut));
+    if (params.withholding) return json([]);
+    if (params.feature) return json(records.filter((row) => Number(row.feature_id) === Number(params.feature)).map(recordOut));
+    return json(records.map(recordOut));
+  }
+  if (resource === 'chemicals') {
+    if (method === 'POST') {
+      const created = {
+        id: nextChemicalId += 1, farm_id: 1, active_ingredient: '', batch: '',
+        low_level: 0, expiry_on: null, note: '', default_rate: '', reentry_days: null,
+        withhold_days: null, unit: 'L', version: 1, created_at: '', ...body,
+      };
+      chemicals.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const row = chemicals.find((item) => Number(item.id) === id);
+      if (!row) return json({ error: 'Chemical not found.' }, 404);
+      Object.assign(row, body);
+      delete row.base_version;
+      row.version = (row.version || 1) + 1;
+      return json(row);
+    }
+    return json(chemicals);
+  }
+  if (resource === 'photos') {
+    if (method === 'POST') {
+      const photo = { id: nextPhotoId += 1, farm_id: 1, version: 1, created_at: today, ...body };
+      uploadedPhotos.push(photo);
+      if (photo.entity_type === 'record') {
+        const list = recordPhotos.get(Number(photo.entity_id)) || [];
+        list.push({ id: photo.id, caption: photo.caption || '', data_url: photo.data_url, thumb_url: photo.thumb_url || photo.data_url });
+        recordPhotos.set(Number(photo.entity_id), list);
+      }
+      return json(photo, 201);
+    }
+    if (params.entity_type === 'feature') {
+      return json(uploadedPhotos.filter((photo) => photo.entity_type === 'feature'));
+    }
+    return json(uploadedPhotos);
+  }
+  if (resource === 'reminders') {
+    if (method === 'POST') {
+      const created = {
+        id: nextReminderId += 1, farm_id: 1, done: false, version: 1,
+        assignee: '', done_by: '', done_at: null, repeat_days: null,
+        entity_type: '', entity_id: null, created_at: today, ...body,
+      };
+      reminders.push(created);
+      return json(created, 201);
+    }
+    if (method === 'PATCH') {
+      const row = reminders.find((item) => Number(item.id) === id);
+      if (!row) return json({ error: 'Reminder not found.' }, 404);
+      Object.assign(row, body);
+      delete row.base_version;
+      row.version = (row.version || 1) + 1;
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      const index = reminders.findIndex((item) => Number(item.id) === id);
+      if (index >= 0) reminders.splice(index, 1);
+      return json({ ok: true });
+    }
+    return json(reminders);
+  }
+  if (resource === 'history') return json([]);
+  if (resource === 'backup') return json({ snapshots: [], automatic: {}, migration: { schema_version: 46, target_version: 46 } });
+  if (resource === 'weather-settings') return json({ configured: false });
+  if (['livestock', 'trash', 'garden-plantings', 'garden-harvests', 'irrigation-zones', 'edit-locks', 'plant-types', 'plant-groups', 'animal-records', 'rainfall', 'treatment-rules', 'api-tokens', 'webhooks', 'feed-stock'].includes(resource)) return json([]);
+  return json({});
+};
+
+let copiedText = '';
+Object.defineProperty(navigator, 'clipboard', {
+  configurable: true,
+  value: { writeText: async (text) => { copiedText = text; } },
+});
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + (event.reason?.message || event.reason)));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const clearKeys = (prefix) => {
+  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+    const key = localStorage.key(index);
+    if (key && key.startsWith(prefix)) localStorage.removeItem(key);
+  }
+};
+
+(async () => {
+  try {
+    clearKeys('check-gate-pest-followups');
+    const featureIds = () => [...document.querySelectorAll('[data-pest-block] [data-pest-bulk]')]
+      .map((box) => Number(box.dataset.pestBulk)).sort((a, b) => a - b).join(',');
+
+    /* Chemical stock presets and stock form. */
+    const stockHost = document.createElement('div');
+    stockHost.id = 'stock-host';
+    stockHost.innerHTML = '<div data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Follow-up farm" data-storage-key="check-gate-pest-followups-stock" data-page="chemical-stock"></div>';
+    document.body.appendChild(stockHost);
+    const stockEditor = createFarmEditor(stockHost.firstElementChild, { storageKey: 'check-gate-pest-followups-stock', page: 'chemical-stock' });
+    try {
+      const chemBox = await until(() => {
+        const box = stockHost.querySelector('[data-chemicals-box]');
+        return box && box.querySelector('[data-chemical-row="9"]') && box;
+      }, 'chemical stock page rows');
+      const rowText = chemBox.querySelector('[data-chemical-row="9"]').textContent || '';
+      check('the chemical stock page shows treatment presets',
+        /Preset spray/.test(rowText) && /rate 2 L\/ha/.test(rowText)
+          && /re-entry 3d/.test(rowText) && /withhold 7d/.test(rowText),
+        rowText.slice(0, 200));
+      click(chemBox.querySelector('[data-open-stock-form="chemical"]'));
+      const chemForm = await until(() => document.querySelector('dialog.aurorabox[open] form[data-form="chemical"]'), 'chemical form modal');
+      check('the chemical form has default rate, re-entry days and withholding days fields',
+        Boolean(chemForm.querySelector('[name="default_rate"]'))
+          && Boolean(chemForm.querySelector('[name="reentry_days"]'))
+          && Boolean(chemForm.querySelector('[name="withhold_days"]')));
+      chemForm.querySelector('[name="name"]').value = 'Preset tank mix';
+      chemForm.querySelector('[name="quantity"]').value = '4';
+      chemForm.querySelector('[name="default_rate"]').value = '1.5 L/ha';
+      chemForm.querySelector('[name="reentry_days"]').value = '2';
+      chemForm.querySelector('[name="withhold_days"]').value = '5';
+      chemForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      const chemPost = await until(() => calls.find((call) => call.resource === 'chemicals' && call.method === 'POST'), 'chemical post');
+      check('saving a chemical sends the treatment presets',
+        chemPost.body.default_rate === '1.5 L/ha' && Number(chemPost.body.reentry_days) === 2
+          && Number(chemPost.body.withhold_days) === 5,
+        JSON.stringify(chemPost.body));
+      await until(() => [...stockHost.querySelectorAll('[data-chemical-row]')]
+        .some((row) => /Preset tank mix/.test(row.textContent || '') && /rate 1\.5 L\/ha/.test(row.textContent || '')), 'new preset row');
+    } finally {
+      stockEditor.destroy?.();
+      stockHost.remove();
+      clearKeys('check-gate-pest-followups-stock');
+    }
+
+    /* Main map editor. */
+    const editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 3, 'feature list');
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'pasture row'));
+    const pestBlock = await until(() => document.querySelector('[data-pest-block]'), 'pest block');
+
+    /* Pressure trends. */
+    const pressureBox = await until(() => document.querySelector('[data-pest-pressure]'), 'pest pressure');
+    const pressureRows = [...pressureBox.querySelectorAll('[data-pest-pressure-row]')];
+    const trendOf = (name) => pressureRows.find((row) => (row.textContent || '').includes(name))?.textContent || '';
+    check('pest pressure history shows rising, falling and steady trends',
+      /Scotch thistle/.test(trendOf('Scotch thistle')) && /Rising/.test(trendOf('Scotch thistle'))
+        && /Blackberry/.test(trendOf('Blackberry')) && /Falling/.test(trendOf('Blackberry'))
+        && /Gorse/.test(trendOf('Gorse')) && /Steady/.test(trendOf('Gorse')),
+      pressureBox.textContent.slice(0, 300));
+
+    /* Overdue pest checks. */
+    const overdue = await until(() => document.querySelector('[data-pest-overdue]'), 'overdue pest checks');
+    check('an overdue pest check shows its pest name and date',
+      /Overdue pest checks/.test(overdue.textContent || '') && /Rabbit \(2020-01-01\)/.test(overdue.textContent || ''),
+      overdue.textContent);
+
+    /* Multiple pest photos. */
+    const row101 = await until(() => document.querySelector('[data-pest-bulk="101"]')?.closest('li'), 'pest row 101');
+    check('a pest record with two photos shows both photos',
+      row101.querySelectorAll('[data-record-photos] img').length === 2,
+      row101.innerHTML.slice(0, 200));
+    const issuePhoto = await until(() => document.querySelector('[data-issue-photo="101"]'), 'issue photo input');
+    const photoTransfer = new DataTransfer();
+    photoTransfer.items.add(new File([pngBytes], 'third.png', { type: 'image/png' }));
+    issuePhoto.files = photoTransfer.files;
+    issuePhoto.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => document.querySelector('[data-pest-bulk="101"]')?.closest('li')?.querySelectorAll('[data-record-photos] img').length === 3, 'third pest photo');
+    check('adding a pest photo keeps the earlier photos and shows the new one',
+      calls.some((call) => call.resource === 'photos' && call.method === 'POST'
+        && call.body?.entity_type === 'record' && Number(call.body?.entity_id) === 101),
+      JSON.stringify(calls.filter((call) => call.resource === 'photos').map((call) => call.body?.entity_type)));
+
+    /* Pest filters. */
+    const setPestFilters = async (values = {}) => {
+      const all = { query: '', severity: '', status: '', treatment: '', followUp: '', ...values };
+      for (const [name, value] of Object.entries(all)) {
+        const control = document.querySelector(`[data-pest-filter="${name}"]`);
+        if (control && control.value !== value) {
+          change(control, value);
+          await wait(30);
+        }
+      }
+      return featureIds();
+    };
+    check('the pest name filter keeps matching records only',
+      await setPestFilters({ query: 'Blackberry' }) === '103,104', await setPestFilters({ query: 'Blackberry' }));
+    check('the pest severity filter keeps matching records only',
+      await setPestFilters({ severity: 'high' }) === '102,103,107', await setPestFilters({ severity: 'high' }));
+    check('the pest status filter keeps resolved records only',
+      await setPestFilters({ status: 'resolved' }) === '104', await setPestFilters({ status: 'resolved' }));
+    check('the pest treatment filters split treated and untreated records',
+      await setPestFilters({ treatment: 'yes' }) === '103,104'
+        && await setPestFilters({ treatment: 'no' }) === '101,102,105,106,107',
+      await setPestFilters({ treatment: 'no' }));
+    check('the pest follow-up filter keeps overdue records only',
+      await setPestFilters({ followUp: 'overdue' }) === '107', await setPestFilters({ followUp: 'overdue' }));
+    check('clearing the pest filters shows all pest records',
+      await setPestFilters() === '101,102,103,104,105,106,107', await setPestFilters());
+
+    /* Bulk pest update. */
+    for (const id of [105, 106]) {
+      const box = await until(() => document.querySelector(`[data-pest-bulk="${id}"]`), 'bulk pest box ' + id);
+      box.checked = true;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(30);
+    }
+    const bulkBar = await until(() => document.querySelector('[data-pest-bulk-bar]'), 'bulk pest bar');
+    bulkBar.querySelector('[data-pest-bulk-field="issue_status"]').value = 'in_progress';
+    bulkBar.querySelector('[data-pest-bulk-field="severity"]').value = 'high';
+    const bulkApply = await until(() => !bulkBar.querySelector('[data-pest-bulk-apply]')?.disabled && bulkBar.querySelector('[data-pest-bulk-apply]'), 'bulk pest apply');
+    click(bulkApply);
+    await until(() => [105, 106].every((id) => {
+      const row = records.find((item) => Number(item.id) === id);
+      return row?.issue_status === 'in_progress' && row?.severity === 'high';
+    }), 'bulk pest saved');
+    const bulkPatches = calls.filter((call) => call.resource === 'records' && call.method === 'PATCH'
+      && [105, 106].includes(Number(call.id)));
+    await until(() => [105, 106].every((id) => /in progress/.test(
+      document.querySelector(`[data-pest-bulk="${id}"]`)?.closest('li')?.textContent || '')), 'bulk pest rows');
+    check('bulk pest update changes status and severity on both selected records',
+      bulkPatches.length === 2
+        && bulkPatches.every((call) => call.body.issue_status === 'in_progress' && call.body.severity === 'high'),
+      JSON.stringify(bulkPatches.map((call) => [call.id, call.body])));
+
+    /* Chemical presets auto-fill and stock subtraction and restore. */
+    const pestForm = await until(() => document.querySelector('[data-pest-form]'), 'pest form');
+    change(pestForm.querySelector('select[name="chemical_id"]'), '9');
+    await wait(30);
+    check('choosing a chemical fills the preset product, rate and dates',
+      pestForm.querySelector('[name="product"]').value === 'Preset spray'
+        && pestForm.querySelector('[name="rate"]').value === '2 L/ha'
+        && pestForm.querySelector('[name="reentry_until"]').value === addDays(today, 3)
+        && pestForm.querySelector('[name="harvest_withhold_until"]').value === addDays(today, 7),
+      `${pestForm.querySelector('[name="rate"]').value} / ${pestForm.querySelector('[name="reentry_until"]').value} / ${pestForm.querySelector('[name="harvest_withhold_until"]').value}`);
+    change(pestForm.querySelector('select[name="issue_type"]'), 'Weed');
+    pestForm.querySelector('[name="note"]').value = 'New thistle by gate';
+    pestForm.querySelector('[name="pest_name"]').value = 'New thistle';
+    pestForm.querySelector('[name="chemical_qty"]').value = '1.5';
+    pestForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const newPestCall = await until(() => calls.find((call) => call.resource === 'records'
+      && call.method === 'POST' && call.body?.note === 'New thistle by gate'), 'new pest post');
+    const newPest = await until(() => records.find((row) => row.note === 'New thistle by gate'), 'new pest record');
+    await until(() => Number(chemicals.find((row) => Number(row.id) === 9)?.quantity) === 8.5
+      && /8\.5 L/.test(document.querySelector('[data-pest-form] option[value="9"]')?.textContent || ''), 'stock subtracted in form');
+    const newPestRow = await until(() => document.querySelector(`[data-pest-bulk="${newPest.id}"]`)?.closest('li'), 'new pest row');
+    check('saving a pest treatment sends used stock and refreshes the stock list',
+      Number(newPestCall.body.chemical_id) === 9 && Number(newPestCall.body.chemical_qty) === 1.5
+        && /Used 1\.5/.test(newPestRow.textContent || '')
+        && /8\.5 L/.test(document.querySelector('[data-pest-form] option[value="9"]')?.textContent || ''),
+      `${newPestRow.textContent.slice(0, 160)} / ${document.querySelector('[data-pest-form] option[value="9"]')?.textContent}`);
+    const chemicalGetsBefore = calls.filter((call) => call.resource === 'chemicals' && call.method === 'GET').length;
+    click(await until(() => document.querySelector(`[data-delete-record="${newPest.id}"]`), 'delete new pest'));
+    await until(() => !records.some((row) => Number(row.id) === Number(newPest.id))
+      && Number(chemicals.find((row) => Number(row.id) === 9)?.quantity) === 10
+      && calls.filter((call) => call.resource === 'chemicals' && call.method === 'GET').length > chemicalGetsBefore, 'stock restored');
+    check('deleting a pest treatment restores stock and refreshes the stock list',
+      Number(chemicals.find((row) => Number(row.id) === 9)?.quantity) === 10
+        && calls.filter((call) => call.resource === 'chemicals' && call.method === 'GET').length > chemicalGetsBefore
+        && /10 L/.test(document.querySelector('[data-pest-form] option[value="9"]')?.textContent || '')
+        && !document.querySelector(`[data-pest-bulk="${newPest.id}"]`),
+      JSON.stringify({ mockChem: chemicals.find((row) => Number(row.id) === 9), stillThere: records.some((row) => Number(row.id) === Number(newPest.id)), deletes: calls.filter((call) => call.resource === 'records' && call.method === 'DELETE').map((call) => call.id) }));
+
+    /* Gate connections and gate search. */
+    click(await until(() => document.querySelector('[data-gate-select="0"]'), 'gate select'));
+    const connects = await until(() => document.querySelector('[data-gate-connects]'), 'gate connections');
+    check('gate connections list the touching area side and nearby fence line',
+      /Home crop \((left|right) side\)/.test(connects.textContent || '')
+        && /Lane fence/.test(connects.textContent || ''),
+      connects.textContent);
+    change(await until(() => document.querySelector('[data-gate-search]'), 'gate search'), 'Back');
+    await until(() => document.querySelectorAll('[data-gate-row]').length === 1
+      && /Back gate/.test(document.querySelector('[data-gate-row]')?.textContent || ''), 'gate search back');
+    const searchBack = document.querySelectorAll('[data-gate-row]').length === 1
+      && /Back gate/.test(document.querySelector('[data-gate-row]')?.textContent || '');
+    change(await until(() => document.querySelector('[data-gate-search]'), 'gate search again'), 'Stock');
+    await until(() => document.querySelectorAll('[data-gate-row]').length === 1
+      && /Yard gate/.test(document.querySelector('[data-gate-row]')?.textContent || ''), 'gate search stock');
+    const searchStock = document.querySelectorAll('[data-gate-row]').length === 1
+      && /Yard gate/.test(document.querySelector('[data-gate-row]')?.textContent || '');
+    change(await until(() => document.querySelector('[data-gate-search]'), 'gate search clear'), '');
+    await until(() => document.querySelectorAll('[data-gate-row]').length === 2, 'gate search cleared');
+    check('gate search filters by gate name and gate type, then clears',
+      searchBack && searchStock && document.querySelectorAll('[data-gate-row]').length === 2);
+
+    /* Service task completion updates the gate last service date. */
+    const serviceBox = await until(() => document.querySelector('[data-reminder-done="501"]'), 'service task box');
+    serviceBox.checked = true;
+    serviceBox.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => features[0].gates[0].service_on === today, 'gate service date updated');
+    check('completing a gate service task sets the gate last service date',
+      features[0].gates[0].service_on === today
+        && reminders.find((row) => Number(row.id) === 501)?.done === true
+        && calls.some((call) => call.resource === 'features' && call.method === 'PATCH'
+          && Array.isArray(call.body?.gates) && call.body.gates[0]?.service_on === today),
+      JSON.stringify(features[0].gates[0]));
+
+    /* Editable gate inspection report save. */
+    click(await until(() => document.querySelector('.fe-gate-block [data-action="gate-report"]'), 'gate report button'));
+    const reportRow = await until(() => document.querySelector('[data-gate-report-row][data-feature-id="1"][data-gate-index="1"]'), 'gate report row');
+    change(reportRow.querySelector('[data-gate-report-field="condition"]'), 'Needs repair');
+    reportRow.querySelector('[data-gate-report-field="notes"]').value = 'Hinge loose';
+    const reportPhoto = reportRow.querySelector('[data-gate-report-photo]');
+    const reportTransfer = new DataTransfer();
+    reportTransfer.items.add(new File([pngBytes], 'report.png', { type: 'image/png' }));
+    reportPhoto.files = reportTransfer.files;
+    click(await until(() => document.querySelector('[data-gate-report-save]'), 'gate report save'));
+    await until(() => features[0].gates[1].condition === 'Needs repair'
+      && features[0].gates[1].notes === 'Hinge loose'
+      && Number(features[0].gates[1].condition_log?.at(-1)?.photo_id) > 0, 'gate report saved');
+    const refreshedReportRow = await until(() => {
+      const row = document.querySelector('[data-gate-report-row][data-feature-id="1"][data-gate-index="1"]');
+      return row && row.querySelector('[data-gate-report-field="condition"]')?.value === 'Needs repair' ? row : null;
+    }, 'gate report refreshed');
+    const reportPatch = calls.filter((call) => call.resource === 'features' && call.method === 'PATCH').at(-1);
+    const savedGate = features[0].gates[1];
+    const uploadedReportPhoto = uploadedPhotos.find((photo) => Number(photo.id) === Number(savedGate.condition_log.at(-1)?.photo_id));
+    check('editing the gate inspection report saves condition, notes and photo together',
+      savedGate.notes === 'Hinge loose'
+        && savedGate.condition_log.at(-1).note === 'Hinge loose'
+        && Boolean(uploadedReportPhoto) && uploadedReportPhoto.entity_type === 'feature'
+        && reportPatch?.body?.gates?.[1]?.condition === 'Needs repair'
+        && refreshedReportRow.querySelector('[data-gate-report-field="notes"]')?.value === 'Hinge loose',
+      JSON.stringify([savedGate, reportPatch?.body?.gates?.[1]]));
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    editor.destroy?.();
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `GATE PEST FOLLOWUPS ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

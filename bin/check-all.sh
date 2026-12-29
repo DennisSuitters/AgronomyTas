@@ -32,6 +32,7 @@ PHP_CHECKS=(
   migration-backup-check
   live-schema-check
   followups-store-check
+  gate-pest-followups-store-check
   followups-api-check
   access-check
   auth-hardening-check
@@ -67,6 +68,7 @@ BROWSER_PAGES=(
   followups.html
   gates.html
   gate-pest.html
+  gate-pest-followups.html
   keyboard.html
   labels.html
   large-farm.html

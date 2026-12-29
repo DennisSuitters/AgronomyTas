@@ -6,7 +6,7 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 45;
+    public const SCHEMA_VERSION = 46;
 
     /** Garden detail fields on a garden area. */
     public const GARDEN_FIELDS = [
@@ -397,7 +397,8 @@ SQL);
             'lat' => "ALTER TABLE `$records` ADD COLUMN `lat` DECIMAL(10,7) NULL DEFAULT NULL AFTER `issue_status`",
             'lng' => "ALTER TABLE `$records` ADD COLUMN `lng` DECIMAL(10,7) NULL DEFAULT NULL AFTER `lat`",
             'chemical_id' => "ALTER TABLE `$records` ADD COLUMN `chemical_id` INT UNSIGNED NULL DEFAULT NULL AFTER `lng`",
-            'pest_name' => "ALTER TABLE `$records` ADD COLUMN `pest_name` VARCHAR(120) NOT NULL DEFAULT '' AFTER `chemical_id`",
+            'chemical_qty' => "ALTER TABLE `$records` ADD COLUMN `chemical_qty` DOUBLE NOT NULL DEFAULT 0 AFTER `chemical_id`",
+            'pest_name' => "ALTER TABLE `$records` ADD COLUMN `pest_name` VARCHAR(120) NOT NULL DEFAULT '' AFTER `chemical_qty`",
             'pest_count' => "ALTER TABLE `$records` ADD COLUMN `pest_count` INT UNSIGNED NULL DEFAULT NULL AFTER `pest_name`",
             'affected_pct' => "ALTER TABLE `$records` ADD COLUMN `affected_pct` DECIMAL(5,2) NULL DEFAULT NULL AFTER `pest_count`",
             'follow_up_on' => "ALTER TABLE `$records` ADD COLUMN `follow_up_on` DATE NULL DEFAULT NULL AFTER `affected_pct`",
@@ -805,6 +806,9 @@ CREATE TABLE IF NOT EXISTS `$this->chemicals` (
     `unit` VARCHAR(20) NOT NULL DEFAULT 'L',
     `low_level` DOUBLE NOT NULL DEFAULT 0,
     `expiry_on` DATE NULL DEFAULT NULL,
+    `default_rate` VARCHAR(120) NOT NULL DEFAULT '',
+    `reentry_days` INT UNSIGNED NULL DEFAULT NULL,
+    `withhold_days` INT UNSIGNED NULL DEFAULT NULL,
     `note` VARCHAR(240) NOT NULL DEFAULT '',
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -812,6 +816,15 @@ CREATE TABLE IF NOT EXISTS `$this->chemicals` (
     KEY `farm_idx` (`farm_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
+        foreach ([
+            'default_rate' => "ALTER TABLE `{$this->chemicals}` ADD COLUMN `default_rate` VARCHAR(120) NOT NULL DEFAULT '' AFTER `expiry_on`",
+            'reentry_days' => "ALTER TABLE `{$this->chemicals}` ADD COLUMN `reentry_days` INT UNSIGNED NULL DEFAULT NULL AFTER `default_rate`",
+            'withhold_days' => "ALTER TABLE `{$this->chemicals}` ADD COLUMN `withhold_days` INT UNSIGNED NULL DEFAULT NULL AFTER `reentry_days`",
+        ] as $column => $sql) {
+            if (!$this->columnExists($this->chemicals, $column)) {
+                $this->pdo->exec($sql);
+            }
+        }
 
         $this->pdo->exec(<<<SQL
 CREATE TABLE IF NOT EXISTS `$this->feedStock` (
@@ -5108,7 +5121,7 @@ SQL);
         }
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute($params);
-        $rows = $this->scopeRecordRows(array_map([$this, 'recordOut'], $stmt->fetchAll()));
+        $rows = $this->scopeRecordRows($this->recordOuts($stmt->fetchAll()));
         return $window !== null ? $this->pagedFromSql($rows, $total, $window) : ($shared ? $this->paged($rows, $page, $perPage) : $rows);
     }
 
@@ -5131,8 +5144,24 @@ SQL);
         return $rows;
     }
 
+    /** Shape record rows and load issue photos in one query. */
+    private function recordOuts(array $rows): array
+    {
+        $issueIds = [];
+        foreach ($rows as $row) {
+            if (($row['kind'] ?? '') === 'issue' && (int) ($row['id'] ?? 0) > 0) {
+                $issueIds[] = (int) $row['id'];
+            }
+        }
+        $photos = $this->recordPhotosFor($issueIds);
+        return array_map(
+            fn (array $row): array => $this->recordOut($row, $photos[(int) ($row['id'] ?? 0)] ?? []),
+            $rows,
+        );
+    }
+
     /** Shape one record row for the API and reports. */
-    private function recordOut(array $row): array
+    private function recordOut(array $row, array $photos = []): array
     {
         return [
             'id' => (int) $row['id'],
@@ -5153,15 +5182,45 @@ SQL);
             'lat' => isset($row['lat']) && $row['lat'] !== null ? (float) $row['lat'] : null,
             'lng' => isset($row['lng']) && $row['lng'] !== null ? (float) $row['lng'] : null,
             'chemical_id' => isset($row['chemical_id']) && $row['chemical_id'] !== null ? (int) $row['chemical_id'] : null,
+            'chemical_qty' => (float) ($row['chemical_qty'] ?? 0),
             'pest_name' => (string) ($row['pest_name'] ?? ''),
             'pest_count' => isset($row['pest_count']) && $row['pest_count'] !== null ? (int) $row['pest_count'] : null,
             'affected_pct' => isset($row['affected_pct']) && $row['affected_pct'] !== null ? (float) $row['affected_pct'] : null,
             'follow_up_on' => $row['follow_up_on'] ?? null,
             'follow_up_reminder_id' => isset($row['follow_up_reminder_id']) && $row['follow_up_reminder_id'] !== null ? (int) $row['follow_up_reminder_id'] : null,
             'photo_thumb' => (string) ($row['photo_thumb'] ?? ''),
+            'photos' => ($row['kind'] ?? '') === 'issue' ? $photos : [],
             'version' => (int) ($row['version'] ?? 1),
             'created_at' => $row['created_at'],
         ];
+    }
+
+    /** Live photos for several records, oldest first, so pest records can show before and after. */
+    private function recordPhotosFor(array $recordIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $recordIds), static fn (int $id): bool => $id > 0)));
+        if (!$ids) {
+            return [];
+        }
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT id, entity_id, caption, data_url, thumb_url, taken_at, created_at FROM `{$this->photos}`
+             WHERE farm_id = ? AND entity_type = 'record' AND entity_id IN ({$marks}) AND deleted_at IS NULL ORDER BY id ASC"
+        );
+        $stmt->execute([$this->farmId, ...$ids]);
+        $out = [];
+        foreach ($stmt->fetchAll() as $photo) {
+            $recordId = (int) $photo['entity_id'];
+            $out[$recordId][] = [
+                'id' => (int) $photo['id'],
+                'caption' => (string) $photo['caption'],
+                'data_url' => (string) $photo['data_url'],
+                'thumb_url' => (string) ($photo['thumb_url'] ?? ''),
+                'taken_at' => $photo['taken_at'],
+                'created_at' => $photo['created_at'],
+            ];
+        }
+        return $out;
     }
 
     /** All open and in-progress scouting issues for this farm, without paging. */
@@ -5185,7 +5244,7 @@ SQL);
                 ORDER BY f.name ASC, COALESCE(r.record_date, DATE(r.created_at)) DESC, r.id DESC";
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute([$this->farmId, $today, $today]);
-        return $this->scopeRecordRows(array_map([$this, 'recordOut'], $stmt->fetchAll()));
+        return $this->scopeRecordRows($this->recordOuts($stmt->fetchAll()));
     }
 
     /** All active scouting issues with feature names and photo thumbnails. */
@@ -5197,7 +5256,7 @@ SQL);
                 ORDER BY COALESCE(r.record_date, DATE(r.created_at)) DESC, r.id DESC";
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute([$this->farmId]);
-        return $this->scopeRecordRows(array_map([$this, 'recordOut'], $stmt->fetchAll()));
+        return $this->scopeRecordRows($this->recordOuts($stmt->fetchAll()));
     }
 
     /** Scouting issues with optional filters, for the issues report. */
@@ -5318,6 +5377,14 @@ SQL);
         $rate = $productKind ? mb_substr(trim((string) ($body['rate'] ?? $existing['rate'] ?? '')), 0, 120) : '';
         $reentry = $productKind ? $this->optionalDate($body, 'reentry_until', $existing) : null;
         $withhold = $productKind ? $this->optionalDate($body, 'harvest_withhold_until', $existing) : null;
+        $rawQty = array_key_exists('chemical_qty', $body) ? $body['chemical_qty'] : ($existing['chemical_qty'] ?? 0);
+        if (!$productKind || $rawQty === null || trim((string) $rawQty) === '') {
+            $chemicalQty = 0.0;
+        } elseif (!is_numeric($rawQty) || (float) $rawQty < 0 || (float) $rawQty > 100000) {
+            throw new FarmStoreError(400, 'Enter a chemical quantity from 0 to 100000.');
+        } else {
+            $chemicalQty = round((float) $rawQty, 3);
+        }
         $isIssue = $kind === 'issue';
         $issueType = '';
         $severity = '';
@@ -5371,7 +5438,7 @@ SQL);
             'product' => $product, 'rate' => $rate,
             'reentry_until' => $reentry, 'harvest_withhold_until' => $withhold,
             'issue_type' => $issueType, 'severity' => $severity, 'issue_status' => $status,
-            'lat' => $lat, 'lng' => $lng, 'chemical_id' => $chemicalId,
+            'lat' => $lat, 'lng' => $lng, 'chemical_id' => $chemicalId, 'chemical_qty' => $chemicalQty,
             'pest_name' => $pestName, 'pest_count' => $pestCount,
             'affected_pct' => $affectedPct, 'follow_up_on' => $followUp,
         ];
@@ -5404,17 +5471,19 @@ SQL);
         [$yieldAmount, $yieldUnit] = $this->recordYield($body, $kind);
 
         $extra = $this->recordExtras($body, $kind);
+        $this->assertChemicalStockAvailable($extra['chemical_id'], $extra['chemical_qty']);
         $stmt = $this->pdo->prepare(
-            "INSERT INTO `{$this->records}` (farm_id, feature_id, kind, record_date, note, yield_amount, yield_unit, product, rate, reentry_until, harvest_withhold_until, issue_type, severity, issue_status, lat, lng, chemical_id, pest_name, pest_count, affected_pct, follow_up_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO `{$this->records}` (farm_id, feature_id, kind, record_date, note, yield_amount, yield_unit, product, rate, reentry_until, harvest_withhold_until, issue_type, severity, issue_status, lat, lng, chemical_id, chemical_qty, pest_name, pest_count, affected_pct, follow_up_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $stmt->execute([
             $this->farmId, $featureId, $kind, $date, $note, $yieldAmount, $yieldUnit,
             $extra['product'], $extra['rate'], $extra['reentry_until'], $extra['harvest_withhold_until'],
             $extra['issue_type'], $extra['severity'], $extra['issue_status'], $extra['lat'], $extra['lng'],
-            $extra['chemical_id'], $extra['pest_name'], $extra['pest_count'], $extra['affected_pct'],
+            $extra['chemical_id'], $extra['chemical_qty'], $extra['pest_name'], $extra['pest_count'], $extra['affected_pct'],
             $extra['follow_up_on'],
         ]);
         $id = (int) $this->pdo->lastInsertId();
+        $this->adjustChemicalStock($extra['chemical_id'], -$extra['chemical_qty']);
         $this->syncPestFollowUp($id, $feature, $kind, $extra['issue_type'], $extra['follow_up_on'], $extra['pest_name'], $note);
         $this->log('record', $id, 'create', 'Added a ' . $kind . ' record to ' . $feature['name'] . '.', null, 'feature', $featureId);
 
@@ -5454,17 +5523,22 @@ SQL);
         }
         [$yieldAmount, $yieldUnit] = $this->recordYield($body, $kind, $row);
         $extra = $this->recordExtras($body, $kind, $row);
+        $restoreQty = isset($row['chemical_id']) && (int) $row['chemical_id'] === (int) ($extra['chemical_id'] ?? 0)
+            ? (float) ($row['chemical_qty'] ?? 0) : 0.0;
+        $this->assertChemicalStockAvailable($extra['chemical_id'], $extra['chemical_qty'], $restoreQty);
         $update = $this->pdo->prepare(
-            "UPDATE `{$this->records}` SET kind = ?, record_date = ?, note = ?, yield_amount = ?, yield_unit = ?, product = ?, rate = ?, reentry_until = ?, harvest_withhold_until = ?, issue_type = ?, severity = ?, issue_status = ?, lat = ?, lng = ?, chemical_id = ?, pest_name = ?, pest_count = ?, affected_pct = ?, follow_up_on = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
+            "UPDATE `{$this->records}` SET kind = ?, record_date = ?, note = ?, yield_amount = ?, yield_unit = ?, product = ?, rate = ?, reentry_until = ?, harvest_withhold_until = ?, issue_type = ?, severity = ?, issue_status = ?, lat = ?, lng = ?, chemical_id = ?, chemical_qty = ?, pest_name = ?, pest_count = ?, affected_pct = ?, follow_up_on = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
         );
         $update->execute([
             $kind, $date, $note, $yieldAmount, $yieldUnit,
             $extra['product'], $extra['rate'], $extra['reentry_until'], $extra['harvest_withhold_until'],
             $extra['issue_type'], $extra['severity'], $extra['issue_status'], $extra['lat'], $extra['lng'],
-            $extra['chemical_id'], $extra['pest_name'], $extra['pest_count'], $extra['affected_pct'],
+            $extra['chemical_id'], $extra['chemical_qty'], $extra['pest_name'], $extra['pest_count'], $extra['affected_pct'],
             $extra['follow_up_on'],
             $id, $this->farmId,
         ]);
+        $this->adjustChemicalStock(isset($row['chemical_id']) && $row['chemical_id'] !== null ? (int) $row['chemical_id'] : null, (float) ($row['chemical_qty'] ?? 0));
+        $this->adjustChemicalStock($extra['chemical_id'], -$extra['chemical_qty']);
         $feature = $this->feature((int) $row['feature_id']);
         if ($feature) {
             $this->syncPestFollowUp($id, $feature, $kind, $extra['issue_type'], $extra['follow_up_on'], $extra['pest_name'], $note);
@@ -5501,6 +5575,7 @@ SQL);
             "UPDATE `{$this->records}` SET deleted_at = NOW(), version = version + 1 WHERE id = ? AND farm_id = ?"
         );
         $delete->execute([$id, $this->farmId]);
+        $this->adjustChemicalStock(isset($row['chemical_id']) && $row['chemical_id'] !== null ? (int) $row['chemical_id'] : null, (float) ($row['chemical_qty'] ?? 0));
         if (!empty($row['follow_up_reminder_id'])) {
             $closeTask = $this->pdo->prepare(
                 "UPDATE `{$this->reminders}` SET deleted_at = NOW(), version = version + 1 WHERE id = ? AND farm_id = ? AND deleted_at IS NULL"
@@ -5522,6 +5597,32 @@ SQL);
         );
     }
 
+    /** Stop a treatment that uses more stock than the chemical has left. */
+    private function assertChemicalStockAvailable(?int $chemicalId, float $qty, float $restoreQty = 0.0): void
+    {
+        if (!$chemicalId || $qty <= 0) {
+            return;
+        }
+        $chemical = $this->stockById('chemical', $chemicalId);
+        $available = round((float) ($chemical['quantity'] ?? 0) + $restoreQty, 3);
+        if ($qty > $available + 0.0001) {
+            $amount = rtrim(rtrim(number_format($available, 3, '.', ''), '0'), '.');
+            throw new FarmStoreError(400, 'Not enough ' . $chemical['name'] . ' in stock. Only ' . $amount . ' ' . ($chemical['unit'] ?? '') . ' available.');
+        }
+    }
+
+    /** Add a stock change from a saved treatment. A positive value restores stock. */
+    private function adjustChemicalStock(?int $chemicalId, float $delta): void
+    {
+        if (!$chemicalId || abs($delta) < 0.0001) {
+            return;
+        }
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->chemicals}` SET quantity = GREATEST(0, quantity + ?), version = version + 1 WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([round($delta, 3), $chemicalId, $this->farmId]);
+    }
+
     /** Create or update the task that asks for a follow-up pest check. */
     private function syncPestFollowUp(int $recordId, array $feature, string $kind, string $issueType, ?string $followUpOn, string $pestName, string $note): ?int
     {
@@ -5532,10 +5633,15 @@ SQL);
         $isPestIssue = $kind === 'issue' && in_array($issueType, self::PEST_ISSUE_TYPES, true);
         if (!$isPestIssue || $followUpOn === null) {
             if ($linkedId > 0) {
-                $close = $this->pdo->prepare(
-                    "UPDATE `{$this->reminders}` SET deleted_at = NOW(), version = version + 1 WHERE id = ? AND farm_id = ? AND deleted_at IS NULL"
-                );
-                $close->execute([$linkedId, $this->farmId]);
+                $doneStmt = $this->pdo->prepare("SELECT done FROM `{$this->reminders}` WHERE id = ? AND farm_id = ? AND deleted_at IS NULL");
+                $doneStmt->execute([$linkedId, $this->farmId]);
+                $isDone = (int) $doneStmt->fetchColumn() === 1;
+                if (!$isDone) {
+                    $close = $this->pdo->prepare(
+                        "UPDATE `{$this->reminders}` SET deleted_at = NOW(), version = version + 1 WHERE id = ? AND farm_id = ? AND deleted_at IS NULL"
+                    );
+                    $close->execute([$linkedId, $this->farmId]);
+                }
                 $unlink = $this->pdo->prepare("UPDATE `{$this->records}` SET follow_up_reminder_id = NULL WHERE id = ? AND farm_id = ?");
                 $unlink->execute([$recordId, $this->farmId]);
             }
@@ -11414,8 +11520,9 @@ SQL);
     {
         $config = $this->stockConfig($kind);
         $alt = $config['alt'];
+        $extraCols = $kind === 'chemical' ? ', default_rate, reentry_days, withhold_days' : '';
         $stmt = $this->pdo->prepare(
-            "SELECT id, farm_id, name, {$alt}, batch, quantity, unit, low_level, expiry_on, note, version, created_at
+            "SELECT id, farm_id, name, {$alt}, batch, quantity, unit, low_level, expiry_on, note{$extraCols}, version, created_at
              FROM `{$config['table']}` WHERE farm_id = ? ORDER BY name, id"
         );
         $stmt->execute([$this->farmId]);
@@ -11438,7 +11545,11 @@ SQL);
             'note' => (string) $row['note'],
             'version' => (int) $row['version'],
             'created_at' => $row['created_at'],
-        ];
+        ] + ($kind === 'chemical' ? [
+            'default_rate' => (string) ($row['default_rate'] ?? ''),
+            'reentry_days' => isset($row['reentry_days']) && $row['reentry_days'] !== null ? (int) $row['reentry_days'] : null,
+            'withhold_days' => isset($row['withhold_days']) && $row['withhold_days'] !== null ? (int) $row['withhold_days'] : null,
+        ] : []);
     }
 
     private function stockInput(string $kind, array $body, ?array $existing = null): array
@@ -11469,7 +11580,17 @@ SQL);
             }
             $expiry = $expiryText;
         }
-        return [
+        $days = static function (string $key) use ($body, $existing): ?int {
+            $raw = array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+            if ($raw === null || trim((string) $raw) === '') {
+                return null;
+            }
+            if (!is_numeric($raw) || (int) $raw < 0 || (int) $raw > 3650) {
+                throw new FarmStoreError(400, 'Enter 0 to 3650 days.');
+            }
+            return (int) $raw;
+        };
+        $data = [
             'name' => $name,
             $alt => mb_substr(trim((string) ($body[$alt] ?? $existing[$alt] ?? '')), 0, $config['altLength']),
             'batch' => mb_substr(trim((string) ($body['batch'] ?? $existing['batch'] ?? '')), 0, 80),
@@ -11479,19 +11600,31 @@ SQL);
             'expiry_on' => $expiry,
             'note' => mb_substr(trim((string) ($body['note'] ?? $existing['note'] ?? '')), 0, 240),
         ];
+        if ($kind === 'chemical') {
+            $data['default_rate'] = mb_substr(trim((string) ($body['default_rate'] ?? $existing['default_rate'] ?? '')), 0, 120);
+            $data['reentry_days'] = $days('reentry_days');
+            $data['withhold_days'] = $days('withhold_days');
+        }
+        return $data;
     }
 
     private function insertStock(string $kind, array $data): int
     {
         $config = $this->stockConfig($kind);
         $alt = $config['alt'];
+        $columns = ['farm_id', 'name', $alt, 'batch', 'quantity', 'unit', 'low_level', 'expiry_on'];
+        $values = [$this->farmId, $data['name'], $data[$alt], $data['batch'], $data['quantity'], $data['unit'], $data['low_level'], $data['expiry_on']];
+        if ($kind === 'chemical') {
+            array_push($columns, 'default_rate', 'reentry_days', 'withhold_days');
+            array_push($values, $data['default_rate'], $data['reentry_days'], $data['withhold_days']);
+        }
+        $columns[] = 'note';
+        $values[] = $data['note'];
+        $marks = implode(', ', array_fill(0, count($columns), '?'));
         $stmt = $this->pdo->prepare(
-            "INSERT INTO `{$config['table']}` (farm_id, name, {$alt}, batch, quantity, unit, low_level, expiry_on, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO `{$config['table']}` (`" . implode('`, `', $columns) . "`) VALUES ({$marks})"
         );
-        $stmt->execute([
-            $this->farmId, $data['name'], $data[$alt], $data['batch'], $data['quantity'],
-            $data['unit'], $data['low_level'], $data['expiry_on'], $data['note'],
-        ]);
+        $stmt->execute($values);
         return (int) $this->pdo->lastInsertId();
     }
 
@@ -11499,8 +11632,9 @@ SQL);
     {
         $config = $this->stockConfig($kind);
         $alt = $config['alt'];
+        $extraCols = $kind === 'chemical' ? ', default_rate, reentry_days, withhold_days' : '';
         $stmt = $this->pdo->prepare(
-            "SELECT id, farm_id, name, {$alt}, batch, quantity, unit, low_level, expiry_on, note, version, created_at
+            "SELECT id, farm_id, name, {$alt}, batch, quantity, unit, low_level, expiry_on, note{$extraCols}, version, created_at
              FROM `{$config['table']}` WHERE id = ? AND farm_id = ?"
         );
         $stmt->execute([$id, $this->farmId]);
@@ -11527,14 +11661,19 @@ SQL);
         $existing = $this->stockById($kind, $id);
         $this->assertFresh($existing, $body);
         $data = $this->stockInput($kind, $body, $existing);
+        $columns = ['name', $alt, 'batch', 'quantity', 'unit', 'low_level', 'expiry_on'];
+        $values = [$data['name'], $data[$alt], $data['batch'], $data['quantity'], $data['unit'], $data['low_level'], $data['expiry_on']];
+        if ($kind === 'chemical') {
+            array_push($columns, 'default_rate', 'reentry_days', 'withhold_days');
+            array_push($values, $data['default_rate'], $data['reentry_days'], $data['withhold_days']);
+        }
+        $columns[] = 'note';
+        $values[] = $data['note'];
+        $sets = implode(', ', array_map(static fn (string $column): string => "`{$column}` = ?", $columns));
         $stmt = $this->pdo->prepare(
-            "UPDATE `{$config['table']}` SET name = ?, {$alt} = ?, batch = ?, quantity = ?, unit = ?, low_level = ?, expiry_on = ?, note = ?, version = version + 1
-             WHERE id = ? AND farm_id = ?"
+            "UPDATE `{$config['table']}` SET {$sets}, version = version + 1 WHERE id = ? AND farm_id = ?"
         );
-        $stmt->execute([
-            $data['name'], $data[$alt], $data['batch'], $data['quantity'], $data['unit'],
-            $data['low_level'], $data['expiry_on'], $data['note'], $id, $this->farmId,
-        ]);
+        $stmt->execute([...$values, $id, $this->farmId]);
         $this->log('farm', $this->farmId, 'update', 'Changed ' . $config['label'] . ' ' . $data['name'] . '.');
         return $this->stockById($kind, $id);
     }

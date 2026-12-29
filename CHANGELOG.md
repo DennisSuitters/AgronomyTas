@@ -13,9 +13,14 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 - Gate condition photos, connected-area names, gate-level history, bulk gate edits and a printable Gate inspection report.
 - Pest badges on areas and layers, and a Layers filter for areas with open pests.
 - Scouting issues report and CSV include pest and treatment fields.
+- Pest treatments subtract used chemical quantity from stock, restore it on edit or delete, and chemical stock stores default rate, re-entry days and withholding days.
+- Gate inspection report rows are editable with condition, notes and photo fields and one save action.
+- Gate service task completion updates the gate last service date, and gate connections include fence lines and show the opening side.
+- Gate search, editable pest follow-up check results with next check date, multiple pest photos, pest pressure history and trends, bulk pest updates, pest filters and an overdue pest check list.
 
 ### Fixed
-- Clearing a pest follow-up date or changing the record kind closes the linked Pest check task.
+- Clearing a pest follow-up date or changing the record kind closes an open linked Pest check task.
+- Saving a pest check with no next date keeps the completed Pest check task in the list as a done task.
 - Changing linked chemical stock updates the product name when the request does not send one.
 - Gate history loads into its own section without replacing the gate details panel or losing unsaved gate edits.
 - Bulk gate clears and condition photo previews no longer discard unsaved gate details.

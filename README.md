@@ -87,6 +87,9 @@ areas, the `tree` category, the `garden_plantings`, `garden_harvests`,
 tables, and the `can_manage_plants` user option. Version 45 adds `chemical_id`,
 `pest_name`, `pest_count`, `affected_pct`, `follow_up_on` and
 `follow_up_reminder_id` fields on records, and the `pest` reminder kind.
+Version 46 adds the record `chemical_qty` field for chemical stock subtraction
+and the `default_rate`, `reentry_days` and `withhold_days` fields on chemical
+stock records for treatment presets.
 
 ### 3. Set the connection
 
@@ -729,12 +732,21 @@ default: **On hover**, full labels, and every layer on.
   photo, **Make task**, edit or delete, and the records appear in the Scouting
   issues report and on the map when they have a pin. Pest records store a pest
   name with suggestions from past records, pest count and affected area
-  percent. A treatment can link to chemical stock, fill the product name, set
+  percent. A treatment can link to chemical stock, subtract the used quantity,
+  fill the product name, rate and withholding dates from the stock preset, set
   re-entry and grazing or harvest withholding dates, and add a follow-up check
-  date. The follow-up date creates one linked **Pest check** task and moves or
-  closes it when the pest record changes. Areas with open pest issues show a
-  **Pest** badge, and **Layers** has **Only areas with open pests**. The
-  Scouting issues report and CSV include pest and treatment fields.
+  date. The follow-up date creates one linked **Pest check** task and moves it
+  when the pest record changes. An open task closes when the date is cleared
+  or the record stops being a pest issue. A saved check with no next date stays
+  as a done task. Areas with open pest issues show a **Pest** badge, and
+  **Layers** has **Only areas with open pests**. The Scouting issues report and
+  CSV include pest and treatment fields. Pest rows show all photos, a pest
+  pressure history and trend list, filters for name, severity, status, treatment
+  and follow-up date, bulk status and severity updates, and an overdue follow-up
+  check list. A linked **Pest check** task can save a result and a next check
+  date. Chemical stock records store a default rate, re-entry days and
+  withholding days. A treatment cannot use more stock than is available, and
+  edit or delete puts the used quantity back.
 - **Gate details and placement**: each gate stores a name, notes or access note,
   gate type, hinge type, lock type, condition log, last service date and service
   reminder. Select a gate to choose its edge and distance from the corner in
@@ -742,8 +754,12 @@ default: **On hover**, full labels, and every layer on.
   a linked service task. A selected gate shows the areas that touch it, its own
   history of saved changes, and a photo on each condition log entry. The gate
   list warns when two gates overlap or sit too close, and Escape clears the gate
-  selection. Check gates for bulk edits, or open the printable **Gate inspection
-  report** from the gate block or **Reports**.
+  selection. **Check gates** shows bulk edits. Search gates by name, type,
+  condition or service, or open the printable **Gate inspection report** from the
+  gate block or **Reports**. The report can change condition and notes, add a
+  photo, and save all changes in one action. Connections include fence lines and
+  show the side of the gate opening. Completing a gate service task sets the last
+  service date, also after the gate is renamed.
 - **Sale-ready list**: animals have a **Target sale weight (kg)** field.
   **Reports → Sale-ready list** shows current weight, target weight,
   weight to go and status (Ready, Under target or Withdrawal) and prints.

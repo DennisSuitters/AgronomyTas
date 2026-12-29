@@ -3239,6 +3239,34 @@ body[data-theme="hc"] .fe-app .fe-gate-row.is-selected {
   white-space: nowrap;
 }
 
+.fe-record-with-tools .fe-record-main {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.fe-record-tools {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.fe-record-tools .fe-inline-upload {
+  min-width: 0;
+  font-size: 0.68rem;
+}
+
+.fe-record-tools .fe-inline-upload input[type="file"] {
+  max-width: 7.5rem;
+}
+
+.fe-record-with-tools .fe-record-photo {
+  max-width: 100%;
+}
+
 /* Gates: one row for each gate, with its width and swing side. */
 .fe-gate-list {
   display: flex;
@@ -5925,4 +5953,87 @@ dialog.aurorabox[data-fe-modal="plant-card-settings-dialog"] .ab-panel.fe-ab-pan
 @media print {
   .fe-gate-inspection-table { font-size: 0.68rem; }
   .fe-gate-inspection-table th, .fe-gate-inspection-table td { padding: 0.18rem 0.24rem; word-break: break-word; }
+}
+
+/* Gate and pest follow-up tools: photo gallery, filters, bulk edit, pressure and report edits. */
+.fe-record-photos {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.fe-record-photos a {
+  display: inline-flex;
+}
+.fe-record-photos .fe-record-photo {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.fe-pest-pressure,
+.fe-pest-filters,
+.fe-pest-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 6px;
+  margin: 8px 0;
+}
+.fe-pest-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  align-items: end;
+}
+.fe-pest-pressure {
+  display: block;
+  border: 1px solid var(--fe-line);
+  border-radius: 6px;
+  padding: 8px;
+}
+.fe-pest-pressure h4 {
+  margin: 0 0 4px;
+  font-size: 0.78rem;
+}
+.fe-pest-pressure ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 0.75rem;
+}
+.fe-pest-bulk {
+  border: 1px dashed var(--fe-line);
+  border-radius: 6px;
+  padding: 6px;
+}
+.fe-pest-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.72rem;
+}
+.fe-pest-check select,
+.fe-pest-check input {
+  max-width: 9rem;
+}
+.fe-pest-block .fe-record-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fe-pest-block .fe-record-kind input {
+  width: auto;
+  margin: 0;
+}
+.fe-gate-inspection-table select,
+.fe-gate-inspection-table input[type="text"],
+.fe-gate-inspection-table input[type="search"],
+.fe-gate-inspection-table input:not([type]) {
+  width: 100%;
+  min-width: 5.5rem;
+}
+.fe-gate-inspection-table input[type="file"] {
+  max-width: 8rem;
 }

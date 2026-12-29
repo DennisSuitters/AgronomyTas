@@ -1306,6 +1306,37 @@ try {
     ]);
     $pestReminderId = (int) ($pestIssue['follow_up_reminder_id'] ?? 0);
 
+    $donePestRecord = $store->createRecord([
+        'feature_id' => $historyFeature['id'], 'kind' => 'issue', 'record_date' => '2026-12-21',
+        'note' => 'Bracken check', 'issue_type' => 'Weed', 'severity' => 'low', 'issue_status' => 'open',
+        'pest_name' => 'Bracken', 'follow_up_on' => '2099-02-01',
+    ]);
+    $donePestReminderId = (int) ($donePestRecord['follow_up_reminder_id'] ?? 0);
+    $donePestReminderVersion = 0;
+    foreach ($store->reminders() as $row) {
+        if ((int) $row['id'] === $donePestReminderId) {
+            $donePestReminderVersion = (int) $row['version'];
+            break;
+        }
+    }
+    $store->updateReminder($donePestReminderId, ['done' => true, 'base_version' => $donePestReminderVersion]);
+    $donePestCleared = $store->updateRecord((int) $donePestRecord['id'], [
+        'follow_up_on' => null, 'base_version' => $donePestRecord['version'],
+    ]);
+    $keptDonePestReminder = null;
+    foreach ($store->reminders() as $row) {
+        if ((int) $row['id'] === $donePestReminderId) {
+            $keptDonePestReminder = $row;
+            break;
+        }
+    }
+    $check(
+        'a completed pest check with no next date stays as a done task',
+        $donePestReminderId > 0 && empty($donePestCleared['follow_up_reminder_id'])
+            && $keptDonePestReminder !== null && (bool) ($keptDonePestReminder['done'] ?? false),
+        json_encode([$donePestCleared, $keptDonePestReminder, $store->reminders()]),
+    );
+
     $gateA = ['id' => 'g-check', 'at' => 0.1, 'width' => 2.4, 'swing' => 'in', 'hinge' => 'left', 'name' => '', 'notes' => 'First note', 'gate_type' => '', 'hinge_type' => '', 'lock_type' => '', 'condition' => 'Good', 'condition_log' => [], 'service_on' => '', 'service_days' => null];
     $freshHistoryFeature = $store->feature((int) $historyFeature['id']);
     $gateSaved = $store->updateFeature((int) $historyFeature['id'], ['gates' => [$gateA], 'base_version' => $freshHistoryFeature['version']]);
