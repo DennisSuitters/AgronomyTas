@@ -277,12 +277,16 @@ try {
         'feature_id' => $areaId, 'name' => 'Bad soil strip', 'section_type' => 'bad_soil',
         'severity' => 4, 'lat' => -37.6495, 'lng' => 144.7506, 'width_m' => 20, 'height_m' => 10,
         'rotation_deg' => 15, 'notes' => 'Test section',
+        'last_checked_on' => '2026-04-01', 'next_check_on' => '2026-05-01',
     ], $write);
     $sectionId = (int) ($section['id'] ?? 0);
     $check(
-        'the API creates an area section with four corners and a grade',
+        'the API creates an area section with four corners, a grade and check dates',
         $status === 201 && $sectionId > 0 && ($section['section_type'] ?? '') === 'bad_soil'
-            && (int) ($section['severity'] ?? 0) === 4 && count($section['points'] ?? []) === 4,
+            && (int) ($section['severity'] ?? 0) === 4 && count($section['points'] ?? []) === 4
+            && ($section['last_checked_on'] ?? '') === '2026-04-01'
+            && ($section['next_check_on'] ?? '') === '2026-05-01'
+            && count($section['history'] ?? []) >= 1,
         "status {$status}, body {$raw}",
     );
 
@@ -333,6 +337,36 @@ try {
             && $managerDeleteStatus === 204 && !in_array($workerSectionId, $sectionIds, true)
             && in_array($sectionId, $sectionIds, true),
         "editor {$editorDeleteStatus}, manager {$managerDeleteStatus}, ids " . implode(',', $sectionIds),
+    );
+
+    /* Section check reminders and follow-up tasks. */
+    [$checkReminderStatus, $checkReminder, $rawCheckReminder] = $http('editor', 'POST', '/api.php?resource=reminders&farm=' . $farm, [
+        'title' => 'Check section: Bad soil strip', 'kind' => 'maintenance', 'due_on' => '2026-05-01',
+        'note' => 'Test section', 'entity_type' => 'section', 'entity_id' => $sectionId,
+    ], $write);
+    [$taskStatus, $taskReminder, $rawTask] = $http('editor', 'POST', '/api.php?resource=reminders&farm=' . $farm, [
+        'title' => 'Follow up section: Bad soil strip', 'kind' => 'pest', 'due_on' => '2026-05-01',
+        'note' => 'Test section', 'entity_type' => 'section', 'entity_id' => $sectionId,
+    ], $write);
+    [, $remindersAfterSection] = $http('manager', 'GET', '/api.php?resource=reminders&farm=' . $farm);
+    $sectionReminderIds = [];
+    foreach (is_array($remindersAfterSection) ? $remindersAfterSection : [] as $row) {
+        if (($row['entity_type'] ?? '') === 'section' && (int) ($row['entity_id'] ?? 0) === $sectionId) {
+            $sectionReminderIds[] = (int) ($row['id'] ?? 0);
+        }
+    }
+    [$badSectionReminderStatus, $badSectionReminder, $rawBadSectionReminder] = $http('manager', 'POST', '/api.php?resource=reminders&farm=' . $farm, [
+        'title' => 'Bad section reminder', 'kind' => 'pest', 'due_on' => '2026-05-01',
+        'entity_type' => 'section', 'entity_id' => 999999,
+    ], $write);
+    $check(
+        'section reminders and follow-up tasks save against a section and reject a missing section',
+        $checkReminderStatus === 201 && $taskStatus === 201
+            && ($checkReminder['entity_type'] ?? '') === 'section' && (int) ($checkReminder['entity_id'] ?? 0) === $sectionId
+            && ($taskReminder['entity_type'] ?? '') === 'section' && (int) ($taskReminder['entity_id'] ?? 0) === $sectionId
+            && count(array_unique($sectionReminderIds)) === 2
+            && $badSectionReminderStatus === 400,
+        "check {$checkReminderStatus} {$rawCheckReminder}; task {$taskStatus} {$rawTask}; bad {$badSectionReminderStatus} {$rawBadSectionReminder}",
     );
 
     /* Soil lab tests: validation, CSRF, depth rows, stale edit and permissions. */
@@ -398,10 +432,20 @@ try {
         "status {$status}, body {$raw}",
     );
     [$sectionStatus, $newerTest, $raw] = $http('editor', 'POST', '/api.php?resource=soil-tests&farm=' . $farm, [
-        'feature_id' => $areaId, 'lab_name' => 'Newer Lab', 'sampled_on' => '2026-06-01',
+        'feature_id' => $areaId, 'section_id' => $sectionId, 'lab_name' => 'Newer Lab', 'sampled_on' => '2026-06-01',
+        'next_due_on' => '2027-06-01', 'lat' => -37.6495, 'lng' => 144.7506,
         'depths' => [['depth_from_cm' => 0, 'depth_to_cm' => 10, 'ph' => 5.1, 'lime_requirement_t_ha' => 4.0]],
     ], $write);
     $newerTestId = (int) ($newerTest['id'] ?? 0);
+    $check(
+        'a soil test saves its section link, map point and next due date',
+        $sectionStatus === 201 && $newerTestId > 0 && (int) ($newerTest['section_id'] ?? 0) === $sectionId
+            && ($newerTest['section_name'] ?? '') === 'Bad soil strip'
+            && ($newerTest['next_due_on'] ?? '') === '2027-06-01'
+            && abs((float) ($newerTest['lat'] ?? 0) + 37.6495) < 0.0001
+            && abs((float) ($newerTest['lng'] ?? 0) - 144.7506) < 0.0001,
+        "status {$sectionStatus}, body {$raw}",
+    );
     [$viewerTestStatus, $viewerTest] = $http('viewer', 'POST', '/api.php?resource=soil-tests&farm=' . $farm, [
         'feature_id' => $areaId, 'lab_name' => 'Viewer lab',
         'depths' => [['depth_from_cm' => 0, 'depth_to_cm' => 10, 'ph' => 5.5]],
@@ -432,7 +476,7 @@ try {
     );
 
     [$status, $lime, $raw] = $http('manager', 'POST', '/api.php?resource=soil-applications&farm=' . $farm, [
-        'feature_id' => $areaId, 'applied_on' => '2026-05-01', 'kind' => 'lime',
+        'feature_id' => $areaId, 'section_id' => $sectionId, 'applied_on' => '2026-05-01', 'kind' => 'lime',
         'product' => 'Fine lime', 'quantity' => 2, 'unit' => 't', 'lime_equivalent_pct' => 80,
     ], $write);
     $limeId = (int) ($lime['id'] ?? 0);
@@ -442,9 +486,10 @@ try {
     ], $write);
     $fertId = (int) ($fert['id'] ?? 0);
     $check(
-        'the API creates lime and fertiliser inputs with their units and nutrient percent',
+        'the API creates lime and fertiliser inputs with units, nutrient percent and a section link',
         $status === 201 && $limeId > 0 && (string) ($lime['kind'] ?? '') === 'lime'
             && (float) ($lime['lime_equivalent_pct'] ?? 0) === 80.0
+            && (int) ($lime['section_id'] ?? 0) === $sectionId && ($lime['section_name'] ?? '') === 'Bad soil strip'
             && $status2 === 201 && $fertId > 0 && (string) ($fert['kind'] ?? '') === 'fertiliser'
             && (float) ($fert['n_pct'] ?? 0) === 20.0,
         "lime {$status} {$raw}; fertiliser {$status2} {$raw2}",
@@ -468,6 +513,23 @@ try {
     ], $write);
     $check('the API adds a harvest record for the yield comparison', $harvestStatus === 201, "status {$harvestStatus}, body {$raw}");
 
+    /* Section-linked pest records. */
+    [$pestStatus, $pestRecord, $rawPest] = $http('manager', 'POST', '/api.php?resource=records&farm=' . $farm, [
+        'feature_id' => $areaId, 'section_id' => $sectionId, 'kind' => 'issue', 'issue_type' => 'weed',
+        'record_date' => '2026-06-02', 'note' => 'Weed patch', 'pest_name' => 'Thistle',
+        'severity' => 'medium', 'issue_status' => 'open',
+    ], $write);
+    [$sectionRecordsStatus, $sectionRecords] = $http('manager', 'GET', '/api.php?resource=records&farm=' . $farm . '&section=' . $sectionId);
+    [$otherRecordsStatus, $otherRecords] = $http('manager', 'GET', '/api.php?resource=records&farm=' . $farm . '&section=999999');
+    $sectionRecordIds = array_map(static fn (array $row): int => (int) ($row['id'] ?? 0), is_array($sectionRecords) ? $sectionRecords : []);
+    $check(
+        'a pest record links to a section and records filter by section',
+        $pestStatus === 201 && (int) ($pestRecord['section_id'] ?? 0) === $sectionId
+            && $sectionRecordsStatus === 200 && in_array((int) ($pestRecord['id'] ?? 0), $sectionRecordIds, true)
+            && count($sectionRecords) === 1 && $otherRecordsStatus === 200 && count(is_array($otherRecords) ? $otherRecords : []) === 0,
+        "pest {$pestStatus} {$rawPest}; section {$sectionRecordsStatus} " . json_encode($sectionRecords) . "; other " . json_encode($otherRecords),
+    );
+
     [$summaryStatus, $summary, $raw] = $http('manager', 'GET', '/api.php?resource=soil-summary&farm=' . $farm);
     $balance = null;
     foreach (($summary['balances'] ?? []) as $row) {
@@ -478,13 +540,16 @@ try {
     }
     $expectedLime = round(4.0 * $areaHa, 3);
     $check(
-        'the summary uses the latest test for the lime need, then subtracts lime equivalent',
+        'the summary uses the latest section-linked test for lime need, advice and the lime gap',
         $summaryStatus === 200 && is_array($balance)
             && abs((float) $balance['area_ha'] - $areaHa) < 0.0001
             && abs((float) $balance['lime_recommended_t'] - $expectedLime) < 0.002
+            && abs((float) $balance['lime_suggested_rate_t_ha'] - 4.0) < 0.001
             && abs((float) $balance['lime_applied_t'] - 2.0) < 0.001
             && abs((float) $balance['lime_equivalent_t'] - 1.6) < 0.001
-            && abs((float) $balance['lime_balance_t'] - ($expectedLime - 1.6)) < 0.002,
+            && abs((float) $balance['lime_balance_t'] - ($expectedLime - 1.6)) < 0.002
+            && abs((float) $balance['lime_gap_t'] - max(0.0, $expectedLime - 1.6)) < 0.002
+            && str_contains((string) ($balance['lime_explanation'] ?? ''), 'Latest test suggests 4 t/ha lime'),
         "status {$summaryStatus}, balance " . json_encode($balance),
     );
     $check(

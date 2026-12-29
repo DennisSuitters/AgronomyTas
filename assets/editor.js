@@ -846,6 +846,8 @@ export function createFarmEditor(mount, options = {}) {
     areaSections: [],
     selectedSectionId: null,
     sectionPlacing: null,
+    sectionLabelMode: readStore(`${storageKey}-section-label-mode`) || 'all',
+    sectionRecords: [],
     soilTests: [],
     soilApplications: [],
     soilSummary: { balances: [], yield_inputs: [] },
@@ -1654,6 +1656,7 @@ export function createFarmEditor(mount, options = {}) {
       ${stockDialogHtml('feed')}
       ${soilTestDialogHtml()}
       ${soilApplicationDialogHtml()}
+      ${soilImportDialogHtml()}
       ${rainfallDialogHtml()}
       ${reminderDialogHtml()}
       ${plantDialogHtml()}
@@ -3209,13 +3212,23 @@ export function createFarmEditor(mount, options = {}) {
         const lat = Number(next.lat), lng = Number(next.lng);
         const width = Number(next.width_m) || 12, height = Number(next.height_m) || 12;
         const rotation = Number(next.rotation_deg) || 0;
+        const name = String(next.name || '');
+        const sectionType = String(next.section_type || 'pest');
+        const severity = Number(next.severity) || 3;
+        const notes = String(next.notes || '');
+        const history = Array.isArray(item.history) ? item.history : [];
+        const historyRow = {
+          id: (Number(history[0]?.id) || 0) + 1, action: 'updated', name, section_type: sectionType,
+          severity, width_m: width, height_m: height, notes, created_at: now.replace('T', ' ').slice(0, 19),
+        };
         return {
           ...next,
           feature_id: Number(next.feature_id), feature_name: feature?.name || next.feature_name || '',
-          name: String(next.name || ''), section_type: String(next.section_type || 'pest'),
-          severity: Number(next.severity) || 3, lat, lng,
-          width_m: width, height_m: height, rotation_deg: rotation, notes: String(next.notes || ''),
+          name, section_type: sectionType, severity, lat, lng,
+          width_m: width, height_m: height, rotation_deg: rotation, notes,
+          next_check_on: next.next_check_on || null, last_checked_on: next.last_checked_on || null,
           points: sectionGeometryPoints(lat, lng, width, height, rotation),
+          history: [historyRow, ...history],
         };
       }
       if (resource === 'soil-tests') {
@@ -3226,6 +3239,10 @@ export function createFarmEditor(mount, options = {}) {
           ...next,
           feature_id: feature ? Number(feature.id) : (next.feature_id ? Number(next.feature_id) : null),
           feature_name: feature?.name || next.feature_name || '',
+          section_id: next.section_id ? Number(next.section_id) : null,
+          section_name: sectionName(Number(next.section_id)) || next.section_name || '',
+          lat: offlineNullableNumber(next.lat), lng: offlineNullableNumber(next.lng),
+          next_due_on: next.next_due_on || null,
           lab_name: String(next.lab_name || ''), sample_ref: String(next.sample_ref || ''),
           sampled_on: next.sampled_on || null, received_on: next.received_on || null,
           notes: String(next.notes || ''),
@@ -3239,6 +3256,8 @@ export function createFarmEditor(mount, options = {}) {
         return {
           ...next,
           feature_id: Number(next.feature_id), feature_name: feature?.name || next.feature_name || '',
+          section_id: next.section_id ? Number(next.section_id) : null,
+          section_name: sectionName(Number(next.section_id)) || next.section_name || '',
           applied_on: next.applied_on || null, kind: String(next.kind || 'fertiliser'),
           product: String(next.product || ''), quantity: Number(next.quantity) || 0,
           unit: String(next.unit || 'kg'),
@@ -3319,12 +3338,20 @@ export function createFarmEditor(mount, options = {}) {
       const lat = Number(body.lat), lng = Number(body.lng);
       const width = Number(body.width_m) || 12, height = Number(body.height_m) || 12;
       const rotation = Number(body.rotation_deg) || 0;
+      const name = String(body.name || '');
+      const sectionType = String(body.section_type || 'pest');
+      const severity = Number(body.severity) || 3;
+      const notes = String(body.notes || '');
       return {
         id, farm_id: state.farmId || 1, feature_id: Number(body.feature_id), feature_name: feature?.name || '',
-        name: String(body.name || ''), section_type: String(body.section_type || 'pest'),
-        severity: Number(body.severity) || 3, lat, lng,
-        width_m: width, height_m: height, rotation_deg: rotation, notes: String(body.notes || ''),
+        name, section_type: sectionType, severity, lat, lng,
+        width_m: width, height_m: height, rotation_deg: rotation, notes,
+        next_check_on: body.next_check_on || null, last_checked_on: body.last_checked_on || null,
         points: sectionGeometryPoints(lat, lng, width, height, rotation),
+        history: [{
+          id: 1, action: 'created', name, section_type: sectionType, severity,
+          width_m: width, height_m: height, notes, created_at: now.replace('T', ' ').slice(0, 19),
+        }],
         version: 1, created_at: now, updated_at: now,
       };
     }
@@ -3334,6 +3361,10 @@ export function createFarmEditor(mount, options = {}) {
       const feature = featureId ? featureById(featureId) : null;
       return {
         id, farm_id: state.farmId || 1, feature_id: featureId, feature_name: feature?.name || '',
+        section_id: body.section_id ? Number(body.section_id) : null,
+        section_name: sectionName(Number(body.section_id)) || '',
+        lat: offlineNullableNumber(body.lat), lng: offlineNullableNumber(body.lng),
+        next_due_on: body.next_due_on || null,
         lab_name: String(body.lab_name || ''), sample_ref: String(body.sample_ref || ''),
         sampled_on: body.sampled_on || null, received_on: body.received_on || null,
         notes: String(body.notes || ''), depths: offlineSoilDepths(body.depths, id),
@@ -3345,6 +3376,8 @@ export function createFarmEditor(mount, options = {}) {
       const feature = featureById(featureId);
       return {
         id, farm_id: state.farmId || 1, feature_id: featureId, feature_name: feature?.name || '',
+        section_id: body.section_id ? Number(body.section_id) : null,
+        section_name: sectionName(Number(body.section_id)) || '',
         applied_on: body.applied_on || null, kind: String(body.kind || 'fertiliser'),
         product: String(body.product || ''), quantity: Number(body.quantity) || 0,
         unit: String(body.unit || 'kg'), n_pct: offlineNullableNumber(body.n_pct),
@@ -3357,7 +3390,10 @@ export function createFarmEditor(mount, options = {}) {
     if (resource === 'records') {
       const feature = featureById(Number(body.feature_id));
       return {
-        id, feature_id: body.feature_id, feature_name: feature?.name || '', kind: String(body.kind || 'grazing'),
+        id, feature_id: body.feature_id, feature_name: feature?.name || '',
+        section_id: body.section_id ? Number(body.section_id) : null,
+        section_name: sectionName(Number(body.section_id)) || '',
+        kind: String(body.kind || 'grazing'),
         record_date: body.record_date ?? null, note: String(body.note || ''), created_at: now,
       };
     }
@@ -4426,6 +4462,7 @@ export function createFarmEditor(mount, options = {}) {
   const featureById = (id) => state.features.find((feature) => feature.id === id) || null;
   const animalById = (id) => state.animals.find((animal) => animal.id === id) || null;
   const areaName = (id) => featureById(id)?.name || 'Unassigned';
+  const sectionName = (id) => (state.areaSections || []).find((row) => Number(row.id) === Number(id))?.name || '';
   const animalCount = (featureId) => state.animals.filter((animal) => animal.area_id === featureId).length;
   const animalAreas = () => state.features.filter(isAnimalArea);
   const currentFarm = () => state.farms.find((farm) => farm.id === state.farmId) || null;
@@ -6064,9 +6101,11 @@ export function createFarmEditor(mount, options = {}) {
     engine.setState({
       features: pestIds ? state.features.filter((feature) => pestIds.has(Number(feature.id))) : state.features,
       areaSections: state.areaSections || [],
+      soilTests: state.soilTests || [],
       selectedSectionId: state.selectedSectionId,
       sectionPlacing: state.sectionPlacing ? { ...state.sectionPlacing } : null,
       sectionsEditable: Boolean(state.permissions.edit) && !state.readOnly,
+      sectionLabelMode: state.sectionLabelMode || 'all',
       animals: state.animals,
       selectedFeatureId: state.selectedFeatureId,
       selectedFeatureIds: [...state.selectedFeatureIds],
@@ -6844,7 +6883,7 @@ export function createFarmEditor(mount, options = {}) {
         syncResult = await flushOfflineQueue({ silent: true });
       }
       if (sequence !== loadSequence || state.farmId !== farmId) return;
-      const [features, animalsResult, reminders, storage, recordsResult, openIssuesResult, pestNamesResult, withholdingsResult,       chemicalsResult, animalRecordsResult, photosResult, treatmentRules, rainfallResult, plantingsResult, harvestsResult, zonesResult, locksResult, plantTypesResult, plantGroupsResult, plantChangesResult, sectionsResult] = await Promise.all([
+      const [features, animalsResult, reminders, storage, recordsResult, openIssuesResult, pestNamesResult, withholdingsResult,       chemicalsResult, animalRecordsResult, photosResult, treatmentRules, rainfallResult, plantingsResult, harvestsResult, zonesResult, locksResult, plantTypesResult, plantGroupsResult, plantChangesResult, sectionsResult, soilTestsResult, soilAppsResult] = await Promise.all([
         request('features'),
         request('livestock', { params: { page: 1, per_page: ANIMAL_PAGE_SIZE } }),
         request('reminders').catch(() => []),
@@ -6866,6 +6905,8 @@ export function createFarmEditor(mount, options = {}) {
         request('plant-groups').catch(() => []),
         isManager() ? request('plant-type-changes').catch(() => []) : Promise.resolve([]),
         request('area-sections').catch(() => []),
+        request('soil-tests').catch(() => []),
+        request('soil-applications').catch(() => []),
       ]);
       if (sequence !== loadSequence || state.farmId !== farmId) return;
       const animalsPage = pagedList(animalsResult, ANIMAL_PAGE_SIZE);
@@ -6890,6 +6931,8 @@ export function createFarmEditor(mount, options = {}) {
       state.withholdings = Array.isArray(withholdingsResult) ? withholdingsResult : listOf(withholdingsResult);
       state.chemicals = Array.isArray(chemicalsResult) ? chemicalsResult : listOf(chemicalsResult);
       state.areaSections = Array.isArray(sectionsResult) ? sectionsResult : listOf(sectionsResult);
+      state.soilTests = Array.isArray(soilTestsResult) ? soilTestsResult : listOf(soilTestsResult);
+      state.soilApplications = Array.isArray(soilAppsResult) ? soilAppsResult : listOf(soilAppsResult);
       state.searchAnimalRecords = animalRecordsPage.items;
       state.searchPhotos = photosPage.items;
       state.treatmentRules = listOf(treatmentRules);
@@ -10913,6 +10956,21 @@ export function createFarmEditor(mount, options = {}) {
     return `<option value="">${escapeHtml(blankLabel)}</option>${rows}`;
   }
 
+  function soilSectionOptionsHtml(featureId, selected = '', blankLabel = 'No section') {
+    const fid = Number(featureId) || 0;
+    const rows = (state.areaSections || [])
+      .filter((row) => !fid || Number(row.feature_id) === fid)
+      .map((row) => `<option value="${row.id}"${Number(row.id) === Number(selected) ? ' selected' : ''}>${escapeHtml(row.name || sectionTypeLabel(row.section_type))}${fid ? '' : ` · ${escapeHtml(row.feature_name || featureById(Number(row.feature_id))?.name || 'Area')}`}</option>`)
+      .join('');
+    return `<option value="">${escapeHtml(blankLabel)}</option>${rows}`;
+  }
+
+  function soilTodayPlus(days = 0) {
+    const date = new Date(`${todayIso()}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  }
+
   function soilNumberOrNull(value) {
     const raw = String(value ?? '').trim();
     if (raw === '') return null;
@@ -10926,7 +10984,7 @@ export function createFarmEditor(mount, options = {}) {
 
   function soilPageHtml() {
     return `<section class="fe-layer-box fe-soil-page" data-soil-box>
-      <div class="fe-block-head"><h2>Soil &amp; nutrition</h2><small>Lab tests, balances and yield</small></div>
+      <div class="fe-block-head"><h2>Soil &amp; nutrition</h2><span class="fe-rule-actions"><small>Lab tests, balances and yield</small><button type="button" class="fe-btn fe-small fe-ghost" data-import-soil-tests>Import lab CSV</button><button type="button" class="fe-btn fe-small fe-ghost" data-export-sections-csv>Download sections CSV</button><button type="button" class="fe-btn fe-small fe-ghost" data-export-soil-csv>Download soil CSV</button><button type="button" class="fe-btn fe-small fe-ghost" data-print-soil-report>Print report</button></span></div>
       <p class="fe-block-hint">Keep lab tests in one place, read each depth profile, track lime and fertiliser inputs, and compare harvest yield with inputs over time.</p>
       <div class="fe-soil-block" data-soil-tests-block>
         <div class="fe-block-head"><h3>Lab tests</h3><span class="fe-rule-actions"><small data-soil-tests-count></small><button type="button" class="fe-btn fe-small fe-primary" data-open-soil-test aria-label="Add soil lab test">Add test</button></span></div>
@@ -10978,12 +11036,16 @@ export function createFarmEditor(mount, options = {}) {
           <input type="hidden" name="id" value="">
           <div class="fe-form-row">
             <label class="fe-field">Area <select name="feature_id">${soilAreaOptionsHtml('')}</select></label>
+            <label class="fe-field">Section <select name="section_id">${soilSectionOptionsHtml(0, '', 'No section')}</select></label>
             <label class="fe-field">Lab name <input name="lab_name" maxlength="120" required placeholder="e.g. Tasmanian Soil Lab"></label>
             <label class="fe-field">Sample reference <input name="sample_ref" maxlength="80" placeholder="Optional"></label>
           </div>
           <div class="fe-form-row">
             <label class="fe-field">Sampled on <input name="sampled_on" type="date"></label>
             <label class="fe-field">Received on <input name="received_on" type="date"></label>
+            <label class="fe-field">Next test due <input name="next_due_on" type="date"></label>
+            <label class="fe-field">Map lat <input name="lat" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Map lng <input name="lng" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
             <label class="fe-field">Notes <input name="notes" maxlength="500" placeholder="Optional"></label>
           </div>
           <div class="fe-block-head"><h3>Depth profile</h3><button type="button" class="fe-btn fe-small fe-ghost" data-add-soil-depth>Add depth</button></div>
@@ -11006,6 +11068,7 @@ export function createFarmEditor(mount, options = {}) {
           <input type="hidden" name="id" value="">
           <div class="fe-form-row">
             <label class="fe-field">Area <select name="feature_id" required>${soilAreaOptionsHtml('', 'Choose an area')}</select></label>
+            <label class="fe-field">Section <select name="section_id">${soilSectionOptionsHtml(0, '', 'No section')}</select></label>
             <label class="fe-field">Date <input name="applied_on" type="date" required></label>
             <label class="fe-field">Kind <select name="kind">${SOIL_APPLICATION_KINDS.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
           </div>
@@ -11032,6 +11095,24 @@ export function createFarmEditor(mount, options = {}) {
     </dialog>`;
   }
 
+  function soilImportDialogHtml() {
+    return `<dialog class="fe-dialog" data-el="soil-import-dialog" aria-labelledby="soil-import-title">
+      <div class="fe-dialog-card fe-soil-dialog">
+        <h2 id="soil-import-title">Import soil lab CSV</h2>
+        <p class="fe-block-hint">One row per depth. Columns: lab_name, sample_ref, area, section, sampled_on, received_on, depth_from_cm, depth_to_cm, ph, organic_carbon_pct, nitrogen, phosphorus, potassium, sulfur, calcium, magnesium, lime_requirement_t_ha, note, next_due_on. The first row must be a header. Rows with the same lab, reference, area and sampled date become one test.</p>
+        <form class="fe-mini-form" data-form="soil-import">
+          <label class="fe-field">CSV file <input type="file" accept=".csv,text/csv" data-soil-import-file></label>
+          <label class="fe-field">Or paste CSV text <textarea name="csv" rows="7" placeholder="lab_name,sample_ref,area,sampled_on,depth_from_cm,depth_to_cm,ph,..."></textarea></label>
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-soil-import>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">Import tests</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
   function renderSoilPage(panel) {
     const canEdit = Boolean(state.permissions.edit) && !state.readOnly;
     const canDelete = Boolean(state.permissions.delete) && !state.readOnly;
@@ -11046,16 +11127,19 @@ export function createFarmEditor(mount, options = {}) {
     if (addTest) addTest.hidden = !canEdit;
     const addApp = panel.querySelector('[data-open-soil-application]');
     if (addApp) addApp.hidden = !canEdit;
+    const importBtn = panel.querySelector('[data-import-soil-tests]');
+    if (importBtn) importBtn.hidden = !canEdit;
     const testsList = panel.querySelector('[data-soil-tests-list]');
     if (testsList) {
       testsList.innerHTML = tests.length ? tests.map((test) => {
         const depths = Array.isArray(test.depths) ? test.depths : [];
+        const dueBadge = test.next_due_on ? (test.next_due_on <= todayIso() ? `<span class="fe-badge fe-badge-warn">Test due ${escapeHtml(test.next_due_on)}</span>` : ` · next test ${escapeHtml(test.next_due_on)}`) : '';
         const depthRows = depths.length
           ? `<table class="fe-report-table fe-soil-depth-table"><thead><tr><th>Depth</th><th>pH</th><th>Organic C %</th><th>N</th><th>P</th><th>K</th><th>S</th><th>Ca</th><th>Mg</th><th>Lime t/ha</th><th>Note</th></tr></thead><tbody>${depths.map((depth) => `<tr><td>${depth.depth_from_cm}–${depth.depth_to_cm} cm</td><td>${soilValue(depth.ph)}</td><td>${soilValue(depth.organic_carbon_pct)}</td><td>${soilValue(depth.nitrogen)}</td><td>${soilValue(depth.phosphorus)}</td><td>${soilValue(depth.potassium)}</td><td>${soilValue(depth.sulfur)}</td><td>${soilValue(depth.calcium)}</td><td>${soilValue(depth.magnesium)}</td><td>${soilValue(depth.lime_requirement_t_ha)}</td><td>${escapeHtml(depth.note || '')}</td></tr>`).join('')}</tbody></table>`
           : '<p class="fe-block-hint">No depth rows.</p>';
         return `<div class="fe-rule-row fe-soil-test-row" data-soil-test-row="${test.id}">
-          <span><strong>${escapeHtml(test.lab_name || 'Lab test')}</strong>${test.sample_ref ? ` · ref ${escapeHtml(test.sample_ref)}` : ''} · ${escapeHtml(test.feature_name || 'Whole farm')}${test.sampled_on ? ` · sampled ${escapeHtml(test.sampled_on)}` : ''}${test.received_on ? ` · received ${escapeHtml(test.received_on)}` : ''}${test.notes ? ` · ${escapeHtml(test.notes)}` : ''}</span>
-          ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-edit-soil-test="${test.id}">Edit</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-soil-test="${test.id}">Delete</button>` : ''}</span>` : ''}
+          <span><strong>${escapeHtml(test.lab_name || 'Lab test')}</strong>${test.sample_ref ? ` · ref ${escapeHtml(test.sample_ref)}` : ''} · ${escapeHtml(test.feature_name || 'Whole farm')}${test.section_name ? ` · section ${escapeHtml(test.section_name)}` : ''}${test.sampled_on ? ` · sampled ${escapeHtml(test.sampled_on)}` : ''}${test.received_on ? ` · received ${escapeHtml(test.received_on)}` : ''}${dueBadge}${test.notes ? ` · ${escapeHtml(test.notes)}` : ''}</span>
+          ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-remind-soil-test="${test.id}">Add reminder</button><button type="button" class="fe-btn fe-small fe-ghost" data-edit-soil-test="${test.id}">Edit</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-soil-test="${test.id}">Delete</button>` : ''}</span>` : ''}
           <div class="fe-soil-depths">${depthRows}</div>
         </div>`;
       }).join('') : '<p class="fe-block-hint">No lab tests yet.</p>';
@@ -11063,7 +11147,7 @@ export function createFarmEditor(mount, options = {}) {
     const appsList = panel.querySelector('[data-soil-applications-list]');
     if (appsList) {
       appsList.innerHTML = apps.length ? apps.map((app) => `<div class="fe-rule-row" data-soil-application-row="${app.id}">
-        <span><strong>${escapeHtml(app.product)}</strong> · ${escapeHtml(app.kind === 'lime' ? 'Lime' : 'Fertiliser')} · ${escapeHtml(app.quantity)} ${escapeHtml(app.unit)}${app.feature_name ? ` · ${escapeHtml(app.feature_name)}` : ''}${app.applied_on ? ` · ${escapeHtml(app.applied_on)}` : ''}${app.n_pct !== null ? ` · N ${escapeHtml(String(app.n_pct))}%` : ''}${app.p_pct !== null ? ` · P ${escapeHtml(String(app.p_pct))}%` : ''}${app.k_pct !== null ? ` · K ${escapeHtml(String(app.k_pct))}%` : ''}${app.s_pct !== null ? ` · S ${escapeHtml(String(app.s_pct))}%` : ''}${app.lime_equivalent_pct !== null ? ` · lime eq ${escapeHtml(String(app.lime_equivalent_pct))}%` : ''}${app.notes ? ` · ${escapeHtml(app.notes)}` : ''}</span>
+        <span><strong>${escapeHtml(app.product)}</strong> · ${escapeHtml(app.kind === 'lime' ? 'Lime' : 'Fertiliser')} · ${escapeHtml(app.quantity)} ${escapeHtml(app.unit)}${app.feature_name ? ` · ${escapeHtml(app.feature_name)}` : ''}${app.section_name ? ` · section ${escapeHtml(app.section_name)}` : ''}${app.applied_on ? ` · ${escapeHtml(app.applied_on)}` : ''}${app.n_pct !== null ? ` · N ${escapeHtml(String(app.n_pct))}%` : ''}${app.p_pct !== null ? ` · P ${escapeHtml(String(app.p_pct))}%` : ''}${app.k_pct !== null ? ` · K ${escapeHtml(String(app.k_pct))}%` : ''}${app.s_pct !== null ? ` · S ${escapeHtml(String(app.s_pct))}%` : ''}${app.lime_equivalent_pct !== null ? ` · lime eq ${escapeHtml(String(app.lime_equivalent_pct))}%` : ''}${app.notes ? ` · ${escapeHtml(app.notes)}` : ''}</span>
         ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-edit-soil-application="${app.id}">Edit</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-soil-application="${app.id}">Delete</button>` : ''}</span>` : ''}
       </div>`).join('') : '<p class="fe-block-hint">No lime or fertiliser inputs yet.</p>';
     }
@@ -11071,7 +11155,7 @@ export function createFarmEditor(mount, options = {}) {
     if (balanceBox) {
       const rows = Array.isArray(summary.balances) ? summary.balances : [];
       balanceBox.innerHTML = rows.length
-        ? `<table class="fe-report-table" data-soil-balance-table><thead><tr><th>Area</th><th>ha</th><th>Lime need t</th><th>Lime applied t</th><th>Lime eq t</th><th>Lime balance t</th><th>Fert kg</th><th>N kg</th><th>P kg</th><th>K kg</th><th>S kg</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.feature_name)}</td><td>${soilValue(row.area_ha)}</td><td>${soilValue(row.lime_recommended_t)}</td><td>${soilValue(row.lime_applied_t)}</td><td>${soilValue(row.lime_equivalent_t)}</td><td>${soilValue(row.lime_balance_t)}</td><td>${soilValue(row.fertiliser_kg)}</td><td>${soilValue(row.n_kg)}</td><td>${soilValue(row.p_kg)}</td><td>${soilValue(row.k_kg)}</td><td>${soilValue(row.s_kg)}</td></tr>`).join('')}</tbody></table>`
+        ? `<table class="fe-report-table" data-soil-balance-table><thead><tr><th>Area</th><th>ha</th><th>Lime need t</th><th>Suggested t/ha</th><th>Lime applied t</th><th>Lime eq t</th><th>Lime balance t</th><th>Lime gap t</th><th>Fert kg</th><th>N kg</th><th>P kg</th><th>K kg</th><th>S kg</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.feature_name)}</td><td>${soilValue(row.area_ha)}</td><td>${soilValue(row.lime_recommended_t)}</td><td>${soilValue(row.lime_suggested_rate_t_ha)}</td><td>${soilValue(row.lime_applied_t)}</td><td>${soilValue(row.lime_equivalent_t)}</td><td>${soilValue(row.lime_balance_t)}</td><td>${soilValue(row.lime_gap_t)}</td><td>${soilValue(row.fertiliser_kg)}</td><td>${soilValue(row.n_kg)}</td><td>${soilValue(row.p_kg)}</td><td>${soilValue(row.k_kg)}</td><td>${soilValue(row.s_kg)}</td></tr>`).join('')}</tbody></table><ul class="fe-soil-recommendations" data-soil-recommendations>${rows.map((row) => `<li><strong>${escapeHtml(row.feature_name)}:</strong> ${escapeHtml(row.lime_explanation || '')}</li>`).join('')}</ul>`
         : '<p class="fe-block-hint">Add an area and soil data to see balances.</p>';
     }
     const yieldBox = panel.querySelector('[data-soil-yield-inputs]');
@@ -11092,9 +11176,12 @@ export function createFarmEditor(mount, options = {}) {
     form.reset();
     const select = form.querySelector('select[name="feature_id"]');
     if (select) select.innerHTML = soilAreaOptionsHtml(test?.feature_id || '');
+    const sectionSelect = form.querySelector('select[name="section_id"]');
+    if (sectionSelect) sectionSelect.innerHTML = soilSectionOptionsHtml(test?.feature_id || 0, test?.section_id || '', 'No section');
     for (const [name, value] of Object.entries({
       id: test?.id || '', lab_name: test?.lab_name || '', sample_ref: test?.sample_ref || '',
-      sampled_on: test?.sampled_on || '', received_on: test?.received_on || '', notes: test?.notes || '',
+      sampled_on: test?.sampled_on || '', received_on: test?.received_on || '', next_due_on: test?.next_due_on || '',
+      lat: test?.lat ?? '', lng: test?.lng ?? '', notes: test?.notes || '',
     })) {
       const input = form.querySelector(`[name="${name}"]`);
       if (input) input.value = value === null || value === undefined ? '' : String(value);
@@ -11119,8 +11206,10 @@ export function createFarmEditor(mount, options = {}) {
     form.reset();
     const select = form.querySelector('select[name="feature_id"]');
     if (select) select.innerHTML = soilAreaOptionsHtml(app?.feature_id || '', 'Choose an area');
+    const sectionSelect = form.querySelector('select[name="section_id"]');
+    if (sectionSelect) sectionSelect.innerHTML = soilSectionOptionsHtml(app?.feature_id || 0, app?.section_id || '', 'No section');
     const values = {
-      id: app?.id || '', applied_on: app?.applied_on || todayIso(), kind: app?.kind || 'fertiliser',
+      id: app?.id || '', section_id: app?.section_id || '', applied_on: app?.applied_on || todayIso(), kind: app?.kind || 'fertiliser',
       product: app?.product || '', quantity: app?.quantity ?? '', unit: app?.unit || 'kg',
       n_pct: app?.n_pct ?? '', p_pct: app?.p_pct ?? '', k_pct: app?.k_pct ?? '', s_pct: app?.s_pct ?? '',
       lime_equivalent_pct: app?.lime_equivalent_pct ?? '', notes: app?.notes || '',
@@ -11162,10 +11251,14 @@ export function createFarmEditor(mount, options = {}) {
     });
     const body = {
       feature_id: String(data.get('feature_id') || '').trim() === '' ? null : Number(data.get('feature_id')),
+      section_id: String(data.get('section_id') || '').trim() === '' ? null : Number(data.get('section_id')),
+      lat: soilNumberOrNull(data.get('lat')),
+      lng: soilNumberOrNull(data.get('lng')),
       lab_name: String(data.get('lab_name') || '').trim(),
       sample_ref: String(data.get('sample_ref') || '').trim(),
       sampled_on: String(data.get('sampled_on') || '').trim() || null,
       received_on: String(data.get('received_on') || '').trim() || null,
+      next_due_on: String(data.get('next_due_on') || '').trim() || null,
       notes: String(data.get('notes') || '').trim(),
       depths,
     };
@@ -11183,6 +11276,7 @@ export function createFarmEditor(mount, options = {}) {
     saveDataCache();
     closeModal('soil-test-dialog');
     await refreshSoilSummary();
+    syncMap();
     renderLayersExtras();
     showToast(id > 0 ? 'Soil test updated.' : 'Soil test added.');
   }
@@ -11193,6 +11287,7 @@ export function createFarmEditor(mount, options = {}) {
       state.soilTests = (state.soilTests || []).filter((row) => Number(row.id) !== Number(id));
       saveDataCache();
       await refreshSoilSummary();
+      syncMap();
       renderLayersExtras();
       showToast('Soil test deleted.');
     } catch (error) {
@@ -11204,6 +11299,7 @@ export function createFarmEditor(mount, options = {}) {
     const data = new FormData(form);
     const body = {
       feature_id: Number(data.get('feature_id') || 0),
+      section_id: String(data.get('section_id') || '').trim() === '' ? null : Number(data.get('section_id')),
       applied_on: String(data.get('applied_on') || '').trim() || null,
       kind: String(data.get('kind') || 'fertiliser'),
       product: String(data.get('product') || '').trim(),
@@ -11244,6 +11340,207 @@ export function createFarmEditor(mount, options = {}) {
       showToast('Soil input deleted.');
     } catch (error) {
       showToast(error.message, 'error');
+    }
+  }
+
+  function soilCsvCell(value) {
+    const text = value === null || value === undefined ? '' : String(value);
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  }
+
+  function downloadCsv(filename, rows) {
+    const text = rows.map((row) => row.map(soilCsvCell).join(',')).join('\r\n');
+    downloadBlobFile(new Blob([text], { type: 'text/csv;charset=utf-8' }), filename);
+  }
+
+  function sectionCsvRows() {
+    const rows = [['id', 'area', 'name', 'type', 'grade', 'width_m', 'height_m', 'area_sqm', 'rotation_deg', 'last_checked_on', 'next_check_on', 'notes']];
+    for (const section of state.areaSections || []) {
+      const width = Number(section.width_m) || 0;
+      const height = Number(section.height_m) || 0;
+      rows.push([
+        section.id, section.feature_name || featureById(Number(section.feature_id))?.name || '',
+        section.name || '', sectionTypeLabel(section.section_type), section.severity,
+        width, height, Math.round(width * height), section.rotation_deg || 0,
+        section.last_checked_on || '', section.next_check_on || '', section.notes || '',
+      ]);
+    }
+    return rows;
+  }
+
+  function soilCsvRows() {
+    const rows = [['type', 'area', 'section', 'date', 'lab_or_product', 'reference_or_kind', 'quantity', 'unit', 'depth_from_cm', 'depth_to_cm', 'ph', 'organic_carbon_pct', 'nitrogen', 'phosphorus', 'potassium', 'sulfur', 'calcium', 'magnesium', 'lime_requirement_t_ha', 'lime_equivalent_pct', 'next_due_on', 'notes']];
+    for (const test of state.soilTests || []) {
+      const depths = Array.isArray(test.depths) && test.depths.length ? test.depths : [{}];
+      for (const depth of depths) {
+        rows.push([
+          'test', test.feature_name || '', test.section_name || '', test.sampled_on || test.received_on || '',
+          test.lab_name || '', test.sample_ref || '', '', '', depth.depth_from_cm ?? '', depth.depth_to_cm ?? '',
+          depth.ph ?? '', depth.organic_carbon_pct ?? '', depth.nitrogen ?? '', depth.phosphorus ?? '',
+          depth.potassium ?? '', depth.sulfur ?? '', depth.calcium ?? '', depth.magnesium ?? '',
+          depth.lime_requirement_t_ha ?? '', '', test.next_due_on || '', depth.note || test.notes || '',
+        ]);
+      }
+    }
+    for (const app of state.soilApplications || []) {
+      rows.push([
+        'input', app.feature_name || '', app.section_name || '', app.applied_on || '', app.product || '',
+        app.kind || '', app.quantity ?? '', app.unit || '', '', '', '', '',
+        app.n_pct ?? '', app.p_pct ?? '', app.k_pct ?? '', app.s_pct ?? '', '', '', '',
+        app.lime_equivalent_pct ?? '', '', app.notes || '',
+      ]);
+    }
+    for (const row of state.soilSummary?.balances || []) {
+      rows.push([
+        'balance', row.feature_name || '', '', '', '', 'lime_balance', row.lime_balance_t ?? '', 't', '', '', '', '', '', '', '', '', '', '',
+        row.lime_recommended_t ?? '', '', '', row.lime_explanation || '',
+      ]);
+    }
+    return rows;
+  }
+
+  function printSoilReport() {
+    const tests = state.soilTests || [];
+    const balances = state.soilSummary?.balances || [];
+    const esc = (value) => escapeHtml(value === null || value === undefined ? '' : String(value));
+    const sectionRows = (state.areaSections || []).map((row) => `<tr><td>${esc(row.feature_name)}</td><td>${esc(row.name)}</td><td>${esc(sectionTypeLabel(row.section_type))}</td><td>${esc(row.severity)}</td><td>${esc(row.last_checked_on || '')}</td><td>${esc(row.next_check_on || '')}</td><td>${esc(row.notes || '')}</td></tr>`).join('');
+    const balanceRows = balances.map((row) => `<tr><td>${esc(row.feature_name)}</td><td>${esc(row.area_ha)}</td><td>${esc(row.lime_suggested_rate_t_ha)}</td><td>${esc(row.lime_gap_t)}</td><td>${esc(row.n_kg)}</td><td>${esc(row.p_kg)}</td><td>${esc(row.k_kg)}</td><td>${esc(row.s_kg)}</td><td>${esc(row.lime_explanation || '')}</td></tr>`).join('');
+    const testRows = tests.flatMap((test) => {
+      const depths = Array.isArray(test.depths) && test.depths.length ? test.depths : [{}];
+      return depths.map((depth) => `<tr><td>${esc(test.sampled_on || test.received_on || '')}</td><td>${esc(test.feature_name || 'Whole farm')}</td><td>${esc(test.section_name || '')}</td><td>${esc(test.lab_name)}</td><td>${esc(depth.depth_from_cm ?? '')}–${esc(depth.depth_to_cm ?? '')} cm</td><td>${esc(depth.ph)}</td><td>${esc(depth.lime_requirement_t_ha)}</td><td>${esc(test.next_due_on || '')}</td></tr>`);
+    }).join('');
+    const inputRows = (state.soilApplications || []).map((app) => `<tr><td>${esc(app.applied_on || '')}</td><td>${esc(app.feature_name || '')}</td><td>${esc(app.section_name || '')}</td><td>${esc(app.kind === 'lime' ? 'Lime' : 'Fertiliser')}</td><td>${esc(app.product)}</td><td>${esc(app.quantity)} ${esc(app.unit)}</td><td>${esc(app.n_pct)}</td><td>${esc(app.p_pct)}</td><td>${esc(app.k_pct)}</td><td>${esc(app.s_pct)}</td><td>${esc(app.lime_equivalent_pct)}</td><td>${esc(app.notes)}</td></tr>`).join('');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Monitoring sections and soil report</title><style>body{font-family:system-ui,sans-serif;margin:24px;color:#111}h1{font-size:20px}h2{font-size:15px;margin-top:22px}table{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}th,td{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}</style></head><body><h1>Monitoring sections and soil report</h1><p>Farm: ${esc(state.farm?.name || '')} · Printed ${esc(todayIso())}</p><h2>Monitoring sections</h2><table><thead><tr><th>Area</th><th>Section</th><th>Type</th><th>Grade</th><th>Last checked</th><th>Next check</th><th>Notes</th></tr></thead><tbody>${sectionRows || '<tr><td colspan="7">No sections.</td></tr>'}</tbody></table><h2>Soil tests</h2><table><thead><tr><th>Date</th><th>Area</th><th>Section</th><th>Lab</th><th>Depth</th><th>pH</th><th>Lime t/ha</th><th>Next due</th></tr></thead><tbody>${testRows || '<tr><td colspan="8">No soil tests.</td></tr>'}</tbody></table><h2>Lime and fertiliser inputs</h2><table><thead><tr><th>Date</th><th>Area</th><th>Section</th><th>Kind</th><th>Product</th><th>Quantity</th><th>N %</th><th>P %</th><th>K %</th><th>S %</th><th>Lime eq %</th><th>Notes</th></tr></thead><tbody>${inputRows || '<tr><td colspan="12">No soil inputs.</td></tr>'}</tbody></table><h2>Lime and nutrient balances</h2><table><thead><tr><th>Area</th><th>ha</th><th>Lime t/ha</th><th>Lime gap t</th><th>N kg</th><th>P kg</th><th>K kg</th><th>S kg</th><th>Advice</th></tr></thead><tbody>${balanceRows || '<tr><td colspan="9">No balances.</td></tr>'}</tbody></table></body></html>`;
+    const win = window.open('', '_blank');
+    if (!win) {
+      showToast('Allow pop-ups to print the report.', 'error');
+      return;
+    }
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    win.print();
+  }
+
+  async function addSoilTestReminder(id) {
+    const test = (state.soilTests || []).find((row) => Number(row.id) === Number(id));
+    if (!test) return;
+    const due = test.next_due_on || '';
+    if (!due) {
+      showToast('Set a next test due date before adding a reminder.', 'error');
+      return;
+    }
+    try {
+      const created = await request('reminders', {
+        method: 'POST',
+        body: {
+          title: `Soil test: ${test.feature_name || test.lab_name || 'Area'}`,
+          kind: 'maintenance', due_on: due, repeat_days: null,
+          note: test.sample_ref ? `Sample ${test.sample_ref}` : '', assignee: '',
+          entity_type: test.feature_id ? 'feature' : '', entity_id: test.feature_id ? Number(test.feature_id) : null,
+        },
+      });
+      state.reminders.push(created);
+      if (typeof sortReminders === 'function') sortReminders();
+      renderAll();
+      showToast('Soil test reminder added.');
+    } catch (error) {
+      showToast(error.message || 'Could not add the reminder.', 'error');
+    }
+  }
+
+  function parseCsvText(text) {
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let quoted = false;
+    const src = String(text || '').replace(/^\uFEFF/, '');
+    for (let i = 0; i < src.length; i += 1) {
+      const ch = src[i];
+      if (quoted) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') { cell += '"'; i += 1; } else { quoted = false; }
+        } else { cell += ch; }
+      } else if (ch === '"') {
+        quoted = true;
+      } else if (ch === ',') {
+        row.push(cell); cell = '';
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && src[i + 1] === '\n') i += 1;
+        row.push(cell); cell = '';
+        if (row.some((value) => value.trim() !== '')) rows.push(row);
+        row = [];
+      } else {
+        cell += ch;
+      }
+    }
+    row.push(cell);
+    if (row.some((value) => value.trim() !== '')) rows.push(row);
+    return rows;
+  }
+
+  async function importSoilCsv(text, form) {
+    const rows = parseCsvText(text);
+    const errorBox = form?.querySelector('.fe-form-error');
+    if (rows.length < 2) {
+      if (errorBox) { errorBox.textContent = 'Add a header row and at least one data row.'; errorBox.hidden = false; }
+      return;
+    }
+    const headers = rows[0].map((row) => row.trim().toLowerCase().replace(/\s+/g, '_'));
+    const groups = new Map();
+    for (const raw of rows.slice(1)) {
+      const item = {};
+      headers.forEach((key, index) => { item[key] = String(raw[index] ?? '').trim(); });
+      const lab = item.lab_name || 'Lab test';
+      const feature = (state.features || []).find((row) => String(row.name || '').toLowerCase() === String(item.area || item.feature_name || '').toLowerCase());
+      const featureId = feature ? Number(feature.id) : null;
+      const section = (state.areaSections || []).find((row) => Number(row.feature_id) === featureId
+        && String(row.name || '').toLowerCase() === String(item.section || item.section_name || '').toLowerCase());
+      const sampledOn = item.sampled_on || null;
+      const key = [String(lab).toLowerCase(), String(item.sample_ref || '').toLowerCase(), featureId || 0, sampledOn || ''].join('|');
+      if (!groups.has(key)) {
+        groups.set(key, {
+          feature_id: featureId, section_id: section ? Number(section.id) : null,
+          lat: item.lat ? Number(item.lat) : null, lng: item.lng ? Number(item.lng) : null,
+          lab_name: lab, sample_ref: item.sample_ref || '', sampled_on: sampledOn,
+          received_on: item.received_on || null, next_due_on: item.next_due_on || null,
+          notes: item.notes || item.test_note || '', depths: [],
+        });
+      }
+      const group = groups.get(key);
+      if (item.depth_from_cm || item.depth_to_cm || item.ph) {
+        group.depths.push({
+          depth_from_cm: item.depth_from_cm ? Number(item.depth_from_cm) : null,
+          depth_to_cm: item.depth_to_cm ? Number(item.depth_to_cm) : null,
+          ph: item.ph ? Number(item.ph) : null,
+          organic_carbon_pct: item.organic_carbon_pct ? Number(item.organic_carbon_pct) : null,
+          nitrogen: item.nitrogen ? Number(item.nitrogen) : null,
+          phosphorus: item.phosphorus ? Number(item.phosphorus) : null,
+          potassium: item.potassium ? Number(item.potassium) : null,
+          sulfur: item.sulfur ? Number(item.sulfur) : null,
+          calcium: item.calcium ? Number(item.calcium) : null,
+          magnesium: item.magnesium ? Number(item.magnesium) : null,
+          lime_requirement_t_ha: item.lime_requirement_t_ha ? Number(item.lime_requirement_t_ha) : null,
+          note: item.depth_note || item.note || '',
+        });
+      }
+    }
+    try {
+      let count = 0;
+      for (const body of groups.values()) {
+        const saved = await request('soil-tests', { method: 'POST', body });
+        state.soilTests = [saved, ...(state.soilTests || [])];
+        count += 1;
+      }
+      saveDataCache();
+      closeModal('soil-import-dialog');
+      await refreshSoilSummary();
+      syncMap();
+      renderLayersExtras();
+      showToast(`${count} soil tests imported.`);
+    } catch (error) {
+      if (errorBox) { errorBox.textContent = error.message || 'Could not import the CSV.'; errorBox.hidden = false; }
+      renderLayersExtras();
     }
   }
 
@@ -14136,6 +14433,60 @@ export function createFarmEditor(mount, options = {}) {
     return SECTION_COLORS[Math.max(0, Math.min(4, (Number(value) || 3) - 1))];
   }
 
+  function sectionCorners(row) {
+    if (Array.isArray(row?.points) && row.points.length >= 3) return row.points;
+    return sectionGeometryPoints(Number(row.lat), Number(row.lng), Number(row.width_m) || 12, Number(row.height_m) || 12, Number(row.rotation_deg) || 0);
+  }
+
+  function segmentsCross(a, b, c, d) {
+    const cross = (p, q, r) => (q[1] - p[1]) * (r[0] - q[0]) - (q[0] - p[0]) * (r[1] - q[1]);
+    const d1 = cross(a, b, c);
+    const d2 = cross(a, b, d);
+    const d3 = cross(c, d, a);
+    const d4 = cross(c, d, b);
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+  }
+
+  function polygonsOverlap(pointsA, pointsB) {
+    if (!pointsA.length || !pointsB.length) return false;
+    if (pointsA.some(([lat, lng]) => pointInPolygon(lat, lng, pointsB))) return true;
+    if (pointsB.some(([lat, lng]) => pointInPolygon(lat, lng, pointsA))) return true;
+    for (let i = 0; i < pointsA.length; i += 1) {
+      const a1 = pointsA[i];
+      const a2 = pointsA[(i + 1) % pointsA.length];
+      for (let j = 0; j < pointsB.length; j += 1) {
+        const b1 = pointsB[j];
+        const b2 = pointsB[(j + 1) % pointsB.length];
+        if (segmentsCross(a1, a2, b1, b2)) return true;
+      }
+    }
+    return false;
+  }
+
+  function sectionOverlapWarning(row) {
+    const points = sectionCorners(row);
+    const hit = (state.areaSections || []).find((other) => Number(other.id) !== Number(row.id)
+      && Number(other.feature_id) === Number(row.feature_id)
+      && polygonsOverlap(points, sectionCorners(other)));
+    return hit ? `This section overlaps ${hit.name || sectionTypeLabel(hit.section_type)}. Check that they mark separate patches.` : '';
+  }
+
+  async function loadSectionRecords(sectionId) {
+    try {
+      const result = await request('records', { params: { section: sectionId, page: 1, per_page: 100 } });
+      const rows = Array.isArray(result) ? result : listOf(result);
+      if (Number(state.selectedSectionId) === Number(sectionId)) {
+        state.sectionRecords = rows;
+        renderAll();
+      }
+    } catch {
+      if (Number(state.selectedSectionId) === Number(sectionId)) {
+        state.sectionRecords = [];
+        renderAll();
+      }
+    }
+  }
+
   function selectMonitoringSection(id) {
     const section = (state.areaSections || []).find((row) => Number(row.id) === Number(id));
     if (!section) return;
@@ -14149,8 +14500,10 @@ export function createFarmEditor(mount, options = {}) {
     state.selectedFeatureId = Number(section.feature_id);
     state.selectedAnimalIds = [];
     state.selectedGate = null;
+    state.sectionRecords = [];
     state.tool = 'edit';
     renderAll();
+    void loadSectionRecords(Number(section.id));
   }
 
   async function updateSectionGeometry(id, geometry, source) {
@@ -14193,6 +14546,7 @@ export function createFarmEditor(mount, options = {}) {
           severity: Number(existing.severity) || 3,
           width_m: optimistic.width_m, height_m: optimistic.height_m,
           rotation_deg: optimistic.rotation_deg, notes: existing.notes || '',
+          next_check_on: existing.next_check_on || null, last_checked_on: existing.last_checked_on || null,
           base_version: Number(existing.version || 0),
         },
       });
@@ -14202,7 +14556,8 @@ export function createFarmEditor(mount, options = {}) {
       state.selectedSectionId = Number(updated.id) || id;
       state.selectedFeatureId = Number(updated.feature_id) || Number(existing.feature_id);
       renderAll();
-      showToast(source === 'turn' ? 'Monitoring section turned.' : source === 'resize' ? 'Monitoring section resized.' : 'Monitoring section moved.');
+      const overlap = sectionOverlapWarning(updated);
+      showToast(overlap || (source === 'turn' ? 'Monitoring section turned.' : source === 'resize' ? 'Monitoring section resized.' : 'Monitoring section moved.'), overlap ? 'error' : undefined);
     } catch (error) {
       state.areaSections = (state.areaSections || []).map((row) => (
         Number(row.id) === Number(id) ? existing : row
@@ -14240,8 +14595,11 @@ export function createFarmEditor(mount, options = {}) {
       state.selectedSectionId = Number(created.id);
       state.selectedFeatureId = Number(feature.id);
       state.selectedGate = null;
+      state.sectionRecords = [];
       renderAll();
-      showToast('Monitoring section added.');
+      const overlap = sectionOverlapWarning(created);
+      showToast(overlap || 'Monitoring section added.', overlap ? 'error' : undefined);
+      void loadSectionRecords(Number(created.id));
     } catch (error) {
       showToast(error.message, 'error');
     }
@@ -14260,24 +14618,212 @@ export function createFarmEditor(mount, options = {}) {
       width_m: Number(data.get('width_m') || 0), height_m: Number(data.get('height_m') || 0),
       rotation_deg: Number(data.get('rotation_deg') || 0),
       notes: String(data.get('notes') || '').trim(),
+      next_check_on: String(data.get('next_check_on') || '').trim() || null,
+      last_checked_on: String(data.get('last_checked_on') || '').trim() || null,
       base_version: Number(existing.version || 0),
     };
     const updated = await request('area-sections', { method: 'PATCH', id, body });
     state.areaSections = (state.areaSections || []).map((row) => Number(row.id) === id ? updated : row);
     state.selectedSectionId = Number(updated.id);
     renderAll();
-    showToast('Monitoring section saved.');
+    const overlap = sectionOverlapWarning(updated);
+    showToast(overlap || 'Monitoring section saved.', overlap ? 'error' : undefined);
   }
 
   async function deleteSection(id) {
     try {
       await request('area-sections', { method: 'DELETE', id });
       state.areaSections = (state.areaSections || []).filter((row) => Number(row.id) !== Number(id));
-      if (Number(state.selectedSectionId) === Number(id)) state.selectedSectionId = null;
+      if (Number(state.selectedSectionId) === Number(id)) {
+        state.selectedSectionId = null;
+        state.sectionRecords = [];
+      }
       renderAll();
       showToast('Monitoring section deleted.');
     } catch (error) {
       showToast(error.message, 'error');
+    }
+  }
+
+  function checkedSectionRows(featureId) {
+    const ids = Array.from(document.querySelectorAll(`[data-section-feature="${Number(featureId)}"] [data-section-check]:checked`))
+      .map((input) => Number(input.dataset.sectionCheck));
+    return (state.areaSections || []).filter((row) => ids.includes(Number(row.id)) && Number(row.feature_id) === Number(featureId));
+  }
+
+  async function addSectionCheckReminder(id, followUp = false) {
+    const section = (state.areaSections || []).find((row) => Number(row.id) === Number(id));
+    if (!section) return;
+    const form = document.querySelector(`form[data-form="section"][data-section-id="${Number(id)}"]`);
+    const due = String(form?.querySelector('[name="next_check_on"]')?.value || section.next_check_on || '').trim();
+    if (!due) {
+      showToast('Set a next check date before adding a reminder or task.', 'error');
+      return;
+    }
+    try {
+      const created = await request('reminders', {
+        method: 'POST',
+        body: {
+          title: `${followUp ? 'Follow up section' : 'Check section'}: ${section.name || sectionTypeLabel(section.section_type)}`,
+          kind: section.section_type === 'pest' || followUp ? 'pest' : 'maintenance',
+          due_on: due, repeat_days: null,
+          note: section.notes || '', assignee: '',
+          entity_type: 'section', entity_id: Number(section.id),
+        },
+      });
+      state.reminders.push(created);
+      if (typeof sortReminders === 'function') sortReminders();
+      renderAll();
+      showToast('Section check reminder added.');
+    } catch (error) {
+      showToast(error.message || 'Could not add the reminder.', 'error');
+    }
+  }
+
+  async function applySectionBulk(featureId) {
+    if (!state.permissions.bulk || !state.permissions.edit) return;
+    const rows = checkedSectionRows(featureId);
+    if (!rows.length) {
+      showToast('Check at least one section first.', 'error');
+      return;
+    }
+    const block = document.querySelector(`[data-section-feature="${Number(featureId)}"]`);
+    const severity = Number(block?.querySelector('[data-section-bulk-grade]')?.value || 3);
+    const sectionType = block?.querySelector('[data-section-bulk-type]')?.value || 'pest';
+    if (!Array.isArray(state.areaSections)) state.areaSections = [];
+    try {
+      for (const row of rows) {
+        const updated = await request('area-sections', {
+          method: 'PATCH', id: Number(row.id),
+          body: {
+            feature_id: Number(row.feature_id), lat: Number(row.lat), lng: Number(row.lng),
+            name: row.name || '', section_type: sectionType, severity,
+            width_m: Number(row.width_m), height_m: Number(row.height_m), rotation_deg: Number(row.rotation_deg || 0),
+            notes: row.notes || '', next_check_on: row.next_check_on || null, last_checked_on: row.last_checked_on || null,
+            base_version: Number(row.version || 0),
+          },
+        });
+        const index = state.areaSections.findIndex((item) => Number(item.id) === Number(row.id));
+        if (index >= 0) state.areaSections[index] = updated;
+      }
+      renderAll();
+      showToast(`${rows.length} sections changed.`);
+    } catch (error) {
+      renderAll();
+      showToast(error.message || 'Could not change the checked sections.', 'error');
+    }
+  }
+
+  async function copySectionBulk(featureId) {
+    if (!state.permissions.bulk || !state.permissions.edit) return;
+    const rows = checkedSectionRows(featureId);
+    if (!rows.length) {
+      showToast('Check at least one section first.', 'error');
+      return;
+    }
+    const block = document.querySelector(`[data-section-feature="${Number(featureId)}"]`);
+    const targetId = Number(block?.querySelector('[data-section-bulk-target]')?.value || 0);
+    if (!targetId) {
+      showToast('Choose the area to copy the sections to.', 'error');
+      return;
+    }
+    try {
+      const createdRows = [];
+      for (const row of rows) {
+        const created = await request('area-sections', {
+          method: 'POST',
+          body: {
+            feature_id: targetId, lat: Number(row.lat), lng: Number(row.lng),
+            name: row.name || '', section_type: row.section_type || 'pest', severity: Number(row.severity) || 3,
+            width_m: Number(row.width_m), height_m: Number(row.height_m), rotation_deg: Number(row.rotation_deg || 0),
+            notes: row.notes || '', next_check_on: row.next_check_on || null, last_checked_on: row.last_checked_on || null,
+          },
+        });
+        state.areaSections.push(created);
+        createdRows.push(created);
+      }
+      renderAll();
+      const overlap = createdRows.map(sectionOverlapWarning).find(Boolean);
+      showToast(overlap || `${rows.length} sections copied.`, overlap ? 'error' : undefined);
+    } catch (error) {
+      renderAll();
+      showToast(error.message || 'Could not copy the checked sections. They must fit inside the target area.', 'error');
+    }
+  }
+
+  async function mergeSectionBulk(featureId) {
+    if (!state.permissions.bulk || !state.permissions.edit) return;
+    const rows = checkedSectionRows(featureId);
+    if (rows.length < 2) {
+      showToast('Check at least two sections of the same type to merge.', 'error');
+      return;
+    }
+    const types = new Set(rows.map((row) => row.section_type || 'pest'));
+    if (types.size !== 1) {
+      showToast('Check sections of one type only to merge.', 'error');
+      return;
+    }
+    const corners = rows.flatMap((row) => sectionCorners(row));
+    const meanLat = corners.reduce((sum, point) => sum + Number(point[0]), 0) / corners.length;
+    const mPerLng = 111320 * Math.cos(meanLat * Math.PI / 180);
+    const mPerLat = 111320;
+    const xs = corners.map((point) => (Number(point[1]) - Number(corners[0][1])) * mPerLng);
+    const ys = corners.map((point) => (Number(point[0]) - Number(corners[0][0])) * mPerLat);
+    const minX = Math.min(...xs); const maxX = Math.max(...xs);
+    const minY = Math.min(...ys); const maxY = Math.max(...ys);
+    const centreX = (minX + maxX) / 2; const centreY = (minY + maxY) / 2;
+    const centreLng = Number(corners[0][1]) + centreX / mPerLng;
+    const centreLat = Number(corners[0][0]) + centreY / mPerLat;
+    const width = Math.max(0.5, Math.round((maxX - minX) * 100) / 100);
+    const height = Math.max(0.5, Math.round((maxY - minY) * 100) / 100);
+    const first = rows[0];
+    try {
+      const merged = await request('area-sections', {
+        method: 'POST',
+        body: {
+          feature_id: Number(featureId), lat: Number(centreLat.toFixed(7)), lng: Number(centreLng.toFixed(7)),
+          name: first.name || `${sectionTypeLabel(first.section_type)} ${rows.length} merged`,
+          section_type: first.section_type || 'pest', severity: Math.max(...rows.map((row) => Number(row.severity) || 3)),
+          width_m: width, height_m: height, rotation_deg: 0,
+          notes: rows.map((row) => row.notes).filter(Boolean).join(' / ').slice(0, 500),
+        },
+      });
+      for (const row of rows) {
+        await request('area-sections', { method: 'DELETE', id: Number(row.id) });
+      }
+      const ids = rows.map((row) => Number(row.id));
+      state.areaSections = (state.areaSections || []).filter((row) => !ids.includes(Number(row.id)));
+      state.areaSections.push(merged);
+      state.selectedSectionId = Number(merged.id);
+      state.sectionRecords = [];
+      renderAll();
+      const overlap = sectionOverlapWarning(merged);
+      showToast(overlap || `${rows.length} sections merged.`, overlap ? 'error' : undefined);
+      void loadSectionRecords(Number(merged.id));
+    } catch (error) {
+      renderAll();
+      showToast(error.message || 'Could not merge the checked sections. Keep the merged box inside the area.', 'error');
+    }
+  }
+
+  async function deleteSectionBulk(featureId) {
+    if (!state.permissions.bulk || !state.permissions.delete) return;
+    const rows = checkedSectionRows(featureId);
+    if (!rows.length) {
+      showToast('Check at least one section first.', 'error');
+      return;
+    }
+    try {
+      for (const row of rows) {
+        await request('area-sections', { method: 'DELETE', id: Number(row.id) });
+        state.areaSections = (state.areaSections || []).filter((item) => Number(item.id) !== Number(row.id));
+        if (Number(state.selectedSectionId) === Number(row.id)) state.selectedSectionId = null;
+      }
+      renderAll();
+      showToast(`${rows.length} sections deleted.`);
+    } catch (error) {
+      renderAll();
+      showToast(error.message || 'Could not delete the checked sections.', 'error');
     }
   }
 
@@ -14305,10 +14851,36 @@ export function createFarmEditor(mount, options = {}) {
     </section>`;
   }
 
+  function sectionLabelModeControl() {
+    const options = [['all', 'All sections'], ['selected', 'Selected only'], ['auto', 'When zoomed in'], ['off', 'No section labels']];
+    return `<label class="fe-field fe-inline-field">Section labels <select data-section-label-mode>${options.map(([value, label]) => `<option value="${value}"${state.sectionLabelMode === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`;
+  }
+
+  function sectionAreaOptions(currentFeatureId = 0) {
+    const areas = (state.features || []).filter((row) => row.geometry_type !== 'line' && !['tree', 'building', 'road', 'fence'].includes(row.category));
+    return `<option value="">Choose area</option>` + areas.map((row) => `<option value="${row.id}"${Number(row.id) === Number(currentFeatureId) ? ' selected' : ''}>${escapeHtml(row.name)}</option>`).join('');
+  }
+
+  function sectionLinkedHtml(selected) {
+    const history = Array.isArray(selected.history) ? selected.history.slice(0, 8) : [];
+    const tests = (state.soilTests || []).filter((row) => Number(row.section_id) === Number(selected.id));
+    const apps = (state.soilApplications || []).filter((row) => Number(row.section_id) === Number(selected.id));
+    const records = (state.sectionRecords || []).filter((row) => Number(row.section_id) === Number(selected.id));
+    const reminders = (state.reminders || []).filter((row) => row.entity_type === 'section' && Number(row.entity_id) === Number(selected.id));
+    return `<div class="fe-section-links" data-section-links>
+      <div class="fe-form-row"><strong>History</strong>${history.length ? `<ol class="fe-section-history">${history.map((row) => `<li>${escapeHtml(String(row.created_at || '').slice(0, 16).replace('T', ' '))} · ${escapeHtml(row.action || 'update')} · ${escapeHtml(sectionTypeLabel(row.section_type))} · grade ${escapeHtml(String(row.severity ?? ''))} · ${escapeHtml(String(row.width_m ?? ''))} × ${escapeHtml(String(row.height_m ?? ''))} m${row.notes ? ` · ${escapeHtml(row.notes)}` : ''}</li>`).join('')}</ol>` : '<span class="fe-muted">No history yet.</span>'}</div>
+      ${tests.length ? `<div class="fe-section-linked"><strong>Soil tests</strong><ul>${tests.map((row) => `<li>${escapeHtml(row.sampled_on || row.received_on || 'No date')} · ${escapeHtml(row.lab_name || 'Lab test')}${row.sample_ref ? ` · ${escapeHtml(row.sample_ref)}` : ''}</li>`).join('')}</ul></div>` : ''}
+      ${apps.length ? `<div class="fe-section-linked"><strong>Soil inputs</strong><ul>${apps.map((row) => `<li>${escapeHtml(row.applied_on || 'No date')} · ${escapeHtml(row.kind)} · ${escapeHtml(row.product)} ${escapeHtml(String(row.quantity))} ${escapeHtml(row.unit)}</li>`).join('')}</ul></div>` : ''}
+      ${records.length ? `<div class="fe-section-linked"><strong>Pest records</strong><ul>${records.map((row) => `<li>${escapeHtml(row.record_date || 'No date')} · ${escapeHtml(recordKindLabel(row.kind))}${row.note ? ` · ${escapeHtml(row.note)}` : ''}</li>`).join('')}</ul></div>` : ''}
+      ${reminders.length ? `<div class="fe-section-linked"><strong>Check reminders</strong><ul>${reminders.map((row) => `<li>${escapeHtml(row.due_on || row.due_date || 'No due date')} · ${escapeHtml(row.title || 'Section check')}${row.done ? ' · done' : ''}</li>`).join('')}</ul></div>` : ''}
+    </div>`;
+  }
+
   function sectionBlock(feature) {
     if (feature.geometry_type === 'line' || ['tree', 'building', 'road', 'fence'].includes(feature.category)) return '';
     const canEdit = Boolean(state.permissions.edit) && !state.readOnly;
     const canDelete = Boolean(state.permissions.delete) && !state.readOnly;
+    const canBulk = canEdit && Boolean(state.permissions.bulk);
     const rows = (state.areaSections || []).filter((row) => Number(row.feature_id) === Number(feature.id));
     const selected = rows.find((row) => Number(row.id) === Number(state.selectedSectionId)) || null;
     const placing = Boolean(state.sectionPlacing && Number(state.sectionPlacing.featureId) === Number(feature.id));
@@ -14317,14 +14889,24 @@ export function createFarmEditor(mount, options = {}) {
       const width = Number(row.width_m);
       const height = Number(row.height_m);
       return `<li class="fe-section-row${isSelected ? ' is-selected' : ''}" data-section-row="${row.id}">
+        ${canBulk ? `<label class="fe-section-check"><input type="checkbox" data-section-check="${row.id}" aria-label="Select section ${escapeHtml(row.name || sectionTypeLabel(row.section_type))}"></label>` : ''}
         <button type="button" class="fe-gate-select" data-select-section="${row.id}" aria-pressed="${isSelected ? 'true' : 'false'}">
           <span class="fe-section-swatch" style="background:${sectionSeverityColor(row.severity)}"></span>
           ${escapeHtml(row.name || sectionTypeLabel(row.section_type))}
         </button>
-        <span class="fe-section-meta">${escapeHtml(sectionTypeLabel(row.section_type))} · ${escapeHtml(sectionSeverityLabel(row.severity))} · ${escapeHtml(String(width))} × ${escapeHtml(String(height))} m${width && height ? ` · ${Math.round(width * height)} m²` : ''}</span>
+        <span class="fe-section-meta">${escapeHtml(sectionTypeLabel(row.section_type))} · ${escapeHtml(sectionSeverityLabel(row.severity))} · ${escapeHtml(String(width))} × ${escapeHtml(String(height))} m${width && height ? ` · ${Math.round(width * height)} m²` : ''}${row.next_check_on ? ` · Next check ${escapeHtml(row.next_check_on)}` : ''}${row.last_checked_on ? ` · Last checked ${escapeHtml(row.last_checked_on)}` : ''}</span>
         ${row.notes ? `<span class="fe-gate-row-note">${escapeHtml(row.notes)}</span>` : ''}
       </li>`;
     }).join('')}</ul>` : '<p class="fe-block-hint">No monitoring sections yet. Place one inside this area to mark pests, bad soil or problem weeds.</p>';
+    const bulk = canBulk && rows.length ? `<div class="fe-section-bulk" data-section-bulk>
+        <label class="fe-field">Grade <select data-section-bulk-grade>${SECTION_SEVERITIES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+        <label class="fe-field">Type <select data-section-bulk-type>${SECTION_TYPES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+        <button type="button" class="fe-mini" data-section-bulk-apply="${feature.id}">Apply to checked</button>
+        <label class="fe-field">Copy to <select data-section-bulk-target>${sectionAreaOptions()}</select></label>
+        <button type="button" class="fe-mini" data-section-bulk-copy="${feature.id}">Copy checked</button>
+        <button type="button" class="fe-mini" data-section-bulk-merge="${feature.id}">Merge same type</button>
+        ${canDelete ? `<button type="button" class="fe-mini fe-danger" data-section-bulk-delete="${feature.id}">Delete checked</button>` : ''}
+      </div>` : '';
     const selectedForm = selected && canEdit ? `<form class="fe-mini-form fe-section-form" data-form="section" data-section-id="${selected.id}">
       <div class="fe-form-row">
         <label class="fe-field">Section name <input name="name" maxlength="120" value="${escapeHtml(selected.name || '')}" placeholder="e.g. Thistle patch"></label>
@@ -14336,9 +14918,16 @@ export function createFarmEditor(mount, options = {}) {
         <label class="fe-field">Height (m) <input name="height_m" type="number" min="0.5" max="5000" step="0.01" inputmode="decimal" value="${escapeHtml(String(selected.height_m ?? ''))}"></label>
         <label class="fe-field">Rotation (°) <input name="rotation_deg" type="number" min="-360" max="360" step="0.1" inputmode="decimal" value="${escapeHtml(String(selected.rotation_deg ?? 0))}"></label>
       </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Last checked <input name="last_checked_on" type="date" value="${escapeHtml(selected.last_checked_on || '')}"></label>
+        <label class="fe-field">Next check <input name="next_check_on" type="date" value="${escapeHtml(selected.next_check_on || '')}"></label>
+      </div>
       <label class="fe-field">Section notes <input name="notes" maxlength="500" value="${escapeHtml(selected.notes || '')}" placeholder="What is here and what to check"></label>
+      ${sectionLinkedHtml(selected)}
       <div class="fe-form-actions">
         <button type="submit" class="fe-btn fe-small fe-primary">Save section</button>
+        <button type="button" class="fe-btn fe-small" data-section-reminder="${selected.id}">Add check reminder</button>
+        <button type="button" class="fe-btn fe-small" data-section-followup="${selected.id}">Add follow-up task</button>
         ${canDelete ? `<button type="button" class="fe-btn fe-small fe-danger" data-delete-section="${selected.id}">Delete section</button>` : ''}
       </div>
     </form>` : '';
@@ -14349,12 +14938,19 @@ export function createFarmEditor(mount, options = {}) {
         <label class="fe-field">Height m <input data-section-new-height type="number" min="0.5" max="5000" step="0.01" inputmode="decimal" value="12"></label>
         <button type="button" class="fe-mini fe-primary" data-place-section="${feature.id}">${placing ? 'Cancel placing' : 'Place on map'}</button>
       </div>${placing ? '<p class="fe-block-hint" data-section-placing-hint>Click inside the area on the map to place the section. Press Esc to cancel.</p>' : ''}` : '';
+    const newSection = selected && newForm
+      ? `<details class="fe-section-add"><summary>Add another section</summary>${newForm}</details>`
+      : newForm;
+    const bulkSection = bulk
+      ? `<details class="fe-section-bulk-details"><summary>Bulk edit checked sections</summary>${bulk}</details>`
+      : '';
     return `<section class="fe-block fe-section-block" data-section-feature="${feature.id}" data-tree-hide>
-      <div class="fe-block-head"><h3>Monitoring sections</h3><small>${rows.length}</small></div>
-      <p class="fe-block-hint">Cross-hatched sections inside this area mark pests, bad soil or problem weeds. Select a section in this list or on the map to edit it. Drag a selected section to move it, drag a corner handle to resize it, or drag the round handle above it to turn it. Change the grade to show mild to severe.</p>
-      ${newForm}
+      <div class="fe-block-head"><h3>Monitoring sections</h3><small>${rows.length}</small>${sectionLabelModeControl()}</div>
+      <p class="fe-block-hint">Cross-hatched sections inside this area mark pests, bad soil or problem weeds. Select a section in this list or on the map to edit it. Drag a selected section to move it, drag a corner handle to resize it, or drag the round handle above it to turn it. Change the grade to show mild to severe. Linked soil tests, inputs and records show below the selected section.</p>
       ${list}
       ${selectedForm}
+      ${newSection}
+      ${bulkSection}
     </section>`;
   }
 
@@ -14598,6 +15194,7 @@ export function createFarmEditor(mount, options = {}) {
         <select name="kind" aria-label="Record type">${GENERAL_RECORD_KINDS.map(
           ([value, label]) => `<option value="${value}">${label}</option>`,
         ).join('')}</select>
+        <select name="section_id" aria-label="Monitoring section">${soilSectionOptionsHtml(feature.id, '', 'No section')}</select>
         <input type="date" name="record_date" value="${todayIso()}" aria-label="Record date">
         <input name="note" maxlength="2000" placeholder="Note, animal count, product…" aria-label="Record note">
         ${harvestFieldsHtml()}
@@ -14680,6 +15277,7 @@ export function createFarmEditor(mount, options = {}) {
       <form class="fe-record-form" data-form="record" data-pest-form data-feature-id="${feature.id}">
         <input type="hidden" name="kind" value="issue">
         <select name="issue_type" aria-label="Pest type">${PEST_TYPES.map((value) => `<option value="${value}">${escapeHtml(value)}</option>`).join('')}</select>
+        <select name="section_id" aria-label="Monitoring section">${soilSectionOptionsHtml(feature.id, '', 'No section')}</select>
         <input type="date" name="record_date" value="${todayIso()}" aria-label="Pest record date">
         <input name="note" maxlength="2000" placeholder="What you saw and what you did…" aria-label="Pest note">
         <input name="pest_name" list="fe-pest-names" maxlength="120" placeholder="Pest name" aria-label="Pest name">
@@ -14721,6 +15319,7 @@ export function createFarmEditor(mount, options = {}) {
     const kinds = RECORD_KINDS.map(([value, label]) => `<option value="${value}"${value === record.kind ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
     return `<form class="fe-record-form fe-record-edit-form" data-edit-form="record" data-id="${record.id}">
       <select name="kind" aria-label="Record type">${kinds}</select>
+      ${record.feature_id ? `<select name="section_id" aria-label="Monitoring section">${soilSectionOptionsHtml(record.feature_id, record.section_id || '', 'No section')}</select>` : ''}
       <input type="date" name="record_date" value="${escapeHtml(record.record_date || '')}" aria-label="Record date">
       <input name="note" maxlength="2000" value="${escapeHtml(record.note || '')}" aria-label="Record note">
       ${harvestFieldsHtml(record)}
@@ -20063,10 +20662,12 @@ export function createFarmEditor(mount, options = {}) {
         extraFields.lng = Math.round(((Math.min(...lngs) + Math.max(...lngs)) / 2) * 1e7) / 1e7;
       }
     }
+    const sectionRaw = String(data.get('section_id') || '').trim();
     const created = await request('records', {
       method: 'POST',
       body: {
         feature_id: featureId,
+        section_id: sectionRaw === '' ? null : Number(sectionRaw),
         kind,
         record_date: date,
         note,
@@ -20113,6 +20714,7 @@ export function createFarmEditor(mount, options = {}) {
     if (extraFields.chemical_id && Number(extraFields.chemical_qty) > 0) await refreshChemicals();
     if (kind === 'issue' && extraFields.follow_up_on) await refreshRemindersFromServer();
     await refreshExtras('feature', featureId);
+    if (Number(state.selectedSectionId) > 0) void loadSectionRecords(Number(state.selectedSectionId));
     showToast(pestForm ? 'Pest record added.' : 'Record added.');
   }
 
@@ -20312,6 +20914,7 @@ export function createFarmEditor(mount, options = {}) {
           || (state.searchRecords || []).find((row) => Number(row.id) === id) || null;
         if (!note && !date) throw new Error('Add a date or a note.');
         const kind = String(data.get('kind') || 'grazing');
+        const sectionRaw = data.has('section_id') ? String(data.get('section_id') || '').trim() : null;
         const updated = await request('records', {
           method: 'PATCH',
           id,
@@ -20319,6 +20922,7 @@ export function createFarmEditor(mount, options = {}) {
             kind,
             record_date: date,
             note,
+            ...(sectionRaw === null ? {} : { section_id: sectionRaw === '' ? null : Number(sectionRaw) }),
             ...harvestBodyFromForm(data, kind),
             ...recordExtraBody(data, kind),
             base_version: known?.version,
@@ -20335,6 +20939,7 @@ export function createFarmEditor(mount, options = {}) {
         }
         if (updated.chemical_id || known?.chemical_id) await refreshChemicals();
         if (kind === 'issue' && (updated.follow_up_on || known?.follow_up_on)) await refreshRemindersFromServer();
+        if (Number(state.selectedSectionId) > 0) void loadSectionRecords(Number(state.selectedSectionId));
         showToast('Record saved.');
         return;
       }
@@ -23118,6 +23723,36 @@ export function createFarmEditor(mount, options = {}) {
       await deleteSection(Number(deleteSectionButton.dataset.deleteSection));
       return;
     }
+    const sectionReminderButton = event.target.closest('[data-section-reminder]');
+    if (sectionReminderButton) {
+      await addSectionCheckReminder(Number(sectionReminderButton.dataset.sectionReminder));
+      return;
+    }
+    const sectionFollowUpButton = event.target.closest('[data-section-followup]');
+    if (sectionFollowUpButton) {
+      await addSectionCheckReminder(Number(sectionFollowUpButton.dataset.sectionFollowup), true);
+      return;
+    }
+    const bulkApplyButton = event.target.closest('[data-section-bulk-apply]');
+    if (bulkApplyButton) {
+      await applySectionBulk(Number(bulkApplyButton.dataset.sectionBulkApply));
+      return;
+    }
+    const bulkCopyButton = event.target.closest('[data-section-bulk-copy]');
+    if (bulkCopyButton) {
+      await copySectionBulk(Number(bulkCopyButton.dataset.sectionBulkCopy));
+      return;
+    }
+    const bulkMergeButton = event.target.closest('[data-section-bulk-merge]');
+    if (bulkMergeButton) {
+      await mergeSectionBulk(Number(bulkMergeButton.dataset.sectionBulkMerge));
+      return;
+    }
+    const bulkDeleteButton = event.target.closest('[data-section-bulk-delete]');
+    if (bulkDeleteButton) {
+      await deleteSectionBulk(Number(bulkDeleteButton.dataset.sectionBulkDelete));
+      return;
+    }
     if (event.target.closest('[data-open-soil-test]')) {
       prepareSoilTestDialog();
       return;
@@ -23131,6 +23766,39 @@ export function createFarmEditor(mount, options = {}) {
     const deleteSoilTestButton = event.target.closest('[data-delete-soil-test]');
     if (deleteSoilTestButton) {
       await deleteSoilTest(Number(deleteSoilTestButton.dataset.deleteSoilTest));
+      return;
+    }
+    const remindSoilTestButton = event.target.closest('[data-remind-soil-test]');
+    if (remindSoilTestButton) {
+      await addSoilTestReminder(Number(remindSoilTestButton.dataset.remindSoilTest));
+      return;
+    }
+    if (event.target.closest('[data-export-soil-csv]')) {
+      downloadCsv(`soil-data-${todayIso()}.csv`, soilCsvRows());
+      showToast('Soil CSV downloaded.');
+      return;
+    }
+    if (event.target.closest('[data-export-sections-csv]')) {
+      downloadCsv(`monitoring-sections-${todayIso()}.csv`, sectionCsvRows());
+      showToast('Sections CSV downloaded.');
+      return;
+    }
+    if (event.target.closest('[data-print-soil-report]')) {
+      printSoilReport();
+      return;
+    }
+    if (event.target.closest('[data-import-soil-tests]')) {
+      const dialog = el['soil-import-dialog'];
+      const form = dialog?.querySelector('form[data-form="soil-import"]');
+      if (form) {
+        form.reset();
+        clearFormError(form, form.querySelector('.fe-form-error'));
+      }
+      openModal('soil-import-dialog');
+      return;
+    }
+    if (event.target.closest('[data-cancel-soil-import]')) {
+      closeModal('soil-import-dialog');
       return;
     }
     if (event.target.closest('[data-open-soil-application]')) {
@@ -29367,6 +30035,13 @@ export function createFarmEditor(mount, options = {}) {
       await submitModalForm(soilApplicationForm, () => saveSoilApplication(soilApplicationForm));
       return;
     }
+    const soilImportForm = event.target.closest('form[data-form="soil-import"]');
+    if (soilImportForm) {
+      event.preventDefault();
+      const data = new FormData(soilImportForm);
+      await importSoilCsv(String(data.get('csv') || ''), soilImportForm);
+      return;
+    }
     const stockForm = event.target.closest('form[data-form="chemical"], form[data-form="feed-stock"]');
     if (stockForm) {
       event.preventDefault();
@@ -29602,6 +30277,35 @@ export function createFarmEditor(mount, options = {}) {
   });
 
   listen(document, 'change', (event) => {
+    const importFile = event.target.closest('[data-soil-import-file]');
+    if (importFile) {
+      const file = importFile.files?.[0];
+      const form = importFile.closest('form');
+      if (file && form) {
+        void file.text().then((text) => {
+          const area = form.querySelector('textarea[name="csv"]');
+          if (area) area.value = text;
+        });
+      }
+      return;
+    }
+    const labelModeSelect = event.target.closest('[data-section-label-mode]');
+    if (labelModeSelect) {
+      const mode = ['all', 'selected', 'auto', 'off'].includes(labelModeSelect.value) ? labelModeSelect.value : 'all';
+      state.sectionLabelMode = mode;
+      writeStore(`${storageKey}-section-label-mode`, mode);
+      renderAll();
+      return;
+    }
+    const soilForm = event.target.closest('form[data-form="soil-test"], form[data-form="soil-application"]');
+    if (soilForm && event.target.name === 'feature_id') {
+      const sectionSelect = soilForm.querySelector('select[name="section_id"]');
+      if (sectionSelect) {
+        const current = sectionSelect.value;
+        sectionSelect.innerHTML = soilSectionOptionsHtml(Number(event.target.value) || 0, current);
+      }
+      return;
+    }
     const form = event.target.closest('form[data-form="quick-capture"]');
     if (!form || form !== quickForm()) return;
     const photoInput = event.target.closest('[data-quick-photo-input], [data-quick-camera-input]');
@@ -29637,7 +30341,7 @@ export function createFarmEditor(mount, options = {}) {
     state.quickPhotoFile = null;
   });
 
-  for (const name of ['soil-test-dialog', 'soil-application-dialog']) {
+  for (const name of ['soil-test-dialog', 'soil-application-dialog', 'soil-import-dialog']) {
     const dialog = el[name];
     if (!dialog) continue;
     listen(dialog, 'submit', handleModalSubmit);

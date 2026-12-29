@@ -401,6 +401,73 @@ const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL 
     await until(() => !document.querySelector('[data-section-placing-hint]'), 'placing cancelled');
     check('Escape cancels section placement', true);
 
+    /* Bulk section actions. */
+    const bulkPlaceBlock = document.querySelector('[data-section-feature="1"]');
+    bulkPlaceBlock.querySelector('[data-section-new-type]').value = 'pest';
+    bulkPlaceBlock.querySelector('[data-section-new-severity]').value = '3';
+    bulkPlaceBlock.querySelector('[data-section-new-width]').value = '12';
+    bulkPlaceBlock.querySelector('[data-section-new-height]').value = '12';
+    click(bulkPlaceBlock.querySelector('[data-place-section="1"]'));
+    await until(() => document.querySelector('[data-section-placing-hint]'), 'bulk placing hint');
+    const bulkPlaceRect = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, button: 0, pointerId: 41, pointerType: 'mouse',
+      clientX: bulkPlaceRect.left + bulkPlaceRect.width / 2 + 36, clientY: bulkPlaceRect.top + bulkPlaceRect.height / 2,
+    }));
+    await until(() => editor.getState().areaSections.length === 2 && sectionRows.length === 2, 'second section placed');
+    const originalIds = editor.getState().areaSections.map((row) => Number(row.id));
+    const bulkApplyBlock = await until(() => document.querySelector('[data-section-feature="1"]'), 'bulk block');
+    for (const box of bulkApplyBlock.querySelectorAll('[data-section-check]')) box.checked = true;
+    bulkApplyBlock.querySelector('[data-section-bulk-grade]').value = '4';
+    bulkApplyBlock.querySelector('[data-section-bulk-type]').value = 'bad_soil';
+    const bulkPatchStart = sectionCalls.filter((call) => call.method === 'PATCH').length;
+    click(bulkApplyBlock.querySelector('[data-section-bulk-apply]'));
+    await until(() => editor.getState().areaSections.length === 2
+      && editor.getState().areaSections.every((row) => Number(row.severity) === 4 && row.section_type === 'bad_soil')
+      && sectionCalls.filter((call) => call.method === 'PATCH').length >= bulkPatchStart + 2, 'bulk apply');
+    await until(() => [...document.querySelectorAll('[data-section-row]')]
+      .every((row) => /Bad soil · 4 · High/.test(row.textContent || '')), 'bulk apply rows');
+    check('bulk apply changes grade and type for all checked sections',
+      editor.getState().areaSections.every((row) => Number(row.severity) === 4 && row.section_type === 'bad_soil')
+        && sectionCalls.filter((call) => call.method === 'PATCH').length >= bulkPatchStart + 2);
+
+    const bulkCopyBlock = document.querySelector('[data-section-feature="1"]');
+    for (const box of bulkCopyBlock.querySelectorAll('[data-section-check]')) box.checked = true;
+    bulkCopyBlock.querySelector('[data-section-bulk-target]').value = '1';
+    const bulkPostStart = sectionCalls.filter((call) => call.method === 'POST').length;
+    click(bulkCopyBlock.querySelector('[data-section-bulk-copy]'));
+    await until(() => editor.getState().areaSections.length === 4 && sectionRows.length === 4
+      && sectionCalls.filter((call) => call.method === 'POST').length >= bulkPostStart + 2, 'bulk copy');
+    check('bulk copy adds checked sections to the target area',
+      editor.getState().areaSections.length === 4 && sectionCalls.filter((call) => call.method === 'POST').length >= bulkPostStart + 2);
+
+    const bulkMergeBlock = document.querySelector('[data-section-feature="1"]');
+    for (const box of bulkMergeBlock.querySelectorAll('[data-section-check]')) {
+      box.checked = originalIds.includes(Number(box.dataset.sectionCheck));
+    }
+    const deleteStart = sectionCalls.filter((call) => call.method === 'DELETE').length;
+    click(bulkMergeBlock.querySelector('[data-section-bulk-merge]'));
+    await until(() => editor.getState().areaSections.length === 3 && sectionRows.length === 3
+      && sectionCalls.filter((call) => call.method === 'DELETE').length >= deleteStart + 2, 'bulk merge');
+    const mergedState = editor.getState();
+    const mergedRow = mergedState.areaSections.find((row) => !originalIds.includes(Number(row.id)) && Number(mergedState.selectedSectionId) === Number(row.id));
+    check('bulk merge replaces checked same-type sections with one outer section',
+      Boolean(mergedRow) && mergedRow.section_type === 'bad_soil'
+        && !mergedState.areaSections.some((row) => originalIds.includes(Number(row.id)))
+        && Number(mergedRow.width_m) > 35 && Number(mergedRow.height_m) >= 15,
+      JSON.stringify(mergedRow));
+
+    const bulkDeleteBlock = document.querySelector('[data-section-feature="1"]');
+    const mergedId = Number(mergedState.selectedSectionId);
+    for (const box of bulkDeleteBlock.querySelectorAll('[data-section-check]')) {
+      box.checked = Number(box.dataset.sectionCheck) !== mergedId;
+    }
+    click(bulkDeleteBlock.querySelector('[data-section-bulk-delete]'));
+    await until(() => editor.getState().areaSections.length === 1 && sectionRows.length === 1
+      && Number(editor.getState().areaSections[0].id) === mergedId, 'bulk delete');
+    check('bulk delete removes checked sections and keeps the merged section selected',
+      editor.getState().areaSections.length === 1 && Number(editor.getState().areaSections[0].id) === mergedId);
+
     click(document.querySelector('[data-delete-section]'));
     await until(() => sectionCalls.some((call) => call.method === 'DELETE')
       && !document.querySelector('[data-section-row]'), 'section deleted');

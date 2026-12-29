@@ -258,9 +258,11 @@ export class MapEngine {
       // True when a click on a bed label can add or remove plantings.
       bedPlantsEditable: false,
       areaSections: [],
+      soilTests: [],
       selectedSectionId: null,
       sectionPlacing: null,
       sectionsEditable: false,
+      sectionLabelMode: 'all',
     mapIssues: [],
     };
     this.view = { lat: -37.654, lng: 144.754, zoom: 15 };
@@ -2059,6 +2061,7 @@ export class MapEngine {
     }
 
     this.drawAreaSections(ctx);
+    this.drawSoilTests(ctx);
 
     // Markers go over the shapes, then the name labels go over the markers.
     // A label also moves clear of a marker, so the marker stays in view.
@@ -2831,6 +2834,11 @@ export class MapEngine {
         ctx.lineWidth = 2;
         ctx.stroke();
       }
+      const labelMode = this.state.sectionLabelMode || 'all';
+      const showLabel = labelMode === 'all'
+        || (labelMode === 'selected' && selected)
+        || (labelMode === 'auto' && (selected || (width >= 42 && height >= 24)));
+      if (!showLabel) continue;
       const centre = polygonCentroid(sectionPoints);
       const screen = this.toScreen(centre);
       labels.push({
@@ -2908,6 +2916,52 @@ export class MapEngine {
     this.sectionLabelRects = occupied.map((rect) => ({
       left: rect.x, top: rect.y, width: rect.w, height: rect.h,
     }));
+  }
+
+  /** Small pH markers for soil lab tests with a map point or linked section. */
+  drawSoilTests(ctx) {
+    const tests = Array.isArray(this.state.soilTests) ? this.state.soilTests : [];
+    if (!tests.length) return;
+    const sections = Array.isArray(this.state.areaSections) ? this.state.areaSections : [];
+    ctx.save();
+    for (const test of tests) {
+      const hasPoint = test.lat !== null && test.lat !== undefined && test.lat !== ''
+        && test.lng !== null && test.lng !== undefined && test.lng !== '';
+      let lat = hasPoint ? Number(test.lat) : NaN;
+      let lng = hasPoint ? Number(test.lng) : NaN;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        const section = sections.find((row) => Number(row.id) === Number(test.section_id));
+        if (!section) continue;
+        lat = Number(section.lat);
+        lng = Number(section.lng);
+      }
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const point = this.toScreen([lat, lng]);
+      if (point.x < -30 || point.y < -30 || point.x > this.size.w + 30 || point.y > this.size.h + 30) continue;
+      const depths = Array.isArray(test.depths) ? test.depths : [];
+      const depth = depths.find((row) => row.ph !== null && row.ph !== undefined);
+      const ph = depth ? Number(depth.ph) : null;
+      const color = ph === null ? '#2f6f8f' : ph < 5.5 ? '#c0392b' : ph < 6.5 ? '#d68910' : '#2e7d32';
+      const label = ph === null ? 'Soil test' : `pH ${ph}`;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      this.setFont(ctx, 600, 9.5);
+      const textWidth = ctx.measureText(label).width;
+      const boxX = clamp(point.x - (textWidth + 10) / 2, 4, Math.max(4, this.size.w - textWidth - 14));
+      const boxY = clamp(point.y - 26, 4, Math.max(4, this.size.h - 18));
+      ctx.fillStyle = 'rgba(17, 24, 39, 0.82)';
+      ctx.fillRect(boxX, boxY, textWidth + 10, 16);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, boxX + (textWidth + 10) / 2, boxY + 8);
+    }
+    ctx.restore();
   }
 
   /** A crosshair while the next map click places a monitoring section. */

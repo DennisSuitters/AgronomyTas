@@ -5,6 +5,13 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 ## Unreleased
 
 ### Added
+- Monitoring sections link to pest and area records and to soil tests and soil inputs, with section selectors in the record and soil forms and `?resource=records&section=ID` filtering.
+- Section check dates, change history, linked items, check reminders and follow-up tasks from a section.
+- Bulk section actions: apply grade or type, copy to another area, merge same-type sections into one box, delete checked sections, and an overlap warning for sections in the same area.
+- Soil test map markers with pH labels, map point fields, next test due dates, test reminders and a lab CSV import dialog.
+- Section labels display control on the map: all, selected only, when zoomed in, or off.
+- Sections and soil CSV downloads and a printable monitoring section and soil report.
+- Soil balances show the suggested lime rate, lime gap in tonnes and a plain advice line for each area.
 - Gate selection in the editor: numbered Gate buttons, selection from the map, a highlighted row and selected gate note in the right panel, and a Gate number tag on the map.
 - Gate names and notes, gate type, hinge type, lock type, condition log and service reminder task.
 - Gate placement controls for edge, distance from corner in metres and 0.5 m step buttons, overlap and too-close warnings, copy gate link, zoom to gate, and Escape to clear the gate selection.

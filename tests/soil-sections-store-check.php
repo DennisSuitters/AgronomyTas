@@ -77,6 +77,15 @@ try {
             && $updatedSection['points'] !== $section['points'],
         json_encode($updatedSection),
     );
+    $historyRows = $updatedSection['history'] ?? [];
+    $check(
+        'section history lists the newest edit first even when rows share a second',
+        count($historyRows) >= 2 && ($historyRows[0]['action'] ?? '') === 'updated'
+            && ((string) $historyRows[0]['created_at'] > (string) $historyRows[1]['created_at']
+                || ((string) $historyRows[0]['created_at'] === (string) $historyRows[1]['created_at']
+                    && (int) $historyRows[0]['id'] > (int) $historyRows[1]['id'])),
+        json_encode($historyRows),
+    );
     $outsideRejected = false;
     try {
         $store->createAreaSection([
@@ -202,6 +211,22 @@ try {
             && abs($yieldRow['yield_per_input'] - round(500 / 2100, 4)) < 0.0002,
         json_encode($yieldRow),
     );
+    $sectionId = (int) $section['id'];
+    $linkedRecord = $store->createRecord([
+        'feature_id' => $areaId, 'section_id' => $sectionId, 'kind' => 'issue', 'issue_type' => 'weed',
+        'record_date' => '2026-06-02', 'note' => 'Weed patch', 'pest_name' => 'Thistle',
+    ]);
+    $sectionReminder = $store->createReminder([
+        'title' => 'Check section task', 'kind' => 'pest', 'due_on' => '2026-05-01',
+        'note' => 'Check thistle patch', 'entity_type' => 'section', 'entity_id' => $sectionId,
+    ]);
+    $check(
+        'pest records and reminders save a section link',
+        (int) ($linkedRecord['section_id'] ?? 0) === $sectionId
+            && ($sectionReminder['entity_type'] ?? '') === 'section'
+            && (int) ($sectionReminder['entity_id'] ?? 0) === $sectionId,
+        json_encode([$linkedRecord, $sectionReminder]),
+    );
     $backup = $store->backup();
     $check(
         'backup export includes monitoring sections, soil tests and soil inputs',
@@ -289,6 +314,30 @@ try {
             && $restoredFert['unit'] === 'kg' && (float) $restoredFert['n_pct'] === 20.0
             && (float) $restoredFert['p_pct'] === 10.0 && (float) $restoredFert['k_pct'] === 5.0,
         json_encode($restoredApps),
+    );
+    $restoredSectionId = (int) ($restoredSections[0]['id'] ?? 0);
+    $restoredRecords = $store->records($restoredAreaId);
+    $restoredLinkedRecord = null;
+    foreach ($restoredRecords as $row) {
+        if (($row['note'] ?? '') === 'Weed patch' && $restoredSectionId > 0) {
+            $restoredLinkedRecord = $row;
+            break;
+        }
+    }
+    $restoredReminder = null;
+    foreach ($store->reminders() as $row) {
+        if (($row['title'] ?? '') === 'Check section task' && $restoredSectionId > 0) {
+            $restoredReminder = $row;
+            break;
+        }
+    }
+    $check(
+        'restoring a backup keeps section links on records and section reminders',
+        $restoredSectionId > 0 && is_array($restoredLinkedRecord)
+            && (int) ($restoredLinkedRecord['section_id'] ?? 0) === $restoredSectionId
+            && is_array($restoredReminder) && ($restoredReminder['entity_type'] ?? '') === 'section'
+            && (int) ($restoredReminder['entity_id'] ?? 0) === $restoredSectionId,
+        json_encode([$restoredSectionId, $restoredLinkedRecord, $restoredReminder]),
     );
     $restoredSummary = $store->soilNutritionSummary();
     $restoredBalance = null;

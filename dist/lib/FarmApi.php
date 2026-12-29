@@ -1658,8 +1658,9 @@ final class FarmApi
                 return;
             }
             $feature = isset($_GET['feature']) ? (int) $_GET['feature'] : null;
+            $section = isset($_GET['section']) && $_GET['section'] !== '' ? (int) $_GET['section'] : null;
             [$page, $perPage] = $this->pageArgs();
-            $this->respond($this->store->records($feature, $page, $perPage));
+            $this->respond($this->store->records($feature, $page, $perPage, $section));
             return;
         }
 

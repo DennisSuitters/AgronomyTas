@@ -32,7 +32,7 @@ final class SchemaTools
                 'status', 'status_date', 'status_note', 'dam_id', 'sire_id', 'tag_history',
                 'deleted_at', 'created_at', 'updated_at',
             ],
-            'records' => ['id', 'farm_id', 'feature_id', 'kind', 'record_date', 'note', 'yield_amount', 'yield_unit', 'product', 'rate', 'reentry_until', 'harvest_withhold_until', 'issue_type', 'severity', 'issue_status', 'lat', 'lng', 'chemical_id', 'chemical_qty', 'pest_name', 'pest_count', 'affected_pct', 'follow_up_on', 'follow_up_reminder_id', 'version', 'deleted_at', 'created_at'],
+            'records' => ['id', 'farm_id', 'feature_id', 'kind', 'record_date', 'note', 'yield_amount', 'yield_unit', 'product', 'rate', 'reentry_until', 'harvest_withhold_until', 'issue_type', 'severity', 'issue_status', 'lat', 'lng', 'chemical_id', 'chemical_qty', 'pest_name', 'pest_count', 'affected_pct', 'follow_up_on', 'follow_up_reminder_id', 'section_id', 'version', 'deleted_at', 'created_at'],
             'photos' => ['id', 'farm_id', 'entity_type', 'entity_id', 'caption', 'data_url', 'thumb_url', 'file_path', 'taken_at', 'lat', 'lng', 'version', 'deleted_at', 'created_at'],
             'history' => ['id', 'farm_id', 'entity_type', 'entity_id', 'action', 'summary', 'details', 'actor', 'target_type', 'target_id', 'batch_id', 'created_at'],
             'reminders' => ['id', 'farm_id', 'title', 'kind', 'due_on', 'repeat_days', 'note', 'entity_type', 'entity_id', 'done', 'assignee', 'done_by', 'done_at', 'proof_photo_id', 'version', 'deleted_at', 'created_at'],
@@ -67,10 +67,11 @@ final class SchemaTools
             'users' => ['id', 'username', 'name', 'email', 'password_hash', 'role', 'farms', 'active', 'two_factor', 'can_manage_plants', 'theme', 'webhook_url', 'notify', 'last_login_at', 'created_at', 'updated_at'],
             'password_resets' => ['id', 'user_id', 'token_hash', 'expires_at', 'used_at', 'created_at'],
             'feature_flags' => ['key', 'label', 'description', 'enabled', 'updated_at'],
-            'area_sections' => ['id', 'farm_id', 'feature_id', 'name', 'section_type', 'severity', 'lat', 'lng', 'width_m', 'height_m', 'rotation_deg', 'notes', 'version', 'created_at', 'updated_at'],
-            'soil_tests' => ['id', 'farm_id', 'feature_id', 'lab_name', 'sample_ref', 'sampled_on', 'received_on', 'notes', 'version', 'created_at', 'updated_at'],
+            'area_sections' => ['id', 'farm_id', 'feature_id', 'name', 'section_type', 'severity', 'lat', 'lng', 'width_m', 'height_m', 'rotation_deg', 'notes', 'next_check_on', 'last_checked_on', 'version', 'created_at', 'updated_at'],
+            'area_section_history' => ['id', 'farm_id', 'section_id', 'feature_id', 'action', 'name', 'section_type', 'severity', 'width_m', 'height_m', 'notes', 'created_at'],
+            'soil_tests' => ['id', 'farm_id', 'feature_id', 'section_id', 'lat', 'lng', 'lab_name', 'sample_ref', 'sampled_on', 'received_on', 'next_due_on', 'notes', 'version', 'created_at', 'updated_at'],
             'soil_test_depths' => ['id', 'farm_id', 'test_id', 'depth_from_cm', 'depth_to_cm', 'ph', 'organic_carbon_pct', 'nitrogen', 'phosphorus', 'potassium', 'sulfur', 'calcium', 'magnesium', 'lime_requirement_t_ha', 'note', 'sort_order', 'created_at'],
-            'soil_applications' => ['id', 'farm_id', 'feature_id', 'applied_on', 'kind', 'product', 'quantity', 'unit', 'n_pct', 'p_pct', 'k_pct', 's_pct', 'lime_equivalent_pct', 'notes', 'version', 'created_at', 'updated_at'],
+            'soil_applications' => ['id', 'farm_id', 'feature_id', 'section_id', 'applied_on', 'kind', 'product', 'quantity', 'unit', 'n_pct', 'p_pct', 'k_pct', 's_pct', 'lime_equivalent_pct', 'notes', 'version', 'created_at', 'updated_at'],
         ];
     }
 

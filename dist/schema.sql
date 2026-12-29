@@ -170,6 +170,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}records` (
     `affected_pct` DECIMAL(5,2) NULL DEFAULT NULL,
     `follow_up_on` DATE NULL DEFAULT NULL,
     `follow_up_reminder_id` INT UNSIGNED NULL DEFAULT NULL,
+    `section_id` INT UNSIGNED NULL DEFAULT NULL,
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `deleted_at` DATETIME NULL DEFAULT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -235,7 +236,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}reminders` (
     `due_on` DATE NULL DEFAULT NULL,
     `repeat_days` INT UNSIGNED NULL DEFAULT NULL,
     `note` VARCHAR(500) NOT NULL DEFAULT '',
-    `entity_type` ENUM('','feature','animal') NOT NULL DEFAULT '',
+    `entity_type` ENUM('','feature','animal','section') NOT NULL DEFAULT '',
     `entity_id` INT UNSIGNED NULL DEFAULT NULL,
     `done` TINYINT(1) NOT NULL DEFAULT 0,
     `assignee` VARCHAR(80) NOT NULL DEFAULT '',
@@ -418,6 +419,8 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}area_sections` (
     `height_m` DOUBLE NOT NULL DEFAULT 10,
     `rotation_deg` DOUBLE NOT NULL DEFAULT 0,
     `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `next_check_on` DATE NULL DEFAULT NULL,
+    `last_checked_on` DATE NULL DEFAULT NULL,
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -426,15 +429,38 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}area_sections` (
     KEY `feature_idx` (`feature_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Dated grade and size history for each monitoring section.
+CREATE TABLE IF NOT EXISTS `{{prefix}}area_section_history` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `section_id` INT UNSIGNED NOT NULL,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `action` VARCHAR(16) NOT NULL DEFAULT 'updated',
+    `name` VARCHAR(120) NOT NULL DEFAULT '',
+    `section_type` VARCHAR(24) NOT NULL DEFAULT 'pest',
+    `severity` TINYINT UNSIGNED NOT NULL DEFAULT 3,
+    `width_m` DOUBLE NOT NULL DEFAULT 10,
+    `height_m` DOUBLE NOT NULL DEFAULT 10,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `section_idx` (`section_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Soil and nutrition lab tests, with one row per sample area and test.
 CREATE TABLE IF NOT EXISTS `{{prefix}}soil_tests` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
     `feature_id` INT UNSIGNED NULL DEFAULT NULL,
+    `section_id` INT UNSIGNED NULL DEFAULT NULL,
+    `lat` DECIMAL(10,7) NULL DEFAULT NULL,
+    `lng` DECIMAL(10,7) NULL DEFAULT NULL,
     `lab_name` VARCHAR(120) NOT NULL DEFAULT '',
     `sample_ref` VARCHAR(80) NOT NULL DEFAULT '',
     `sampled_on` DATE NULL DEFAULT NULL,
     `received_on` DATE NULL DEFAULT NULL,
+    `next_due_on` DATE NULL DEFAULT NULL,
     `notes` VARCHAR(500) NOT NULL DEFAULT '',
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -473,6 +499,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}soil_applications` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
     `feature_id` INT UNSIGNED NOT NULL,
+    `section_id` INT UNSIGNED NULL DEFAULT NULL,
     `applied_on` DATE NOT NULL,
     `kind` VARCHAR(20) NOT NULL DEFAULT 'fertiliser',
     `product` VARCHAR(120) NOT NULL DEFAULT '',
