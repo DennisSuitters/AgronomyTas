@@ -23,7 +23,7 @@ export function buildQrLabels(features, { categoryLabel, itemUrlFor }) {
     (feature.gates || []).forEach((gate, index) => {
       labels.push({
         key: `gate-${feature.id}-${index}`,
-        title: `Gate ${index + 1}`,
+        title: String(gate.name || '').trim() || `Gate ${index + 1}`,
         detail: `${feature.name} · ${Number(gate.width).toFixed(1)} m`,
         url: itemUrlFor('feature', feature.id, { gate: gateQrValue(gate, index) }),
       });

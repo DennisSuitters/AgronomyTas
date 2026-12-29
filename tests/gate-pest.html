@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gate details and pest management check</title>
+<!--
+  Check gate names, details, placement controls, warnings, gate links, condition log,
+  service task and the pest management block on crops, pasture and garden beds.
+  Run: google-chrome --headless=new --dump-dom http://127.0.0.1:8790/tests/gate-pest.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Gate pest farm" data-storage-key="check-gate-pest"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (fn, label, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let value;
+    try { value = fn(); } catch { value = null; }
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('timeout: ' + label);
+};
+const click = (node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const change = (node, value) => {
+  node.value = value;
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const today = new Date().toISOString().slice(0, 10);
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+function box(lat, lng, widthM, heightM) {
+  const dLat = heightM / 110574;
+  const dLng = widthM / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function areaSqm(points) {
+  const [lat0, lng0] = points[0];
+  const xy = points.map(([lat, lng]) => [(lng - lng0) * perLng(lat0), (lat - lat0) * 110574]);
+  let sum = 0;
+  for (let i = 0; i < xy.length; i += 1) {
+    const [x1, y1] = xy[i];
+    const [x2, y2] = xy[(i + 1) % xy.length];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum / 2);
+}
+const makeFeature = (id, name, category, lat, lng, width, height, gates = []) => {
+  const points = box(lat, lng, width, height);
+  return {
+    id, farm_id: 1, name, category, geometry_type: 'polygon', crop_type: '',
+    fence_type: '', color: '#8a9a5b', notes: '', points, gates,
+    area_sqm: areaSqm(points), length_m: 0, svg: '', version: 1,
+  };
+};
+const features = [
+  makeFeature(1, 'North pasture', 'pasture', -37.65, 144.75, 40, 30, [{
+    id: 'g-north', at: 0.05, width: 2.4, swing: 'in', hinge: 'left',
+    name: '', notes: '', gate_type: '', hinge_type: '', lock_type: '',
+    condition: 'Good', condition_log: [], service_on: '', service_days: null,
+  }]),
+  makeFeature(2, 'Home crop', 'crop', -37.66, 144.75, 20, 20),
+  makeFeature(3, 'Herb bed', 'garden', -37.67, 144.75, 10, 10),
+  makeFeature(4, 'South trough', 'water', -37.68, 144.75, 5, 5),
+];
+const farms = [{
+  id: 1, name: 'Gate pest farm', area_unit: 'sqm', distance_unit: 'm',
+  created_at: '', feature_count: 4, animal_count: 0,
+}];
+const records = [{
+  id: 50, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'issue',
+  record_date: today, note: 'Rabbits near the gate', yield_amount: null, yield_unit: '',
+  product: '', rate: '', reentry_until: null, harvest_withhold_until: null,
+  issue_type: 'Animal pest', severity: 'high', issue_status: 'open', lat: null, lng: null,
+  photo_thumb: '', version: 1, created_at: today,
+}, {
+  id: 46, farm_id: 1, feature_id: 1, feature_name: 'North pasture', kind: 'spray',
+  record_date: today, note: 'Spray test', yield_amount: null, yield_unit: '',
+  product: 'Glyphosate 450', rate: '2 L/ha', reentry_until: null, harvest_withhold_until: null,
+  issue_type: '', severity: '', issue_status: '', lat: null, lng: null,
+  photo_thumb: '', version: 1, created_at: today,
+}];
+const calls = [];
+let nextId = 100;
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  const resource = url.searchParams.get('resource');
+  const method = (init.method || 'GET').toUpperCase();
+  const body = init.body ? JSON.parse(init.body) : null;
+  if (resource !== 'changes') calls.push({ resource, method, params: Object.fromEntries(url.searchParams), body });
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') {
+    if (method === 'PATCH') {
+      const id = Number(url.searchParams.get('id'));
+      const feature = features.find((item) => item.id === id);
+      Object.assign(feature, body);
+      feature.version += 1;
+      return json(feature);
+    }
+    return json(features);
+  }
+  if (resource === 'records') {
+    if (method === 'POST') {
+      const feature = features.find((item) => Number(item.id) === Number(body.feature_id));
+      const created = {
+        id: nextId += 1, farm_id: 1, feature_id: body.feature_id, feature_name: feature?.name || '',
+        note: '', product: '', rate: '', issue_type: '', severity: '', issue_status: '',
+        lat: null, lng: null, photo_thumb: '', version: 1, created_at: today, ...body,
+      };
+      records.unshift(created);
+      return json(created, 201);
+    }
+    if (url.searchParams.get('issues')) return json(records.filter((row) => row.kind === 'issue' && row.issue_status !== 'resolved'));
+    if (url.searchParams.get('withholding')) return json([]);
+    if (url.searchParams.get('feature')) return json(records.filter((row) => Number(row.feature_id) === Number(url.searchParams.get('feature'))));
+    return json(records);
+  }
+  if (['livestock', 'photos', 'history', 'trash', 'reminders', 'garden-plantings', 'garden-harvests', 'irrigation-zones', 'edit-locks', 'plant-types', 'plant-groups', 'animal-records', 'rainfall', 'treatment-rules'].includes(resource)) return json([]);
+  return json({});
+};
+let copiedText = '';
+Object.defineProperty(navigator, 'clipboard', {
+  configurable: true,
+  value: { writeText: async (text) => { copiedText = text; } },
+});
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + (event.reason?.message || event.reason)));
+const check = (name, ok, detail = '') => log.push((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' :: ' + detail));
+const gate = () => features[0].gates[0];
+
+(async () => {
+  try {
+    const editor = createFarmEditor(document.getElementById('farm'), {});
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 4, 'feature list');
+
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'pasture row'));
+    const pest = await until(() => document.querySelector('[data-pest-block]'), 'pasture pest block');
+    check('pasture shows a pest management block',
+      pest.dataset.pestCategory === 'pasture' && /Pest management/.test(pest.textContent || ''),
+      pest.textContent.slice(0, 80));
+    const pestOptions = [...pest.querySelectorAll('select[name="issue_type"] option')].map((option) => option.value);
+    check('pest records offer animal pests, weeds, weed pests and invasive species',
+      ['Animal pest', 'Weed', 'Weed pest', 'Invasive plant', 'Invasive weed'].every((value) => pestOptions.includes(value))
+        && !pestOptions.includes('Other'),
+      pestOptions.join(', '));
+    const pestRow = await until(() => document.querySelector('[data-pest-block] [data-issue-task="50"]')?.closest('li'), 'pest row');
+    check('an existing animal pest issue shows in the pest block',
+      Boolean(pestRow) && /Animal pest/.test(pestRow.textContent) && /Rabbits near the gate/.test(pestRow.textContent),
+      pestRow?.textContent.slice(0, 120) || 'no row');
+    const generalBlock = document.querySelector('[data-record-block]');
+    check('pest issues stay out of the general record list',
+      Boolean(generalBlock) && !generalBlock.querySelector('[data-issue-task="50"]')
+        && /Spray test/.test(generalBlock.textContent || ''),
+      generalBlock?.textContent.slice(0, 120) || 'no record block');
+
+    /* Gate details, placement, warnings, link, zoom, condition and service task. */
+    click(await until(() => document.querySelector('[data-gate-select="0"]'), 'gate select'));
+    const details = await until(() => document.querySelector('[data-gate-details="0"]'), 'gate details');
+    check('the selected gate shows name, type, hinge, lock, condition and service fields',
+      Boolean(details.querySelector('[data-gate-field="name"]'))
+        && Boolean(details.querySelector('[data-gate-field="gate_type"]'))
+        && Boolean(details.querySelector('[data-gate-field="hinge_type"]'))
+        && Boolean(details.querySelector('[data-gate-field="lock_type"]'))
+        && Boolean(details.querySelector('[data-gate-field="condition"]'))
+        && Boolean(details.querySelector('[data-gate-field="service_on"]'))
+        && Boolean(details.querySelector('[data-gate-field="service_days"]')),
+      details.textContent.slice(0, 120));
+    const nameField = await until(() => document.querySelector('[data-gate-field="name"]'), 'name field');
+    change(nameField, 'Yard gate');
+    check('editing a gate detail does not replace the panel before Save',
+      nameField.isConnected && document.querySelector('[data-gate-details="0"]') === details,
+      'gate panel replaced on change');
+    change(document.querySelector('[data-gate-field="gate_type"]'), 'Stock');
+    change(document.querySelector('[data-gate-field="hinge_type"]'), 'Strap hinge');
+    change(document.querySelector('[data-gate-field="lock_type"]'), 'Chain and padlock');
+    change(document.querySelector('[data-gate-field="notes"]'), 'Keep locked. Cattle only.');
+    check('gate detail edits wait for the Save gate details button',
+      gate().name === '' && Boolean(document.querySelector('[data-gate-save-details]')),
+      `name is ${gate().name}`);
+    click(await until(() => document.querySelector('[data-gate-save-details]'), 'save gate details'));
+    await until(() => gate().name === 'Yard gate' && gate().gate_type === 'Stock'
+      && gate().hinge_type === 'Strap hinge' && gate().lock_type === 'Chain and padlock'
+      && gate().notes === 'Keep locked. Cattle only.', 'gate details saved');
+    const rowText = document.querySelector('[data-gate-row="0"]')?.textContent || '';
+    check('the gate row and selected note show the name, hinge type, lock type and note',
+      /Yard gate/.test(rowText) && /Strap hinge/.test(rowText) && /Chain and padlock/.test(rowText)
+        && /Keep locked/.test(rowText) && /Yard gate/.test(document.querySelector('[data-gate-selected]')?.textContent || ''),
+      rowText.slice(0, 180));
+
+    const edgeSelect = document.querySelector('[data-gate-edge]');
+    check('the gate offers every edge of the area',
+      edgeSelect && edgeSelect.options.length === 4,
+      String(edgeSelect?.options.length));
+    check('the distance from the corner starts at the gate place',
+      Math.abs(Number(document.querySelector('[data-gate-distance]')?.value) - 7) < 0.2,
+      document.querySelector('[data-gate-distance]')?.value || 'no distance');
+    change(document.querySelector('[data-gate-distance]'), '15');
+    await until(() => Math.abs(gate().at - 15 / 140) < 0.002, 'gate distance saved');
+    change(document.querySelector('[data-gate-edge]'), '1');
+    await until(() => gate().at > 0.35, 'gate edge changed');
+    check('choosing an edge and distance from the corner moves the gate',
+      Math.abs(gate().at - (40 + 15) / 140) < 0.003,
+      gate().at.toFixed(5));
+    const beforeStep = gate().at;
+    click(await until(() => document.querySelector('[data-gate-step="1"]'), 'gate step forward'));
+    await until(() => gate().at > beforeStep + 0.002, 'gate stepped');
+    check('the step button moves the gate 0.5 m along the boundary',
+      Math.abs((gate().at - beforeStep) * 140 - 0.5) < 0.05,
+      ((gate().at - beforeStep) * 140).toFixed(2) + ' m');
+
+    click(document.querySelector('[data-add-gate-at]'));
+    await until(() => features[0].gates.length === 2, 'second gate');
+    click(await until(() => document.querySelector('[data-gate-select="0"]'), 'first gate again'));
+    change(await until(() => document.querySelector('[data-gate-edge]'), 'edge for conflict'), '0');
+    await until(() => gate().at < 0.2, 'first gate back on edge 1');
+    change(await until(() => document.querySelector('[data-gate-distance]'), 'distance for conflict'), '7');
+    await until(() => Math.abs(gate().at - 0.05) < 0.002, 'first gate moved near second');
+    const conflict = await until(() => document.querySelector('[data-gate-conflict]'), 'gate conflict warning');
+    check('two gates that overlap or sit too close show a warning',
+      /Overlaps|Too close/.test(conflict.textContent || ''),
+      conflict.textContent);
+
+    click(await until(() => document.querySelector('[data-gate-copy-link]'), 'copy gate link'));
+    await until(() => copiedText.includes('gate='), 'gate link copied');
+    const link = new URL(copiedText);
+    check('Copy gate link copies a link to the selected gate',
+      link.searchParams.get('item') === 'feature:1' && link.searchParams.get('gate') === 'g-north',
+      copiedText.slice(0, 160));
+    const beforeZoom = editor.getState().view.zoom;
+    click(await until(() => document.querySelector('[data-gate-zoom]'), 'zoom to gate'));
+    await until(() => editor.getState().view.zoom >= 19, 'zoomed to gate');
+    check('Zoom to gate centres and zooms the map on the gate',
+      editor.getState().view.zoom >= 19 && editor.getState().view.zoom > beforeZoom,
+      `${beforeZoom} to ${editor.getState().view.zoom}`);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => !document.querySelector('[data-gate-details]'), 'Escape clears gate selection');
+    check('Escape clears the gate selection',
+      !document.querySelector('[data-gate-details]')
+        && /No gate selected/.test(document.querySelector('[data-gate-selected]')?.textContent || ''),
+      document.querySelector('[data-gate-selected]')?.textContent || 'gate remains selected');
+
+    click(await until(() => document.querySelector('[data-gate-select="0"]'), 'select gate for log'));
+    change(await until(() => document.querySelector('[data-gate-field="condition"]'), 'condition field'), 'Needs repair');
+    change(document.querySelector('[data-gate-field="condition_note"]'), 'Hinge loose');
+    click(await until(() => document.querySelector('[data-gate-log-condition]'), 'log condition'));
+    await until(() => Array.isArray(gate().condition_log) && gate().condition_log.length === 1, 'condition log saved');
+    check('Add condition entry stores the condition and note in the gate log',
+      gate().condition === 'Needs repair' && gate().condition_log[0].status === 'Needs repair'
+        && gate().condition_log[0].note === 'Hinge loose'
+        && /Hinge loose/.test(document.querySelector('[data-gate-condition-log]')?.textContent || ''),
+      JSON.stringify(gate().condition_log));
+    change(await until(() => document.querySelector('[data-gate-field="service_on"]'), 'service date field'), '2020-01-01');
+    change(document.querySelector('[data-gate-field="service_days"]'), '30');
+    click(await until(() => document.querySelector('[data-gate-service-task]'), 'service task button'));
+    await until(() => gate().service_on === '2020-01-01' && Number(gate().service_days) === 30, 'service reminder saved');
+    check('the gate row and panel show a due service reminder',
+      /Service due/.test(document.querySelector('[data-gate-service-due]')?.textContent || '')
+        && Boolean(document.querySelector('[data-gate-service-warn="0"]')),
+      document.querySelector('[data-gate-service-warn="0"]')?.textContent || 'no row service warning');
+    const taskForm = await until(() => document.querySelector('dialog.aurorabox[open] form[data-form="reminder"]'), 'service task dialog');
+    check('Add service reminder opens a prefilled task for the gate',
+      /Service Yard gate: North pasture/.test(taskForm.querySelector('[name="title"]').value || '')
+        && taskForm.querySelector('[name="kind"]').value === 'maintenance'
+        && taskForm.querySelector('[name="linked"]')?.value === 'feature:1',
+      `${taskForm.querySelector('[name="title"]').value} / ${taskForm.querySelector('[name="linked"]')?.value}`);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(120);
+
+    /* Add a pest record with an invasive weed type. */
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'pasture again'));
+    const pestForm = await until(() => document.querySelector('[data-pest-form]'), 'pest form');
+    change(pestForm.querySelector('select[name="issue_type"]'), 'Invasive weed');
+    pestForm.querySelector('[name="note"]').value = 'Blackberry by the fence';
+    pestForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const pestCall = await until(() => calls.find((call) => call.resource === 'records'
+      && call.method === 'POST' && call.body?.note === 'Blackberry by the fence'), 'pest record post');
+    check('adding a pest record sends a scouting issue with the chosen pest type',
+      pestCall.body.kind === 'issue' && pestCall.body.issue_type === 'Invasive weed'
+        && Number(pestCall.body.feature_id) === 1,
+      JSON.stringify(pestCall.body));
+
+    /* Crops, garden beds and other items. */
+    click(await until(() => document.querySelector('[data-feature-row="2"]'), 'crop row'));
+    const cropBlock = await until(() => document.querySelector('[data-pest-category="crop"]'), 'crop pest block');
+    check('a crop area shows pest management', Boolean(cropBlock) && /this crop/.test(cropBlock.textContent || ''),
+      cropBlock.textContent.slice(0, 80));
+    click(await until(() => document.querySelector('[data-feature-row="3"]'), 'garden row'));
+    const gardenBlock = await until(() => document.querySelector('[data-pest-category="garden"]'), 'garden pest block');
+    check('a garden bed shows pest management', Boolean(gardenBlock) && /this garden bed/.test(gardenBlock.textContent || ''),
+      gardenBlock.textContent.slice(0, 80));
+    click(await until(() => document.querySelector('[data-feature-row="4"]'), 'water row'));
+    await wait(200);
+    check('a water asset has no pest management block', !document.querySelector('[data-pest-block]'),
+      'pest block shown on water asset');
+
+    check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (error) {
+    log.push('FAIL harness ' + error.message);
+  }
+  const failed = log.filter((line) => line.startsWith('FAIL')).length;
+  document.title = `GATE PEST ${log.length - failed}/${log.length} ${failed ? 'FAIL' : 'PASS'}`;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  const out = document.createElement('pre');
+  out.id = 'check-output';
+  out.textContent = log.join('\n');
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

@@ -2405,7 +2405,7 @@ export class MapEngine {
     const handle = this.toScreen(shape.centre);
     if (selected) {
       ctx.beginPath();
-      ctx.arc(handle.x, handle.y, GATE_HANDLE_RADIUS + 4, 0, Math.PI * 2);
+      ctx.arc(handle.x, handle.y, GATE_HANDLE_RADIUS + 6, 0, Math.PI * 2);
       ctx.lineWidth = 2.5;
       ctx.strokeStyle = this.palette.accent;
       ctx.stroke();
@@ -2421,21 +2421,34 @@ export class MapEngine {
     ctx.arc(handle.x, handle.y, 2.2, 0, Math.PI * 2);
     ctx.fillStyle = this.palette.vertexFill;
     ctx.fill();
-    if (selected && index >= 0) this.drawGateSelectedTag(ctx, handle, index);
+    if (selected && index >= 0) this.drawGateSelectedTag(ctx, points, handle, index, ring, gate);
     if (showWidth) this.drawGateLabel(ctx, points, shape, gate);
     ctx.restore();
   }
 
-  /** A small Gate N tag beside the selected gate handle. */
-  drawGateSelectedTag(ctx, handle, index) {
-    const text = `Gate ${index + 1}`;
+  /** A small Gate N or gate name tag on the inside of the selected gate, clear of its width box. */
+  drawGateSelectedTag(ctx, points, handle, index, ring = true, gate = null) {
+    const rawName = String(gate?.name || '').trim();
+    const text = rawName ? (rawName.length > 24 ? `${rawName.slice(0, 23)}…` : rawName) : `Gate ${index + 1}`;
     ctx.save();
     this.setFont(ctx, 700, 10.5);
     const width = ctx.measureText(text).width + 12;
     ctx.restore();
     const height = 16;
-    const left = clamp(handle.x - width / 2, 4, Math.max(4, this.size.w - width - 4));
-    const top = Math.max(4, handle.y - GATE_HANDLE_RADIUS - height - 8);
+    let x = handle.x;
+    let y = handle.y - GATE_HANDLE_RADIUS - height / 2 - 8;
+    if (ring) {
+      const centre = this.toScreen(polygonCentroid(points));
+      const dx = handle.x - centre.x;
+      const dy = handle.y - centre.y;
+      const length = Math.hypot(dx, dy);
+      if (length > 1) {
+        x = handle.x - (dx / length) * 36;
+        y = handle.y - (dy / length) * 36;
+      }
+    }
+    const left = clamp(x - width / 2, 4, Math.max(4, this.size.w - width - 4));
+    const top = clamp(y - height / 2, 4, Math.max(4, this.size.h - height - 4));
     const rect = { left, top, width, height };
     this.gateLabelRects.push(rect);
     this.drawLabelBox(ctx, rect, text, this.palette.accent, 2, 6);
@@ -2457,7 +2470,8 @@ export class MapEngine {
     nx /= length;
     ny /= length;
 
-    const text = gateLabel(gate.width);
+    const gateName = String(gate.name || '').trim();
+    const text = gateName ? `${gateName.slice(0, 18)} · ${gateLabel(gate.width)}` : gateLabel(gate.width);
     ctx.save();
     this.setFont(ctx, 600, 10.5);
     const textWidth = ctx.measureText(text).width;
@@ -3831,7 +3845,7 @@ export class MapEngine {
     if (this.state.removingVertex && this.state.shapeEditing && event.button === 0) {
       this.cancelLongPress();
       const target = this.vertexAt(x, y, touch ? 20 : 11);
-      const gate = target ? this.gateAt(x, y, touch ? 20 : 9) : null;
+      const gate = target ? this.gateAt(x, y, touch ? 24 : 9) : null;
       this.setSelectedVertex(null);
       if (target && !(gate?.handle && gate.distance < target.distance)) {
         this.removeVertexAt(target.index, x, y);
@@ -3889,7 +3903,7 @@ export class MapEngine {
     // A point or edge in work wins over a gate, so a point can sit at a gate.
     const vertexHit = event.button === 0 ? this.handleAt(x, y, touch ? 20 : 11) : null;
     let gateHit = event.button === 0 && this.tapVertex === null
-      ? this.gateAt(x, y, touch ? 20 : 9)
+      ? this.gateAt(x, y, touch ? 24 : 9)
       : null;
     if (gateHit && vertexHit && !(gateHit.handle && gateHit.distance < vertexHit.distance)) {
       gateHit = null;

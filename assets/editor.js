@@ -42,6 +42,7 @@ import {
   formatAreaValue,
   formatLength,
   gateEdgeLength,
+  gateGeometry,
   gateLabel,
   perimeterFractionNear,
   reanchorGates,
@@ -104,9 +105,16 @@ const RECORD_KINDS = [
   ['other', 'Other'],
 ];
 const GENERAL_RECORD_KINDS = RECORD_KINDS.filter(([value]) => !['water', 'irrigation'].includes(value));
-const ISSUE_TYPES = ['Weed', 'Pest', 'Disease', 'Fence damage', 'Water leak', 'Other'];
+const ISSUE_TYPES = ['Weed', 'Pest', 'Animal pest', 'Weed pest', 'Invasive plant', 'Invasive weed', 'Disease', 'Fence damage', 'Water leak', 'Other'];
 const ISSUE_SEVERITIES = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const ISSUE_STATUSES = [['open', 'Open'], ['in_progress', 'In progress'], ['resolved', 'Resolved']];
+const PEST_CATEGORIES = ['crop', 'pasture', 'garden'];
+const PEST_TYPES = ['Animal pest', 'Weed', 'Weed pest', 'Invasive plant', 'Invasive weed', 'Pest'];
+const GATE_TYPES = [['', 'Not set'], ['Vehicle', 'Vehicle'], ['Stock', 'Stock'], ['Pedestrian', 'Pedestrian'], ['Cattle grid', 'Cattle grid'], ['Other', 'Other']];
+const GATE_HINGE_TYPES = [['', 'Not set'], ['Strap hinge', 'Strap hinge'], ['Butt hinge', 'Butt hinge'], ['Tee hinge', 'Tee hinge'], ['Bolt hinge', 'Bolt hinge'], ['Spring hinge', 'Spring hinge'], ['Other', 'Other']];
+const GATE_LOCK_TYPES = [['', 'Not set'], ['None', 'None'], ['Chain and padlock', 'Chain and padlock'], ['Padlock', 'Padlock'], ['Slide bolt', 'Slide bolt'], ['Swing latch', 'Swing latch'], ['Automatic latch', 'Automatic latch'], ['Other', 'Other']];
+const GATE_CONDITIONS = [['Good', 'Good'], ['Needs repair', 'Needs repair'], ['Broken', 'Broken']];
+const GATE_SERVICE_DAYS = [['', 'No service reminder'], ['30', 'Every month'], ['90', 'Every 3 months'], ['180', 'Every 6 months'], ['365', 'Every year']];
 const MAINTENANCE_KINDS = RECORD_KINDS.filter(([value]) => ['water', 'irrigation'].includes(value));
 const REMINDER_REPEATS = [
   ['', 'Does not repeat'],
@@ -5850,7 +5858,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   /** Select one gate of the selected area or fence line. */
-  function selectGate(featureId, index) {
+  function selectGate(featureId, index, options = {}) {
     const feature = featureById(featureId);
     if (!feature || !Number.isInteger(index) || !(feature.gates || [])[index]) {
       if (state.selectedGate) {
@@ -5861,6 +5869,18 @@ export function createFarmEditor(mount, options = {}) {
     }
     state.selectedGate = { featureId: feature.id, index };
     renderAll();
+    const gate = feature.gates[index];
+    if (options.focusRow) {
+      const row = el.inspector?.querySelector(`[data-gate-row="${index}"]`);
+      if (row) {
+        row.scrollIntoView({ block: 'nearest' });
+        row.querySelector('.fe-gate-select')?.focus();
+      }
+    }
+    if (options.announce !== false) {
+      const name = String(gate?.name || '').trim();
+      announce(`Gate ${index + 1} selected${name ? `, ${name}` : ''}. ${gateLabel(gate.width)}. ${gate?.condition ? `Condition ${gate.condition}.` : ''}`);
+    }
   }
 
   function syncMap() {
@@ -6153,7 +6173,7 @@ export function createFarmEditor(mount, options = {}) {
         if (Number.isInteger(featureId) && Number.isInteger(index)) moveGate(featureId, index, at);
       },
       onSelectGate({ featureId, index } = {}) {
-        selectGate(featureId, index);
+        selectGate(featureId, index, { focusRow: true });
       },
       onDraftFinished({ points }) {
         state.newGeometry = { type: 'polygon', points };
@@ -7604,6 +7624,82 @@ export function createFarmEditor(mount, options = {}) {
     const at = Math.min(0.99999, Math.max(0, Number(gate.at) + step));
     const dropped = await updateGate(feature, index, { at });
     showToast(gateNotice('Gate moved.', dropped), 'ok', { kind: 'gates', id: feature.id, gates: previous });
+  }
+
+  /** Move one gate by a distance in metres along the boundary or fence line. */
+  async function stepGate(feature, index, metres) {
+    const gate = (feature.gates || [])[index];
+    if (!gate) return;
+    const info = gateEdgeList(feature);
+    if (!info.total) return;
+    const previous = feature.gates.map((item) => ({ ...item }));
+    let at = Number(gate.at || 0) + metres / info.total;
+    at = info.ring ? ((at % 1) + 1) % 1 : Math.min(0.99999, Math.max(0, at));
+    state.selectedGate = { featureId: feature.id, index };
+    const dropped = await updateGate(feature, index, { at: Number(at.toFixed(5)) });
+    showToast(gateNotice('Gate moved.', dropped), 'ok', { kind: 'gates', id: feature.id, gates: previous });
+  }
+
+  /** Centre the map on one gate and zoom in to show it. */
+  function zoomToGate(feature, index) {
+    const gate = (feature.gates || [])[index];
+    if (!feature || !gate) return;
+    const shape = gateGeometry(feature.points, gate, { ring: feature.geometry_type !== 'line' });
+    if (!shape) return;
+    state.selectedGate = { featureId: feature.id, index };
+    engine.setView({
+      lat: shape.centre[0], lng: shape.centre[1],
+      zoom: Math.max(Number(engine.getView().zoom) || 0, 19),
+    });
+    renderAll();
+    announce(`Zoomed to ${gateDisplayName(gate, index)}.`);
+  }
+
+  /** Copy a link that opens this area with the selected gate in focus. */
+  async function copyGateLink(feature, index) {
+    const gate = (feature.gates || [])[index];
+    if (!feature || !gate) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('view');
+    url.searchParams.set('item', `feature:${feature.id}`);
+    url.searchParams.set('gate', String(gate.id || index + 1));
+    url.searchParams.delete('readonly');
+    if (initialShareToken) url.searchParams.set('share', initialShareToken);
+    else url.searchParams.delete('share');
+    if (state.farmId) url.searchParams.set('farm', String(state.farmId));
+    const point = engine.getView();
+    url.searchParams.set('lat', Number(point.lat).toFixed(6));
+    url.searchParams.set('lng', Number(point.lng).toFixed(6));
+    url.searchParams.set('zoom', Number(point.zoom).toFixed(2));
+    url.searchParams.set('layers', visibleLayerKeys().join(','));
+    const copied = await copyText(url.toString());
+    showToast(copied ? `Gate ${index + 1} link copied.` : `Gate link: ${url.toString()}`, copied ? 'ok' : 'error');
+  }
+
+  /** Open a service task for one gate, linked to its area. */
+  function createGateServiceTask(feature, index) {
+    const gate = (feature.gates || [])[index];
+    if (!feature || !gate) return;
+    const service = gateServiceInfo(gate);
+    const name = String(gate.name || '').trim() || `Gate ${index + 1}`;
+    const detail = [
+      gate.gate_type ? `Type: ${gate.gate_type}` : '',
+      gate.lock_type ? `Lock: ${gate.lock_type}` : '',
+      gate.condition ? `Condition: ${gate.condition}` : '',
+      gate.notes ? `Notes: ${gate.notes}` : '',
+    ].filter(Boolean).join('. ');
+    prepareReminderDialog({
+      draft: {
+        title: `Service ${name}: ${feature.name}`.slice(0, 160),
+        kind: 'maintenance',
+        due_on: service.next && !service.due ? service.next : todayIso(),
+        note: detail ? `Gate service. ${detail}` : 'Gate service.',
+        assignee: '',
+      },
+      link: `feature:${feature.id}`,
+      focus: 'due_on',
+    });
+    showToast('Set the due date and worker, then add the task.');
   }
 
   /**
@@ -12969,32 +13065,207 @@ export function createFarmEditor(mount, options = {}) {
     await updateFeatureGeometry(feature.id, rotatePoints(feature.points, degrees), 'turn');
   }
 
+  /** The name a gate shows in the list and on the map. */
+  function gateDisplayName(gate, index) {
+    const name = String(gate?.name || '').trim();
+    return name ? `Gate ${index + 1} · ${name}` : `Gate ${index + 1}`;
+  }
+
+  /** The edges of an area or fence line, with metres and start and end fractions. */
+  function gateEdgeList(feature) {
+    const points = feature?.points || [];
+    if (points.length < 2) return { ring: true, total: 0, edges: [] };
+    const ring = feature.geometry_type !== 'line';
+    const count = ring ? points.length : points.length - 1;
+    const raw = [];
+    let total = 0;
+    for (let i = 0; i < count; i += 1) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      const length = edgeLengthAndBearing(a, b).length;
+      raw.push({ index: i, length });
+      total += length;
+    }
+    let cursor = 0;
+    return {
+      ring,
+      total,
+      edges: raw.map((seg) => {
+        const start = total ? cursor / total : 0;
+        cursor += seg.length;
+        const end = total ? cursor / total : 0;
+        return {
+          ...seg,
+          start,
+          end,
+          fromCorner: seg.index + 1,
+          toCorner: seg.index + 2 > points.length ? 1 : seg.index + 2,
+        };
+      }),
+    };
+  }
+
+  /** The edge and distance from its start corner for a gate at this boundary fraction. */
+  function gatePlacementInfo(feature, at) {
+    const info = gateEdgeList(feature);
+    if (!info.edges.length) return null;
+    const clamped = Math.min(0.99999, Math.max(0, Number(at) || 0));
+    const edge = info.edges.find((item, index) => (
+      clamped >= item.start - 1e-9 && (clamped < item.end || index === info.edges.length - 1)
+    )) || info.edges[0];
+    const span = edge.end - edge.start;
+    const offset = edge.length && span > 0
+      ? Math.max(0, Math.min(edge.length, ((clamped - edge.start) / span) * edge.length))
+      : 0;
+    return { ...info, edgeIndex: edge.index, edge, offset };
+  }
+
+  /** Nearby gates that overlap or sit too close along the boundary, by gate index. */
+  function gateConflicts(feature) {
+    const gates = feature.gates || [];
+    const info = gateEdgeList(feature);
+    const out = new Map();
+    if (!info.total) return out;
+    for (let i = 0; i < gates.length; i += 1) {
+      for (let j = i + 1; j < gates.length; j += 1) {
+        const raw = Math.abs(Number(gates[i].at || 0) - Number(gates[j].at || 0));
+        const along = (info.ring ? Math.min(raw, 1 - raw) : raw) * info.total;
+        const gap = along - (Number(gates[i].width) + Number(gates[j].width)) / 2;
+        if (gap > 2) continue;
+        const text = (other, value) => (gap < -0.05
+          ? `Overlaps Gate ${other + 1}`
+          : `Too close to Gate ${other + 1} (${formatLength(Math.max(0, value))} gap)`);
+        if (!out.has(i)) out.set(i, []);
+        if (!out.has(j)) out.set(j, []);
+        out.get(i).push(text(j, gap));
+        out.get(j).push(text(i, gap));
+      }
+    }
+    return out;
+  }
+
+  /** The next service date and words for one gate. */
+  function gateServiceInfo(gate) {
+    const days = Number(gate?.service_days) || 0;
+    const start = String(gate?.service_on || '');
+    if (!days || !/^\d{4}-\d{2}-\d{2}$/.test(start)) {
+      return { next: '', due: false, text: days ? 'Add the last service date to set the next service.' : 'No service reminder.' };
+    }
+    const date = new Date(`${start}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return { next: '', due: false, text: 'No service reminder.' };
+    date.setUTCDate(date.getUTCDate() + days);
+    const next = date.toISOString().slice(0, 10);
+    const today = todayIso();
+    const due = next <= today;
+    const diff = Math.round((Date.parse(`${next}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+    const text = due
+      ? `Service due (${next})`
+      : `Next service ${next} (in ${diff} ${diff === 1 ? 'day' : 'days'})`;
+    return { next, due, text };
+  }
+
+  /** The gate detail fields as they show in the selected gate panel. */
+  function gateDetailsFromDom(index) {
+    const panel = el.inspector?.querySelector(`[data-gate-details="${Number(index)}"]`);
+    if (!panel) return null;
+    const patch = {};
+    panel.querySelectorAll('[data-gate-field]').forEach((control) => {
+      const field = control.dataset.gateField;
+      const value = String(control.value || '').trim();
+      patch[field] = field === 'service_days' ? (value ? Number(value) || null : null) : value;
+    });
+    return patch;
+  }
+
   /** The gates of an area or fence line: the width, the swing side and the hinge side. */
   function gateBlock(feature) {
     const gates = feature.gates || [];
     const ring = feature.geometry_type !== 'line';
     const selectedIndex = selectedGateIndex(feature);
     const selected = selectedIndex >= 0 ? gates[selectedIndex] : null;
+    const conflicts = gateConflicts(feature);
     const rows = gates
       .map((gate, index) => {
         const edge = gateEdgeLength(feature.points, gate.at, ring);
         const tooWide = edge > 0 && Number(gate.width) > edge + 0.05;
         const isSelected = index === selectedIndex;
+        const service = gateServiceInfo(gate);
+        const conflictText = (conflicts.get(index) || []).join('; ');
+        const meta = [
+          gate.gate_type,
+          gate.hinge_type ? `Hinge ${gate.hinge_type}` : '',
+          gate.lock_type ? `Lock ${gate.lock_type}` : '',
+          gate.condition ? `Condition ${gate.condition}` : '',
+        ].filter(Boolean).join(' · ');
         return `<li class="fe-gate-row${isSelected ? ' is-selected' : ''}" data-gate-row="${index}">
-          <button type="button" class="fe-gate-select" data-gate-select="${index}" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="Select Gate ${index + 1} of ${gates.length}">Gate ${index + 1}</button>
+          <button type="button" class="fe-gate-select" data-gate-select="${index}" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="Select Gate ${index + 1} of ${gates.length}">${escapeHtml(gateDisplayName(gate, index))}</button>
           <select data-gate-size="${index}" aria-label="Gate ${index + 1} width">${GATE_SIZES.map(
             (size) => `<option value="${size}"${Number(gate.width) === size ? ' selected' : ''}>${escapeHtml(gateLabel(size))}</option>`,
           ).join('')}</select>
+          <button type="button" class="fe-row-action" data-gate-remove="${index}" aria-label="Remove Gate ${index + 1}" data-tooltip="top">${icon('close')}</button>
           <label class="fe-gate-at">Position
             <input type="number" data-gate-at="${index}" min="0" max="0.999" step="0.01" inputmode="decimal" value="${Number(gate.at || 0).toFixed(4)}" aria-label="Gate ${index + 1} position on the boundary, 0 to 1">
           </label>
           <button type="button" class="fe-mini" data-gate-swing="${index}" aria-label="Turn Gate ${index + 1} leaf to the other side of the boundary" data-tooltip="top">${icon('geometry')}Swings ${gate.swing === 'out' ? 'out' : 'in'}</button>
           <button type="button" class="fe-mini" data-gate-hinge="${index}" aria-label="Move Gate ${index + 1} hinge to the other side of the opening" data-tooltip="top">${icon('target')}Hinge ${gate.hinge === 'right' ? 'right' : 'left'}</button>
-          <button type="button" class="fe-row-action" data-gate-remove="${index}" aria-label="Remove Gate ${index + 1}" data-tooltip="top">${icon('close')}</button>
+          ${meta ? `<span class="fe-gate-row-meta">${escapeHtml(meta)}</span>` : ''}
+          ${gate.notes ? `<span class="fe-gate-row-note">${escapeHtml(gate.notes)}</span>` : ''}
           ${tooWide ? `<span class="fe-gate-warn" data-gate-warn="${index}">Wider than this edge (${escapeHtml(formatLength(edge))})</span>` : ''}
+          ${conflictText ? `<span class="fe-gate-warn" data-gate-conflict="${index}" role="status">${escapeHtml(conflictText)}</span>` : ''}
+          ${service.due ? `<span class="fe-gate-warn" data-gate-service-warn="${index}">${escapeHtml(service.text)}</span>` : ''}
         </li>`;
       })
       .join('');
+    const placement = selected ? gatePlacementInfo(feature, selected.at) : null;
+    const service = selected ? gateServiceInfo(selected) : null;
+    const log = Array.isArray(selected?.condition_log) ? selected.condition_log : [];
+    const logHtml = log.length
+      ? `<ul class="fe-gate-condition-log" data-gate-condition-log>${log.slice().reverse().map((entry) => (
+        `<li><strong>${escapeHtml(entry.on || '')}</strong> · ${escapeHtml(entry.status || '')}${entry.note ? ` — ${escapeHtml(entry.note)}` : ''}</li>`
+      )).join('')}</ul>`
+      : '<p class="fe-block-hint">No condition entries yet.</p>';
+    const selectOptions = (options, current) => options.map(([value, label]) => (
+      `<option value="${escapeHtml(value)}"${String(current || '') === value ? ' selected' : ''}>${escapeHtml(label)}</option>`
+    )).join('');
+    const details = selected ? `<div class="fe-gate-details" data-gate-details="${selectedIndex}">
+      <div class="fe-gate-details-grid">
+        <label class="fe-field">Gate name <input data-gate-field="name" maxlength="80" value="${escapeHtml(selected.name || '')}" placeholder="e.g. Yard gate"></label>
+        <label class="fe-field">Gate type <select data-gate-field="gate_type" aria-label="Gate type">${selectOptions(GATE_TYPES, selected.gate_type)}</select></label>
+        <label class="fe-field">Hinge type <select data-gate-field="hinge_type" aria-label="Hinge type">${selectOptions(GATE_HINGE_TYPES, selected.hinge_type)}</select></label>
+        <label class="fe-field">Lock type <select data-gate-field="lock_type" aria-label="Lock type">${selectOptions(GATE_LOCK_TYPES, selected.lock_type)}</select></label>
+      </div>
+      <div class="fe-gate-placement">
+        <label class="fe-field">Edge
+          <select data-gate-edge aria-label="Gate edge">${(placement?.edges || []).map((edge) => (
+            `<option value="${edge.index}"${placement && edge.index === placement.edgeIndex ? ' selected' : ''}>Edge ${edge.index + 1}${ring ? ` (corner ${edge.fromCorner} to ${edge.toCorner})` : ''} · ${escapeHtml(formatLength(edge.length))}</option>`
+          )).join('')}</select>
+        </label>
+        <label class="fe-field">Distance from corner (m)
+          <input type="number" data-gate-distance min="0" max="${placement ? placement.edge.length.toFixed(2) : '0'}" step="0.1" inputmode="decimal" value="${placement ? placement.offset.toFixed(2) : '0.00'}" aria-label="Gate distance from corner in metres">
+        </label>
+        <button type="button" class="fe-mini" data-gate-step="-1" aria-label="Move gate 0.5 m back along the boundary" data-tooltip="top">${icon('geometry')}0.5 m back</button>
+        <button type="button" class="fe-mini" data-gate-step="1" aria-label="Move gate 0.5 m forward along the boundary" data-tooltip="top">0.5 m forward${icon('geometry')}</button>
+        <button type="button" class="fe-mini" data-gate-zoom aria-label="Zoom to this gate" data-tooltip="top">${icon('target')}Zoom to gate</button>
+        <button type="button" class="fe-mini" data-gate-copy-link aria-label="Copy a link to this gate" data-tooltip="top">Copy gate link</button>
+      </div>
+      <label class="fe-field">Gate notes and access note <input data-gate-field="notes" maxlength="500" value="${escapeHtml(selected.notes || '')}" placeholder="e.g. Keep locked. Cattle access only."></label>
+      <div class="fe-gate-condition">
+        <label class="fe-field">Condition <select data-gate-field="condition" aria-label="Gate condition">${selectOptions(GATE_CONDITIONS, selected.condition || 'Good')}</select></label>
+        <label class="fe-field">Condition note <input data-gate-field="condition_note" maxlength="300" value="${escapeHtml(selected.condition_note || '')}" placeholder="What is wrong or what was checked"></label>
+        <button type="button" class="fe-mini" data-gate-log-condition>Add condition entry</button>
+      </div>
+      ${logHtml}
+      <div class="fe-gate-service">
+        <label class="fe-field">Last serviced <input type="date" data-gate-field="service_on" value="${escapeHtml(selected.service_on || '')}" aria-label="Gate last service date"></label>
+        <label class="fe-field">Service reminder <select data-gate-field="service_days" aria-label="Gate service reminder">${selectOptions(GATE_SERVICE_DAYS, selected.service_days ? String(selected.service_days) : '')}</select></label>
+        <span class="fe-gate-service-due${service?.due ? ' is-due' : ''}" data-gate-service-due role="status">${escapeHtml(service?.text || 'No service reminder.')}</span>
+        <button type="button" class="fe-mini" data-gate-service-task>Add service reminder</button>
+      </div>
+      <div class="fe-form-row">
+        <button type="button" class="fe-btn fe-small fe-primary" data-gate-save-details>Save gate details</button>
+        <span class="fe-block-hint">Change gate details, then save them.</span>
+      </div>
+    </div>` : '';
     return `<section class="fe-block fe-gate-block" data-tree-hide>
       <div class="fe-block-head"><h3>Gates</h3><small>${gates.length}</small></div>
       <div class="fe-form-row">
@@ -13007,12 +13278,13 @@ export function createFarmEditor(mount, options = {}) {
         <button type="button" class="fe-mini" data-add-gate-at>${icon('plus')}Add at start</button>
       </div>
       ${gates.length ? `<p class="fe-gate-selected" data-gate-selected="${selectedIndex}" aria-live="polite">${selected
-        ? `Selected gate: <strong>Gate ${selectedIndex + 1} of ${gates.length}</strong> · ${escapeHtml(gateLabel(selected.width))}`
+        ? `Selected gate: <strong>Gate ${selectedIndex + 1} of ${gates.length}</strong>${selected.name ? ` · ${escapeHtml(selected.name)}` : ''} · ${escapeHtml(gateLabel(selected.width))}`
         : `No gate selected. Select a gate on the map or a Gate row to show it here.`}</p>` : ''}
+      ${details}
       ${gates.length ? `<ul class="fe-gate-list">${rows}</ul>` : '<p class="fe-block-hint">No gates yet. Add one to show the opening and the swing area.</p>'}
       <p class="fe-block-hint">${ring
-        ? 'A gate sits on the boundary. Select a gate on the map or in the list. Drag the round gate handle along the boundary to move it, or type a position from 0 to 1. Add at start puts a gate there without map clicks.'
-        : 'A gate sits on the fence line. Select a gate on the map or in the list. Drag the round gate handle along the line to move it, or type a position from 0 to 1. Add at start puts a gate there without map clicks.'}</p>
+        ? 'A gate sits on the boundary. Select a gate on the map or in the list. Drag the round gate handle along the boundary to move it, or choose an edge and distance from the corner. Add at start puts a gate there without map clicks.'
+        : 'A gate sits on the fence line. Select a gate on the map or in the list. Drag the round gate handle along the line to move it, or choose an edge and distance from the corner. Add at start puts a gate there without map clicks.'}</p>
     </section>`;
   }
 
@@ -13181,9 +13453,18 @@ export function createFarmEditor(mount, options = {}) {
     return body;
   }
 
+  function isPestFeature(feature) {
+    return feature && feature.geometry_type !== 'line' && PEST_CATEGORIES.includes(feature.category);
+  }
+
+  function isPestRecord(record) {
+    return record?.kind === 'issue' && PEST_TYPES.includes(record.issue_type || '');
+  }
+
   function recordBlock(feature, extras) {
     if (feature.category === 'tree') return '';
-    const records = (extras.records || []).filter((record) => !['water', 'irrigation'].includes(record.kind));
+    const records = (extras.records || []).filter((record) => !['water', 'irrigation'].includes(record.kind)
+      && !(isPestFeature(feature) && isPestRecord(record)));
     const withholding = withholdingLines(activeWithholdingsFor(feature.id));
     const withholdingHtml = withholding.length
       ? `<p class="fe-form-error" data-withholding-warning role="status"><strong>Active withholding:</strong> ${escapeHtml(withholding.join(' · '))}</p>`
@@ -13225,6 +13506,43 @@ export function createFarmEditor(mount, options = {}) {
       ${extras.loading ? '<p class="fe-block-hint">Loading records…</p>' : ''}
       ${records.length ? `<ul class="fe-record-list">${rows}</ul>` : '<p class="fe-block-hint">No grazing or crop records yet.</p>'}
       ${extrasMoreButton('feature', feature.id, extras, 'records', 'area records')}
+    </section>`;
+  }
+
+  function pestBlock(feature, extras) {
+    if (!isPestFeature(feature)) return '';
+    const records = (extras.records || []).filter(isPestRecord);
+    const rows = records.map((record) => {
+      if (state.editingRecord?.type === 'record' && Number(state.editingRecord.id) === Number(record.id)) {
+        return `<li class="fe-record-editing">${recordEditFormHtml(record)}</li>`;
+      }
+      const photo = record.photo_thumb
+        ? `<img class="fe-record-photo" src="${escapeHtml(record.photo_thumb)}" alt="Pest photo" loading="lazy">` : '';
+      return `<li>
+        <span class="fe-record-kind kind-pest">Pest</span>
+        <span class="fe-record-main" title="${escapeHtml(record.note || 'No note')}">${escapeHtml(record.note || 'No note')}${escapeHtml(recordExtraText(record))}${photo}
+          <label class="fe-inline-upload">Add photo <input type="file" accept="image/*" data-issue-photo="${record.id}" aria-label="Add photo to this pest record"></label><button type="button" class="fe-row-action" data-issue-task="${record.id}">Make task</button>
+        </span>
+        <span class="fe-record-date">${escapeHtml(record.record_date || String(record.created_at || '').slice(0, 10))}</span>
+        <button type="button" class="fe-row-action" data-edit-record="${record.id}" aria-label="Edit this pest record" data-tooltip="top">Edit</button>
+        <button type="button" class="fe-row-action" data-delete-record="${record.id}" aria-label="Delete this pest record" data-tooltip="top">${icon('close')}</button>
+      </li>`;
+    }).join('');
+    const where = feature.category === 'pasture' ? 'pasture' : feature.category === 'garden' ? 'garden bed' : 'crop';
+    return `<section class="fe-block fe-pest-block" data-pest-block data-pest-category="${escapeHtml(feature.category)}">
+      <div class="fe-block-head"><h3>Pest management</h3><small>${records.length}</small></div>
+      <p class="fe-block-hint">Record animal pests, weeds, weed pests and invasive plants or weeds for this ${where}.</p>
+      <form class="fe-record-form" data-form="record" data-pest-form data-feature-id="${feature.id}">
+        <input type="hidden" name="kind" value="issue">
+        <select name="issue_type" aria-label="Pest type">${PEST_TYPES.map((value) => `<option value="${value}">${escapeHtml(value)}</option>`).join('')}</select>
+        <input type="date" name="record_date" value="${todayIso()}" aria-label="Pest record date">
+        <input name="note" maxlength="2000" placeholder="Pest name, number and action…" aria-label="Pest note">
+        <select name="severity" aria-label="Pest severity">${ISSUE_SEVERITIES.map(([value, label]) => `<option value="${value}"${value === 'medium' ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
+        <select name="issue_status" aria-label="Pest status">${ISSUE_STATUSES.map(([value, label]) => `<option value="${value}">${escapeHtml(label)}</option>`).join('')}</select>
+        <button class="fe-btn fe-small fe-primary" type="submit">Add pest record</button>
+      </form>
+      ${extras.loading ? '<p class="fe-block-hint">Loading pest records…</p>' : ''}
+      ${records.length ? `<ul class="fe-record-list">${rows}</ul>` : '<p class="fe-block-hint">No pest records yet.</p>'}
     </section>`;
   }
 
@@ -15007,6 +15325,7 @@ export function createFarmEditor(mount, options = {}) {
       ${isNew ? '' : rotationBlock(feature, extras)}
       ${isNew ? '' : maintenanceBlock(feature, extras)}
       ${isNew ? '' : recordBlock(feature, extras)}
+      ${isNew ? '' : pestBlock(feature, extras)}
       ${isNew ? '' : linkedRemindersBlock('feature', feature.id)}
       ${isNew ? '' : photosBlock('feature', feature.id, extras)}
       ${isNew ? '' : timelineBlock(extras, 'Area history', 5)}
@@ -18533,6 +18852,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   async function addRecord(form) {
+    const pestForm = form.hasAttribute('data-pest-form');
     const featureId = Number(form.dataset.featureId);
     const data = new FormData(form);
     const note = String(data.get('note') || '').trim();
@@ -18597,7 +18917,7 @@ export function createFarmEditor(mount, options = {}) {
     }
     if (['spray', 'fertiliser'].includes(kind)) await refreshWithholdings();
     await refreshExtras('feature', featureId);
-    showToast('Record added.');
+    showToast(pestForm ? 'Pest record added.' : 'Record added.');
   }
 
   async function addRecordPhoto(recordId, file) {
@@ -23607,6 +23927,47 @@ export function createFarmEditor(mount, options = {}) {
       state.gatePick = Number(gatePick.value) || GATE_SIZES[2];
       return;
     }
+    if (event.target.closest('[data-gate-field]')) return;
+    const gateEdgeField = event.target.closest('[data-gate-edge]');
+    if (gateEdgeField) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedGateIndex(feature);
+      const gate = feature && index >= 0 ? (feature.gates || [])[index] : null;
+      const placement = gate ? gatePlacementInfo(feature, gate.at) : null;
+      const edge = placement?.edges.find((item) => item.index === Number(gateEdgeField.value));
+      if (gate && edge) {
+        const offset = Math.min(placement.offset, edge.length);
+        const span = edge.end - edge.start;
+        const at = Math.min(0.99999, edge.start + (edge.length ? (offset / edge.length) * span : 0));
+        state.selectedGate = { featureId: feature.id, index };
+        void updateGate(feature, index, { at: Number(at.toFixed(5)) }).then((dropped) => {
+          if (dropped) showToast(gateNotice('Gate moved.', dropped), 'error');
+        });
+      }
+      return;
+    }
+    const gateDistanceField = event.target.closest('[data-gate-distance]');
+    if (gateDistanceField) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedGateIndex(feature);
+      const gate = feature && index >= 0 ? (feature.gates || [])[index] : null;
+      const placement = gate ? gatePlacementInfo(feature, gate.at) : null;
+      if (!gate || !placement) return;
+      const parsed = Number(gateDistanceField.value);
+      if (!Number.isFinite(parsed)) {
+        gateDistanceField.value = placement.offset.toFixed(2);
+        return;
+      }
+      const offset = Math.min(placement.edge.length, Math.max(0, parsed));
+      const edge = placement.edge;
+      const span = edge.end - edge.start;
+      const at = Math.min(0.99999, edge.start + (edge.length ? (offset / edge.length) * span : 0));
+      state.selectedGate = { featureId: feature.id, index };
+      void updateGate(feature, index, { at: Number(at.toFixed(5)) }).then((dropped) => {
+        if (dropped) showToast(gateNotice('Gate moved.', dropped), 'error');
+      });
+      return;
+    }
     const gateAt = event.target.closest('[data-gate-at]');
     if (gateAt) {
       const feature = featureById(state.selectedFeatureId);
@@ -23637,6 +23998,11 @@ export function createFarmEditor(mount, options = {}) {
 
   listen(el.inspector, 'keydown', (event) => {
     if (event.key !== 'Enter') return;
+    if (event.target.closest('[data-gate-field]')) {
+      event.preventDefault();
+      el.inspector.querySelector('[data-gate-save-details]')?.click();
+      return;
+    }
     const caption = event.target.closest('[data-caption-photo]');
     if (caption) {
       event.preventDefault();
@@ -28280,7 +28646,71 @@ export function createFarmEditor(mount, options = {}) {
     const gateSelect = event.target.closest('[data-gate-select]');
     if (gateSelect) {
       const feature = featureById(state.selectedFeatureId);
-      if (feature) selectGate(feature.id, Number(gateSelect.dataset.gateSelect));
+      if (feature) selectGate(feature.id, Number(gateSelect.dataset.gateSelect), { focusRow: true });
+      return;
+    }
+
+    const gateStep = event.target.closest('[data-gate-step]');
+    if (gateStep) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedGateIndex(feature);
+      if (feature && index >= 0) {
+        await stepGate(feature, index, Number(gateStep.dataset.gateStep) * 0.5);
+      }
+      return;
+    }
+    if (event.target.closest('[data-gate-zoom]')) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedGateIndex(feature);
+      if (feature && index >= 0) zoomToGate(feature, index);
+      return;
+    }
+    if (event.target.closest('[data-gate-copy-link]')) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedGateIndex(feature);
+      if (feature && index >= 0) await copyGateLink(feature, index);
+      return;
+    }
+    if (event.target.closest('[data-gate-save-details]')) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedGateIndex(feature);
+      const patch = feature && index >= 0 ? gateDetailsFromDom(index) : null;
+      if (patch) {
+        state.selectedGate = { featureId: feature.id, index };
+        const dropped = await updateGate(feature, index, patch);
+        showToast(gateNotice('Gate details saved.', dropped), dropped ? 'error' : 'ok');
+      }
+      return;
+    }
+    if (event.target.closest('[data-gate-log-condition]')) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedGateIndex(feature);
+      const gate = feature && index >= 0 ? (feature.gates || [])[index] : null;
+      const patch = gate ? gateDetailsFromDom(index) || {} : null;
+      if (gate && patch) {
+        const entry = {
+          on: todayIso(),
+          status: patch.condition || gate.condition || 'Good',
+          note: String(patch.condition_note ?? gate.condition_note ?? '').trim().slice(0, 300),
+        };
+        const log = [...(Array.isArray(gate.condition_log) ? gate.condition_log : []), entry].slice(-20);
+        state.selectedGate = { featureId: feature.id, index };
+        const dropped = await updateGate(feature, index, {
+          ...patch, condition: entry.status, condition_log: log, condition_on: entry.on, condition_note: '',
+        });
+        showToast(gateNotice('Condition entry added.', dropped), dropped ? 'error' : 'ok');
+      }
+      return;
+    }
+    if (event.target.closest('[data-gate-service-task]')) {
+      const feature = featureById(state.selectedFeatureId);
+      const index = selectedGateIndex(feature);
+      const patch = feature && index >= 0 ? gateDetailsFromDom(index) : null;
+      if (feature && index >= 0) {
+        state.selectedGate = { featureId: feature.id, index };
+        if (patch) await updateGate(feature, index, patch);
+        createGateServiceTask(featureById(feature.id) || feature, index);
+      }
       return;
     }
 
@@ -28369,6 +28799,14 @@ export function createFarmEditor(mount, options = {}) {
       && selectedPointIndexes(featureById(state.selectedFeatureId)).length > 0) {
       event.preventDefault();
       engine.selectVertex(null);
+      return;
+    }
+    if (event.key === 'Escape' && state.selectedGate && !state.gatePlacing
+      && !state.reportOpen && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      state.selectedGate = null;
+      renderAll();
+      announce('Gate selection cleared.');
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {

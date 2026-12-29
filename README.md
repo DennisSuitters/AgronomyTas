@@ -437,15 +437,20 @@ the type of a fence line. `deleted_at` marks a row that is in the bin.
 
 `gates` is JSON text for the gates on the boundary of an area, or on a fence
 line: `id` (a stable id that starts with a letter), `at` (0 to 1 round the
-area or along the line), `width` in metres, `swing` (`in` or `out`) and
-`hinge` (`left` or `right`). On a fence line,
-`in` means the left side of the line. Drag a gate on the map to move it. This
-works on any area or fence, and the drag selects it. The arrow keys move the
-chosen gate a small step, and Shift with an arrow key takes a bigger step. The
-map shows the width of each gate in a small box beside the opening. The box
-stays away when the opening is too small for it, or when it would land on the
-box of another gate. The gate rows say when a gate is wider than the edge under
-it. The stored SVG of the feature draws each gate with `data-role="gate"`.
+area or along the line), `width` in metres, `swing` (`in` or `out`), `hinge`
+(`left` or `right`), `name`, `notes`, `gate_type`, `hinge_type`, `lock_type`,
+`condition` (`Good`, `Needs repair` or `Broken`), `condition_on`,
+`condition_note`, `condition_log` (up to 20 entries with `on`, `status` and
+`note`), `service_on` and `service_days`. On a fence line, `in` means the left
+side of the line. Drag a gate on the map to move it. This works on any area or
+fence, and the drag selects it. The arrow keys move the chosen gate a small
+step, and Shift with an arrow key takes a bigger step. Select a gate to choose
+its edge and distance from the corner in metres, step it 0.5 m along the
+boundary, zoom to it, copy a gate link, and save gate details. The map shows
+the width and name of each gate when there is room. The gate rows warn when a
+gate is wider than the edge under it, when two gates overlap or sit too close,
+and when a gate service is due. The stored SVG of the feature draws each gate
+with `data-role="gate"`.
 
 A gate keeps its place when the area is divided into parts or merged with
 other areas: it goes to the part, or to the new place, whose boundary runs
@@ -602,6 +607,9 @@ default: **On hover**, full labels, and every layer on.
   area or fence from typed latitude and longitude lines. The shape point editor
   also accepts a point list. Gates have a numbered selector, a position field and **Add at start**.
   Select a gate on the map or in the gate list to highlight it and name it in the right panel.
+  Gate details store a name, notes, gate type, hinge type, lock type, condition log and
+  service reminder. Choose an edge and distance from the corner, or step the gate
+  0.5 m along the boundary. Escape clears the gate selection.
   Animal records have optional latitude and longitude fields.
 - **Worker role**: a worker sees a banner and can add records, weights, photos
   and reminders, but structure controls and exports are hidden and blocked on
@@ -713,6 +721,17 @@ default: **On hover**, full labels, and every layer on.
   severity, status and area filters, totals and CSV export. The API route is
   `GET ?resource=issue-report&farm=FARM_ID`, with optional `from`, `to`, `type`,
   `severity`, `status` and `area` filters.
+- **Pest management**: crops, pasture and garden beds have a **Pest
+  management** block. Pest records are scouting issue records with animal pest,
+  weed, weed pest, invasive plant and invasive weed types. Each row can add a
+  photo, **Make task**, edit or delete, and the records appear in the Scouting
+  issues report and on the map when they have a pin.
+- **Gate details and placement**: each gate stores a name, notes or access note,
+  gate type, hinge type, lock type, condition log, last service date and service
+  reminder. Select a gate to choose its edge and distance from the corner in
+  metres, step it 0.5 m along the boundary, zoom to it, copy a gate link, or add
+  a linked service task. The gate list warns when two gates overlap or sit too
+  close, and Escape clears the gate selection.
 - **Sale-ready list**: animals have a **Target sale weight (kg)** field.
   **Reports → Sale-ready list** shows current weight, target weight,
   weight to go and status (Ready, Under target or Withdrawal) and prints.
@@ -977,6 +996,7 @@ Open these pages in a browser for the visual checks:
 - `tests/photo-gallery.html`
 - `tests/marquee-select.html`
 - `tests/gates.html`
+- `tests/gate-pest.html`
 - `tests/labels.html`
 - `tests/responsive.html`
 - `tests/aria.html`

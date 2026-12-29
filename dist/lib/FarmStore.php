@@ -22,7 +22,7 @@ final class FarmStore
     public const ANIMAL_CATEGORIES = ['pasture', 'crop', 'garden', 'other'];
     public const HEALTH = ['healthy', 'watch', 'sick', 'treatment'];
     public const RECORD_KINDS = ['grazing', 'crop', 'spray', 'fertiliser', 'harvest', 'maintenance', 'water', 'irrigation', 'issue', 'other'];
-    public const ISSUE_TYPES = ['Weed', 'Pest', 'Disease', 'Fence damage', 'Water leak', 'Other'];
+    public const ISSUE_TYPES = ['Weed', 'Pest', 'Animal pest', 'Weed pest', 'Invasive plant', 'Invasive weed', 'Disease', 'Fence damage', 'Water leak', 'Other'];
     public const ISSUE_SEVERITIES = ['low', 'medium', 'high'];
     public const ISSUE_STATUSES = ['open', 'in_progress', 'resolved'];
     public const REMINDER_KINDS = ['planting', 'harvest', 'dose', 'drench', 'vet', 'maintenance', 'other'];
@@ -3128,13 +3128,13 @@ SQL);
                 if ($best === null || $best['distance'] > (float) $gate['width']) {
                     continue;
                 }
-                $carry[$best['id']][] = [
+                $carry[$best['id']][] = array_merge($this->gateDetails($gate), [
                     'id' => (string) ($gate['id'] ?? ''),
                     'at' => round($best['at'], 5),
                     'width' => $gate['width'],
                     'swing' => $gate['swing'],
                     'hinge' => $gate['hinge'],
-                ];
+                ]);
             }
             foreach ($carry as $pieceId => $list) {
                 $this->setGates((int) $pieceId, $list);
@@ -3236,13 +3236,13 @@ SQL);
                     if (polyline_length_m([$place['point'], $spot['point']]) > (float) $gate['width']) {
                         continue;
                     }
-                    $gates[] = [
+                    $gates[] = array_merge($this->gateDetails($gate), [
                         'id' => (string) ($gate['id'] ?? ''),
                         'at' => round($at, 5),
                         'width' => $gate['width'],
                         'swing' => $gate['swing'],
                         'hinge' => $gate['hinge'],
-                    ];
+                    ]);
                     if (count($gates) >= 20) {
                         break 2;
                     }
@@ -4102,18 +4102,63 @@ SQL);
             if ($width < 0.5 || $width > 12) {
                 continue;
             }
-            $gates[] = [
+            $gates[] = array_merge($this->gateDetails($gate), [
                 'id' => $gate['id'] ?? '',
                 'at' => round(max(0.0, min(1.0, (float) ($gate['at'] ?? 0))), 5),
                 'width' => round($width, 2),
                 'swing' => ($gate['swing'] ?? 'in') === 'out' ? 'out' : 'in',
                 'hinge' => ($gate['hinge'] ?? 'left') === 'right' ? 'right' : 'left',
-            ];
+            ]);
             if (count($gates) >= 20) {
                 break;
             }
         }
         return $this->withGateIds($gates);
+    }
+
+    /** Name, notes, use, hinge type, lock type, condition log and service reminder for one gate. */
+    private function gateDetails(array $gate): array
+    {
+        $date = static function (mixed $value): string {
+            $text = trim((string) $value);
+            if ($text === '') {
+                return '';
+            }
+            $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $text);
+            return $parsed && $parsed->format('Y-m-d') === $text ? $text : '';
+        };
+        $condition = in_array($gate['condition'] ?? '', ['Good', 'Needs repair', 'Broken'], true)
+            ? (string) $gate['condition'] : 'Good';
+        $log = [];
+        if (is_array($gate['condition_log'] ?? null)) {
+            foreach (array_slice($gate['condition_log'], -20) as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $on = $date($entry['on'] ?? '');
+                $status = in_array($entry['status'] ?? '', ['Good', 'Needs repair', 'Broken'], true)
+                    ? (string) $entry['status'] : 'Good';
+                $note = mb_substr(trim((string) ($entry['note'] ?? '')), 0, 300);
+                if ($on === '' && $note === '') {
+                    continue;
+                }
+                $log[] = ['on' => $on, 'status' => $status, 'note' => $note];
+            }
+        }
+        $days = (int) ($gate['service_days'] ?? 0);
+        return [
+            'name' => mb_substr(trim((string) ($gate['name'] ?? '')), 0, 80),
+            'notes' => mb_substr(trim((string) ($gate['notes'] ?? '')), 0, 500),
+            'gate_type' => mb_substr(trim((string) ($gate['gate_type'] ?? '')), 0, 40),
+            'hinge_type' => mb_substr(trim((string) ($gate['hinge_type'] ?? '')), 0, 40),
+            'lock_type' => mb_substr(trim((string) ($gate['lock_type'] ?? '')), 0, 40),
+            'condition' => $condition,
+            'condition_on' => $date($gate['condition_on'] ?? ''),
+            'condition_note' => mb_substr(trim((string) ($gate['condition_note'] ?? '')), 0, 300),
+            'condition_log' => $log,
+            'service_on' => $date($gate['service_on'] ?? ''),
+            'service_days' => $days >= 1 && $days <= 3650 ? $days : null,
+        ];
     }
 
     /** A gate id starts with a letter, so it never looks like an old gate index. */
@@ -7741,7 +7786,9 @@ SQL);
                     continue;
                 }
                 [$lat, $lng] = $place['point'];
-                $placemarks[] = '<Placemark><name>' . $esc((string) $row['name'] . ' gate') . '</name>'
+                $gateName = trim((string) ($gate['name'] ?? ''));
+                $gateTitle = $gateName !== '' ? $gateName : ((string) $row['name'] . ' gate');
+                $placemarks[] = '<Placemark><name>' . $esc($gateTitle) . '</name>'
                     . '<Point><coordinates>' . (float) $lng . ',' . (float) $lat . ',0</coordinates></Point></Placemark>';
             }
         }

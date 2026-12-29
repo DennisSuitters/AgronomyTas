@@ -6,6 +6,9 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 
 ### Added
 - Gate selection in the editor: numbered Gate buttons, selection from the map, a highlighted row and selected gate note in the right panel, and a Gate number tag on the map.
+- Gate names and notes, gate type, hinge type, lock type, condition log and service reminder task.
+- Gate placement controls for edge, distance from corner in metres and 0.5 m step buttons, overlap and too-close warnings, copy gate link, zoom to gate, and Escape to clear the gate selection.
+- Pest management block for crops, pasture and garden beds with animal pest, weed, weed pest, invasive plant and invasive weed types, photos, Make task and scouting report rows.
 
 ## 1.0.2 - 2026-12-28
 

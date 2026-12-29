@@ -242,7 +242,7 @@ HTML,
 <p>Every area also has an <strong>Irrigation zones</strong> block with zone name, water asset, irrigation type, emitter rate, run minutes, interval days, start time and active state. Each area sheet has an <strong>Edit lock</strong> block to lock editing for 15 minutes, and a <strong>Planning calculators</strong> block for perimeter or fence length and cost, plant count from plant and row spacing, and water litres and run time from a water target and total flow.</p>
 
 <h2>Gates</h2>
-<p>Add gates to an area boundary or a fence line. Each gate has a width in metres, a swing direction and a hinge side. Select a gate on the map or use its numbered Gate row in the right panel. The selected gate has a ring, a Gate number tag on the map, and a selected row that names the gate in the right panel. Drag a gate on the map to move it. The gate list and map show its width and warn when a gate is wider than the edge under it.</p>
+<p>Add gates to an area boundary or a fence line. Each gate has a width in metres, a swing direction and a hinge side. Select a gate on the map or use its numbered Gate row in the right panel. The selected gate has a ring, a Gate name or number tag on the map, and a selected row that names the gate in the right panel. Drag a gate on the map to move it, or choose an edge and set the distance from its corner in metres. Step buttons move the gate 0.5 m along the boundary. Gate details store a name, notes or access note, gate type, hinge type, lock type and condition log. A service reminder date opens a linked maintenance task. Copy gate link copies a link to that gate, and Zoom to gate centres the map on it. The gate list and map show its width, and the list warns when a gate is wider than the edge under it, overlaps or sits too close to another gate, or has a due service. Escape clears the gate selection.</p>
 <p>A gate keeps its place when an area is divided or merged: it moves to the nearest new boundary. A gate is removed when no boundary runs near it.</p>
 
 <h2>Labels and layers</h2>
@@ -305,6 +305,7 @@ HTML,
     <li>Harvest records store yield amount and unit. Harvest reports compare seasons.</li>
     <li>Spray and fertiliser records can store a product, rate, re-entry date and harvest withholding date.</li>
     <li>Scouting issues can store a type, severity, status and map pin.</li>
+    <li>Pest management is shown for crops, pasture and garden beds. Pest records use the scouting issue record with animal pest, weed, weed pest, invasive plant and invasive weed types. Each pest record can add a photo, open Make task, and appear in the Scouting issues report.</li>
 </ul>
 
 <h2>Reminders, worklist and rain</h2>
@@ -494,7 +495,7 @@ HTML,
     <tbody>
         <tr><td><strong>Ctrl+K</strong> or <strong>Cmd+K</strong></td><td>Focus global search.</td></tr>
         <tr><td><strong>/</strong></td><td>Focus global search.</td></tr>
-        <tr><td><strong>Esc</strong></td><td>Close search results, a dialog, the report, the layers panel, or cancel drawing and placing.</td></tr>
+        <tr><td><strong>Esc</strong></td><td>Close search results, a dialog, the report, the layers panel, cancel drawing and placing, or clear the gate selection.</td></tr>
         <tr><td><strong>L</strong></td><td>Step through label modes: on hover, always and off.</td></tr>
         <tr><td><strong>P</strong></td><td>While drawing an area, add a point at the map centre.</td></tr>
         <tr><td><strong>Enter</strong></td><td>Finish an area draft, or place the item or gate at the map centre.</td></tr>

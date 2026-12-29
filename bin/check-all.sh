@@ -66,6 +66,7 @@ BROWSER_PAGES=(
   final-followups.html
   followups.html
   gates.html
+  gate-pest.html
   keyboard.html
   labels.html
   large-farm.html
