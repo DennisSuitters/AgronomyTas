@@ -821,6 +821,8 @@ export function createFarmEditor(mount, options = {}) {
     linkShared: false,
     placing: null,
     gatePlacing: null,
+    gatePick: GATE_SIZES[2],
+    selectedGate: null,
     shapes: [],
     extras: { key: '', records: [], animalRecords: [], photos: [], timeline: [], loading: false },
     photoTarget: null,
@@ -5832,6 +5834,35 @@ export function createFarmEditor(mount, options = {}) {
     return groups;
   }
 
+  /** The index of the selected gate on this feature, or -1. */
+  function selectedGateIndex(feature) {
+    if (!feature || !state.selectedGate) return -1;
+    const index = Number(state.selectedGate.index);
+    if (Number(state.selectedGate.featureId) !== Number(feature.id)
+      || !Number.isInteger(index) || index < 0 || index >= (feature.gates || []).length) return -1;
+    return index;
+  }
+
+  /** Drop a gate selection that no longer points to a gate of the selected item. */
+  function normalizeSelectedGate() {
+    if (!state.selectedGate) return;
+    if (selectedGateIndex(featureById(state.selectedFeatureId)) < 0) state.selectedGate = null;
+  }
+
+  /** Select one gate of the selected area or fence line. */
+  function selectGate(featureId, index) {
+    const feature = featureById(featureId);
+    if (!feature || !Number.isInteger(index) || !(feature.gates || [])[index]) {
+      if (state.selectedGate) {
+        state.selectedGate = null;
+        renderAll();
+      }
+      return;
+    }
+    state.selectedGate = { featureId: feature.id, index };
+    renderAll();
+  }
+
   function syncMap() {
     const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     engine.setFontScale(rootFont / 16);
@@ -5844,6 +5875,7 @@ export function createFarmEditor(mount, options = {}) {
       animals: state.animals,
       selectedFeatureId: state.selectedFeatureId,
       selectedFeatureIds: [...state.selectedFeatureIds],
+      selectedGate: state.selectedGate ? { ...state.selectedGate } : null,
       selectedAnimalIds: state.selectedAnimalIds,
       tool: state.tool,
       pendingGeometry: state.newGeometry,
@@ -6120,6 +6152,9 @@ export function createFarmEditor(mount, options = {}) {
         if (!state.permissions.edit) return;
         if (Number.isInteger(featureId) && Number.isInteger(index)) moveGate(featureId, index, at);
       },
+      onSelectGate({ featureId, index } = {}) {
+        selectGate(featureId, index);
+      },
       onDraftFinished({ points }) {
         state.newGeometry = { type: 'polygon', points };
         state.tool = 'edit';
@@ -6369,6 +6404,7 @@ export function createFarmEditor(mount, options = {}) {
       } else if (initialUrlGateRef?.index !== undefined && initialUrlGateRef.index < gates.length) {
         gateIndex = initialUrlGateRef.index;
       }
+      state.selectedGate = gateIndex >= 0 ? { featureId: feature.id, index: gateIndex } : null;
       return { type: 'feature', feature, gateIndex };
     }
     const animal = animalById(initialUrlItem.id);
@@ -7501,8 +7537,12 @@ export function createFarmEditor(mount, options = {}) {
   function startGatePlacing(width) {
     const feature = featureById(state.selectedFeatureId);
     if (!feature) return;
-    state.gatePlacing = { width: Number(width) || GATE_SIZES[2], swing: 'in', hinge: 'left' };
+    const chosen = Number(width) || GATE_SIZES[2];
+    state.selectedGate = null;
+    state.gatePick = chosen;
+    state.gatePlacing = { width: chosen, swing: 'in', hinge: 'left' };
     engine.setGatePreview({ ...state.gatePlacing });
+    renderAll();
     showToast(feature.geometry_type === 'line'
       ? 'Click the fence line to place the gate, or press Enter for the map centre. Press Esc to cancel.'
       : 'Click the boundary to place the gate, or press Enter for the map centre. Press Esc to cancel.');
@@ -7522,6 +7562,7 @@ export function createFarmEditor(mount, options = {}) {
     state.gatePlacing = null;
     engine.setGatePreview(null);
     const previous = feature.gates || [];
+    state.selectedGate = { featureId: feature.id, index: previous.length };
     const dropped = await saveGates(feature, [
       ...previous,
       {
@@ -8690,6 +8731,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function renderAll() {
+    normalizeSelectedGate();
     renderSummary();
     renderFarmSelect();
     renderWorklist();
@@ -8786,7 +8828,7 @@ export function createFarmEditor(mount, options = {}) {
     if (el['worker-banner']) el['worker-banner'].hidden = !recordsOnly;
     const editSelectors = [
       '.fe-form:not(.fe-plant-form) input', '.fe-form:not(.fe-plant-form) select', '.fe-form:not(.fe-plant-form) textarea',
-      '.fe-form:not(.fe-plant-form) button:not([data-delete-feature]):not([data-delete-animal]):not([data-delete-reminder]):not([data-delete-record]):not([data-delete-photo]):not([data-delete-animal-record]):not([data-open-area-report]):not([data-open-animal-report]):not([data-open-task-sheet]):not([data-copy-item-link])',
+      '.fe-form:not(.fe-plant-form) button:not([data-delete-feature]):not([data-delete-animal]):not([data-delete-reminder]):not([data-delete-record]):not([data-delete-photo]):not([data-delete-animal-record]):not([data-open-area-report]):not([data-open-animal-report]):not([data-open-task-sheet]):not([data-copy-item-link]):not([data-gate-select])',
       '.fe-record-form input', '.fe-record-form select',
       '.fe-record-form button:not([data-delete-record]):not([data-delete-animal-record]):not([data-delete-photo])',
       '.fe-left .fe-mini:not([data-action="sign-out"])', '[data-save-photo-meta]', '.fe-photo-meta input',       '[data-tool="area"]', '[data-tool="rect"]',       '[data-quick-draw]', '[data-garden-preset]', '[data-add-garden-preset]', '[data-add-tree]',
@@ -12931,20 +12973,24 @@ export function createFarmEditor(mount, options = {}) {
   function gateBlock(feature) {
     const gates = feature.gates || [];
     const ring = feature.geometry_type !== 'line';
+    const selectedIndex = selectedGateIndex(feature);
+    const selected = selectedIndex >= 0 ? gates[selectedIndex] : null;
     const rows = gates
       .map((gate, index) => {
         const edge = gateEdgeLength(feature.points, gate.at, ring);
         const tooWide = edge > 0 && Number(gate.width) > edge + 0.05;
-        return `<li class="fe-gate-row" data-gate-row="${index}">
-          <select data-gate-size="${index}" aria-label="Gate width">${GATE_SIZES.map(
+        const isSelected = index === selectedIndex;
+        return `<li class="fe-gate-row${isSelected ? ' is-selected' : ''}" data-gate-row="${index}">
+          <button type="button" class="fe-gate-select" data-gate-select="${index}" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="Select Gate ${index + 1} of ${gates.length}">Gate ${index + 1}</button>
+          <select data-gate-size="${index}" aria-label="Gate ${index + 1} width">${GATE_SIZES.map(
             (size) => `<option value="${size}"${Number(gate.width) === size ? ' selected' : ''}>${escapeHtml(gateLabel(size))}</option>`,
           ).join('')}</select>
           <label class="fe-gate-at">Position
-            <input type="number" data-gate-at="${index}" min="0" max="0.999" step="0.01" inputmode="decimal" value="${Number(gate.at || 0).toFixed(4)}" aria-label="Gate position on the boundary, 0 to 1">
+            <input type="number" data-gate-at="${index}" min="0" max="0.999" step="0.01" inputmode="decimal" value="${Number(gate.at || 0).toFixed(4)}" aria-label="Gate ${index + 1} position on the boundary, 0 to 1">
           </label>
-          <button type="button" class="fe-mini" data-gate-swing="${index}" aria-label="Turn the leaf to the other side of the boundary" data-tooltip="top">${icon('geometry')}Swings ${gate.swing === 'out' ? 'out' : 'in'}</button>
-          <button type="button" class="fe-mini" data-gate-hinge="${index}" aria-label="Move the hinge to the other side of the opening" data-tooltip="top">${icon('target')}Hinge ${gate.hinge === 'right' ? 'right' : 'left'}</button>
-          <button type="button" class="fe-row-action" data-gate-remove="${index}" aria-label="Remove this gate" data-tooltip="top">${icon('close')}</button>
+          <button type="button" class="fe-mini" data-gate-swing="${index}" aria-label="Turn Gate ${index + 1} leaf to the other side of the boundary" data-tooltip="top">${icon('geometry')}Swings ${gate.swing === 'out' ? 'out' : 'in'}</button>
+          <button type="button" class="fe-mini" data-gate-hinge="${index}" aria-label="Move Gate ${index + 1} hinge to the other side of the opening" data-tooltip="top">${icon('target')}Hinge ${gate.hinge === 'right' ? 'right' : 'left'}</button>
+          <button type="button" class="fe-row-action" data-gate-remove="${index}" aria-label="Remove Gate ${index + 1}" data-tooltip="top">${icon('close')}</button>
           ${tooWide ? `<span class="fe-gate-warn" data-gate-warn="${index}">Wider than this edge (${escapeHtml(formatLength(edge))})</span>` : ''}
         </li>`;
       })
@@ -12954,16 +13000,19 @@ export function createFarmEditor(mount, options = {}) {
       <div class="fe-form-row">
         <label class="fe-field">Gate size
           <select data-gate-pick aria-label="Gate size">${GATE_SIZES.map(
-            (size) => `<option value="${size}"${size === GATE_SIZES[2] ? ' selected' : ''}>${escapeHtml(gateLabel(size))}</option>`,
+            (size) => `<option value="${size}"${size === (Number(state.gatePick) || GATE_SIZES[2]) ? ' selected' : ''}>${escapeHtml(gateLabel(size))}</option>`,
           ).join('')}</select>
         </label>
         <button type="button" class="fe-mini" data-add-gate>${icon('plus')}Add gate</button>
         <button type="button" class="fe-mini" data-add-gate-at>${icon('plus')}Add at start</button>
       </div>
+      ${gates.length ? `<p class="fe-gate-selected" data-gate-selected="${selectedIndex}" aria-live="polite">${selected
+        ? `Selected gate: <strong>Gate ${selectedIndex + 1} of ${gates.length}</strong> · ${escapeHtml(gateLabel(selected.width))}`
+        : `No gate selected. Select a gate on the map or a Gate row to show it here.`}</p>` : ''}
       ${gates.length ? `<ul class="fe-gate-list">${rows}</ul>` : '<p class="fe-block-hint">No gates yet. Add one to show the opening and the swing area.</p>'}
       <p class="fe-block-hint">${ring
-        ? 'A gate sits on the boundary. Drag the round gate handle along the boundary to move it, or type a position from 0 to 1. Add at start puts a gate there without map clicks.'
-        : 'A gate sits on the fence line. Drag the round gate handle along the line to move it, or type a position from 0 to 1. Add at start puts a gate there without map clicks.'}</p>
+        ? 'A gate sits on the boundary. Select a gate on the map or in the list. Drag the round gate handle along the boundary to move it, or type a position from 0 to 1. Add at start puts a gate there without map clicks.'
+        : 'A gate sits on the fence line. Select a gate on the map or in the list. Drag the round gate handle along the line to move it, or type a position from 0 to 1. Add at start puts a gate there without map clicks.'}</p>
     </section>`;
   }
 
@@ -23553,6 +23602,11 @@ export function createFarmEditor(mount, options = {}) {
       });
       return;
     }
+    const gatePick = event.target.closest('[data-gate-pick]');
+    if (gatePick) {
+      state.gatePick = Number(gatePick.value) || GATE_SIZES[2];
+      return;
+    }
     const gateAt = event.target.closest('[data-gate-at]');
     if (gateAt) {
       const feature = featureById(state.selectedFeatureId);
@@ -23564,6 +23618,7 @@ export function createFarmEditor(mount, options = {}) {
         return;
       }
       const at = Math.min(0.99999, Math.max(0, parsed));
+      state.selectedGate = { featureId: feature.id, index };
       void updateGate(feature, index, { at }).then((dropped) => {
         if (dropped) showToast(gateNotice('Gate saved.', dropped), 'error');
       });
@@ -23574,6 +23629,7 @@ export function createFarmEditor(mount, options = {}) {
     const feature = featureById(state.selectedFeatureId);
     const index = Number(size.dataset.gateSize);
     if (!feature || !(feature.gates || [])[index]) return;
+    state.selectedGate = { featureId: feature.id, index };
     saveGates(feature, (feature.gates || []).map((gate, at) => (at === index
       ? { ...gate, width: Number(size.value) || gate.width }
       : gate)));
@@ -28215,8 +28271,16 @@ export function createFarmEditor(mount, options = {}) {
       if (!feature) return;
       const width = Number(el.inspector.querySelector('[data-gate-pick]')?.value) || GATE_SIZES[2];
       const previous = feature.gates || [];
+      state.selectedGate = { featureId: feature.id, index: previous.length };
       const dropped = await saveGates(feature, [...previous, { at: 0.05, width, swing: 'in', hinge: 'left' }]);
       showToast(gateNotice('Gate added.', dropped), 'ok', { kind: 'gates', id: feature.id, gates: previous });
+      return;
+    }
+
+    const gateSelect = event.target.closest('[data-gate-select]');
+    if (gateSelect) {
+      const feature = featureById(state.selectedFeatureId);
+      if (feature) selectGate(feature.id, Number(gateSelect.dataset.gateSelect));
       return;
     }
 
@@ -28229,19 +28293,32 @@ export function createFarmEditor(mount, options = {}) {
       const gate = gates[index];
       if (!gate) return;
       if (event.target.closest('[data-gate-swing]')) {
+        state.selectedGate = { featureId: feature.id, index };
         const dropped = await updateGate(feature, index, { swing: gate.swing === 'out' ? 'in' : 'out' });
         if (dropped) showToast(gateNotice('Gate saved.', dropped), 'error');
         return;
       }
       if (event.target.closest('[data-gate-hinge]')) {
+        state.selectedGate = { featureId: feature.id, index };
         const dropped = await updateGate(feature, index, { hinge: gate.hinge === 'right' ? 'left' : 'right' });
         if (dropped) showToast(gateNotice('Gate saved.', dropped), 'error');
         return;
       }
       if (event.target.closest('[data-gate-remove]')) {
-        const dropped = await saveGates(feature, gates.filter((item, at) => at !== index));
+        const remaining = gates.filter((item, at) => at !== index);
+        const picked = selectedGateIndex(feature);
+        if (picked === index) {
+          state.selectedGate = remaining.length
+            ? { featureId: feature.id, index: Math.min(index, remaining.length - 1) } : null;
+        } else if (picked > index) {
+          state.selectedGate = { featureId: feature.id, index: picked - 1 };
+        }
+        const dropped = await saveGates(feature, remaining);
         showToast(gateNotice('Gate removed.', dropped), 'ok', { kind: 'gates', id: feature.id, gates });
         return;
+      }
+      if (!event.target.closest('select, input, label, button')) {
+        selectGate(feature.id, index);
       }
     }
 

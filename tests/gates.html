@@ -293,6 +293,74 @@ const saved = () => features.find((feature) => feature.id === 1).gates || [];
     check('the map shows the width of the gate', Boolean(widthLabel),
       `${gateLabel(saved()[0].width)} near ${Math.round(gateLocal.x)}, ${Math.round(gateLocal.y)}: ${drawnText.map((item) => item.text).join(' | ')}`);
 
+    const selectedGateText = () => document.querySelector('[data-gate-selected]')?.textContent || '';
+    const gateRowSelected = (index) => document.querySelector(`[data-gate-row="${index}"]`)?.classList.contains('is-selected') === true;
+    check('a new gate is selected and named in the right panel',
+      selectedGateText().includes('Gate 1 of 1') && gateRowSelected(0),
+      selectedGateText() || 'no selected gate text');
+
+    // With several gates, a row or the map selects one gate and names it in the panel.
+    click(await until(() => document.querySelector('[data-add-gate-at]'), 'add gate at start'));
+    await until(() => saved().length === 2, 'second gate at start');
+    await until(() => document.querySelector('[data-gate-row="1"]'), 'second gate row');
+    check('adding a gate selects the new gate when the area has several gates',
+      selectedGateText().includes('Gate 2 of 2') && gateRowSelected(1),
+      selectedGateText() || 'no selected gate text');
+    click(await until(() => document.querySelector('[data-gate-select="0"]'), 'select Gate 1 row'));
+    await until(() => selectedGateText().includes('Gate 1 of 2'), 'Gate 1 selected in panel');
+    check('a gate row selects that gate and shows it in the right panel',
+      selectedGateText().includes('Gate 1 of 2') && gateRowSelected(0) && !gateRowSelected(1),
+      selectedGateText());
+    const secondCentre = gateGeometry(points, saved()[1]).centre;
+    const secondScreen = screenOf(secondCentre[0], secondCentre[1]);
+    pointer('pointerdown', secondScreen.x, secondScreen.y);
+    pointer('pointerup', secondScreen.x, secondScreen.y);
+    await until(() => selectedGateText().includes('Gate 2 of 2'), 'Gate 2 selected on map');
+    check('a gate on the map selects that gate and shows it in the right panel',
+      selectedGateText().includes('Gate 2 of 2') && gateRowSelected(1) && !gateRowSelected(0),
+      selectedGateText());
+
+    click(await until(() => document.querySelector('[data-add-gate-at]'), 'add third gate'));
+    await until(() => saved().length === 3, 'third gate at start');
+    await until(() => selectedGateText().includes('Gate 3 of 3'), 'third gate selected');
+    click(await until(() => document.querySelector('[data-gate-remove="1"]'), 'remove middle gate'));
+    await until(() => saved().length === 2, 'middle gate removed');
+    await until(() => selectedGateText().includes('Gate 2 of 2'), 'selected gate shifted');
+    check('removing an earlier gate keeps the same later gate selected',
+      selectedGateText().includes('Gate 2 of 2') && gateRowSelected(1) && !gateRowSelected(0)
+        && Number(saved()[0].width) === 4.8 && Number(saved()[1].width) === 2.4,
+      `${selectedGateText()} :: ${saved().map((gate) => gate.width).join(', ')}`);
+    click(await until(() => document.querySelector('[data-gate-remove="1"]'), 'remove third gate'));
+    await until(() => saved().length === 1, 'third gate removed');
+    await until(() => document.querySelectorAll('[data-gate-row]').length === 1, 'single gate row');
+
+    // Read-only and worker views keep the gate selector usable.
+    editor.setPermissions({ readOnly: true });
+    await until(() => editor.getState().readOnly, 'read-only mode');
+    const readOnlyGateSelect = await until(() => document.querySelector('[data-gate-select="0"]'), 'read-only gate select');
+    check('a read-only view can still select a gate', readOnlyGateSelect.disabled === false,
+      `disabled ${readOnlyGateSelect.disabled}`);
+    editor.setPermissions({ readOnly: false, role: 'worker' });
+    await until(() => editor.getState().permissions.edit && !editor.getState().permissions.structure
+      && !editor.getState().readOnly, 'worker mode');
+    const workerGateSelect = await until(() => document.querySelector('[data-gate-select="0"]'), 'worker gate select');
+    check('a worker can still select a gate', workerGateSelect.disabled === false,
+      `disabled ${workerGateSelect.disabled}`);
+    editor.setPermissions({ role: 'manager' });
+    await until(() => editor.getState().permissions.structure && editor.getState().permissions.delete,
+      'manager mode restored');
+
+    change(await until(() => document.querySelector('[data-gate-pick]'), 'size pick before add'), '4.2');
+    click(await until(() => document.querySelector('[data-add-gate]'), 'add gate after pick'));
+    await until(() => (document.querySelector('.aurora-toast')?.textContent || '').includes('Click the boundary'),
+      'placing toast after pick');
+    check('starting Add gate keeps the chosen gate size',
+      document.querySelector('[data-gate-pick]')?.value === '4.2',
+      document.querySelector('[data-gate-pick]')?.value || 'no picker');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(100);
+    change(document.querySelector('[data-gate-pick]'), '2.4');
+
     const beforeMove = saved()[0].at;
     const start = gateGeometry(points, saved()[0]).centre;
     const wanted = { ...saved()[0], at: beforeMove > 0.5 ? beforeMove - 0.12 : beforeMove + 0.12 };

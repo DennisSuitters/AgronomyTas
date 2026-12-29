@@ -201,6 +201,7 @@ export class MapEngine {
       animals: [],
       selectedFeatureId: null,
       selectedFeatureIds: [],
+      selectedGate: null,
       selectedAnimalIds: [],
       tool: 'edit',
       pendingGeometry: null,
@@ -2344,14 +2345,18 @@ export class MapEngine {
       ? points.map(([lat, lng]) => [lat + shift[0], lng + shift[1]])
       : points;
     const drag = this.gateDrag;
+    const picked = this.state.selectedGate;
+    const selectedIndex = picked && Number(picked.featureId) === Number(feature.id)
+      ? Number(picked.index) : -1;
     feature.gates.forEach((gate, index) => {
       const active = Boolean(drag && drag.featureId === feature.id && drag.index === index);
+      const selected = index === selectedIndex;
       const at = active ? drag.at : gate.at;
-      this.drawGate(ctx, moved, { ...gate, at }, 1, ring, showWidths || active);
+      this.drawGate(ctx, moved, { ...gate, at }, 1, ring, showWidths || active || selected, selected, index);
     });
   }
 
-  drawGate(ctx, points, gate, alpha = 1, ring = true, showWidth = true) {
+  drawGate(ctx, points, gate, alpha = 1, ring = true, showWidth = true, selected = false, index = -1) {
     const shape = gateGeometry(points, gate, { ring });
     if (!shape) return;
     ctx.save();
@@ -2398,19 +2403,42 @@ export class MapEngine {
     ctx.stroke();
     // A round handle in the middle of the opening is easy to see and grab.
     const handle = this.toScreen(shape.centre);
+    if (selected) {
+      ctx.beginPath();
+      ctx.arc(handle.x, handle.y, GATE_HANDLE_RADIUS + 4, 0, Math.PI * 2);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = this.palette.accent;
+      ctx.stroke();
+    }
     ctx.beginPath();
     ctx.arc(handle.x, handle.y, GATE_HANDLE_RADIUS, 0, Math.PI * 2);
     ctx.fillStyle = this.palette.gate;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = this.palette.vertexFill;
+    ctx.strokeStyle = selected ? this.palette.accent : this.palette.vertexFill;
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(handle.x, handle.y, 2.2, 0, Math.PI * 2);
     ctx.fillStyle = this.palette.vertexFill;
     ctx.fill();
+    if (selected && index >= 0) this.drawGateSelectedTag(ctx, handle, index);
     if (showWidth) this.drawGateLabel(ctx, points, shape, gate);
     ctx.restore();
+  }
+
+  /** A small Gate N tag beside the selected gate handle. */
+  drawGateSelectedTag(ctx, handle, index) {
+    const text = `Gate ${index + 1}`;
+    ctx.save();
+    this.setFont(ctx, 700, 10.5);
+    const width = ctx.measureText(text).width + 12;
+    ctx.restore();
+    const height = 16;
+    const left = clamp(handle.x - width / 2, 4, Math.max(4, this.size.w - width - 4));
+    const top = Math.max(4, handle.y - GATE_HANDLE_RADIUS - height - 8);
+    const rect = { left, top, width, height };
+    this.gateLabelRects.push(rect);
+    this.drawLabelBox(ctx, rect, text, this.palette.accent, 2, 6);
   }
 
   /**
@@ -3875,6 +3903,7 @@ export class MapEngine {
     }
     if (gateHit) {
       if (gateHit.featureId !== this.state.selectedFeatureId) this.cb.onSelectFeature?.(gateHit.featureId);
+      this.cb.onSelectGate?.({ featureId: gateHit.featureId, index: gateHit.index });
       this.drag = { type: 'gate', featureId: gateHit.featureId, index: gateHit.index, at: gateHit.at, moved: false };
       this.gateDrag = { featureId: gateHit.featureId, index: gateHit.index, at: gateHit.at };
       this.canvas.style.cursor = 'grabbing';

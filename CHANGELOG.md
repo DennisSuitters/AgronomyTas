@@ -2,6 +2,11 @@
 
 All notable changes to AgronomyTas are listed here. Versions follow the `VERSION` file.
 
+## Unreleased
+
+### Added
+- Gate selection in the editor: numbered Gate buttons, selection from the map, a highlighted row and selected gate note in the right panel, and a Gate number tag on the map.
+
 ## 1.0.2 - 2026-12-28
 
 ### Added

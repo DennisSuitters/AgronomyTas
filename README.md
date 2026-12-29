@@ -600,7 +600,8 @@ default: **On hover**, full labels, and every layer on.
   re-encodes them to JPEG so EXIF and other metadata are removed.
 - **Lists without the canvas**: **By list** in **Areas & features** creates an
   area or fence from typed latitude and longitude lines. The shape point editor
-  also accepts a point list. Gates have a position field and **Add at start**.
+  also accepts a point list. Gates have a numbered selector, a position field and **Add at start**.
+  Select a gate on the map or in the gate list to highlight it and name it in the right panel.
   Animal records have optional latitude and longitude fields.
 - **Worker role**: a worker sees a banner and can add records, weights, photos
   and reminders, but structure controls and exports are hidden and blocked on
