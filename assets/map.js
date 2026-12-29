@@ -1458,6 +1458,7 @@ export class MapEngine {
     this.gateLabelRects = [];
     this.gateLabelJobs = [];
     this.placedLabelRects = [];
+    this.sectionLabelRects = [];
     this.labelHits = [];
     const animalDraws = this.animalDraws();
     const markerRects = animalDraws.map(({ point }) => ({
@@ -2135,6 +2136,7 @@ export class MapEngine {
         const blocked = (treeBox && this.rectsOverlap(rect, treeBox, 2))
           || placed.some((other) => this.rectsOverlap(rect, other, 4))
           || this.gateLabelRects.some((other) => this.rectsOverlap(rect, other, 4))
+          || this.sectionLabelRects.some((other) => this.rectsOverlap(rect, other, 4))
           || markerRects.some((other) => this.rectsOverlap(rect, other, 4));
         if (!blocked) {
           spot = rect;
@@ -2631,7 +2633,8 @@ export class MapEngine {
     const jobs = this.gateLabelJobs;
     this.gateLabelJobs = [];
     for (const job of jobs) {
-      if (this.placedLabelRects.some((other) => this.rectsOverlap(job.rect, other, 4))) continue;
+      if (this.placedLabelRects.some((other) => this.rectsOverlap(job.rect, other, 4))
+        || this.sectionLabelRects.some((other) => this.rectsOverlap(job.rect, other, 4))) continue;
       this.drawLabelBox(ctx, job.rect, job.text, this.palette.gate);
     }
   }
@@ -2769,6 +2772,7 @@ export class MapEngine {
   drawAreaSections(ctx) {
     const sections = Array.isArray(this.state.areaSections) ? this.state.areaSections : [];
     if (!sections.length) return;
+    const labels = [];
     for (const section of sections) {
       const geometry = this.sectionDisplayGeometry(section);
       const sectionPoints = sectionPointsFor(geometry);
@@ -2827,49 +2831,83 @@ export class MapEngine {
         ctx.lineWidth = 2;
         ctx.stroke();
       }
-      if (selected || (width >= 42 && height >= 24)) {
-        const centre = polygonCentroid(sectionPoints);
-        const screen = this.toScreen(centre);
-        const label = `${geometry.name || SECTION_TYPE_LABELS[geometry.section_type] || 'Section'} · ${Number(geometry.severity) || 3}/5`;
-        ctx.save();
-        this.setFont(ctx, 600, 10.5);
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const textWidth = ctx.measureText(label).width;
-        const boxWidth = textWidth + 12;
-        const boxHeight = 18;
-        const fitsInside = boxWidth <= width - 4 && boxHeight <= height - 4;
-        let boxX = screen.x - boxWidth / 2;
-        let boxY = screen.y - boxHeight / 2;
-        let leader = null;
-        if (!fitsInside) {
-          // A small section gets a full-width label above or below it, with a short leader line.
-          boxX = clamp(boxX, 4, Math.max(4, this.size.w - boxWidth - 4));
-          boxY = minY - boxHeight - 8;
-          if (boxY < 4) boxY = maxY + 8;
-          boxY = clamp(boxY, 4, Math.max(4, this.size.h - boxHeight - 4));
-          const anchorX = clamp(screen.x, boxX + 8, boxX + boxWidth - 8);
-          const anchorY = screen.y < boxY ? boxY : boxY + boxHeight;
-          leader = { x: anchorX, y: anchorY };
-        }
-        if (leader) {
-          ctx.beginPath();
-          ctx.moveTo(screen.x, screen.y);
-          ctx.lineTo(leader.x, leader.y);
-          ctx.lineWidth = 3.5;
-          ctx.strokeStyle = 'rgba(17, 24, 39, 0.75)';
-          ctx.stroke();
-          ctx.lineWidth = 1.2;
-          ctx.strokeStyle = '#ffffff';
-          ctx.stroke();
-        }
-        ctx.fillStyle = 'rgba(17, 24, 39, 0.88)';
-        ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2);
-        ctx.restore();
-      }
+      const centre = polygonCentroid(sectionPoints);
+      const screen = this.toScreen(centre);
+      labels.push({
+        label: `${geometry.name || SECTION_TYPE_LABELS[geometry.section_type] || 'Section'} · ${Number(geometry.severity) || 3}/5`,
+        screen, minX, minY, maxY, width, height, selected,
+      });
     }
+
+    // Draw all labels last so a small section gets a readable callout on top of the map.
+    const occupied = [];
+    const overlaps = (x, y, w, h) => occupied.some((rect) => x < rect.x + rect.w + 4 && x + w + 4 > rect.x
+      && y < rect.y + rect.h + 4 && y + h + 4 > rect.y);
+    for (const item of labels) {
+      ctx.save();
+      this.setFont(ctx, 600, 11.5);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const textWidth = ctx.measureText(item.label).width;
+      const boxWidth = Math.max(40, textWidth + 14);
+      const boxHeight = Math.max(20, Math.round(20 * this.fontScale));
+      const fitsInside = boxWidth <= item.width - 6 && boxHeight <= item.height - 6;
+      let boxX = item.screen.x - boxWidth / 2;
+      let boxY = item.screen.y - boxHeight / 2;
+      let leader = null;
+      if (!fitsInside) {
+        // A small section gets a full-width label outside it, clear of its handles.
+        const gapAbove = item.selected ? ROTATE_HANDLE_GAP + ROTATE_HANDLE_RADIUS + 6 : 8;
+        const gapBelow = item.selected ? ROTATE_HANDLE_RADIUS + 8 : 8;
+        const maxX = Math.max(4, this.size.w - boxWidth - 4);
+        const maxY = Math.max(4, this.size.h - boxHeight - 4);
+        const baseX = clamp(item.screen.x - boxWidth / 2, 4, maxX);
+        const above = item.minY - gapAbove - boxHeight;
+        const below = item.maxY + gapBelow;
+        const candidates = [];
+        const addSpot = (y) => {
+          if (y >= 4 && y <= maxY) candidates.push({ x: baseX, y });
+        };
+        addSpot(above);
+        addSpot(below);
+        for (let step = 1; step <= 4; step += 1) {
+          const shift = step * (boxHeight + 4);
+          addSpot(above - shift);
+          addSpot(below + shift);
+        }
+        const spot = candidates.find((candidate) => !overlaps(candidate.x, candidate.y, boxWidth, boxHeight))
+          || candidates[0] || { x: baseX, y: clamp(below <= maxY ? below : above, 4, maxY) };
+        boxX = spot.x;
+        boxY = spot.y;
+        leader = {
+          x: clamp(item.screen.x, boxX + 8, boxX + boxWidth - 8),
+          y: item.screen.y < boxY ? boxY : boxY + boxHeight,
+        };
+      }
+      occupied.push({ x: boxX, y: boxY, w: boxWidth, h: boxHeight });
+      if (leader) {
+        ctx.beginPath();
+        ctx.moveTo(item.screen.x, item.screen.y);
+        ctx.lineTo(leader.x, leader.y);
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = 'rgba(17, 24, 39, 0.75)';
+        ctx.stroke();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(17, 24, 39, 0.9)';
+      ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxWidth - 1, boxHeight - 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(item.label, boxX + boxWidth / 2, boxY + boxHeight / 2);
+      ctx.restore();
+    }
+    this.sectionLabelRects = occupied.map((rect) => ({
+      left: rect.x, top: rect.y, width: rect.w, height: rect.h,
+    }));
   }
 
   /** A crosshair while the next map click places a monitoring section. */
@@ -3959,7 +3997,7 @@ export class MapEngine {
       const left = clamp(point.x - metrics.width / 2, edge, Math.max(edge, this.size.w - metrics.width - edge));
       const top = clamp(point.y + 16, edge, Math.max(edge, this.size.h - metrics.height - edge));
       const box = { left, top, width: metrics.width, height: metrics.height };
-      const blocked = [...this.placedLabelRects, ...this.gateLabelRects, ...markerRects]
+      const blocked = [...this.placedLabelRects, ...this.gateLabelRects, ...this.sectionLabelRects, ...markerRects]
         .some((other) => this.rectsOverlap(box, other, 4));
       if (blocked) {
         if (always) this.hiddenLabelCount += 1;

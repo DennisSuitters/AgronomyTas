@@ -14332,9 +14332,9 @@ export function createFarmEditor(mount, options = {}) {
         <label class="fe-field">Grade <select name="severity">${SECTION_SEVERITIES.map(([value, label]) => `<option value="${value}"${Number(value) === Number(selected.severity) ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
       </div>
       <div class="fe-form-row">
-        <label class="fe-field">Width (m) <input name="width_m" type="number" min="0.5" max="5000" step="0.5" inputmode="decimal" value="${escapeHtml(String(selected.width_m ?? ''))}"></label>
-        <label class="fe-field">Height (m) <input name="height_m" type="number" min="0.5" max="5000" step="0.5" inputmode="decimal" value="${escapeHtml(String(selected.height_m ?? ''))}"></label>
-        <label class="fe-field">Rotation (°) <input name="rotation_deg" type="number" min="-360" max="360" step="1" inputmode="decimal" value="${escapeHtml(String(selected.rotation_deg ?? 0))}"></label>
+        <label class="fe-field">Width (m) <input name="width_m" type="number" min="0.5" max="5000" step="0.01" inputmode="decimal" value="${escapeHtml(String(selected.width_m ?? ''))}"></label>
+        <label class="fe-field">Height (m) <input name="height_m" type="number" min="0.5" max="5000" step="0.01" inputmode="decimal" value="${escapeHtml(String(selected.height_m ?? ''))}"></label>
+        <label class="fe-field">Rotation (°) <input name="rotation_deg" type="number" min="-360" max="360" step="0.1" inputmode="decimal" value="${escapeHtml(String(selected.rotation_deg ?? 0))}"></label>
       </div>
       <label class="fe-field">Section notes <input name="notes" maxlength="500" value="${escapeHtml(selected.notes || '')}" placeholder="What is here and what to check"></label>
       <div class="fe-form-actions">
@@ -14345,8 +14345,8 @@ export function createFarmEditor(mount, options = {}) {
     const newForm = canEdit ? `<div class="fe-form-row fe-section-new">
         <label class="fe-field">Type <select data-section-new-type>${SECTION_TYPES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
         <label class="fe-field">Grade <select data-section-new-severity>${SECTION_SEVERITIES.map(([value, label]) => `<option value="${value}"${value === '3' ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
-        <label class="fe-field">Width m <input data-section-new-width type="number" min="0.5" max="5000" step="0.5" inputmode="decimal" value="12"></label>
-        <label class="fe-field">Height m <input data-section-new-height type="number" min="0.5" max="5000" step="0.5" inputmode="decimal" value="12"></label>
+        <label class="fe-field">Width m <input data-section-new-width type="number" min="0.5" max="5000" step="0.01" inputmode="decimal" value="12"></label>
+        <label class="fe-field">Height m <input data-section-new-height type="number" min="0.5" max="5000" step="0.01" inputmode="decimal" value="12"></label>
         <button type="button" class="fe-mini fe-primary" data-place-section="${feature.id}">${placing ? 'Cancel placing' : 'Place on map'}</button>
       </div>${placing ? '<p class="fe-block-hint" data-section-placing-hint>Click inside the area on the map to place the section. Press Esc to cancel.</p>' : ''}` : '';
     return `<section class="fe-block fe-section-block" data-section-feature="${feature.id}" data-tree-hide>

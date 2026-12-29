@@ -273,6 +273,17 @@ const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL 
     check('placement mode ends after the section is placed', !document.querySelector('[data-section-placing-hint]'));
 
     const sectionForm = document.querySelector('form[data-form="section"]');
+    const widthField = sectionForm.querySelector('[name="width_m"]');
+    const heightField = sectionForm.querySelector('[name="height_m"]');
+    const rotationField = sectionForm.querySelector('[name="rotation_deg"]');
+    widthField.value = '12.25';
+    heightField.value = '3.75';
+    rotationField.value = '-20.5';
+    check('section size and rotation inputs accept decimal and negative values',
+      widthField.checkValidity() && heightField.checkValidity() && rotationField.checkValidity(),
+      `${widthField.validationMessage} :: ${heightField.validationMessage} :: ${rotationField.validationMessage}`);
+    widthField.value = '-1';
+    check('a negative section width still shows a browser warning', !widthField.checkValidity());
     sectionForm.querySelector('[name="name"]').value = 'Recovering patch';
     sectionForm.querySelector('[name="severity"]').value = '2';
     sectionForm.querySelector('[name="width_m"]').value = '35';
