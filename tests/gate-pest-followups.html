@@ -134,6 +134,7 @@ const chemicals = [
 ];
 const reminders = [
   { id: 501, farm_id: 1, title: 'Service Yard gate: North pasture', kind: 'maintenance', due_on: today, note: 'Gate service', done: false, repeat_days: null, entity_type: 'feature', entity_id: 1, assignee: '', done_by: '', done_at: null, version: 1, created_at: today },
+  { id: 502, farm_id: 1, title: 'Service Old back gate: North pasture', kind: 'maintenance', due_on: today, note: 'Gate service (g-back). Gate service.', done: false, repeat_days: null, entity_type: 'feature', entity_id: 1, assignee: '', done_by: '', done_at: null, version: 1, created_at: today },
 ];
 const uploadedPhotos = [];
 const calls = [];
@@ -471,7 +472,8 @@ const clearKeys = (prefix) => {
     click(await until(() => document.querySelector(`[data-delete-record="${newPest.id}"]`), 'delete new pest'));
     await until(() => !records.some((row) => Number(row.id) === Number(newPest.id))
       && Number(chemicals.find((row) => Number(row.id) === 9)?.quantity) === 10
-      && calls.filter((call) => call.resource === 'chemicals' && call.method === 'GET').length > chemicalGetsBefore, 'stock restored');
+      && calls.filter((call) => call.resource === 'chemicals' && call.method === 'GET').length > chemicalGetsBefore
+      && /10 L/.test(document.querySelector('[data-pest-form] option[value="9"]')?.textContent || ''), 'stock restored');
     check('deleting a pest treatment restores stock and refreshes the stock list',
       Number(chemicals.find((row) => Number(row.id) === 9)?.quantity) === 10
         && calls.filter((call) => call.resource === 'chemicals' && call.method === 'GET').length > chemicalGetsBefore
@@ -512,6 +514,25 @@ const clearKeys = (prefix) => {
         && calls.some((call) => call.resource === 'features' && call.method === 'PATCH'
           && Array.isArray(call.body?.gates) && call.body.gates[0]?.service_on === today),
       JSON.stringify(features[0].gates[0]));
+
+    /* Completing a service task after its gate is renamed. */
+    click(await until(() => document.querySelector('[data-gate-select="1"]'), 'back gate select'));
+    const gateNameInput = await until(() => document.querySelector('[data-gate-details="1"] [data-gate-field="name"]'), 'gate name input');
+    gateNameInput.value = 'Back gate renamed';
+    click(await until(() => document.querySelector('[data-gate-save-details]'), 'save renamed gate'));
+    await until(() => features[0].gates[1].name === 'Back gate renamed', 'gate renamed');
+    const renamedServiceBox = await until(() => document.querySelector('[data-reminder-done="502"]'), 'renamed service task box');
+    renamedServiceBox.checked = true;
+    renamedServiceBox.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => features[0].gates[1].service_on === today, 'renamed gate service date updated');
+    check('completing a service task after its gate is renamed sets the gate last service date',
+      features[0].gates[1].name === 'Back gate renamed'
+        && features[0].gates[1].service_on === today
+        && reminders.find((row) => Number(row.id) === 502)?.done === true
+        && calls.some((call) => call.resource === 'features' && call.method === 'PATCH'
+          && Array.isArray(call.body?.gates) && call.body.gates[1]?.service_on === today
+          && call.body.gates[1]?.name === 'Back gate renamed'),
+      JSON.stringify(features[0].gates[1]));
 
     /* Editable gate inspection report save. */
     click(await until(() => document.querySelector('.fe-gate-block [data-action="gate-report"]'), 'gate report button'));

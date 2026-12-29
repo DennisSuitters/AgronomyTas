@@ -121,7 +121,7 @@ try {
     $pageFiles = [
         'api.php', 'config.php', 'login.php', 'logout.php', 'install.php',
         'account.php', 'forgot-password.php', 'reset-password.php', 'login-background.php',
-        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'chemical-stock.php', 'feed-stock.php', 'rainfall.php', 'plant-settings.php', 'photos.php', 'docs.php', 'router.php',
+        'admin-users.php', 'admin-user.php', 'admin-features.php', 'reports.php', 'chemical-stock.php', 'feed-stock.php', 'soil.php', 'rainfall.php', 'plant-settings.php', 'photos.php', 'docs.php', 'router.php',
     ];
     foreach ($pageFiles as $file) {
         if (!copy($root . '/core/' . $file, $tempRoot . '/core/' . $file)) {
@@ -782,6 +782,7 @@ try {
             && str_contains($docsSigned['body'], 'href="' . $docsBase . 'photos">Photos</a>')
             && str_contains($docsSigned['body'], 'href="' . $docsBase . 'chemical-stock">Chemical stock</a>')
             && str_contains($docsSigned['body'], 'href="' . $docsBase . 'feed-stock">Feed stock</a>')
+            && str_contains($docsSigned['body'], 'href="' . $docsBase . 'soil">Soil &amp; nutrition</a>')
             && str_contains($docsSigned['body'], 'href="' . $docsBase . 'reports">Reports</a>')
             && str_contains($docsSigned['body'], 'href="' . $docsBase . 'rainfall">Rainfall</a>')
             && str_contains($docsSigned['body'], 'Sign out')
@@ -1447,6 +1448,7 @@ try {
     $reportsPage = $http('admin', 'GET', '/reports');
     $chemicalStockPage = $http('admin', 'GET', '/chemical-stock');
     $feedStockPage = $http('admin', 'GET', '/feed-stock');
+    $soilPage = $http('admin', 'GET', '/soil');
     $rainfallPage = $http('admin', 'GET', '/rainfall');
     $plantSettingsPage = $http('admin', 'GET', '/plants');
     $oldPlantSettingsPage = $http('admin', 'GET', '/plant-settings');
@@ -1456,6 +1458,7 @@ try {
         $reportsPage['status'] === 200 && str_contains($reportsPage['body'], 'data-page="reports"')
             && $chemicalStockPage['status'] === 200 && str_contains($chemicalStockPage['body'], 'data-page="chemical-stock"')
             && $feedStockPage['status'] === 200 && str_contains($feedStockPage['body'], 'data-page="feed-stock"')
+            && $soilPage['status'] === 200 && str_contains($soilPage['body'], 'data-page="soil"')
             && $rainfallPage['status'] === 200 && str_contains($rainfallPage['body'], 'data-page="rainfall"')
             && $plantSettingsPage['status'] === 200 && str_contains($plantSettingsPage['body'], 'data-page="plants"')
             && str_contains($plantSettingsPage['body'], '<title>Plants')
@@ -1463,13 +1466,14 @@ try {
             && $photosPage['status'] === 200 && str_contains($photosPage['body'], 'data-page="photos"')
             && $prefPage['status'] === 200 && str_contains($prefPage['body'], 'data-page="preferences"'),
         'reports ' . $reportsPage['status'] . ' chemicals ' . $chemicalStockPage['status'] . ' feed ' . $feedStockPage['status']
-            . ' rainfall ' . $rainfallPage['status'] . ' plants ' . $plantSettingsPage['status'] . ' photos ' . $photosPage['status'] . ' pref ' . $prefPage['status'],
+            . ' soil ' . $soilPage['status'] . ' rainfall ' . $rainfallPage['status'] . ' plants ' . $plantSettingsPage['status'] . ' photos ' . $photosPage['status'] . ' pref ' . $prefPage['status'],
     );
     $check(
         'the mounted editor pages load the AuroraBox stylesheet',
         str_contains($reportsPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($chemicalStockPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($feedStockPage['body'], 'vendor/aurorabox.min.css')
+            && str_contains($soilPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($rainfallPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($plantSettingsPage['body'], 'vendor/aurorabox.min.css')
             && str_contains($photosPage['body'], 'vendor/aurorabox.min.css')

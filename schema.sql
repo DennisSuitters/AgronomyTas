@@ -404,6 +404,94 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}animal_movements` (
     KEY `animal_idx` (`animal_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Cross-hatched monitoring sections inside areas.
+CREATE TABLE IF NOT EXISTS `{{prefix}}area_sections` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `name` VARCHAR(120) NOT NULL DEFAULT '',
+    `section_type` VARCHAR(24) NOT NULL DEFAULT 'pest',
+    `severity` TINYINT UNSIGNED NOT NULL DEFAULT 3,
+    `lat` DECIMAL(10,7) NOT NULL,
+    `lng` DECIMAL(10,7) NOT NULL,
+    `width_m` DOUBLE NOT NULL DEFAULT 10,
+    `height_m` DOUBLE NOT NULL DEFAULT 10,
+    `rotation_deg` DOUBLE NOT NULL DEFAULT 0,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Soil and nutrition lab tests, with one row per sample area and test.
+CREATE TABLE IF NOT EXISTS `{{prefix}}soil_tests` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NULL DEFAULT NULL,
+    `lab_name` VARCHAR(120) NOT NULL DEFAULT '',
+    `sample_ref` VARCHAR(80) NOT NULL DEFAULT '',
+    `sampled_on` DATE NULL DEFAULT NULL,
+    `received_on` DATE NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Depth layers for a soil lab test.
+CREATE TABLE IF NOT EXISTS `{{prefix}}soil_test_depths` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `test_id` INT UNSIGNED NOT NULL,
+    `depth_from_cm` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    `depth_to_cm` SMALLINT UNSIGNED NOT NULL DEFAULT 10,
+    `ph` DECIMAL(4,2) NULL DEFAULT NULL,
+    `organic_carbon_pct` DECIMAL(5,2) NULL DEFAULT NULL,
+    `nitrogen` DECIMAL(8,3) NULL DEFAULT NULL,
+    `phosphorus` DECIMAL(8,3) NULL DEFAULT NULL,
+    `potassium` DECIMAL(8,3) NULL DEFAULT NULL,
+    `sulfur` DECIMAL(8,3) NULL DEFAULT NULL,
+    `calcium` DECIMAL(8,2) NULL DEFAULT NULL,
+    `magnesium` DECIMAL(8,2) NULL DEFAULT NULL,
+    `lime_requirement_t_ha` DECIMAL(6,2) NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `sort_order` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `test_idx` (`test_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Lime and fertiliser applied to areas for nutrition balances and yield comparisons.
+CREATE TABLE IF NOT EXISTS `{{prefix}}soil_applications` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `applied_on` DATE NOT NULL,
+    `kind` VARCHAR(20) NOT NULL DEFAULT 'fertiliser',
+    `product` VARCHAR(120) NOT NULL DEFAULT '',
+    `quantity` DOUBLE NOT NULL DEFAULT 0,
+    `unit` VARCHAR(12) NOT NULL DEFAULT 'kg',
+    `n_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `p_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `k_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `s_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `lime_equivalent_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Chemical stock for treatments and spray records.
 CREATE TABLE IF NOT EXISTS `{{prefix}}chemicals` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,

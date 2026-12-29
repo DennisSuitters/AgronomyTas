@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Soil and section monitoring check</title>
+<!--
+  Focused browser check for soil and nutrition tracking and cross-hatched
+  monitoring sections inside an area. It checks the section block, placement
+  from the map, graded colour, resize and grade edit, Escape cancel and delete.
+  It also checks the Soil & nutrition page lab tests with depth rows, inputs,
+  balances and yield rows.
+  Run: bin/check-all.sh browser:soil-sections.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Soil farm" data-storage-key="check-soil-sections"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { sectionPointsFor } from '../assets/map.js';
+import { until, click, json, installFetch, makeHost, clearKeys } from './mock-api.js';
+
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+function box(lat, lng, widthM, heightM) {
+  const dLat = heightM / 110574;
+  const dLng = widthM / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function sectionPoints(lat, lng, width, height, rotation = 0) {
+  const angle = (Number(rotation) || 0) * Math.PI / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const corners = [[-width / 2, -height / 2], [width / 2, -height / 2], [width / 2, height / 2], [-width / 2, height / 2]];
+  return corners.map(([x, y]) => [
+    Number((lat + (x * sin + y * cos) / 110574).toFixed(7)),
+    Number((lng + (x * cos - y * sin) / perLng(lat)).toFixed(7)),
+  ]);
+}
+function areaSqm(points) {
+  const [lat0, lng0] = points[0];
+  const xy = points.map(([lat, lng]) => [(lng - lng0) * perLng(lat0), (lat - lat0) * 110574]);
+  let sum = 0;
+  for (let i = 0; i < xy.length; i += 1) {
+    const [x1, y1] = xy[i];
+    const [x2, y2] = xy[(i + 1) % xy.length];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum / 2);
+}
+const points = box(-37.65, 144.75, 200, 200);
+const farms = [{
+  id: 1, name: 'Soil farm', area_unit: 'sqm', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, saved_views: [], version: 1, created_at: '',
+  feature_count: 1, animal_count: 0,
+}];
+const features = [{
+  id: 1, farm_id: 1, name: 'Soil paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: '', color: '#8a9a5b', notes: '', points, gates: [],
+  area_sqm: areaSqm(points), length_m: 0, svg: '', version: 1, created_at: '', updated_at: '',
+}];
+let nextSectionId = 40;
+let nextTestId = 80;
+let nextAppId = 80;
+let sectionRows = [];
+let soilTests = [{
+  id: 61, farm_id: 1, feature_id: 1, feature_name: 'Soil paddock', lab_name: 'Tas Soil Lab',
+  sample_ref: 'A-1', sampled_on: '2026-04-01', received_on: '2026-04-08', notes: 'Top block', version: 1,
+  created_at: '', updated_at: '',
+  depths: [
+    { id: 1, test_id: 61, depth_from_cm: 0, depth_to_cm: 10, ph: 5.4, organic_carbon_pct: 3.1,
+      nitrogen: null, phosphorus: 18, potassium: null, sulfur: null, calcium: null, magnesium: null,
+      lime_requirement_t_ha: 3.2, note: 'Topsoil', sort_order: 0 },
+  ],
+}];
+let soilApplications = [{
+  id: 71, farm_id: 1, feature_id: 1, feature_name: 'Soil paddock', applied_on: '2026-05-01',
+  kind: 'lime', product: 'Fine lime', quantity: 2, unit: 't', n_pct: null, p_pct: null,
+  k_pct: null, s_pct: null, lime_equivalent_pct: 80, notes: '', version: 1, created_at: '', updated_at: '',
+}];
+const soilSummary = {
+  balances: [{
+    feature_id: 1, feature_name: 'Soil paddock', area_ha: 4, lime_recommended_t: 12.8,
+    lime_applied_t: 2, lime_equivalent_t: 1.6, lime_balance_t: 11.2, fertiliser_kg: 0,
+    n_kg: 0, p_kg: 0, k_kg: 0, s_kg: 0,
+  }],
+  yield_inputs: [{
+    feature_id: 1, feature_name: 'Soil paddock', year: '2026', harvest_count: 1,
+    yield_total: 500, yield_unit: 'kg', input_kg: 2000, fertiliser_kg: 0, lime_t: 1.6,
+    n_kg: 0, p_kg: 0, k_kg: 0, s_kg: 0, yield_per_input: 0.25,
+  }],
+};
+const soilCalls = [];
+const sectionCalls = [];
+
+installFetch(async ({ resource, method, params, body }) => {
+  if (resource === 'auth') {
+    return json({ mode: 'login', user: { username: 'check', name: 'Check Manager', role: 'manager', farms: '*', theme: 'light' } });
+  }
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features') return json(features);
+  if (resource === 'livestock' || resource === 'reminders' || resource === 'records'
+    || resource === 'animal-records' || resource === 'photos' || resource === 'weather-settings'
+    || resource === 'api-tokens' || resource === 'webhooks' || resource === 'notifications') return json([]);
+  if (resource === 'changes') return json({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
+  if (resource === 'history') return json({ items: [], total: 0 });
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'storage') return json({ photos: { count: 0, bytes: 0, quota_bytes: 1 }, tiles: {} });
+  if (resource === 'weather') return json({ current: null, items: [], alerts: [] });
+  if (resource === 'backup') {
+    if (method === 'POST' && params.preview === '1') {
+      return json({
+        features: 1, animals: 0, records: 0, photos: 0, reminders: 0, animal_records: 0,
+        animal_movements: 0, rainfall: 0, treatment_rules: 0, chemicals: 0, feed_stock: 0,
+        area_sections: 1, soil_tests: 2, soil_applications: 1, saved_views: 0, history: 0,
+        current: {
+          features: 1, animals: 0, records: 0, photos: 0, reminders: 0, animal_records: 0,
+          animal_movements: 0, rainfall: 0, treatment_rules: 0, chemicals: 0, feed_stock: 0,
+          area_sections: 0, soil_tests: 1, soil_applications: 1, saved_views: 0, history: 0,
+        },
+        changes: {
+          features: { backup: 1, current: 1, delta: 0 },
+          area_sections: { backup: 1, current: 0, delta: 1 },
+          soil_tests: { backup: 2, current: 1, delta: 1 },
+          soil_applications: { backup: 1, current: 1, delta: 0 },
+        },
+        removed: {}, has_farm_settings: false, name: 'Soil farm', version: 4,
+      });
+    }
+    return json({ snapshots: [], automatic: { available: false }, migration: { schema_version: 47, target_version: 47 } });
+  }
+  if (resource === 'area-sections') {
+    if (method !== 'GET') sectionCalls.push({ method, id: Number(params.id) || 0, body });
+    if (method === 'POST') {
+      const row = {
+        id: nextSectionId += 1, farm_id: 1, feature_id: body.feature_id, feature_name: 'Soil paddock',
+        name: body.name || '', section_type: body.section_type, severity: Number(body.severity),
+        lat: Number(body.lat), lng: Number(body.lng), width_m: Number(body.width_m), height_m: Number(body.height_m),
+        rotation_deg: Number(body.rotation_deg) || 0, notes: body.notes || '',
+        points: sectionPoints(body.lat, body.lng, body.width_m, body.height_m, body.rotation_deg),
+        version: 1, created_at: '', updated_at: '',
+      };
+      sectionRows.push(row);
+      return json(row, 201);
+    }
+    if (method === 'PATCH') {
+      const row = sectionRows.find((item) => item.id === Number(params.id));
+      Object.assign(row, body);
+      delete row.base_version;
+      row.version += 1;
+      row.points = sectionPoints(row.lat, row.lng, row.width_m, row.height_m, row.rotation_deg);
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      sectionRows = sectionRows.filter((item) => item.id !== Number(params.id));
+      return json({ ok: true });
+    }
+    return json(sectionRows);
+  }
+  if (resource === 'soil-tests') {
+    if (method !== 'GET') soilCalls.push({ resource, method, id: Number(params.id) || 0, body });
+    if (method === 'POST') {
+      const row = {
+        id: nextTestId += 1, farm_id: 1, feature_id: body.feature_id ?? null,
+        feature_name: body.feature_id ? 'Soil paddock' : '', lab_name: body.lab_name,
+        sample_ref: body.sample_ref || '', sampled_on: body.sampled_on || null,
+        received_on: body.received_on || null, notes: body.notes || '', version: 1,
+        created_at: '', updated_at: '',
+        depths: (body.depths || []).map((depth, index) => ({ id: 100 + index, test_id: nextTestId, ...depth, sort_order: index })),
+      };
+      soilTests.unshift(row);
+      return json(row, 201);
+    }
+    if (method === 'PATCH') {
+      const row = soilTests.find((item) => item.id === Number(params.id));
+      Object.assign(row, body);
+      delete row.base_version;
+      row.version += 1;
+      row.depths = (body.depths || []).map((depth, index) => ({ id: 200 + index, test_id: row.id, ...depth, sort_order: index }));
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      soilTests = soilTests.filter((item) => item.id !== Number(params.id));
+      return json({ ok: true });
+    }
+    return json(soilTests);
+  }
+  if (resource === 'soil-applications') {
+    if (method !== 'GET') soilCalls.push({ resource, method, id: Number(params.id) || 0, body });
+    if (method === 'POST') {
+      const row = {
+        id: nextAppId += 1, farm_id: 1, feature_name: 'Soil paddock', version: 1,
+        created_at: '', updated_at: '', ...body,
+      };
+      soilApplications.unshift(row);
+      return json(row, 201);
+    }
+    if (method === 'PATCH') {
+      const row = soilApplications.find((item) => item.id === Number(params.id));
+      Object.assign(row, body);
+      delete row.base_version;
+      row.version += 1;
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      soilApplications = soilApplications.filter((item) => item.id !== Number(params.id));
+      return json({ ok: true });
+    }
+    return json(soilApplications);
+  }
+  if (resource === 'soil-summary') return json(soilSummary);
+  return json({});
+});
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL ') + name + (okFlag || !detail ? '' : ' :: ' + detail));
+
+(async () => {
+  let editor = null;
+  let soilEditor = null;
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), { storageKey: 'check-soil-sections' });
+    await until(() => document.querySelectorAll('.fe-feature-row').length === 1, 'feature list');
+    click(await until(() => document.querySelector('[data-feature-row="1"]'), 'feature row'));
+    const block = await until(() => document.querySelector('[data-section-feature="1"]'), 'section block');
+    check('area form shows monitoring section controls and placement hint',
+      /Monitoring sections/.test(block.textContent || '')
+        && Boolean(block.querySelector('[data-place-section="1"]'))
+        && Boolean(block.querySelector('[data-section-new-type]'))
+        && Boolean(block.querySelector('[data-section-new-severity]'))
+        && Boolean(block.querySelector('[data-section-new-width]'))
+        && Boolean(block.querySelector('[data-section-new-height]')),
+      block.textContent.slice(0, 240));
+
+    const typeSelect = block.querySelector('[data-section-new-type]');
+    const gradeSelect = block.querySelector('[data-section-new-severity]');
+    const widthInput = block.querySelector('[data-section-new-width]');
+    const heightInput = block.querySelector('[data-section-new-height]');
+    typeSelect.value = 'problem_weed';
+    gradeSelect.value = '5';
+    widthInput.value = '20';
+    heightInput.value = '10';
+    click(block.querySelector('[data-place-section="1"]'));
+    const placingHint = await until(() => document.querySelector('[data-section-placing-hint]'), 'placing hint');
+    check('Place on map starts section placement inside the area', /Click inside the area/.test(placingHint.textContent || ''));
+
+    const canvas = await until(() => document.querySelector('.fe-map-pane canvas'), 'map canvas');
+    const rect = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: 'mouse',
+      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+    }));
+    const postCall = await until(() => sectionCalls.find((call) => call.method === 'POST'), 'section post');
+    check('clicking the map places a section with type, grade and size',
+      Number(postCall.body.feature_id) === 1 && postCall.body.section_type === 'problem_weed'
+        && Number(postCall.body.severity) === 5 && Number(postCall.body.width_m) === 20
+        && Number(postCall.body.height_m) === 10,
+      JSON.stringify(postCall.body));
+    const sectionRow = await until(() => document.querySelector(`[data-section-row="${sectionRows[0]?.id}"]`), 'section row');
+    check('new section shows graded colour and selected size form',
+      /Problem weed · 5 · Severe/.test(sectionRow.textContent || '')
+        && /20 × 10 m/.test(sectionRow.textContent || '')
+        && /#a51c1c/i.test(sectionRow.querySelector('.fe-section-swatch')?.getAttribute('style') || '')
+        && Boolean(document.querySelector('form[data-form="section"]')),
+      sectionRow.textContent + ' :: ' + sectionRow.querySelector('.fe-section-swatch')?.getAttribute('style'));
+    check('placement mode ends after the section is placed', !document.querySelector('[data-section-placing-hint]'));
+
+    const sectionForm = document.querySelector('form[data-form="section"]');
+    sectionForm.querySelector('[name="name"]').value = 'Recovering patch';
+    sectionForm.querySelector('[name="severity"]').value = '2';
+    sectionForm.querySelector('[name="width_m"]').value = '35';
+    sectionForm.querySelector('[name="height_m"]').value = '15';
+    sectionForm.querySelector('[name="rotation_deg"]').value = '20';
+    sectionForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const patchCall = await until(() => sectionCalls.find((call) => call.method === 'PATCH'), 'section patch');
+    check('editing a section changes its grade, width, height and rotation',
+      Number(patchCall.body.severity) === 2 && Number(patchCall.body.width_m) === 35
+        && Number(patchCall.body.height_m) === 15 && Number(patchCall.body.rotation_deg) === 20
+        && patchCall.body.name === 'Recovering patch',
+      JSON.stringify(patchCall.body));
+    await until(() => /Recovering patch/.test(document.querySelector('[data-section-row]')?.textContent || '')
+      && /2 · Low/.test(document.querySelector('[data-section-row]')?.textContent || '')
+      && /35 × 15 m/.test(document.querySelector('[data-section-row]')?.textContent || ''), 'updated section row');
+    check('a section that improves shows its new pale grade',
+      /#f2c14e/i.test(document.querySelector('.fe-section-swatch')?.getAttribute('style') || ''),
+      document.querySelector('.fe-section-swatch')?.getAttribute('style') || '');
+
+    const sectionId = sectionRows[0].id;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const allSections = await until(() => document.querySelector('[data-all-sections]'), 'all sections picker');
+    check('the empty right panel lists monitoring sections to select',
+      /Recovering patch/.test(allSections.textContent || '') && /Soil paddock/.test(allSections.textContent || '')
+        && Boolean(allSections.querySelector(`[data-select-section="${sectionId}"]`)),
+      allSections.textContent.slice(0, 240));
+    click(allSections.querySelector(`[data-select-section="${sectionId}"]`));
+    await until(() => editor.getState().selectedSectionId === sectionId
+      && editor.getState().selectedFeatureId === 1
+      && Boolean(document.querySelector('form[data-form="section"]')), 'section selected from right panel');
+    const pickerSelected = editor.getState();
+    check('selecting a section in the right panel selects its area and edit form',
+      pickerSelected.selectedSectionId === sectionId && pickerSelected.selectedFeatureId === 1
+        && document.querySelector(`[data-section-row="${sectionId}"]`)?.classList.contains('is-selected'),
+      JSON.stringify({ section: pickerSelected.selectedSectionId, feature: pickerSelected.selectedFeatureId }));
+
+    const mapBox = canvas.getBoundingClientRect();
+    const view = editor.getState().view;
+    const scale = 256 * 2 ** view.zoom;
+    const worldPoint = (lat, lng) => ({
+      x: ((lng + 180) / 360) * scale,
+      y: ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * scale,
+    });
+    const mapPoint = (lat, lng) => {
+      const point = worldPoint(lat, lng);
+      const centre = worldPoint(view.lat, view.lng);
+      return { x: mapBox.left + point.x - centre.x + mapBox.width / 2, y: mapBox.top + point.y - centre.y + mapBox.height / 2 };
+    };
+    const dragPointer = (type, x, y) => (type === 'pointerdown' ? canvas : window).dispatchEvent(new PointerEvent(type, {
+      bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 31, pointerType: 'mouse',
+      clientX: x, clientY: y,
+    }));
+    const currentSection = () => editor.getState().areaSections.find((row) => Number(row.id) === Number(sectionId));
+    const sectionCentre = (row) => {
+      const corners = sectionPointsFor(row);
+      return [corners.reduce((sum, point) => sum + point[0], 0) / corners.length,
+        corners.reduce((sum, point) => sum + point[1], 0) / corners.length];
+    };
+
+    const beforeMove = { ...currentSection() };
+    const moveCentre = mapPoint(...sectionCentre(beforeMove));
+    dragPointer('pointerdown', moveCentre.x, moveCentre.y);
+    dragPointer('pointermove', moveCentre.x + 24, moveCentre.y + 18);
+    dragPointer('pointerup', moveCentre.x + 24, moveCentre.y + 18);
+    const movePatch = await until(() => {
+      const calls = sectionCalls.filter((call) => call.method === 'PATCH');
+      return calls.length >= 2 ? calls[calls.length - 1] : null;
+    }, 'section move patch');
+    await until(() => Math.abs(currentSection().lat - beforeMove.lat) > 1e-6, 'section moved in state');
+    check('dragging a selected section moves it and saves the new position',
+      Math.abs(movePatch.body.lat - beforeMove.lat) > 1e-6
+        && Math.abs(movePatch.body.lng - beforeMove.lng) > 1e-6
+        && Number(movePatch.body.width_m) === Number(beforeMove.width_m)
+        && Number(movePatch.body.rotation_deg) === Number(beforeMove.rotation_deg),
+      JSON.stringify(movePatch.body));
+
+    const beforeResize = { ...currentSection() };
+    const resizeCorners = sectionPointsFor(beforeResize);
+    const resizeCorner = mapPoint(resizeCorners[2][0], resizeCorners[2][1]);
+    dragPointer('pointerdown', resizeCorner.x, resizeCorner.y);
+    dragPointer('pointermove', resizeCorner.x + 32, resizeCorner.y - 22);
+    dragPointer('pointerup', resizeCorner.x + 32, resizeCorner.y - 22);
+    const resizePatch = await until(() => {
+      const calls = sectionCalls.filter((call) => call.method === 'PATCH');
+      return calls.length >= 3 ? calls[calls.length - 1] : null;
+    }, 'section resize patch');
+    check('dragging a corner handle resizes the section and saves width and height',
+      Number(resizePatch.body.width_m) > Number(beforeResize.width_m)
+        && Number(resizePatch.body.height_m) > Number(beforeResize.height_m)
+        && Number(resizePatch.body.rotation_deg) === Number(beforeResize.rotation_deg),
+      JSON.stringify(resizePatch.body));
+
+    const beforeTurn = { ...currentSection() };
+    const turnCorners = sectionPointsFor(beforeTurn);
+    const turnCentre = mapPoint(...sectionCentre(beforeTurn));
+    const topScreen = Math.min(...turnCorners.map(([lat, lng]) => mapPoint(lat, lng).y));
+    const turnStart = { x: turnCentre.x, y: topScreen - 34 };
+    const turnRadius = turnCentre.y - turnStart.y;
+    dragPointer('pointerdown', turnStart.x, turnStart.y);
+    dragPointer('pointermove', turnCentre.x + turnRadius, turnCentre.y);
+    dragPointer('pointerup', turnCentre.x + turnRadius, turnCentre.y);
+    const turnPatch = await until(() => {
+      const calls = sectionCalls.filter((call) => call.method === 'PATCH');
+      return calls.length >= 4 ? calls[calls.length - 1] : null;
+    }, 'section rotate patch');
+    check('dragging the rotation handle turns the section and saves the angle',
+      Math.abs(Number(turnPatch.body.rotation_deg) - Number(beforeTurn.rotation_deg)) > 45
+        && Number(turnPatch.body.width_m) === Number(beforeTurn.width_m)
+        && Number(turnPatch.body.height_m) === Number(beforeTurn.height_m),
+      JSON.stringify(turnPatch.body));
+
+    click(document.querySelector('[data-place-section="1"]'));
+    await until(() => document.querySelector('[data-section-placing-hint]'), 'placing hint again');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => !document.querySelector('[data-section-placing-hint]'), 'placing cancelled');
+    check('Escape cancels section placement', true);
+
+    click(document.querySelector('[data-delete-section]'));
+    await until(() => sectionCalls.some((call) => call.method === 'DELETE')
+      && !document.querySelector('[data-section-row]'), 'section deleted');
+    check('deleting a selected section removes it from the list', sectionRows.length === 0);
+
+    /* Soil and nutrition page. */
+    const soilHost = makeHost('data-page="soil"', { storageKey: 'check-soil-sections-page', farmName: 'Soil farm' });
+    soilEditor = createFarmEditor(soilHost, { storageKey: 'check-soil-sections-page', page: 'soil' });
+    const soilBox = await until(() => {
+      const box = soilHost.querySelector('[data-soil-box]');
+      return box && /Tas Soil Lab/.test(box.textContent || '') ? box : null;
+    }, 'soil page loaded');
+    check('soil page lists lab tests with depth profiles, inputs, balances and yield rows',
+      /Tas Soil Lab/.test(soilBox.textContent || '') && /0–10 cm/.test(soilBox.textContent || '')
+        && /3\.2/.test(soilBox.textContent || '') && /Fine lime/.test(soilBox.textContent || '')
+        && /12\.8/.test(soilBox.textContent || '') && /11\.2/.test(soilBox.textContent || '')
+        && /500 kg/.test(soilBox.textContent || '') && /0\.25/.test(soilBox.textContent || ''),
+      soilBox.textContent.slice(0, 500));
+
+    click(soilBox.querySelector('[data-open-soil-test]'));
+    const testForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="soil-test-dialog"] form[data-form="soil-test"]'), 'soil test form');
+    testForm.querySelector('[name="feature_id"]').value = '1';
+    testForm.querySelector('[name="lab_name"]').value = 'New Lab';
+    testForm.querySelector('[name="sampled_on"]').value = '2026-06-01';
+    const depthRows = testForm.querySelector('[data-soil-depth-rows]');
+    depthRows.querySelector('[data-depth-field="ph"]').value = '6.2';
+    depthRows.querySelector('[data-depth-field="lime_requirement_t_ha"]').value = '2.5';
+    click(testForm.querySelector('[data-add-soil-depth]'));
+    await until(() => depthRows.querySelectorAll('[data-soil-depth-row]').length === 2, 'second depth row');
+    const secondDepth = depthRows.querySelectorAll('[data-soil-depth-row]')[1];
+    secondDepth.querySelector('[data-depth-field="depth_from_cm"]').value = '10';
+    secondDepth.querySelector('[data-depth-field="depth_to_cm"]').value = '20';
+    secondDepth.querySelector('[data-depth-field="ph"]').value = '5.5';
+    testForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const testPost = await until(() => soilCalls.find((call) => call.resource === 'soil-tests' && call.method === 'POST'), 'soil test post');
+    check('adding a soil test sends lab, area and two depth rows',
+      testPost.body.lab_name === 'New Lab' && Number(testPost.body.feature_id) === 1
+        && testPost.body.depths.length === 2
+        && Number(testPost.body.depths[0].ph) === 6.2
+        && Number(testPost.body.depths[1].depth_to_cm) === 20
+        && Number(testPost.body.depths[1].ph) === 5.5,
+      JSON.stringify(testPost.body));
+    await until(() => /New Lab/.test(soilBox.textContent || '')
+      && soilBox.querySelectorAll('[data-soil-test-row]').length === 2, 'new soil test row');
+    const newTestRow = [...soilBox.querySelectorAll('[data-soil-test-row]')]
+      .find((row) => /New Lab/.test(row.textContent || ''));
+    check('a new soil test shows both depth rows and a delete control',
+      /0–10 cm/.test(newTestRow.textContent || '') && /10–20 cm/.test(newTestRow.textContent || '')
+        && Boolean(newTestRow.querySelector('[data-delete-soil-test]')),
+      newTestRow.textContent.slice(0, 220));
+    click(newTestRow.querySelector('[data-delete-soil-test]'));
+    await until(() => soilCalls.some((call) => call.resource === 'soil-tests' && call.method === 'DELETE')
+      && soilBox.querySelectorAll('[data-soil-test-row]').length === 1, 'soil test deleted');
+    check('deleting a soil test removes the row', soilTests.length === 1);
+
+    click(soilBox.querySelector('[data-open-soil-application]'));
+    const appForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="soil-application-dialog"] form[data-form="soil-application"]'), 'soil application form');
+    appForm.querySelector('[name="feature_id"]').value = '1';
+    appForm.querySelector('[name="applied_on"]').value = '2026-09-01';
+    appForm.querySelector('[name="kind"]').value = 'fertiliser';
+    appForm.querySelector('[name="product"]').value = 'Urea';
+    appForm.querySelector('[name="quantity"]').value = '100';
+    appForm.querySelector('[name="unit"]').value = 'kg';
+    appForm.querySelector('[name="n_pct"]').value = '46';
+    appForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const appPost = await until(() => soilCalls.find((call) => call.resource === 'soil-applications' && call.method === 'POST'), 'soil application post');
+    check('adding a fertiliser input sends area, product, quantity and nutrient percent',
+      Number(appPost.body.feature_id) === 1 && appPost.body.kind === 'fertiliser'
+        && appPost.body.product === 'Urea' && Number(appPost.body.quantity) === 100
+        && Number(appPost.body.n_pct) === 46 && appPost.body.applied_on === '2026-09-01',
+      JSON.stringify(appPost.body));
+    await until(() => /Urea/.test(soilBox.textContent || '') && /N 46%/.test(soilBox.textContent || ''), 'new input row');
+    check('a new input row shows its nutrient content', true);
+
+    /* Backup restore preview labels for the new tables. */
+    const backupInput = document.getElementById('farm').querySelector('[data-el="backup-input"]');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify({ features: [features[0]], animals: [] })], 'soil-backup.json', { type: 'application/json' }));
+    Object.defineProperty(backupInput, 'files', { configurable: true, value: transfer.files });
+    backupInput.dispatchEvent(new Event('change', { bubbles: true }));
+    const previewBody = await until(() => {
+      const body = document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"] [data-el="restore-preview-body"]');
+      return body && /Monitoring sections/.test(body.textContent || '') ? body : null;
+    }, 'restore preview labels');
+    check(
+      'the backup restore preview shows clear labels and counts for sections, soil tests and soil inputs',
+      /Monitoring sections/.test(previewBody.querySelector('[data-restore-row="area_sections"]')?.textContent || '')
+        && /\+1/.test(previewBody.querySelector('[data-restore-row="area_sections"]')?.textContent || '')
+        && /Soil lab tests/.test(previewBody.querySelector('[data-restore-row="soil_tests"]')?.textContent || '')
+        && /\+1/.test(previewBody.querySelector('[data-restore-row="soil_tests"]')?.textContent || '')
+        && /Soil inputs/.test(previewBody.querySelector('[data-restore-row="soil_applications"]')?.textContent || '')
+        && /Soil inputs/.test(previewBody.textContent || ''),
+      previewBody.textContent.replace(/\s+/g, ' ').slice(0, 500),
+    );
+    const previewCard = previewBody.closest('.fe-dialog-card');
+    click(previewCard.querySelector('[data-action="close-dialog"]'));
+    await until(() => !document.querySelector('dialog.aurorabox[data-fe-modal="restore-preview-dialog"]'), 'restore preview closed');
+
+    check('all browser actions ran without an uncaught error', errors.length === 0, errors.join('; '));
+  } catch (error) {
+    check('browser check ran without an error', false, String(error.stack || error.message).replace(/\n/g, ' | '));
+  } finally {
+    editor?.destroy?.();
+    soilEditor?.destroy?.();
+    clearKeys('check-soil-sections');
+  }
+  const failures = log.filter((line) => line.startsWith('FAIL '));
+  const summary = `SOIL SECTIONS ${log.length - failures.length}/${log.length} ${failures.length ? 'FAIL' : 'PASS'}`;
+  const pre = document.createElement('pre');
+  pre.id = 'check-output';
+  pre.textContent = [...log, summary].join('\n');
+  document.body.appendChild(pre);
+  document.title = summary;
+})();
+</script>
+</body>
+</html>

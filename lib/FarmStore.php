@@ -6,7 +6,7 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 46;
+    public const SCHEMA_VERSION = 47;
 
     /** Garden detail fields on a garden area. */
     public const GARDEN_FIELDS = [
@@ -30,6 +30,9 @@ final class FarmStore
     public const YIELD_UNITS = ['kg', 't', 'lb', 'bu', 'bales'];
     public const ANIMAL_RECORD_KINDS = ['treatment', 'weight'];
     public const ANIMAL_STATUSES = ['active', 'sold', 'dead', 'transferred'];
+    public const SECTION_TYPES = ['pest', 'bad_soil', 'problem_weed'];
+    public const SOIL_APPLICATION_KINDS = ['lime', 'fertiliser'];
+    public const SOIL_APPLICATION_UNITS = ['kg', 't', 'L', 'g'];
     public const MOVEMENT_KINDS = ['move', 'birth', 'purchase', 'sale', 'death', 'transfer'];
     private const BACKUP_FARM_KEYS = ['name', 'area_unit', 'distance_unit', 'timezone', 'pic', 'abn', 'label_mode', 'label_names_only', 'layer_labels', 'saved_views', 'movement_destinations'];
     private const SHARE_LINK_COLUMNS = 'id, farm_id, label, view_name, expires_at, created_by, revoked_at, layers, hide_notes, passcode_hash, open_count, first_used_at, last_used_at, last_ip, created_at';
@@ -78,6 +81,10 @@ final class FarmStore
     private string $users;
     private string $passwordResets;
     private string $featureFlags;
+    private string $areaSections;
+    private string $soilTests;
+    private string $soilDepths;
+    private string $soilApplications;
     private string $meta;
     private array $settings;
     private int $farmId = 0;
@@ -123,6 +130,10 @@ final class FarmStore
         $this->users = $prefix . 'users';
         $this->passwordResets = $prefix . 'password_resets';
         $this->featureFlags = $prefix . 'feature_flags';
+        $this->areaSections = $prefix . 'area_sections';
+        $this->soilTests = $prefix . 'soil_tests';
+        $this->soilDepths = $prefix . 'soil_test_depths';
+        $this->soilApplications = $prefix . 'soil_applications';
         $this->meta = $prefix . 'meta';
         $this->settings = $settings;
         $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -1141,6 +1152,98 @@ CREATE TABLE IF NOT EXISTS `$this->featureFlags` (
     `enabled` TINYINT(1) NOT NULL DEFAULT 1,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->areaSections` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `name` VARCHAR(120) NOT NULL DEFAULT '',
+    `section_type` VARCHAR(24) NOT NULL DEFAULT 'pest',
+    `severity` TINYINT UNSIGNED NOT NULL DEFAULT 3,
+    `lat` DECIMAL(10,7) NOT NULL,
+    `lng` DECIMAL(10,7) NOT NULL,
+    `width_m` DOUBLE NOT NULL DEFAULT 10,
+    `height_m` DOUBLE NOT NULL DEFAULT 10,
+    `rotation_deg` DOUBLE NOT NULL DEFAULT 0,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->soilTests` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NULL DEFAULT NULL,
+    `lab_name` VARCHAR(120) NOT NULL DEFAULT '',
+    `sample_ref` VARCHAR(80) NOT NULL DEFAULT '',
+    `sampled_on` DATE NULL DEFAULT NULL,
+    `received_on` DATE NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->soilDepths` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `test_id` INT UNSIGNED NOT NULL,
+    `depth_from_cm` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    `depth_to_cm` SMALLINT UNSIGNED NOT NULL DEFAULT 10,
+    `ph` DECIMAL(4,2) NULL DEFAULT NULL,
+    `organic_carbon_pct` DECIMAL(5,2) NULL DEFAULT NULL,
+    `nitrogen` DECIMAL(8,3) NULL DEFAULT NULL,
+    `phosphorus` DECIMAL(8,3) NULL DEFAULT NULL,
+    `potassium` DECIMAL(8,3) NULL DEFAULT NULL,
+    `sulfur` DECIMAL(8,3) NULL DEFAULT NULL,
+    `calcium` DECIMAL(8,2) NULL DEFAULT NULL,
+    `magnesium` DECIMAL(8,2) NULL DEFAULT NULL,
+    `lime_requirement_t_ha` DECIMAL(6,2) NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
+    `sort_order` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `test_idx` (`test_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->soilApplications` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `feature_id` INT UNSIGNED NOT NULL,
+    `applied_on` DATE NOT NULL,
+    `kind` VARCHAR(20) NOT NULL DEFAULT 'fertiliser',
+    `product` VARCHAR(120) NOT NULL DEFAULT '',
+    `quantity` DOUBLE NOT NULL DEFAULT 0,
+    `unit` VARCHAR(12) NOT NULL DEFAULT 'kg',
+    `n_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `p_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `k_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `s_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `lime_equivalent_pct` DECIMAL(6,2) NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
         $this->pdo->exec(
@@ -3165,7 +3268,26 @@ SQL);
                 }
             }
 
-            // Records and photos have no position, so they go to the first part.
+            // Put each monitoring section in the part that holds its centre.
+            $sectionStmt = $this->pdo->prepare(
+                "SELECT id, lat, lng FROM `{$this->areaSections}` WHERE farm_id = ? AND feature_id = ?"
+            );
+            $sectionStmt->execute([$this->farmId, $id]);
+            $moveSection = $this->pdo->prepare(
+                "UPDATE `{$this->areaSections}` SET feature_id = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
+            );
+            foreach ($sectionStmt->fetchAll() as $sectionRow) {
+                $targetId = (int) $created[0]['id'];
+                foreach ($created as $piece) {
+                    if (point_in_polygon((float) $sectionRow['lat'], (float) $sectionRow['lng'], $piece['points'])) {
+                        $targetId = (int) $piece['id'];
+                        break;
+                    }
+                }
+                $moveSection->execute([$targetId, (int) $sectionRow['id'], $this->farmId]);
+            }
+
+            // Records, soil tests and inputs have no position, so they go to the first part.
             $this->moveAreaExtras($id, (int) $created[0]['id']);
             $this->deleteFeature($id);
             $this->log('feature', $id, 'divide', 'Divided ' . $feature['name'] . ' into ' . count($created) . ' parts.');
@@ -3650,7 +3772,7 @@ SQL);
                 $stmt->execute([$toId, $this->farmId, $fromId]);
             }
         }
-        foreach ([$this->plantings, $this->gardenHarvests, $this->irrigationZones] as $table) {
+        foreach ([$this->plantings, $this->gardenHarvests, $this->irrigationZones, $this->areaSections, $this->soilTests, $this->soilApplications] as $table) {
             if ($this->tableExists($table)) {
                 $stmt = $this->pdo->prepare(
                     "UPDATE `{$table}` SET feature_id = ? WHERE farm_id = ? AND feature_id = ?"
@@ -3692,6 +3814,22 @@ SQL);
             }
         }
         $pointsChanged = $existing['points'] !== $payload['points'];
+        if ($pointsChanged && ($payload['geometry_type'] ?? 'polygon') !== 'line') {
+            foreach ($this->areaSections($id) as $sectionRow) {
+                $outside = !point_in_polygon((float) $sectionRow['lat'], (float) $sectionRow['lng'], $payload['points']);
+                if (!$outside) {
+                    foreach ($sectionRow['points'] as $corner) {
+                        if (!point_in_polygon((float) $corner[0], (float) $corner[1], $payload['points'])) {
+                            $outside = true;
+                            break;
+                        }
+                    }
+                }
+                if ($outside) {
+                    throw new FarmStoreError(400, 'Move or delete monitoring sections inside this area before you change its shape.');
+                }
+            }
+        }
 
         $stmt = $this->pdo->prepare(
             "UPDATE `{$this->features}` SET
@@ -3878,11 +4016,21 @@ SQL);
                 $this->moveAreaExtras($id, $moveTo);
             }
             $this->removePhotoFilesForEntity('feature', $id);
-            foreach ([$this->plantings, $this->gardenHarvests, $this->irrigationZones] as $table) {
+            foreach ([$this->plantings, $this->gardenHarvests, $this->irrigationZones, $this->areaSections, $this->soilApplications] as $table) {
                 if ($this->tableExists($table)) {
                     $stmt = $this->pdo->prepare("DELETE FROM `{$table}` WHERE farm_id = ? AND feature_id = ?");
                     $stmt->execute([$this->farmId, $id]);
                 }
+            }
+            if ($this->tableExists($this->soilTests)) {
+                $stmt = $this->pdo->prepare(
+                    "DELETE d FROM `{$this->soilDepths}` d
+                     INNER JOIN `{$this->soilTests}` t ON t.id = d.test_id AND t.farm_id = d.farm_id
+                     WHERE d.farm_id = ? AND t.feature_id = ?"
+                );
+                $stmt->execute([$this->farmId, $id]);
+                $stmt = $this->pdo->prepare("DELETE FROM `{$this->soilTests}` WHERE farm_id = ? AND feature_id = ?");
+                $stmt->execute([$this->farmId, $id]);
             }
             if ($this->tableExists($this->irrigationZones)) {
                 $stmt = $this->pdo->prepare("UPDATE `{$this->irrigationZones}` SET water_asset_id = NULL WHERE farm_id = ? AND water_asset_id = ?");
@@ -9124,6 +9272,9 @@ SQL);
             'rainfall' => $this->rainfall(),
             'garden_plantings' => $this->gardenPlantings(),
             'garden_harvests' => $this->gardenHarvests(),
+            'area_sections' => $this->areaSections(),
+            'soil_tests' => $this->soilTests(),
+            'soil_applications' => $this->soilApplications(),
             'irrigation_zones' => $this->irrigationZones(),
             'plant_types' => $this->plantTypes(),
             'plant_groups' => $this->plantGroups(),
@@ -9423,6 +9574,9 @@ SQL);
             'rainfall' => $count($this->rainfall, false),
             'garden_plantings' => $count($this->plantings, false),
             'garden_harvests' => $count($this->gardenHarvests, false),
+            'area_sections' => $count($this->areaSections, false),
+            'soil_tests' => $count($this->soilTests, false),
+            'soil_applications' => $count($this->soilApplications, false),
             'irrigation_zones' => $count($this->irrigationZones, false),
             'plant_types' => $count($this->plantTypes, false),
             'plant_groups' => $count($this->plantGroups, false),
@@ -9460,6 +9614,9 @@ SQL);
             'rainfall' => is_array($payload['rainfall'] ?? null) ? count($payload['rainfall']) : 0,
             'garden_plantings' => is_array($payload['garden_plantings'] ?? null) ? count($payload['garden_plantings']) : 0,
             'garden_harvests' => is_array($payload['garden_harvests'] ?? null) ? count($payload['garden_harvests']) : 0,
+            'area_sections' => is_array($payload['area_sections'] ?? null) ? count($payload['area_sections']) : 0,
+            'soil_tests' => is_array($payload['soil_tests'] ?? null) ? count($payload['soil_tests']) : 0,
+            'soil_applications' => is_array($payload['soil_applications'] ?? null) ? count($payload['soil_applications']) : 0,
             'irrigation_zones' => is_array($payload['irrigation_zones'] ?? null) ? count($payload['irrigation_zones']) : 0,
             'plant_types' => is_array($payload['plant_types'] ?? null) ? count($payload['plant_types']) : 0,
             'plant_groups' => is_array($payload['plant_groups'] ?? null) ? count($payload['plant_groups']) : 0,
@@ -9510,6 +9667,9 @@ SQL);
         $rainfall = is_array($payload['rainfall'] ?? null) ? $payload['rainfall'] : [];
         $plantings = is_array($payload['garden_plantings'] ?? null) ? $payload['garden_plantings'] : [];
         $gardenHarvests = is_array($payload['garden_harvests'] ?? null) ? $payload['garden_harvests'] : [];
+        $areaSections = is_array($payload['area_sections'] ?? null) ? $payload['area_sections'] : [];
+        $soilTests = is_array($payload['soil_tests'] ?? null) ? $payload['soil_tests'] : [];
+        $soilApplications = is_array($payload['soil_applications'] ?? null) ? $payload['soil_applications'] : [];
         $irrigationZones = is_array($payload['irrigation_zones'] ?? null) ? $payload['irrigation_zones'] : [];
         $plantTypes = is_array($payload['plant_types'] ?? null) ? $payload['plant_types'] : [];
         $plantGroups = is_array($payload['plant_groups'] ?? null) ? $payload['plant_groups'] : [];
@@ -9529,7 +9689,7 @@ SQL);
             if ($farmSettings) {
                 $this->updateFarm($this->farmId, $farmSettings);
             }
-            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall, $this->gardenHarvests, $this->plantings, $this->irrigationZones, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
+            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall, $this->gardenHarvests, $this->plantings, $this->areaSections, $this->soilDepths, $this->soilTests, $this->soilApplications, $this->irrigationZones, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
                 $clear = $this->pdo->prepare("DELETE FROM `{$clearTable}` WHERE farm_id = ?");
                 $clear->execute([$this->farmId]);
             }
@@ -9600,6 +9760,73 @@ SQL);
                     }
                 }
                 $featureCount += 1;
+            }
+
+            $restoreFeatureId = static function (mixed $rawId, string $name = '') use ($featureIdByOld, $areaByName): ?int {
+                if (is_numeric($rawId) && isset($featureIdByOld[(int) $rawId])) {
+                    return $featureIdByOld[(int) $rawId];
+                }
+                if ($name !== '') {
+                    return $areaByName[mb_strtolower($name)] ?? null;
+                }
+                return null;
+            };
+            $sectionCount = 0;
+            foreach ($areaSections as $section) {
+                if (!is_array($section)) {
+                    continue;
+                }
+                $newFeatureId = $restoreFeatureId($section['feature_id'] ?? null, (string) ($section['feature_name'] ?? ''));
+                if ($newFeatureId === null) {
+                    throw new FarmStoreError(400, 'A backup section links to an area that is not in the backup.');
+                }
+                $this->createAreaSection([
+                    'feature_id' => $newFeatureId, 'name' => $section['name'] ?? '',
+                    'section_type' => $section['section_type'] ?? 'pest', 'severity' => $section['severity'] ?? 3,
+                    'lat' => $section['lat'] ?? null, 'lng' => $section['lng'] ?? null,
+                    'width_m' => $section['width_m'] ?? 12, 'height_m' => $section['height_m'] ?? 12,
+                    'rotation_deg' => $section['rotation_deg'] ?? 0, 'notes' => $section['notes'] ?? '',
+                ]);
+                $sectionCount += 1;
+            }
+            $soilTestCount = 0;
+            foreach ($soilTests as $soilTest) {
+                if (!is_array($soilTest)) {
+                    continue;
+                }
+                $newFeatureId = null;
+                if (($soilTest['feature_id'] ?? null) !== null) {
+                    $newFeatureId = $restoreFeatureId($soilTest['feature_id'], (string) ($soilTest['feature_name'] ?? ''));
+                    if ($newFeatureId === null) {
+                        throw new FarmStoreError(400, 'A backup soil test links to an area that is not in the backup.');
+                    }
+                }
+                $this->createSoilTest([
+                    'feature_id' => $newFeatureId, 'lab_name' => $soilTest['lab_name'] ?? '',
+                    'sample_ref' => $soilTest['sample_ref'] ?? '', 'sampled_on' => $soilTest['sampled_on'] ?? null,
+                    'received_on' => $soilTest['received_on'] ?? null, 'notes' => $soilTest['notes'] ?? '',
+                    'depths' => is_array($soilTest['depths'] ?? null) ? $soilTest['depths'] : [],
+                ]);
+                $soilTestCount += 1;
+            }
+            $soilApplicationCount = 0;
+            foreach ($soilApplications as $application) {
+                if (!is_array($application)) {
+                    continue;
+                }
+                $newFeatureId = $restoreFeatureId($application['feature_id'] ?? null, (string) ($application['feature_name'] ?? ''));
+                if ($newFeatureId === null) {
+                    throw new FarmStoreError(400, 'A backup soil input links to an area that is not in the backup.');
+                }
+                $this->createSoilApplication([
+                    'feature_id' => $newFeatureId, 'applied_on' => $application['applied_on'] ?? null,
+                    'kind' => $application['kind'] ?? 'fertiliser', 'product' => $application['product'] ?? '',
+                    'quantity' => $application['quantity'] ?? null, 'unit' => $application['unit'] ?? 'kg',
+                    'n_pct' => $application['n_pct'] ?? null, 'p_pct' => $application['p_pct'] ?? null,
+                    'k_pct' => $application['k_pct'] ?? null, 's_pct' => $application['s_pct'] ?? null,
+                    'lime_equivalent_pct' => $application['lime_equivalent_pct'] ?? null, 'notes' => $application['notes'] ?? '',
+                ]);
+                $soilApplicationCount += 1;
             }
 
             $animalCount = 0;
@@ -10088,7 +10315,7 @@ SQL);
                 'reminder' => $reminderIdByOld,
                 'animal_record' => $animalRecordIdByOld,
             ]);
-            $this->log('farm', $this->farmId, 'restore', "Restored a backup: {$featureCount} features, {$animalCount} animals, {$animalRecordCount} animal records, {$reminderCount} reminders, {$ruleCount} rules, {$rainCount} rain records, {$plantingCount} plantings, {$zoneCount} irrigation zones, {$plantTypeCount} plant types, {$plantGroupCount} plant groups, {$movementCount} movements, {$historyCount} history changes.");
+            $this->log('farm', $this->farmId, 'restore', "Restored a backup: {$featureCount} features, {$animalCount} animals, {$animalRecordCount} animal records, {$reminderCount} reminders, {$ruleCount} rules, {$rainCount} rain records, {$plantingCount} plantings, {$sectionCount} sections, {$soilTestCount} soil tests, {$soilApplicationCount} soil inputs, {$zoneCount} irrigation zones, {$plantTypeCount} plant types, {$plantGroupCount} plant groups, {$movementCount} movements, {$historyCount} history changes.");
             $this->pdo->commit();
             $this->endHistoryBatch();
         } catch (Throwable $error) {
@@ -13585,6 +13812,7 @@ SQL);
                 $this->reminders, $this->animalRecords, $this->clientOps, $this->authLog,
                 $this->shareLinks, $this->backupSnapshots, $this->presence,
                 $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall,
+                $this->areaSections, $this->soilDepths, $this->soilTests, $this->soilApplications,
                 $this->apiTokens, $this->webhooks, $this->notificationDeliveries,
             ];
             $this->pdo->beginTransaction();
@@ -14825,6 +15053,762 @@ SQL);
         if ($existing['feature_id'] !== null) {
             $this->log('feature', $existing['feature_id'], 'update', 'Deleted irrigation zone ' . $existing['name'] . '.');
         }
+    }
+
+    /* --------------------------- area sections --------------------------- */
+
+    private function sectionPoints(float $lat, float $lng, float $width, float $height, float $rotation): array
+    {
+        $angle = deg2rad($rotation);
+        $cos = cos($angle);
+        $sin = sin($angle);
+        $metresLng = 111320 * max(0.01, cos(deg2rad($lat)));
+        $corners = [[-$width / 2, -$height / 2], [$width / 2, -$height / 2], [$width / 2, $height / 2], [-$width / 2, $height / 2]];
+        $points = [];
+        foreach ($corners as [$x, $y]) {
+            $east = $x * $cos - $y * $sin;
+            $north = $x * $sin + $y * $cos;
+            $points[] = [round($lat + $north / 110574, 7), round($lng + $east / $metresLng, 7)];
+        }
+        return $points;
+    }
+
+    private function sectionOut(array $row): array
+    {
+        $lat = (float) $row['lat'];
+        $lng = (float) $row['lng'];
+        $width = (float) $row['width_m'];
+        $height = (float) $row['height_m'];
+        $rotation = (float) $row['rotation_deg'];
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'feature_id' => (int) $row['feature_id'],
+            'feature_name' => (string) ($row['feature_name'] ?? ''),
+            'name' => (string) $row['name'],
+            'section_type' => (string) $row['section_type'],
+            'severity' => (int) $row['severity'],
+            'lat' => $lat,
+            'lng' => $lng,
+            'width_m' => $width,
+            'height_m' => $height,
+            'rotation_deg' => $rotation,
+            'notes' => (string) $row['notes'],
+            'points' => $this->sectionPoints($lat, $lng, $width, $height, $rotation),
+            'version' => (int) $row['version'],
+            'created_at' => (string) $row['created_at'],
+            'updated_at' => (string) $row['updated_at'],
+        ];
+    }
+
+    public function areaSections(?int $featureId = null): array
+    {
+        $sql = "SELECT s.*, f.name AS feature_name FROM `{$this->areaSections}` s
+                INNER JOIN `{$this->features}` f ON f.id = s.feature_id AND f.farm_id = s.farm_id AND f.deleted_at IS NULL
+                WHERE s.farm_id = ?";
+        $values = [$this->farmId];
+        if ($featureId !== null) {
+            $sql .= ' AND s.feature_id = ?';
+            $values[] = $featureId;
+        }
+        $sql .= ' ORDER BY s.feature_id, s.id';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($values);
+        return array_map(fn (array $row): array => $this->sectionOut($row), $stmt->fetchAll());
+    }
+
+    private function sectionById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT s.*, f.name AS feature_name FROM `{$this->areaSections}` s
+             LEFT JOIN `{$this->features}` f ON f.id = s.feature_id AND f.farm_id = s.farm_id
+             WHERE s.id = ? AND s.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Area section not found.');
+        }
+        return $this->sectionOut($row);
+    }
+
+    private function sectionInput(array $body, ?array $existing = null): array
+    {
+        $pick = static fn (string $key) => array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+        $featureId = (int) $pick('feature_id');
+        $feature = $featureId > 0 ? $this->feature($featureId) : null;
+        if (!$feature || ($feature['geometry_type'] ?? 'polygon') === 'line') {
+            throw new FarmStoreError(400, 'Choose an area for this section.');
+        }
+        if (in_array((string) ($feature['category'] ?? ''), ['tree', 'building', 'road'], true)) {
+            throw new FarmStoreError(400, 'Choose a pasture, crop, garden or other open area for this section.');
+        }
+        $name = mb_substr(trim((string) $pick('name')), 0, 120);
+        $type = strtolower(trim((string) $pick('section_type')));
+        if (!in_array($type, self::SECTION_TYPES, true)) {
+            throw new FarmStoreError(400, 'Choose pest, bad soil or problem weed for the section type.');
+        }
+        $severity = (int) $pick('severity');
+        if ($severity < 1 || $severity > 5) {
+            throw new FarmStoreError(400, 'Choose a section grade from 1 to 5.');
+        }
+        $lat = filter_var($pick('lat'), FILTER_VALIDATE_FLOAT);
+        $lng = filter_var($pick('lng'), FILTER_VALIDATE_FLOAT);
+        if ($lat === false || $lng === false || abs($lat) > 85 || abs($lng) > 180) {
+            throw new FarmStoreError(400, 'Choose a place on the map inside the area.');
+        }
+        $width = filter_var($pick('width_m'), FILTER_VALIDATE_FLOAT);
+        $height = filter_var($pick('height_m'), FILTER_VALIDATE_FLOAT);
+        if ($width === false || $height === false || $width < 0.5 || $height < 0.5 || $width > 5000 || $height > 5000) {
+            throw new FarmStoreError(400, 'Enter a section width and height from 0.5 to 5000 metres.');
+        }
+        $rotation = filter_var($pick('rotation_deg') === null || $pick('rotation_deg') === '' ? 0 : $pick('rotation_deg'), FILTER_VALIDATE_FLOAT);
+        if ($rotation === false || $rotation < -360 || $rotation > 360) {
+            throw new FarmStoreError(400, 'Enter a rotation from -360 to 360 degrees.');
+        }
+        if (!point_in_polygon((float) $lat, (float) $lng, $feature['points'])) {
+            throw new FarmStoreError(400, 'Place the section inside the selected area.');
+        }
+        $points = $this->sectionPoints((float) $lat, (float) $lng, (float) $width, (float) $height, (float) $rotation);
+        foreach ($points as $point) {
+            if (!point_in_polygon((float) $point[0], (float) $point[1], $feature['points'])) {
+                throw new FarmStoreError(400, 'Keep the whole section inside the area. Make it smaller or move it from the edge.');
+            }
+        }
+        return [
+            'feature_id' => $featureId,
+            'name' => $name,
+            'section_type' => $type,
+            'severity' => $severity,
+            'lat' => round((float) $lat, 7),
+            'lng' => round((float) $lng, 7),
+            'width_m' => round((float) $width, 2),
+            'height_m' => round((float) $height, 2),
+            'rotation_deg' => round((float) $rotation, 1),
+            'notes' => mb_substr(trim((string) $pick('notes')), 0, 500),
+        ];
+    }
+
+    public function createAreaSection(array $body): array
+    {
+        $data = $this->sectionInput($body);
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->areaSections}` (farm_id, feature_id, name, section_type, severity, lat, lng, width_m, height_m, rotation_deg, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $data['feature_id'], $data['name'], $data['section_type'], $data['severity'],
+            $data['lat'], $data['lng'], $data['width_m'], $data['height_m'], $data['rotation_deg'], $data['notes'],
+        ]);
+        $created = $this->sectionById((int) $this->pdo->lastInsertId());
+        $this->log('feature', $data['feature_id'], 'update', 'Added monitoring section ' . ($data['name'] ?: ucfirst(str_replace('_', ' ', $data['section_type']))) . '.');
+        return $created;
+    }
+
+    public function updateAreaSection(int $id, array $body): array
+    {
+        $existing = $this->sectionById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->sectionInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->areaSections}` SET feature_id = ?, name = ?, section_type = ?, severity = ?, lat = ?, lng = ?,
+             width_m = ?, height_m = ?, rotation_deg = ?, notes = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['feature_id'], $data['name'], $data['section_type'], $data['severity'], $data['lat'], $data['lng'],
+            $data['width_m'], $data['height_m'], $data['rotation_deg'], $data['notes'], $id, $this->farmId,
+        ]);
+        $updated = $this->sectionById($id);
+        $this->log('feature', $data['feature_id'], 'update', 'Changed monitoring section ' . ($data['name'] ?: ucfirst(str_replace('_', ' ', $data['section_type']))) . '.');
+        return $updated;
+    }
+
+    public function deleteAreaSection(int $id): void
+    {
+        $existing = $this->sectionById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->areaSections}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('feature', $existing['feature_id'], 'update', 'Deleted monitoring section ' . ($existing['name'] ?: ucfirst(str_replace('_', ' ', $existing['section_type']))) . '.');
+    }
+
+    /* ------------------------------ soil tests ------------------------------ */
+
+    public function soilTests(?int $featureId = null): array
+    {
+        $sql = "SELECT t.*, f.name AS feature_name FROM `{$this->soilTests}` t
+                LEFT JOIN `{$this->features}` f ON f.id = t.feature_id AND f.farm_id = t.farm_id
+                WHERE t.farm_id = ? AND (t.feature_id IS NULL OR (f.id IS NOT NULL AND f.deleted_at IS NULL))";
+        $values = [$this->farmId];
+        if ($featureId !== null) {
+            $sql .= ' AND t.feature_id = ?';
+            $values[] = $featureId;
+        }
+        $sql .= ' ORDER BY (t.sampled_on IS NULL), t.sampled_on DESC, t.id DESC';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($values);
+        $rows = $stmt->fetchAll();
+        $depths = [];
+        $depthStmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->soilDepths}` WHERE farm_id = ? ORDER BY test_id, sort_order, depth_from_cm, id"
+        );
+        $depthStmt->execute([$this->farmId]);
+        foreach ($depthStmt->fetchAll() as $depth) {
+            $depths[(int) $depth['test_id']][] = $this->soilDepthOut($depth);
+        }
+        return array_map(function (array $row) use ($depths): array {
+            $out = $this->soilTestOut($row);
+            $out['depths'] = $depths[$out['id']] ?? [];
+            return $out;
+        }, $rows);
+    }
+
+    private function soilDepthOut(array $row): array
+    {
+        $number = static fn (mixed $value): ?float => $value === null ? null : (float) $value;
+        return [
+            'id' => (int) $row['id'],
+            'test_id' => (int) $row['test_id'],
+            'depth_from_cm' => (int) $row['depth_from_cm'],
+            'depth_to_cm' => (int) $row['depth_to_cm'],
+            'ph' => $number($row['ph']),
+            'organic_carbon_pct' => $number($row['organic_carbon_pct']),
+            'nitrogen' => $number($row['nitrogen']),
+            'phosphorus' => $number($row['phosphorus']),
+            'potassium' => $number($row['potassium']),
+            'sulfur' => $number($row['sulfur']),
+            'calcium' => $number($row['calcium']),
+            'magnesium' => $number($row['magnesium']),
+            'lime_requirement_t_ha' => $number($row['lime_requirement_t_ha']),
+            'note' => (string) $row['note'],
+            'sort_order' => (int) $row['sort_order'],
+        ];
+    }
+
+    private function soilTestOut(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'feature_id' => $row['feature_id'] === null ? null : (int) $row['feature_id'],
+            'feature_name' => (string) ($row['feature_name'] ?? ''),
+            'lab_name' => (string) $row['lab_name'],
+            'sample_ref' => (string) $row['sample_ref'],
+            'sampled_on' => $row['sampled_on'] === null ? null : (string) $row['sampled_on'],
+            'received_on' => $row['received_on'] === null ? null : (string) $row['received_on'],
+            'notes' => (string) $row['notes'],
+            'version' => (int) $row['version'],
+            'created_at' => (string) $row['created_at'],
+            'updated_at' => (string) $row['updated_at'],
+        ];
+    }
+
+    private function soilTestById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT t.*, f.name AS feature_name FROM `{$this->soilTests}` t
+             LEFT JOIN `{$this->features}` f ON f.id = t.feature_id AND f.farm_id = t.farm_id
+             WHERE t.id = ? AND t.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Soil test not found.');
+        }
+        $out = $this->soilTestOut($row);
+        $depthStmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->soilDepths}` WHERE test_id = ? AND farm_id = ? ORDER BY sort_order, depth_from_cm, id"
+        );
+        $depthStmt->execute([$id, $this->farmId]);
+        $out['depths'] = array_map(fn (array $depth): array => $this->soilDepthOut($depth), $depthStmt->fetchAll());
+        return $out;
+    }
+
+    private function soilTestInput(array $body, ?array $existing = null): array
+    {
+        $pick = static fn (string $key) => array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+        $featureId = null;
+        $featureRaw = $pick('feature_id');
+        if ($featureRaw !== null && $featureRaw !== '') {
+            $feature = is_numeric($featureRaw) ? $this->feature((int) $featureRaw) : null;
+            if (!$feature || ($feature['geometry_type'] ?? 'polygon') === 'line') {
+                throw new FarmStoreError(400, 'Choose an area for this soil test.');
+            }
+            $featureId = (int) $featureRaw;
+        }
+        $labName = mb_substr(trim((string) $pick('lab_name')), 0, 120);
+        if ($labName === '') {
+            throw new FarmStoreError(400, 'Add the lab name.');
+        }
+        $depthsRaw = array_key_exists('depths', $body) ? $body['depths'] : null;
+        if (!is_array($depthsRaw) || count($depthsRaw) < 1) {
+            throw new FarmStoreError(400, 'Add at least one depth row to the soil test.');
+        }
+        if (count($depthsRaw) > 20) {
+            throw new FarmStoreError(400, 'A soil test can have 20 depth rows or fewer.');
+        }
+        $number = static function (mixed $value, float $min, float $max, string $message): ?float {
+            if ($value === null || $value === '') {
+                return null;
+            }
+            if (!is_numeric($value) || (float) $value < $min || (float) $value > $max) {
+                throw new FarmStoreError(400, $message);
+            }
+            return (float) $value;
+        };
+        $depths = [];
+        foreach (array_values($depthsRaw) as $index => $row) {
+            if (!is_array($row)) {
+                throw new FarmStoreError(400, 'Each depth row must have depths and results.');
+            }
+            $from = $number($row['depth_from_cm'] ?? null, 0, 500, 'Enter a depth start from 0 to 500 cm.');
+            $to = $number($row['depth_to_cm'] ?? null, 0, 500, 'Enter a depth end from 0 to 500 cm.');
+            if ($from === null || $to === null || $to <= $from) {
+                throw new FarmStoreError(400, 'Each depth row needs an end deeper than its start.');
+            }
+            $depths[] = [
+                'depth_from_cm' => (int) round($from),
+                'depth_to_cm' => (int) round($to),
+                'ph' => $number($row['ph'] ?? null, 0, 14, 'Enter a pH from 0 to 14.'),
+                'organic_carbon_pct' => $number($row['organic_carbon_pct'] ?? null, 0, 100, 'Enter organic carbon from 0 to 100 percent.'),
+                'nitrogen' => $number($row['nitrogen'] ?? null, 0, 100000, 'Enter nitrogen from 0 to 100000.'),
+                'phosphorus' => $number($row['phosphorus'] ?? null, 0, 100000, 'Enter phosphorus from 0 to 100000.'),
+                'potassium' => $number($row['potassium'] ?? null, 0, 100000, 'Enter potassium from 0 to 100000.'),
+                'sulfur' => $number($row['sulfur'] ?? null, 0, 100000, 'Enter sulfur from 0 to 100000.'),
+                'calcium' => $number($row['calcium'] ?? null, 0, 100000, 'Enter calcium from 0 to 100000.'),
+                'magnesium' => $number($row['magnesium'] ?? null, 0, 100000, 'Enter magnesium from 0 to 100000.'),
+                'lime_requirement_t_ha' => $number($row['lime_requirement_t_ha'] ?? null, 0, 100, 'Enter lime requirement from 0 to 100 t/ha.'),
+                'note' => mb_substr(trim((string) ($row['note'] ?? '')), 0, 240),
+                'sort_order' => $index,
+            ];
+        }
+        usort($depths, static fn (array $a, array $b): int => [$a['depth_from_cm'], $a['depth_to_cm']] <=> [$b['depth_from_cm'], $b['depth_to_cm']]);
+        foreach ($depths as $index => &$depthRow) {
+            $depthRow['sort_order'] = $index;
+        }
+        unset($depthRow);
+        $sampled = $this->dateField($body, 'sampled_on', $existing);
+        $received = $this->dateField($body, 'received_on', $existing);
+        return [
+            'feature_id' => $featureId,
+            'lab_name' => $labName,
+            'sample_ref' => mb_substr(trim((string) $pick('sample_ref')), 0, 80),
+            'sampled_on' => $sampled,
+            'received_on' => $received,
+            'notes' => mb_substr(trim((string) $pick('notes')), 0, 500),
+            'depths' => $depths,
+        ];
+    }
+
+    private function insertSoilDepths(int $testId, array $depths): void
+    {
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->soilDepths}` (farm_id, test_id, depth_from_cm, depth_to_cm, ph, organic_carbon_pct, nitrogen, phosphorus, potassium, sulfur, calcium, magnesium, lime_requirement_t_ha, note, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        foreach ($depths as $depth) {
+            $stmt->execute([
+                $this->farmId, $testId, $depth['depth_from_cm'], $depth['depth_to_cm'], $depth['ph'],
+                $depth['organic_carbon_pct'], $depth['nitrogen'], $depth['phosphorus'], $depth['potassium'],
+                $depth['sulfur'], $depth['calcium'], $depth['magnesium'], $depth['lime_requirement_t_ha'],
+                $depth['note'], $depth['sort_order'],
+            ]);
+        }
+    }
+
+    public function createSoilTest(array $body): array
+    {
+        $data = $this->soilTestInput($body);
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $stmt = $this->pdo->prepare(
+                "INSERT INTO `{$this->soilTests}` (farm_id, feature_id, lab_name, sample_ref, sampled_on, received_on, notes) VALUES (?, ?, ?, ?, ?, ?, ?)"
+            );
+            $stmt->execute([
+                $this->farmId, $data['feature_id'], $data['lab_name'], $data['sample_ref'],
+                $data['sampled_on'], $data['received_on'], $data['notes'],
+            ]);
+            $id = (int) $this->pdo->lastInsertId();
+            $this->insertSoilDepths($id, $data['depths']);
+            if ($ownTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $error) {
+            if ($ownTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        $this->log('farm', $this->farmId, 'create', 'Added soil test ' . $data['lab_name'] . '.');
+        return $this->soilTestById($id);
+    }
+
+    public function updateSoilTest(int $id, array $body): array
+    {
+        $existing = $this->soilTestById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->soilTestInput($body, $existing);
+        $this->pdo->beginTransaction();
+        try {
+            $stmt = $this->pdo->prepare(
+                "UPDATE `{$this->soilTests}` SET feature_id = ?, lab_name = ?, sample_ref = ?, sampled_on = ?, received_on = ?, notes = ?, version = version + 1
+                 WHERE id = ? AND farm_id = ?"
+            );
+            $stmt->execute([
+                $data['feature_id'], $data['lab_name'], $data['sample_ref'], $data['sampled_on'],
+                $data['received_on'], $data['notes'], $id, $this->farmId,
+            ]);
+            $delete = $this->pdo->prepare("DELETE FROM `{$this->soilDepths}` WHERE test_id = ? AND farm_id = ?");
+            $delete->execute([$id, $this->farmId]);
+            $this->insertSoilDepths($id, $data['depths']);
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        $this->log('farm', $this->farmId, 'update', 'Changed soil test ' . $data['lab_name'] . '.');
+        return $this->soilTestById($id);
+    }
+
+    public function deleteSoilTest(int $id): void
+    {
+        $existing = $this->soilTestById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->soilDepths}` WHERE test_id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->soilTests}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('farm', $this->farmId, 'delete', 'Removed soil test ' . $existing['lab_name'] . '.');
+    }
+
+    /* -------------------------- soil applications -------------------------- */
+
+    public function soilApplications(?int $featureId = null): array
+    {
+        $sql = "SELECT a.*, f.name AS feature_name FROM `{$this->soilApplications}` a
+                INNER JOIN `{$this->features}` f ON f.id = a.feature_id AND f.farm_id = a.farm_id AND f.deleted_at IS NULL
+                WHERE a.farm_id = ?";
+        $values = [$this->farmId];
+        if ($featureId !== null) {
+            $sql .= ' AND a.feature_id = ?';
+            $values[] = $featureId;
+        }
+        $sql .= ' ORDER BY (a.applied_on IS NULL), a.applied_on DESC, a.id DESC';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($values);
+        return array_map(fn (array $row): array => $this->soilApplicationOut($row), $stmt->fetchAll());
+    }
+
+    private function soilApplicationOut(array $row): array
+    {
+        $number = static fn (mixed $value): ?float => $value === null ? null : (float) $value;
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'feature_id' => $row['feature_id'] === null ? null : (int) $row['feature_id'],
+            'feature_name' => (string) ($row['feature_name'] ?? ''),
+            'applied_on' => $row['applied_on'] === null ? null : (string) $row['applied_on'],
+            'kind' => (string) $row['kind'],
+            'product' => (string) $row['product'],
+            'quantity' => (float) $row['quantity'],
+            'unit' => (string) $row['unit'],
+            'n_pct' => $number($row['n_pct']),
+            'p_pct' => $number($row['p_pct']),
+            'k_pct' => $number($row['k_pct']),
+            's_pct' => $number($row['s_pct']),
+            'lime_equivalent_pct' => $number($row['lime_equivalent_pct']),
+            'notes' => (string) $row['notes'],
+            'version' => (int) $row['version'],
+            'created_at' => (string) $row['created_at'],
+            'updated_at' => (string) $row['updated_at'],
+        ];
+    }
+
+    private function soilApplicationById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT a.*, f.name AS feature_name FROM `{$this->soilApplications}` a
+             LEFT JOIN `{$this->features}` f ON f.id = a.feature_id AND f.farm_id = a.farm_id
+             WHERE a.id = ? AND a.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            throw new FarmStoreError(404, 'Soil application not found.');
+        }
+        return $this->soilApplicationOut($row);
+    }
+
+    private function soilApplicationInput(array $body, ?array $existing = null): array
+    {
+        $pick = static fn (string $key) => array_key_exists($key, $body) ? $body[$key] : ($existing[$key] ?? null);
+        $feature = is_numeric($pick('feature_id')) ? $this->feature((int) $pick('feature_id')) : null;
+        if (!$feature || ($feature['geometry_type'] ?? 'polygon') === 'line') {
+            throw new FarmStoreError(400, 'Choose the area for this application.');
+        }
+        $kind = strtolower(trim((string) $pick('kind')));
+        if (!in_array($kind, self::SOIL_APPLICATION_KINDS, true)) {
+            throw new FarmStoreError(400, 'Choose lime or fertiliser for the application.');
+        }
+        $product = mb_substr(trim((string) $pick('product')), 0, 120);
+        if ($product === '') {
+            throw new FarmStoreError(400, 'Add the lime or fertiliser product name.');
+        }
+        $quantity = filter_var($pick('quantity'), FILTER_VALIDATE_FLOAT);
+        if ($quantity === false || $quantity <= 0 || $quantity > 1000000000) {
+            throw new FarmStoreError(400, 'Enter a quantity greater than 0.');
+        }
+        $unit = trim((string) $pick('unit'));
+        if (!in_array($unit, self::SOIL_APPLICATION_UNITS, true)) {
+            throw new FarmStoreError(400, 'Choose kg, t, L or g for the quantity unit.');
+        }
+        $appliedOn = $this->dateField($body, 'applied_on', $existing);
+        if ($appliedOn === null) {
+            throw new FarmStoreError(400, 'Choose the application date.');
+        }
+        $pct = static function (mixed $value, string $message): ?float {
+            if ($value === null || $value === '') {
+                return null;
+            }
+            if (!is_numeric($value) || (float) $value < 0 || (float) $value > 100) {
+                throw new FarmStoreError(400, $message);
+            }
+            return round((float) $value, 2);
+        };
+        return [
+            'feature_id' => (int) $feature['id'],
+            'applied_on' => $appliedOn,
+            'kind' => $kind,
+            'product' => $product,
+            'quantity' => round((float) $quantity, 3),
+            'unit' => $unit,
+            'n_pct' => $pct($pick('n_pct'), 'Enter nitrogen percent from 0 to 100.'),
+            'p_pct' => $pct($pick('p_pct'), 'Enter phosphorus percent from 0 to 100.'),
+            'k_pct' => $pct($pick('k_pct'), 'Enter potassium percent from 0 to 100.'),
+            's_pct' => $pct($pick('s_pct'), 'Enter sulfur percent from 0 to 100.'),
+            'lime_equivalent_pct' => $pct($pick('lime_equivalent_pct'), 'Enter lime equivalent percent from 0 to 100.'),
+            'notes' => mb_substr(trim((string) $pick('notes')), 0, 500),
+        ];
+    }
+
+    public function createSoilApplication(array $body): array
+    {
+        $data = $this->soilApplicationInput($body);
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->soilApplications}` (farm_id, feature_id, applied_on, kind, product, quantity, unit, n_pct, p_pct, k_pct, s_pct, lime_equivalent_pct, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $data['feature_id'], $data['applied_on'], $data['kind'], $data['product'],
+            $data['quantity'], $data['unit'], $data['n_pct'], $data['p_pct'], $data['k_pct'], $data['s_pct'],
+            $data['lime_equivalent_pct'], $data['notes'],
+        ]);
+        $created = $this->soilApplicationById((int) $this->pdo->lastInsertId());
+        $this->log('feature', $data['feature_id'], 'update', 'Added ' . $data['kind'] . ' application ' . $data['product'] . '.');
+        return $created;
+    }
+
+    public function updateSoilApplication(int $id, array $body): array
+    {
+        $existing = $this->soilApplicationById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->soilApplicationInput($body, $existing);
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->soilApplications}` SET feature_id = ?, applied_on = ?, kind = ?, product = ?, quantity = ?, unit = ?, n_pct = ?, p_pct = ?, k_pct = ?, s_pct = ?, lime_equivalent_pct = ?, notes = ?, version = version + 1
+             WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['feature_id'], $data['applied_on'], $data['kind'], $data['product'], $data['quantity'], $data['unit'],
+            $data['n_pct'], $data['p_pct'], $data['k_pct'], $data['s_pct'], $data['lime_equivalent_pct'], $data['notes'],
+            $id, $this->farmId,
+        ]);
+        $this->log('feature', $data['feature_id'], 'update', 'Changed ' . $data['kind'] . ' application ' . $data['product'] . '.');
+        return $this->soilApplicationById($id);
+    }
+
+    public function deleteSoilApplication(int $id): void
+    {
+        $existing = $this->soilApplicationById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->soilApplications}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('feature', (int) $existing['feature_id'], 'update', 'Deleted ' . $existing['kind'] . ' application ' . $existing['product'] . '.');
+    }
+
+    /** Lime and nutrient balances by area, plus harvest yield and input rows by year. */
+    public function soilNutritionSummary(): array
+    {
+        $areas = array_values(array_filter($this->features(), static fn (array $feature): bool => ($feature['geometry_type'] ?? 'polygon') !== 'line'));
+        $areaById = [];
+        $balances = [];
+        foreach ($areas as $area) {
+            $id = (int) $area['id'];
+            $areaById[$id] = $area;
+            $balances[$id] = [
+                'feature_id' => $id,
+                'feature_name' => (string) $area['name'],
+                'area_ha' => round(((float) ($area['area_sqm'] ?? 0)) / 10000, 4),
+                'lime_recommended_t' => 0.0,
+                'lime_applied_t' => 0.0,
+                'lime_equivalent_t' => 0.0,
+                'lime_balance_t' => 0.0,
+                'fertiliser_kg' => 0.0,
+                'lime_kg' => 0.0,
+                'total_input_kg' => 0.0,
+                'n_kg' => 0.0,
+                'p_kg' => 0.0,
+                'k_kg' => 0.0,
+                's_kg' => 0.0,
+            ];
+        }
+        $latestTest = [];
+        foreach ($this->soilTests() as $test) {
+            $areaId = (int) ($test['feature_id'] ?? 0);
+            if ($areaId <= 0 || isset($latestTest[$areaId])) {
+                continue;
+            }
+            $latestTest[$areaId] = $test;
+        }
+        foreach ($latestTest as $areaId => $test) {
+            if (!isset($balances[$areaId])) {
+                continue;
+            }
+            $depths = $test['depths'] ?? [];
+            usort($depths, static fn (array $a, array $b): int => $a['depth_from_cm'] <=> $b['depth_from_cm']);
+            $limeRate = null;
+            foreach ($depths as $depth) {
+                if ($depth['lime_requirement_t_ha'] !== null) {
+                    $limeRate = (float) $depth['lime_requirement_t_ha'];
+                    break;
+                }
+            }
+            if ($limeRate !== null) {
+                $balances[$areaId]['lime_recommended_t'] = round($limeRate * $balances[$areaId]['area_ha'], 3);
+                $balances[$areaId]['lime_balance_t'] = $balances[$areaId]['lime_recommended_t'];
+            }
+        }
+        $yearRows = [];
+        $unitToKg = static function (string $unit): float {
+            return match ($unit) {
+                't' => 1000.0,
+                'g' => 0.001,
+                default => 1.0,
+            };
+        };
+        foreach ($this->soilApplications() as $app) {
+            $areaId = (int) ($app['feature_id'] ?? 0);
+            if (!isset($balances[$areaId])) {
+                continue;
+            }
+            $kg = (float) $app['quantity'] * $unitToKg((string) $app['unit']);
+            if ($app['kind'] === 'lime') {
+                $eqPct = $app['lime_equivalent_pct'] === null ? 100.0 : (float) $app['lime_equivalent_pct'];
+                $balances[$areaId]['lime_kg'] += $kg;
+                $balances[$areaId]['lime_applied_t'] += $kg / 1000;
+                $balances[$areaId]['lime_equivalent_t'] += ($kg * $eqPct / 100) / 1000;
+            } else {
+                $balances[$areaId]['fertiliser_kg'] += $kg;
+            }
+            $balances[$areaId]['total_input_kg'] += $kg;
+            foreach (['n', 'p', 'k', 's'] as $nutrient) {
+                $pct = (float) ($app[$nutrient . '_pct'] ?? 0);
+                $balances[$areaId][$nutrient . '_kg'] += $kg * $pct / 100;
+            }
+            $year = substr((string) ($app['applied_on'] ?? ''), 0, 4);
+            if ($year === '') {
+                continue;
+            }
+            $key = $areaId . ':' . $year;
+            if (!isset($yearRows[$key])) {
+                $yearRows[$key] = [
+                    'feature_id' => $areaId, 'feature_name' => (string) $areaById[$areaId]['name'], 'year' => $year,
+                    'yield_total' => 0.0, 'yield_unit' => '', 'yield_summary' => '', 'yield_by_unit' => [], 'harvest_count' => 0,
+                    'input_kg' => 0.0, 'fertiliser_kg' => 0.0, 'lime_t' => 0.0,
+                    'n_kg' => 0.0, 'p_kg' => 0.0, 'k_kg' => 0.0, 's_kg' => 0.0,
+                ];
+            }
+            $yearRows[$key]['input_kg'] += $kg;
+            if ($app['kind'] === 'lime') {
+                $eqPct = $app['lime_equivalent_pct'] === null ? 100.0 : (float) $app['lime_equivalent_pct'];
+                $yearRows[$key]['lime_t'] += ($kg * $eqPct / 100) / 1000;
+            } else {
+                $yearRows[$key]['fertiliser_kg'] += $kg;
+            }
+            foreach (['n', 'p', 'k', 's'] as $nutrient) {
+                $pct = (float) ($app[$nutrient . '_pct'] ?? 0);
+                $yearRows[$key][$nutrient . '_kg'] += $kg * $pct / 100;
+            }
+        }
+        foreach ($balances as &$balance) {
+            $balance['lime_balance_t'] = round($balance['lime_recommended_t'] - $balance['lime_equivalent_t'], 3);
+            foreach (['lime_recommended_t', 'lime_applied_t', 'lime_equivalent_t', 'fertiliser_kg', 'lime_kg', 'total_input_kg', 'n_kg', 'p_kg', 'k_kg', 's_kg'] as $field) {
+                $balance[$field] = round($balance[$field], 3);
+            }
+        }
+        unset($balance);
+        $recordStmt = $this->pdo->prepare(
+            "SELECT feature_id, record_date, yield_amount, yield_unit FROM `{$this->records}`
+             WHERE farm_id = ? AND deleted_at IS NULL AND kind = 'harvest' AND record_date IS NOT NULL"
+        );
+        $recordStmt->execute([$this->farmId]);
+        foreach ($recordStmt->fetchAll() as $record) {
+            $areaId = (int) $record['feature_id'];
+            $year = substr((string) $record['record_date'], 0, 4);
+            if (!isset($areaById[$areaId]) || $year === '') {
+                continue;
+            }
+            $key = $areaId . ':' . $year;
+            if (!isset($yearRows[$key])) {
+                $yearRows[$key] = [
+                    'feature_id' => $areaId, 'feature_name' => (string) $areaById[$areaId]['name'], 'year' => $year,
+                    'yield_total' => 0.0, 'yield_unit' => '', 'yield_summary' => '', 'yield_by_unit' => [], 'harvest_count' => 0,
+                    'input_kg' => 0.0, 'fertiliser_kg' => 0.0, 'lime_t' => 0.0,
+                    'n_kg' => 0.0, 'p_kg' => 0.0, 'k_kg' => 0.0, 's_kg' => 0.0,
+                ];
+            }
+            if ($record['yield_amount'] !== null) {
+                $unit = trim((string) $record['yield_unit']);
+                $unit = $unit !== '' ? $unit : 'kg';
+                $yearRows[$key]['yield_by_unit'][$unit] = ($yearRows[$key]['yield_by_unit'][$unit] ?? 0.0)
+                    + (float) $record['yield_amount'];
+            }
+            $yearRows[$key]['harvest_count'] += 1;
+        }
+        $yieldInputs = [];
+        foreach ($yearRows as $row) {
+            $units = $row['yield_by_unit'];
+            $row['yield_by_unit'] = [];
+            if (count($units) === 1) {
+                $unit = (string) array_key_first($units);
+                $row['yield_total'] = round((float) $units[$unit], 2);
+                $row['yield_unit'] = $unit;
+                $row['yield_summary'] = rtrim(rtrim(number_format((float) $units[$unit], 2, '.', ''), '0'), '.') . ' ' . $unit;
+            } elseif (count($units) > 1) {
+                $row['yield_total'] = null;
+                $row['yield_unit'] = '';
+                $parts = [];
+                foreach ($units as $unit => $amount) {
+                    $parts[] = rtrim(rtrim(number_format((float) $amount, 2, '.', ''), '0'), '.') . ' ' . $unit;
+                }
+                $row['yield_summary'] = implode(' + ', $parts);
+            } else {
+                $row['yield_total'] = 0.0;
+                $row['yield_unit'] = '';
+                $row['yield_summary'] = '';
+            }
+            foreach (['input_kg', 'fertiliser_kg', 'lime_t', 'n_kg', 'p_kg', 'k_kg', 's_kg'] as $field) {
+                $row[$field] = round($row[$field], 3);
+            }
+            $row['yield_per_input'] = $row['yield_total'] !== null && $row['input_kg'] > 0
+                ? round((float) $row['yield_total'] / $row['input_kg'], 4) : null;
+            $row['yield_per_n'] = $row['yield_total'] !== null && $row['n_kg'] > 0
+                ? round((float) $row['yield_total'] / $row['n_kg'], 4) : null;
+            $yieldInputs[] = $row;
+        }
+        usort($yieldInputs, static fn (array $a, array $b): int => [$a['feature_name'], $a['year']] <=> [$b['feature_name'], $b['year']]);
+        return ['balances' => array_values($balances), 'yield_inputs' => $yieldInputs];
     }
 }
 

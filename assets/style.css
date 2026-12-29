@@ -6037,3 +6037,52 @@ dialog.aurorabox[data-fe-modal="plant-card-settings-dialog"] .ab-panel.fe-ab-pan
 .fe-gate-inspection-table input[type="file"] {
   max-width: 8rem;
 }
+
+/* Soil and nutrition page. */
+.fe-soil-page { display: grid; gap: 14px; max-width: 1100px; }
+.fe-soil-block {
+  border: 1px solid var(--fe-line);
+  border-radius: 10px;
+  padding: 12px 14px 14px;
+  background: var(--fe-panel);
+}
+.fe-soil-block .fe-block-head h3 { margin: 0; }
+.fe-soil-test-row { display: grid; gap: 6px; align-items: start; }
+.fe-soil-depths { width: 100%; overflow-x: auto; }
+.fe-soil-depth-table { min-width: 760px; }
+.fe-soil-depth-rows { display: grid; gap: 8px; max-height: 46vh; overflow-y: auto; }
+.fe-soil-depth-row {
+  border: 1px solid var(--fe-line);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--fe-panel-soft);
+}
+.fe-soil-depth-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 6px 8px;
+}
+.fe-soil-dialog { width: min(980px, calc(100vw - 32px)); max-width: min(980px, calc(100vw - 32px)); }
+
+/* Cross-hatched area monitoring sections. */
+.fe-section-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.fe-section-row {
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--fe-line);
+  border-radius: 8px;
+}
+.fe-section-row.is-selected { border-color: var(--fe-line-strong); background: var(--fe-panel-soft); }
+.fe-section-row .fe-gate-select { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; }
+.fe-section-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  border-radius: 3px;
+}
+.fe-section-meta { color: var(--fe-muted); font-size: 0.75rem; }
+.fe-section-new { margin-bottom: 6px; }
+.fe-section-form { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fe-line); display: grid; gap: 8px; }

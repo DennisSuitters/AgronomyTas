@@ -33,6 +33,8 @@ PHP_CHECKS=(
   live-schema-check
   followups-store-check
   gate-pest-followups-store-check
+  soil-sections-store-check
+  soil-api-check
   followups-api-check
   access-check
   auth-hardening-check
@@ -91,6 +93,8 @@ BROWSER_PAGES=(
   safety.html
   shape-followups.html
   shape-layout.html
+  soil-offline.html
+  soil-sections.html
   ten-followups.html
   toasts.html
   undo.html

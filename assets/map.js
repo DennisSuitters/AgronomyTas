@@ -23,6 +23,29 @@ import {
   isTreeFeature,
 } from './geo.js';
 
+export const SECTION_COLORS = ['#f4e285', '#f2c14e', '#ef9a3f', '#d95f2b', '#a51c1c'];
+export const SECTION_TYPE_LABELS = { pest: 'Pest', bad_soil: 'Bad soil', problem_weed: 'Problem weed' };
+
+export function sectionPointsFor(section) {
+  const lat = Number(section?.lat);
+  const lng = Number(section?.lng);
+  const width = Number(section?.width_m);
+  const height = Number(section?.height_m);
+  const rotation = Number(section?.rotation_deg) || 0;
+  if (![lat, lng, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+    return Array.isArray(section?.points) ? section.points : [];
+  }
+  const angle = rotation * Math.PI / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const metresLng = 111320 * Math.max(0.01, Math.cos(lat * Math.PI / 180));
+  const corners = [[-width / 2, -height / 2], [width / 2, -height / 2], [width / 2, height / 2], [-width / 2, height / 2]];
+  return corners.map(([x, y]) => [
+    Number((lat + (x * sin + y * cos) / 110574).toFixed(7)),
+    Number((lng + (x * cos - y * sin) / metresLng).toFixed(7)),
+  ]);
+}
+
 const TILE = 256;
 const MIN_ZOOM = 3;
 const MAX_ZOOM = 24;
@@ -34,6 +57,7 @@ const GATE_HANDLE_RADIUS = 7;
 const ROTATE_HANDLE_RADIUS = 10;
 const ROTATE_HANDLE_ARROW_RADIUS = 4.2;
 const ROTATE_HANDLE_GAP = 34;
+const SECTION_HANDLE_RADIUS = 6.5;
 const TREE_HANDLE_RADIUS = 10;
 const TREE_TOUCH_RADIUS = 24;
 const TREE_FOLIAGE_COLOR = '#4f8a4b';
@@ -233,6 +257,10 @@ export class MapEngine {
       bedPlants: {},
       // True when a click on a bed label can add or remove plantings.
       bedPlantsEditable: false,
+      areaSections: [],
+      selectedSectionId: null,
+      sectionPlacing: null,
+      sectionsEditable: false,
     mapIssues: [],
     };
     this.view = { lat: -37.654, lng: 144.754, zoom: 15 };
@@ -253,6 +281,7 @@ export class MapEngine {
     this.longPressStart = null;
     this.longPressShown = false;
     this.liveGeometry = null;
+    this.liveSection = null;
     this.editFeatureId = null;
     this.snapMark = null;
     this.guide = null;
@@ -416,6 +445,9 @@ export class MapEngine {
       this.state.selectedVertices = valid;
       this.state.selectedVertex = valid.length ? valid[valid.length - 1] : null;
     }
+    if (('selectedSectionId' in patch && Number(patch.selectedSectionId) !== Number(previous.selectedSectionId)) && !this.drag) {
+      this.liveSection = null;
+    }
     if (selectionChanged || featuresChanged) this.syncLiveGeometry();
     this.state.selectedVertices = this.state.selectedVertices.filter((index) => this.liveGeometry
       && index >= 0 && index < this.liveGeometry.length);
@@ -451,8 +483,8 @@ export class MapEngine {
 
   updateCursor() {
     if (this.marquee) this.canvas.style.cursor = 'crosshair';
-    else if (this.drag) this.canvas.style.cursor = this.drag.type === 'features' ? 'move' : 'grabbing';
-    else if (this.placing || this.gatePreview) this.canvas.style.cursor = 'crosshair';
+    else if (this.drag) this.canvas.style.cursor = ['features', 'section-move'].includes(this.drag.type) ? 'move' : 'grabbing';
+    else if (this.placing || this.gatePreview || this.state.sectionPlacing) this.canvas.style.cursor = 'crosshair';
     else if (this.drawMode() || this.rectMode() || this.measureMode() || this.state.shapeEditing) this.canvas.style.cursor = 'crosshair';
     else this.canvas.style.cursor = 'grab';
   }
@@ -934,6 +966,68 @@ export class MapEngine {
     return lineHit || areaHit;
   }
 
+  sectionAt(lat, lng) {
+    const sections = Array.isArray(this.state.areaSections) ? this.state.areaSections : [];
+    for (let index = sections.length - 1; index >= 0; index -= 1) {
+      const section = sections[index];
+      const points = sectionPointsFor(this.sectionDisplayGeometry(section));
+      if (points.length < 3) continue;
+      if (pointInPolygon(lat, lng, points)) return section;
+    }
+    return null;
+  }
+
+  /** The section record with live drag geometry applied, when it is the one in hand. */
+  sectionDisplayGeometry(section) {
+    if (this.liveSection && Number(this.liveSection.id) === Number(section.id)) {
+      return { ...section, ...this.liveSection };
+    }
+    return section;
+  }
+
+  /** The selected section when it can show edit handles, or null. */
+  selectedSection() {
+    if (!this.state.sectionsEditable || this.state.tool !== 'edit' || this.state.shapeEditing
+      || this.state.removingVertex || this.state.groupPick) return null;
+    if (this.placing || this.rect || this.measure.length || this.state.sectionPlacing) return null;
+    const id = Number(this.state.selectedSectionId);
+    if (!Number.isFinite(id)) return null;
+    const sections = Array.isArray(this.state.areaSections) ? this.state.areaSections : [];
+    return sections.find((row) => Number(row.id) === id) || null;
+  }
+
+  selectedSectionTarget() {
+    const section = this.selectedSection();
+    if (!section) return null;
+    const geometry = this.sectionDisplayGeometry(section);
+    const points = sectionPointsFor(geometry);
+    if (points.length < 3) return null;
+    return { section, geometry, points };
+  }
+
+  sectionCornerAt(x, y, touch = false) {
+    const target = this.selectedSectionTarget();
+    if (!target) return null;
+    const reach = touch ? 24 : 14;
+    let best = null;
+    target.points.forEach((point, index) => {
+      const screen = this.toScreen(point);
+      const distance = Math.hypot(screen.x - x, screen.y - y);
+      if (distance <= reach && (!best || distance < best.distance)) {
+        best = { index, x: screen.x, y: screen.y, distance };
+      }
+    });
+    return best ? { ...best, section: target.section, geometry: target.geometry, points: target.points } : null;
+  }
+
+  sectionRotateAt(x, y, touch = false) {
+    const target = this.selectedSectionTarget();
+    if (!target) return null;
+    const handle = this.rotateHandle(target.points);
+    if (Math.hypot(handle.x - x, handle.y - y) > (touch ? 26 : 16)) return null;
+    return { ...handle, section: target.section, geometry: target.geometry, points: target.points };
+  }
+
   animalAreaAt(lat, lng) {
     for (let index = this.state.features.length - 1; index >= 0; index -= 1) {
       const feature = this.state.features[index];
@@ -1370,6 +1464,7 @@ export class MapEngine {
       left: point.x - 10, top: point.y - 10, width: 20, height: 20,
     }));
     this.drawFeatures(ctx, animalDraws, markerRects);
+    this.drawSectionPreview(ctx);
     this.drawGuides(ctx);
     this.drawSnapMark(ctx);
     this.drawMarquee(ctx);
@@ -1962,6 +2057,8 @@ export class MapEngine {
       }
     }
 
+    this.drawAreaSections(ctx);
+
     // Markers go over the shapes, then the name labels go over the markers.
     // A label also moves clear of a marker, so the marker stays in view.
     this.drawAnimalMarkers(ctx, animalDraws);
@@ -2206,6 +2303,46 @@ export class MapEngine {
       ctx.stroke();
       ctx.restore();
     }
+
+    this.drawSectionHandles(ctx);
+  }
+
+  /** Corner resize handles and a rotation handle for the selected monitoring section. */
+  drawSectionHandles(ctx) {
+    const target = this.selectedSectionTarget();
+    if (!target) return;
+    const screenPoints = target.points.map((point) => this.toScreen(point));
+    ctx.save();
+    screenPoints.forEach((point) => {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, SECTION_HANDLE_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.vertexFill;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = this.palette.accent;
+      ctx.stroke();
+    });
+    const handle = this.rotateHandle(target.points);
+    ctx.beginPath();
+    ctx.moveTo(handle.centreScreen.x, handle.centreScreen.y);
+    ctx.lineTo(handle.x, handle.y);
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = this.palette.accent;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(handle.x, handle.y, ROTATE_HANDLE_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = this.palette.vertexFill;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = this.palette.accent;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(handle.x, handle.y, ROTATE_HANDLE_ARROW_RADIUS, -Math.PI * 0.75, Math.PI * 0.3);
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.restore();
   }
 
 
@@ -2225,7 +2362,8 @@ export class MapEngine {
   /** True while the map or an item moves, so labels do not sit over the map or item. */
   labelsHidden() {
     const drag = this.drag?.type;
-    return drag === 'pan' || drag === 'features' || drag === 'rotate' || drag === 'tree-resize' || this.zooming;
+    return drag === 'pan' || drag === 'features' || drag === 'rotate' || drag === 'tree-resize'
+      || drag === 'section-move' || drag === 'section-rotate' || drag === 'section-resize' || this.zooming;
   }
 
   /** Look once under the pointer. Draw only when the named item changes. */
@@ -2624,6 +2762,135 @@ export class MapEngine {
       ctx.lineWidth = 2.5;
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  /** Draw cross-hatched monitoring sections inside areas, graded from mild to severe. */
+  drawAreaSections(ctx) {
+    const sections = Array.isArray(this.state.areaSections) ? this.state.areaSections : [];
+    if (!sections.length) return;
+    for (const section of sections) {
+      const geometry = this.sectionDisplayGeometry(section);
+      const sectionPoints = sectionPointsFor(geometry);
+      if (sectionPoints.length < 3) continue;
+      const selected = Number(section.id) === Number(this.state.selectedSectionId);
+      const points = sectionPoints.map((point) => this.toScreen(point));
+      const xs = points.map((point) => point.x);
+      const ys = points.map((point) => point.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      if (maxX < -40 || maxY < -40 || minX > this.size.w + 40 || minY > this.size.h + 40) continue;
+      const color = SECTION_COLORS[Math.max(0, Math.min(4, (Number(section.severity) || 3) - 1))];
+      const trace = () => {
+        ctx.beginPath();
+        points.forEach((point, index) => {
+          if (index === 0) ctx.moveTo(point.x, point.y);
+          else ctx.lineTo(point.x, point.y);
+        });
+        ctx.closePath();
+      };
+      ctx.save();
+      trace();
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.clip();
+      const width = maxX - minX;
+      const height = maxY - minY;
+      const spacing = 9;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      for (let offset = -height; offset <= width + height + spacing; offset += spacing) {
+        ctx.moveTo(minX + offset, minY);
+        ctx.lineTo(minX + offset - height, maxY);
+        ctx.moveTo(minX + offset, maxY);
+        ctx.lineTo(minX + offset - height, minY);
+      }
+      ctx.stroke();
+      ctx.restore();
+      trace();
+      ctx.lineJoin = 'round';
+      if (selected) {
+        ctx.strokeStyle = this.palette.halo;
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        trace();
+        ctx.strokeStyle = this.palette.accent;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      if (selected || (width >= 42 && height >= 24)) {
+        const centre = polygonCentroid(sectionPoints);
+        const screen = this.toScreen(centre);
+        const label = `${geometry.name || SECTION_TYPE_LABELS[geometry.section_type] || 'Section'} · ${Number(geometry.severity) || 3}/5`;
+        ctx.save();
+        this.setFont(ctx, 600, 10.5);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const textWidth = ctx.measureText(label).width;
+        const boxWidth = textWidth + 12;
+        const boxHeight = 18;
+        const fitsInside = boxWidth <= width - 4 && boxHeight <= height - 4;
+        let boxX = screen.x - boxWidth / 2;
+        let boxY = screen.y - boxHeight / 2;
+        let leader = null;
+        if (!fitsInside) {
+          // A small section gets a full-width label above or below it, with a short leader line.
+          boxX = clamp(boxX, 4, Math.max(4, this.size.w - boxWidth - 4));
+          boxY = minY - boxHeight - 8;
+          if (boxY < 4) boxY = maxY + 8;
+          boxY = clamp(boxY, 4, Math.max(4, this.size.h - boxHeight - 4));
+          const anchorX = clamp(screen.x, boxX + 8, boxX + boxWidth - 8);
+          const anchorY = screen.y < boxY ? boxY : boxY + boxHeight;
+          leader = { x: anchorX, y: anchorY };
+        }
+        if (leader) {
+          ctx.beginPath();
+          ctx.moveTo(screen.x, screen.y);
+          ctx.lineTo(leader.x, leader.y);
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = 'rgba(17, 24, 39, 0.75)';
+          ctx.stroke();
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(17, 24, 39, 0.88)';
+        ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2);
+        ctx.restore();
+      }
+    }
+  }
+
+  /** A crosshair while the next map click places a monitoring section. */
+  drawSectionPreview(ctx) {
+    if (!this.state.sectionPlacing || !this.pointer) return;
+    const point = this.toScreen(this.pointer);
+    ctx.save();
+    ctx.strokeStyle = this.palette.halo;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = this.palette.accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
+    ctx.moveTo(point.x - 14, point.y);
+    ctx.lineTo(point.x + 14, point.y);
+    ctx.moveTo(point.x, point.y - 14);
+    ctx.lineTo(point.x, point.y + 14);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -3809,6 +4076,12 @@ export class MapEngine {
       return;
     }
 
+    if (this.state.sectionPlacing && event.button === 0) {
+      this.cancelLongPress();
+      this.cb.onPlaceSection?.(this.latLngAt(x, y));
+      return;
+    }
+
     if (event.button === 0 && !this.gatePreview && !this.placing
       && !this.state.shapeEditing
       && (this.openBedPlantingsAt(x, y) || this.openLabelPhotoAt(x, y))) {
@@ -3825,6 +4098,75 @@ export class MapEngine {
       if (issue) {
         this.cancelLongPress();
         this.cb.onSelectIssue?.(issue.id);
+        return;
+      }
+      const touch = event.pointerType === 'touch';
+      const sectionTarget = this.selectedSectionTarget();
+      if (sectionTarget) {
+        const rotateHit = this.sectionRotateAt(x, y, touch);
+        if (rotateHit) {
+          this.cancelLongPress();
+          this.setSelectedVertices([]);
+          const origin = {
+            lat: Number(sectionTarget.geometry.lat), lng: Number(sectionTarget.geometry.lng),
+            width_m: Number(sectionTarget.geometry.width_m), height_m: Number(sectionTarget.geometry.height_m),
+            rotation_deg: Number(sectionTarget.geometry.rotation_deg) || 0,
+          };
+          const centreScreen = this.toScreen([origin.lat, origin.lng]);
+          this.drag = {
+            type: 'section-rotate', sectionId: Number(sectionTarget.section.id), origin,
+            startAngle: Math.atan2(y - centreScreen.y, x - centreScreen.x),
+            startX: x, startY: y, moved: false,
+          };
+          this.snapMark = null;
+          this.guide = null;
+          this.canvas.style.cursor = 'grabbing';
+          this.requestDraw();
+          return;
+        }
+        const cornerHit = this.sectionCornerAt(x, y, touch);
+        if (cornerHit) {
+          this.cancelLongPress();
+          this.setSelectedVertices([]);
+          this.drag = {
+            type: 'section-resize', sectionId: Number(sectionTarget.section.id),
+            corner: cornerHit.index,
+            origin: {
+              lat: Number(sectionTarget.geometry.lat), lng: Number(sectionTarget.geometry.lng),
+              width_m: Number(sectionTarget.geometry.width_m), height_m: Number(sectionTarget.geometry.height_m),
+              rotation_deg: Number(sectionTarget.geometry.rotation_deg) || 0,
+            },
+            startX: x, startY: y, moved: false,
+          };
+          this.snapMark = null;
+          this.guide = null;
+          this.canvas.style.cursor = 'grabbing';
+          this.requestDraw();
+          return;
+        }
+      }
+      const target = this.latLngAt(x, y);
+      const sectionHit = this.sectionAt(target[0], target[1]);
+      if (sectionHit) {
+        this.cancelLongPress();
+        if (Number(this.state.selectedSectionId) !== Number(sectionHit.id)) {
+          this.cb.onSelectSection?.(sectionHit.id);
+        }
+        if (this.state.sectionsEditable) {
+          this.drag = {
+            type: 'section-move', sectionId: Number(sectionHit.id),
+            origin: {
+              lat: Number(sectionHit.lat), lng: Number(sectionHit.lng),
+              width_m: Number(sectionHit.width_m), height_m: Number(sectionHit.height_m),
+              rotation_deg: Number(sectionHit.rotation_deg) || 0,
+            },
+            startX: x, startY: y, startLatLng: target, moved: false,
+          };
+          this.snapMark = null;
+          this.guide = null;
+          this.canvas.style.cursor = 'move';
+          return;
+        }
         return;
       }
     }
@@ -4255,6 +4597,83 @@ export class MapEngine {
       return;
     }
 
+    if (this.drag.type === 'section-move') {
+      const drag = this.drag;
+      const target = this.latLngAt(x, y);
+      const lat = Number((drag.origin.lat + target[0] - drag.startLatLng[0]).toFixed(7));
+      const lng = Number((drag.origin.lng + target[1] - drag.startLatLng[1]).toFixed(7));
+      this.liveSection = {
+        id: drag.sectionId, lat, lng,
+        width_m: drag.origin.width_m, height_m: drag.origin.height_m,
+        rotation_deg: drag.origin.rotation_deg,
+      };
+      if (Math.hypot(x - drag.startX, y - drag.startY) > 1) drag.moved = true;
+      this.snapMark = null;
+      this.guide = null;
+      this.pointer = target;
+      this.requestDraw();
+      return;
+    }
+
+    if (this.drag.type === 'section-rotate') {
+      const drag = this.drag;
+      const centreScreen = this.toScreen([drag.origin.lat, drag.origin.lng]);
+      const angle = Math.atan2(y - centreScreen.y, x - centreScreen.x);
+      let rotation = drag.origin.rotation_deg + ((angle - drag.startAngle) * 180) / Math.PI;
+      while (rotation > 180) rotation -= 360;
+      while (rotation < -180) rotation += 360;
+      rotation = Math.round(rotation * 10) / 10;
+      this.liveSection = {
+        id: drag.sectionId, lat: drag.origin.lat, lng: drag.origin.lng,
+        width_m: drag.origin.width_m, height_m: drag.origin.height_m,
+        rotation_deg: rotation,
+      };
+      if (Math.hypot(x - drag.startX, y - drag.startY) > 1) drag.moved = true;
+      this.snapMark = null;
+      this.guide = null;
+      this.pointer = this.latLngAt(x, y);
+      this.requestDraw();
+      return;
+    }
+
+    if (this.drag.type === 'section-resize') {
+      const drag = this.drag;
+      const origin = drag.origin;
+      const target = this.latLngAt(x, y);
+      const cosLat = Math.max(Math.cos((origin.lat * Math.PI) / 180), 0.01);
+      const east = (target[1] - origin.lng) * 111320 * cosLat;
+      const north = (target[0] - origin.lat) * 110574;
+      const angle = origin.rotation_deg * Math.PI / 180;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const localX = east * cos + north * sin;
+      const localY = -east * sin + north * cos;
+      const signs = [[-1, -1], [1, -1], [1, 1], [-1, 1]][drag.corner % 4];
+      const sx = signs[0];
+      const sy = signs[1];
+      const fixedX = -sx * origin.width_m / 2;
+      const fixedY = -sy * origin.height_m / 2;
+      const width = clamp((localX - fixedX) * sx, 0.5, 5000);
+      const height = clamp((localY - fixedY) * sy, 0.5, 5000);
+      const centreLocalX = fixedX + (width * sx) / 2;
+      const centreLocalY = fixedY + (height * sy) / 2;
+      const eastCentre = centreLocalX * cos - centreLocalY * sin;
+      const northCentre = centreLocalX * sin + centreLocalY * cos;
+      const lat = Number((origin.lat + northCentre / 110574).toFixed(7));
+      const lng = Number((origin.lng + eastCentre / (111320 * cosLat)).toFixed(7));
+      this.liveSection = {
+        id: drag.sectionId, lat, lng,
+        width_m: Math.round(width * 100) / 100, height_m: Math.round(height * 100) / 100,
+        rotation_deg: origin.rotation_deg,
+      };
+      if (Math.hypot(x - drag.startX, y - drag.startY) > 1) drag.moved = true;
+      this.snapMark = null;
+      this.guide = null;
+      this.pointer = target;
+      this.requestDraw();
+      return;
+    }
+
     if (this.drag.type === 'tree-resize') {
       const drag = this.drag;
       const target = this.latLngAt(x, y);
@@ -4388,6 +4807,25 @@ export class MapEngine {
       this.requestDraw();
       if (moved) {
         this.cb.onGateMoved?.({ featureId: drag.featureId, index: drag.index, at: moved.at });
+      }
+      this.refreshHoverAt(x, y);
+      return;
+    }
+
+    if (drag.type === 'section-move' || drag.type === 'section-rotate' || drag.type === 'section-resize') {
+      const live = this.liveSection && Number(this.liveSection.id) === Number(drag.sectionId)
+        ? { ...this.liveSection } : null;
+      this.liveSection = null;
+      this.snapMark = null;
+      this.guide = null;
+      this.updateCursor();
+      this.requestDraw();
+      if (drag.moved && live) {
+        const source = drag.type === 'section-move' ? 'move' : drag.type === 'section-rotate' ? 'turn' : 'resize';
+        this.cb.onSectionGeometry?.(drag.sectionId, {
+          lat: live.lat, lng: live.lng, width_m: live.width_m,
+          height_m: live.height_m, rotation_deg: live.rotation_deg,
+        }, source);
       }
       this.refreshHoverAt(x, y);
       return;

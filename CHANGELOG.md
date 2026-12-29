@@ -17,6 +17,10 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 - Gate inspection report rows are editable with condition, notes and photo fields and one save action.
 - Gate service task completion updates the gate last service date, and gate connections include fence lines and show the opening side.
 - Gate search, editable pest follow-up check results with next check date, multiple pest photos, pest pressure history and trends, bulk pest updates, pest filters and an overdue pest check list.
+- Soil & nutrition page with central lab tests, depth profiles, lime and fertiliser inputs, lime and nutrient balances, and yield-versus-input rows by area and year.
+- Cross-hatched monitoring sections inside areas for pests, bad soil and problem weeds, with graded colours from mild to severe and editable size, rotation, grade and notes. Selected sections show corner resize handles and a rotation handle, drag the section to move it, and select a section from the right panel list.
+- Monitoring sections, soil tests and soil inputs in backup export and restore.
+- Offline queue support for monitoring sections, soil tests and soil inputs: add, edit and delete survive an offline reload and sync when the connection returns.
 
 ### Fixed
 - Clearing a pest follow-up date or changing the record kind closes an open linked Pest check task.

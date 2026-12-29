@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Offline soil and section check</title>
+<!--
+  Check that monitoring sections, soil lab tests and soil inputs (add, edit and
+  delete) wait in the offline queue, survive an offline reload, and sync when
+  the connection returns. The page mocks the API, so it reads no farm data and
+  writes nothing.
+  Run: bin/check-all.sh browser:soil-offline.html
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}
+dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;animation:none!important}</style>
+</head>
+<body data-theme="light">
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { until, click, json, installFetch, makeHost, clearKeys } from './mock-api.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+function box(lat, lng, widthM, heightM) {
+  const dLat = heightM / 110574;
+  const dLng = widthM / perLng(lat);
+  return [[lat, lng], [lat, lng + dLng], [lat + dLat, lng + dLng], [lat + dLat, lng]];
+}
+function sectionPoints(lat, lng, width, height, rotation = 0) {
+  const angle = rotation * Math.PI / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const metresLng = 111320 * Math.max(0.01, Math.cos(lat * Math.PI / 180));
+  const corners = [[-width / 2, -height / 2], [width / 2, -height / 2], [width / 2, height / 2], [-width / 2, height / 2]];
+  return corners.map(([x, y]) => [
+    Number((lat + (x * sin + y * cos) / 110574).toFixed(7)),
+    Number((lng + (x * cos - y * sin) / metresLng).toFixed(7)),
+  ]);
+}
+function areaSqm(points) {
+  const [lat0, lng0] = points[0];
+  const xy = points.map(([lat, lng]) => [(lng - lng0) * perLng(lat0), (lat - lat0) * 110574]);
+  let sum = 0;
+  for (let i = 0; i < xy.length; i += 1) {
+    const [x1, y1] = xy[i];
+    const [x2, y2] = xy[(i + 1) % xy.length];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum / 2);
+}
+
+const points = box(-37.65, 144.75, 200, 200);
+const farms = [{
+  id: 1, name: 'Offline soil farm', area_unit: 'sqm', distance_unit: 'm', label_mode: 'hover',
+  label_names_only: false, layer_labels: {}, saved_views: [], version: 1, created_at: '',
+  feature_count: 1, animal_count: 0,
+}];
+const features = [{
+  id: 1, farm_id: 1, name: 'Soil paddock', category: 'pasture', geometry_type: 'polygon',
+  crop_type: '', fence_type: '', color: '#8a9a5b', notes: '', points, gates: [],
+  area_sqm: areaSqm(points), length_m: 0, svg: '', version: 1, created_at: '', updated_at: '',
+}];
+
+let sections;
+let tests;
+let apps;
+let calls;
+let mockOffline;
+let nextSectionId;
+let nextTestId;
+let nextAppId;
+
+function resetServer() {
+  sections = [
+    { id: 31, farm_id: 1, feature_id: 1, feature_name: 'Soil paddock', name: 'Old patch', section_type: 'pest',
+      severity: 3, lat: -37.6496, lng: 144.7506, width_m: 12, height_m: 12, rotation_deg: 0,
+      notes: 'Old note', points: sectionPoints(-37.6496, 144.7506, 12, 12), version: 1, created_at: '', updated_at: '' },
+    { id: 32, farm_id: 1, feature_id: 1, feature_name: 'Soil paddock', name: 'Keep patch', section_type: 'bad_soil',
+      severity: 2, lat: -37.6504, lng: 144.7506, width_m: 10, height_m: 10, rotation_deg: 0,
+      notes: '', points: sectionPoints(-37.6504, 144.7506, 10, 10), version: 1, created_at: '', updated_at: '' },
+  ];
+  tests = [
+    { id: 61, farm_id: 1, feature_id: 1, feature_name: 'Soil paddock', lab_name: 'Tas Soil Lab',
+      sample_ref: 'A-1', sampled_on: '2026-04-01', received_on: '2026-04-08', notes: 'Top block', version: 1,
+      created_at: '', updated_at: '',
+      depths: [{ id: 1, test_id: 61, depth_from_cm: 0, depth_to_cm: 10, ph: 5.4, organic_carbon_pct: 3.1,
+        nitrogen: null, phosphorus: 18, potassium: null, sulfur: null, calcium: null, magnesium: null,
+        lime_requirement_t_ha: 3.2, note: 'Topsoil', sort_order: 0 }] },
+    { id: 62, farm_id: 1, feature_id: 1, feature_name: 'Soil paddock', lab_name: 'Old Lab',
+      sample_ref: 'A-2', sampled_on: '2026-03-01', received_on: null, notes: '', version: 1,
+      created_at: '', updated_at: '',
+      depths: [{ id: 2, test_id: 62, depth_from_cm: 0, depth_to_cm: 10, ph: 6.1, organic_carbon_pct: null,
+        nitrogen: null, phosphorus: null, potassium: null, sulfur: null, calcium: null, magnesium: null,
+        lime_requirement_t_ha: null, note: '', sort_order: 0 }] },
+  ];
+  apps = [
+    { id: 71, farm_id: 1, feature_id: 1, feature_name: 'Soil paddock', applied_on: '2026-05-01',
+      kind: 'lime', product: 'Fine lime', quantity: 2, unit: 't', n_pct: null, p_pct: null,
+      k_pct: null, s_pct: null, lime_equivalent_pct: 80, notes: '', version: 1, created_at: '', updated_at: '' },
+    { id: 72, farm_id: 1, feature_id: 1, feature_name: 'Soil paddock', applied_on: '2026-05-02',
+      kind: 'fertiliser', product: 'Old mix', quantity: 20, unit: 'kg', n_pct: 10, p_pct: null,
+      k_pct: null, s_pct: null, lime_equivalent_pct: null, notes: '', version: 1, created_at: '', updated_at: '' },
+  ];
+  calls = [];
+  mockOffline = false;
+  nextSectionId = 40;
+  nextTestId = 80;
+  nextAppId = 90;
+}
+resetServer();
+
+const authHeaders = () => ({
+  'X-Farm-User-Role': 'manager',
+  'X-Farm-User-Name': encodeURIComponent('Morgan Lee'),
+  'X-Farm-User-Theme': 'light',
+});
+const ok = (data, status = 200) => json(data, status, authHeaders());
+const stale = (row, body) => (
+  body.base_version !== undefined && Number(body.base_version) !== Number(row.version || 1)
+    ? ok({ error: 'This record changed in another tab or session. Reload it and try again.',
+      code: 'stale_version', current: { ...row } }, 409)
+    : null
+);
+const testDepths = (depths, testId) => (Array.isArray(depths) ? depths : []).map((depth, index) => ({
+  id: 500 + testId + index, test_id: testId, depth_from_cm: Number(depth.depth_from_cm) || 0,
+  depth_to_cm: Number(depth.depth_to_cm) || 0, ph: depth.ph ?? null,
+  organic_carbon_pct: depth.organic_carbon_pct ?? null, nitrogen: depth.nitrogen ?? null,
+  phosphorus: depth.phosphorus ?? null, potassium: depth.potassium ?? null, sulfur: depth.sulfur ?? null,
+  calcium: depth.calcium ?? null, magnesium: depth.magnesium ?? null,
+  lime_requirement_t_ha: depth.lime_requirement_t_ha ?? null, note: String(depth.note || ''), sort_order: index,
+}));
+
+installFetch(async ({ resource, method, params, body }) => {
+  if (mockOffline) throw new Error('Failed to fetch');
+  if (resource === 'auth') {
+    return ok({ mode: 'login', user: { username: 'morgan', name: 'Morgan Lee', role: 'manager', farms: '*', theme: 'light' } });
+  }
+  if (resource === 'farms') return ok(farms);
+  if (resource === 'features') return ok(features);
+  if (resource === 'notifications') return ok({ configured: false, count: 0 });
+  if (resource === 'weather-settings') return ok({ configured: false });
+  if (resource === 'backup') return ok({ snapshots: [], automatic: { available: false }, migration: { schema_version: 47, target_version: 47 } });
+  if (resource === 'soil-summary') {
+    return ok({
+      balances: [{ feature_id: 1, feature_name: 'Soil paddock', area_ha: 4, lime_recommended_t: 12.8,
+        lime_applied_t: 2, lime_equivalent_t: 1.6, lime_balance_t: 11.2, fertiliser_kg: 20,
+        n_kg: 2, p_kg: 0, k_kg: 0, s_kg: 0 }],
+      yield_inputs: [],
+    });
+  }
+  if (resource === 'area-sections') {
+    const id = Number(params.id || 0);
+    if (method === 'GET') return ok(sections);
+    calls.push({ resource, method, id, body });
+    if (method === 'POST') {
+      const row = {
+        id: nextSectionId += 1, farm_id: 1, feature_id: Number(body.feature_id), feature_name: 'Soil paddock',
+        name: body.name || '', section_type: body.section_type, severity: Number(body.severity),
+        lat: Number(body.lat), lng: Number(body.lng), width_m: Number(body.width_m), height_m: Number(body.height_m),
+        rotation_deg: Number(body.rotation_deg) || 0, notes: body.notes || '',
+        points: sectionPoints(Number(body.lat), Number(body.lng), Number(body.width_m), Number(body.height_m), Number(body.rotation_deg) || 0),
+        version: 1, created_at: '', updated_at: '',
+      };
+      sections.push(row);
+      return ok(row, 201);
+    }
+    if (method === 'PATCH') {
+      const row = sections.find((item) => item.id === id);
+      if (!row) return ok({ error: 'Monitoring section not found.' }, 404);
+      const conflict = stale(row, body);
+      if (conflict) return conflict;
+      const { base_version: _base, ...patch } = body;
+      Object.assign(row, patch, {
+        feature_name: 'Soil paddock',
+        points: sectionPoints(Number(row.lat), Number(row.lng), Number(row.width_m), Number(row.height_m), Number(row.rotation_deg) || 0),
+      });
+      row.version += 1;
+      return ok(row);
+    }
+    if (method === 'DELETE') {
+      sections = sections.filter((item) => item.id !== id);
+      return ok({ ok: true });
+    }
+    return ok(sections);
+  }
+  if (resource === 'soil-tests') {
+    const id = Number(params.id || 0);
+    if (method === 'GET') return ok(tests);
+    calls.push({ resource, method, id, body });
+    if (method === 'POST') {
+      const testId = nextTestId += 1;
+      const row = {
+        id: testId, farm_id: 1, feature_id: body.feature_id ?? null,
+        feature_name: body.feature_id ? 'Soil paddock' : '', lab_name: body.lab_name,
+        sample_ref: body.sample_ref || '', sampled_on: body.sampled_on || null,
+        received_on: body.received_on || null, notes: body.notes || '', version: 1,
+        created_at: '', updated_at: '', depths: testDepths(body.depths, testId),
+      };
+      tests.unshift(row);
+      return ok(row, 201);
+    }
+    if (method === 'PATCH') {
+      const row = tests.find((item) => item.id === id);
+      if (!row) return ok({ error: 'Soil test not found.' }, 404);
+      const conflict = stale(row, body);
+      if (conflict) return conflict;
+      const { base_version: _base, ...patch } = body;
+      Object.assign(row, patch, { feature_name: 'Soil paddock', depths: testDepths(patch.depths ?? row.depths, id) });
+      row.version += 1;
+      return ok(row);
+    }
+    if (method === 'DELETE') {
+      tests = tests.filter((item) => item.id !== id);
+      return ok({ ok: true });
+    }
+    return ok(tests);
+  }
+  if (resource === 'soil-applications') {
+    const id = Number(params.id || 0);
+    if (method === 'GET') return ok(apps);
+    calls.push({ resource, method, id, body });
+    if (method === 'POST') {
+      const row = {
+        id: nextAppId += 1, farm_id: 1, feature_name: 'Soil paddock', version: 1,
+        created_at: '', updated_at: '', ...body,
+      };
+      apps.unshift(row);
+      return ok(row, 201);
+    }
+    if (method === 'PATCH') {
+      const row = apps.find((item) => item.id === id);
+      if (!row) return ok({ error: 'Soil input not found.' }, 404);
+      const conflict = stale(row, body);
+      if (conflict) return conflict;
+      const { base_version: _base, ...patch } = body;
+      Object.assign(row, patch, { feature_name: 'Soil paddock' });
+      row.version += 1;
+      return ok(row);
+    }
+    if (method === 'DELETE') {
+      apps = apps.filter((item) => item.id !== id);
+      return ok({ ok: true });
+    }
+    return ok(apps);
+  }
+  if (resource === 'storage') return ok({ photos: { count: 0, bytes: 0, quota_bytes: 1 }, tiles: {} });
+  return ok([]);
+});
+
+const storedQueue = (storageKey) => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`${storageKey}-offline-queue`) || 'null');
+    if (saved && Array.isArray(saved.items)) return saved;
+  } catch { /* bad storage */ }
+  return { farmId: null, items: [] };
+};
+
+async function openPage(storageKey, page, ready, label) {
+  const host = makeHost(page ? `data-page="${page}"` : '', { storageKey, farmName: 'Offline soil farm' });
+  host.style.width = '1100px';
+  host.style.height = '760px';
+  const editor = createFarmEditor(host, { storageKey, page });
+  try {
+    await until(() => ready(host), label);
+  } catch (error) {
+    editor.destroy();
+    host.remove();
+    throw error;
+  }
+  return { host, editor };
+}
+function closePage(handle) {
+  try { handle.editor.destroy(); } catch { /* ignore */ }
+  handle.host.remove();
+}
+
+const log = [];
+const errors = [];
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+const check = (name, okFlag, detail = '') => {
+  document.body.dataset.lastCheck = name;
+  log.push((okFlag ? 'PASS ' : 'FAIL ') + name + (okFlag || !detail ? '' : ' :: ' + detail));
+};
+
+(async () => {
+  try {
+    /* ----------------------- monitoring sections offline ------------------- */
+    const sectionKey = 'check-soil-offline-sections';
+    resetServer();
+    clearKeys(sectionKey);
+    let handle = await openPage(sectionKey, '', (host) => host.querySelectorAll('.fe-feature-row').length === 1, 'section page rows');
+    try {
+      click(handle.host.querySelector('[data-feature-row="1"]'));
+      await until(() => handle.host.querySelectorAll('[data-section-row]').length === 2, 'section rows loaded');
+      mockOffline = true;
+
+      const block = handle.host.querySelector('[data-section-feature="1"]');
+      block.querySelector('[data-section-new-type]').value = 'problem_weed';
+      block.querySelector('[data-section-new-severity]').value = '5';
+      block.querySelector('[data-section-new-width]').value = '20';
+      block.querySelector('[data-section-new-height]').value = '10';
+      click(block.querySelector('[data-place-section="1"]'));
+      await until(() => handle.host.querySelector('[data-section-placing-hint]'), 'section placing hint');
+      const canvas = await until(() => handle.host.querySelector('.fe-map-pane canvas'), 'map canvas');
+      const rect = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: 'mouse',
+        clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+      }));
+      await until(() => handle.editor.getState().offlineQueue.length === 1
+        && handle.editor.getState().areaSections.length === 3, 'offline section add queued');
+
+      const form = await until(() => handle.host.querySelector('form[data-form="section"]'), 'new section form');
+      const tempSectionId = Number(form.dataset.sectionId);
+      form.querySelector('[name="name"]').value = 'Offline new patch';
+      form.querySelector('[name="severity"]').value = '2';
+      form.querySelector('[name="width_m"]').value = '25';
+      form.querySelector('[name="notes"]').value = 'Edited before sync';
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await until(() => handle.editor.getState().offlineQueue.length === 2
+        && /Offline new patch/.test(handle.host.querySelector(`[data-section-row="${tempSectionId}"]`)?.textContent || ''),
+      'offline section edit queued');
+
+      click(handle.host.querySelector('[data-select-section="31"]'));
+      click(await until(() => handle.host.querySelector('[data-delete-section="31"]'), 'delete section 31'));
+      await until(() => handle.editor.getState().offlineQueue.length === 3
+        && handle.editor.getState().areaSections.length === 2
+        && !handle.host.querySelector('[data-section-row="31"]'), 'offline section delete queued');
+
+      const sectionQueue = handle.editor.getState().offlineQueue;
+      check('monitoring section add, edit and delete wait in the offline queue',
+        sectionQueue[0].resource === 'area-sections' && sectionQueue[0].method === 'POST'
+          && sectionQueue[0].body.section_type === 'problem_weed'
+          && sectionQueue[1].resource === 'area-sections' && sectionQueue[1].method === 'PATCH'
+          && Number(sectionQueue[1].id) === tempSectionId && tempSectionId < 0
+          && sectionQueue[1].body.name === 'Offline new patch'
+          && sectionQueue[2].resource === 'area-sections' && sectionQueue[2].method === 'DELETE'
+          && Number(sectionQueue[2].id) === 31 && storedQueue(sectionKey).items.length === 3,
+        JSON.stringify(sectionQueue));
+      closePage(handle);
+      handle = null;
+    } finally {
+      if (handle) closePage(handle);
+    }
+
+    handle = await openPage(sectionKey, '', (host) => host.querySelectorAll('.fe-feature-row').length === 1, 'section offline reload');
+    try {
+      await until(() => handle.editor.getState().offlineQueue.length === 3
+        && handle.editor.getState().offline === true, 'section offline queue reloaded');
+      click(handle.host.querySelector('[data-feature-row="1"]'));
+      await until(() => handle.host.querySelectorAll('[data-section-row]').length === 2, 'reloaded section rows');
+      const sectionBox = handle.host.querySelector('[data-section-feature="1"]');
+      check('monitoring section changes survive an offline reload',
+        /Offline new patch/.test(sectionBox.textContent || '') && /Keep patch/.test(sectionBox.textContent || '')
+          && !/Old patch/.test(sectionBox.textContent || '')
+          && /2 · Low/.test(sectionBox.textContent || '') && /25 × 12 m|25 × 10 m/.test(sectionBox.textContent || ''),
+        sectionBox.textContent.replace(/\s+/g, ' ').slice(0, 240));
+
+      mockOffline = false;
+      window.dispatchEvent(new Event('online'));
+      await until(() => handle.editor.getState().offlineQueue.length === 0
+        && sections.some((row) => row.id > 32 && row.name === 'Offline new patch')
+        && !sections.some((row) => row.id === 31), 'section queue synced', 10000);
+      const syncedSection = sections.find((row) => row.id > 32);
+      check('monitoring section add, edit and delete sync when the connection returns',
+        syncedSection?.name === 'Offline new patch' && Number(syncedSection.severity) === 2
+          && Number(syncedSection.width_m) === 25
+          && sections.some((row) => row.id === 32) && !sections.some((row) => row.id === 31)
+          && calls.filter((call) => call.resource === 'area-sections' && call.method === 'POST').length === 1
+          && calls.filter((call) => call.resource === 'area-sections' && call.method === 'PATCH'
+            && call.id === syncedSection.id).length === 1
+          && calls.filter((call) => call.resource === 'area-sections' && call.method === 'DELETE' && call.id === 31).length === 1,
+        JSON.stringify({ sections, calls }));
+    } finally {
+      if (handle) closePage(handle);
+      clearKeys(sectionKey);
+    }
+
+    /* ------------------------- soil page offline --------------------------- */
+    const soilKey = 'check-soil-offline-soil';
+    resetServer();
+    clearKeys(soilKey);
+    handle = await openPage(soilKey, 'soil', (host) => (
+      host.querySelectorAll('[data-soil-test-row]').length === 2
+        && host.querySelectorAll('[data-soil-application-row]').length === 2
+    ), 'soil page rows');
+    try {
+      mockOffline = true;
+
+      click(handle.host.querySelector('[data-edit-soil-test="61"]'));
+      let testForm = await until(() => {
+        const form = document.querySelector('dialog[data-fe-modal="soil-test-dialog"] form[data-form="soil-test"]');
+        return form && form.closest('dialog').open && form.querySelector('input[name="id"]').value === '61' ? form : null;
+      }, 'soil test edit dialog');
+      testForm.querySelector('[name="lab_name"]').value = 'Tas Soil Lab Updated';
+      testForm.querySelector('[name="sample_ref"]').value = 'A-9';
+      testForm.querySelector('[name="notes"]').value = 'Edited offline';
+      testForm.querySelector('[data-depth-field="ph"]').value = '6.4';
+      testForm.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 1
+        && /Tas Soil Lab Updated/.test(handle.host.querySelector('[data-soil-test-row="61"]')?.textContent || ''),
+      'offline soil test edit queued');
+      await until(() => !document.querySelector('dialog[data-fe-modal="soil-test-dialog"][open]'), 'soil test edit dialog closed');
+
+      click(handle.host.querySelector('[data-open-soil-test]'));
+      testForm = await until(() => {
+        const form = document.querySelector('dialog[data-fe-modal="soil-test-dialog"] form[data-form="soil-test"]');
+        return form && form.closest('dialog').open && form.querySelector('input[name="id"]').value === '' ? form : null;
+      }, 'soil test add dialog');
+      testForm.querySelector('[name="feature_id"]').value = '1';
+      testForm.querySelector('[name="lab_name"]').value = 'Offline Lab';
+      testForm.querySelector('[name="sampled_on"]').value = '2026-10-01';
+      testForm.querySelector('[data-depth-field="ph"]').value = '6.8';
+      testForm.querySelector('[data-depth-field="lime_requirement_t_ha"]').value = '2';
+      testForm.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 2
+        && handle.host.querySelectorAll('[data-soil-test-row]').length === 3, 'offline soil test add queued');
+      await until(() => !document.querySelector('dialog[data-fe-modal="soil-test-dialog"][open]'), 'soil test add dialog closed');
+
+      click(handle.host.querySelector('[data-delete-soil-test="62"]'));
+      await until(() => handle.editor.getState().offlineQueue.length === 3
+        && handle.host.querySelectorAll('[data-soil-test-row]').length === 2
+        && !handle.host.querySelector('[data-soil-test-row="62"]'), 'offline soil test delete queued');
+
+      const testsQueue = handle.editor.getState().offlineQueue;
+      check('soil lab test add, edit and delete wait in the offline queue',
+        testsQueue[0].resource === 'soil-tests' && testsQueue[0].method === 'PATCH'
+          && Number(testsQueue[0].id) === 61 && testsQueue[0].body.lab_name === 'Tas Soil Lab Updated'
+          && testsQueue[1].resource === 'soil-tests' && testsQueue[1].method === 'POST'
+          && testsQueue[1].body.lab_name === 'Offline Lab' && testsQueue[1].body.depths.length === 1
+          && testsQueue[2].resource === 'soil-tests' && testsQueue[2].method === 'DELETE'
+          && Number(testsQueue[2].id) === 62,
+        JSON.stringify(testsQueue));
+
+      click(handle.host.querySelector('[data-edit-soil-application="71"]'));
+      let appForm = await until(() => {
+        const form = document.querySelector('dialog[data-fe-modal="soil-application-dialog"] form[data-form="soil-application"]');
+        return form && form.closest('dialog').open && form.querySelector('input[name="id"]').value === '71' ? form : null;
+      }, 'soil application edit dialog');
+      appForm.querySelector('[name="product"]').value = 'Fine lime edited';
+      appForm.querySelector('[name="quantity"]').value = '3';
+      appForm.querySelector('[name="notes"]').value = 'Edited input offline';
+      appForm.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 4
+        && /Fine lime edited/.test(handle.host.querySelector('[data-soil-application-row="71"]')?.textContent || ''),
+      'offline soil application edit queued');
+      await until(() => !document.querySelector('dialog[data-fe-modal="soil-application-dialog"][open]'), 'soil application edit dialog closed');
+
+      click(handle.host.querySelector('[data-open-soil-application]'));
+      appForm = await until(() => {
+        const form = document.querySelector('dialog[data-fe-modal="soil-application-dialog"] form[data-form="soil-application"]');
+        return form && form.closest('dialog').open && form.querySelector('input[name="id"]').value === '' ? form : null;
+      }, 'soil application add dialog');
+      appForm.querySelector('[name="feature_id"]').value = '1';
+      appForm.querySelector('[name="applied_on"]').value = '2026-11-01';
+      appForm.querySelector('[name="kind"]').value = 'fertiliser';
+      appForm.querySelector('[name="product"]').value = 'Urea offline';
+      appForm.querySelector('[name="quantity"]').value = '50';
+      appForm.querySelector('[name="unit"]').value = 'kg';
+      appForm.querySelector('[name="n_pct"]').value = '46';
+      appForm.requestSubmit();
+      await until(() => handle.editor.getState().offlineQueue.length === 5
+        && handle.host.querySelectorAll('[data-soil-application-row]').length === 3, 'offline soil application add queued');
+      await until(() => !document.querySelector('dialog[data-fe-modal="soil-application-dialog"][open]'), 'soil application add dialog closed');
+
+      click(handle.host.querySelector('[data-delete-soil-application="72"]'));
+      await until(() => handle.editor.getState().offlineQueue.length === 6
+        && handle.host.querySelectorAll('[data-soil-application-row]').length === 2
+        && !handle.host.querySelector('[data-soil-application-row="72"]'), 'offline soil application delete queued');
+
+      const appsQueue = handle.editor.getState().offlineQueue;
+      check('soil input add, edit and delete wait in the offline queue',
+        appsQueue[3].resource === 'soil-applications' && appsQueue[3].method === 'PATCH'
+          && Number(appsQueue[3].id) === 71 && appsQueue[3].body.product === 'Fine lime edited'
+          && appsQueue[4].resource === 'soil-applications' && appsQueue[4].method === 'POST'
+          && appsQueue[4].body.product === 'Urea offline' && Number(appsQueue[4].body.n_pct) === 46
+          && appsQueue[5].resource === 'soil-applications' && appsQueue[5].method === 'DELETE'
+          && Number(appsQueue[5].id) === 72 && storedQueue(soilKey).items.length === 6,
+        JSON.stringify(appsQueue));
+      closePage(handle);
+      handle = null;
+    } finally {
+      if (handle) closePage(handle);
+    }
+
+    handle = await openPage(soilKey, 'soil', (host) => (
+      host.querySelectorAll('[data-soil-test-row]').length === 2
+        && host.querySelectorAll('[data-soil-application-row]').length === 2
+    ), 'soil offline reload rows');
+    try {
+      await until(() => handle.editor.getState().offlineQueue.length === 6
+        && handle.editor.getState().offline === true, 'soil offline queue reloaded');
+      const soilBox = handle.host.querySelector('[data-soil-box]');
+      const testsText = soilBox.textContent || '';
+      check('soil lab test changes survive an offline reload',
+        /Tas Soil Lab Updated/.test(testsText) && /Offline Lab/.test(testsText)
+          && /10–20 cm|0–10 cm/.test(testsText) && !/Old Lab/.test(testsText)
+          && /6\.4/.test(handle.host.querySelector('[data-soil-test-row="61"]')?.textContent || ''),
+        testsText.replace(/\s+/g, ' ').slice(0, 320));
+      check('soil input changes survive an offline reload',
+        /Fine lime edited/.test(testsText) && /Urea offline/.test(testsText)
+          && /N 46%/.test(testsText) && !/Old mix/.test(testsText)
+          && /3 t/.test(handle.host.querySelector('[data-soil-application-row="71"]')?.textContent || ''),
+        handle.host.querySelector('[data-soil-applications-list]')?.textContent.replace(/\s+/g, ' ').slice(0, 260));
+
+      mockOffline = false;
+      window.dispatchEvent(new Event('online'));
+      await until(() => handle.editor.getState().offlineQueue.length === 0
+        && tests.some((row) => row.id > 62 && row.lab_name === 'Offline Lab')
+        && apps.some((row) => row.id > 72 && row.product === 'Urea offline'), 'soil queue synced', 10000);
+      const syncedTest = tests.find((row) => row.id > 62);
+      const syncedApp = apps.find((row) => row.id > 72);
+      check('soil lab tests sync when the connection returns',
+        tests.find((row) => row.id === 61)?.lab_name === 'Tas Soil Lab Updated'
+          && Number(tests.find((row) => row.id === 61)?.depths?.[0]?.ph) === 6.4
+          && syncedTest?.lab_name === 'Offline Lab' && Number(syncedTest?.depths?.[0]?.ph) === 6.8
+          && !tests.some((row) => row.id === 62)
+          && calls.filter((call) => call.resource === 'soil-tests' && call.method === 'POST').length === 1
+          && calls.filter((call) => call.resource === 'soil-tests' && call.method === 'PATCH').length === 1
+          && calls.filter((call) => call.resource === 'soil-tests' && call.method === 'DELETE' && call.id === 62).length === 1,
+        JSON.stringify({ tests, calls }));
+      check('soil inputs sync when the connection returns',
+        apps.find((row) => row.id === 71)?.product === 'Fine lime edited'
+          && Number(apps.find((row) => row.id === 71)?.quantity) === 3
+          && syncedApp?.product === 'Urea offline' && Number(syncedApp?.n_pct) === 46
+          && !apps.some((row) => row.id === 72)
+          && calls.filter((call) => call.resource === 'soil-applications' && call.method === 'POST').length === 1
+          && calls.filter((call) => call.resource === 'soil-applications' && call.method === 'PATCH').length === 1
+          && calls.filter((call) => call.resource === 'soil-applications' && call.method === 'DELETE' && call.id === 72).length === 1,
+        JSON.stringify({ apps, calls }));
+    } finally {
+      if (handle) closePage(handle);
+      clearKeys(soilKey);
+    }
+
+    check('no page errors happened during the checks', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    check('soil offline check reached the end', false, error?.stack || String(error));
+  }
+  await wait(50);
+  const pre = document.createElement('pre');
+  pre.id = 'check-output';
+  pre.textContent = log.join('\n') + (errors.length ? '\nERRORS ' + errors.join(' | ') : '');
+  document.body.appendChild(pre);
+  const failed = log.some((line) => line.startsWith('FAIL')) || errors.length > 0;
+  document.body.dataset.checkStatus = failed ? 'fail' : 'pass';
+  document.title = `SOIL OFFLINE ${failed ? 'FAIL' : 'PASS'}`;
+})();
+</script>
+</body>
+</html>

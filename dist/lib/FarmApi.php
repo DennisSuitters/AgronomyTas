@@ -89,6 +89,7 @@ final class FarmApi
                     'features', 'livestock', 'records', 'animal-records', 'reminders', 'photos',
                     'rainfall', 'animal-movements', 'treatment-rules', 'chemicals', 'feed-stock',
                     'garden-plantings', 'garden-harvests', 'irrigation-zones', 'plant-types', 'plant-groups',
+                    'area-sections', 'soil-tests', 'soil-applications',
                 ];
                 if ($method === 'GET' || $method === 'HEAD') {
                     $tokenResources[] = 'farms';
@@ -97,6 +98,7 @@ final class FarmApi
                     $tokenResources[] = 'harvest-report';
                     $tokenResources[] = 'rain-report';
                     $tokenResources[] = 'issue-report';
+                    $tokenResources[] = 'soil-summary';
                 }
                 if (!in_array($resource, $tokenResources, true)) {
                     $this->fail(403, 'This API token cannot use that resource.', 'forbidden_role');
@@ -194,7 +196,7 @@ final class FarmApi
             if ($this->shareMode && in_array($resource, [
                 'auth-log', 'share', 'history', 'history-actors', 'backup', 'export', 'import',
                 'geojson', 'geojson-undo', 'trash', 'sessions', 'calendar',
-                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'feed-stock', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
+                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'feed-stock', 'soil-tests', 'soil-applications', 'soil-summary', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
                 'weather', 'weather-settings', 'weather-test', 'weather-location-search',
             ], true)) {
                 $this->fail(403, 'This link is read-only.', 'forbidden_role');
@@ -273,6 +275,22 @@ final class FarmApi
             switch ($resource) {
                 case 'features':
                     $this->handleFeatures($method, $id);
+                    return;
+
+                case 'area-sections':
+                    $this->handleAreaSections($method, $id);
+                    return;
+
+                case 'soil-tests':
+                    $this->handleSoilTests($method, $id);
+                    return;
+
+                case 'soil-applications':
+                    $this->handleSoilApplications($method, $id);
+                    return;
+
+                case 'soil-summary':
+                    $this->handleSoilSummary($method);
                     return;
 
                 case 'shape-batch':
@@ -655,7 +673,7 @@ final class FarmApi
             && count($body['animal_ids']) > 1) {
             return 'bulk';
         }
-        if (in_array($resource, ['records', 'animal-records', 'livestock', 'photos', 'reminders', 'garden-plantings', 'garden-harvests', 'irrigation-zones'], true)) {
+        if (in_array($resource, ['records', 'animal-records', 'livestock', 'photos', 'reminders', 'garden-plantings', 'garden-harvests', 'irrigation-zones', 'area-sections', 'soil-tests', 'soil-applications'], true)) {
             return 'record';
         }
         return 'edit';
@@ -1207,6 +1225,101 @@ final class FarmApi
             $this->fail(400, 'Save 64 shapes or fewer at one time.');
         }
         $this->respond($this->store->updateFeaturesBatch($items));
+    }
+
+    private function handleAreaSections(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $feature = isset($_GET['feature']) && $_GET['feature'] !== '' ? (int) $_GET['feature'] : null;
+            $this->respond($this->store->areaSections($feature));
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->createAreaSection($this->body()), 201);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Area section id is required.');
+            }
+            $this->respond($this->store->updateAreaSection($id, $this->body()));
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Area section id is required.');
+            }
+            $this->store->deleteAreaSection($id);
+            $this->noContent();
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleSoilTests(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $feature = isset($_GET['feature']) && $_GET['feature'] !== '' ? (int) $_GET['feature'] : null;
+            $this->respond($this->store->soilTests($feature));
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->createSoilTest($this->body()), 201);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Soil test id is required.');
+            }
+            $this->respond($this->store->updateSoilTest($id, $this->body()));
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Soil test id is required.');
+            }
+            $this->store->deleteSoilTest($id);
+            $this->noContent();
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleSoilApplications(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $feature = isset($_GET['feature']) && $_GET['feature'] !== '' ? (int) $_GET['feature'] : null;
+            $this->respond($this->store->soilApplications($feature));
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->createSoilApplication($this->body()), 201);
+            return;
+        }
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Soil application id is required.');
+            }
+            $this->respond($this->store->updateSoilApplication($id, $this->body()));
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) {
+                $this->fail(400, 'Soil application id is required.');
+            }
+            $this->store->deleteSoilApplication($id);
+            $this->noContent();
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleSoilSummary(string $method): void
+    {
+        if ($method !== 'GET') {
+            $this->fail(405, 'That method is not allowed.');
+        }
+        $this->respond($this->store->soilNutritionSummary());
     }
 
     private function handleFeatures(string $method, int $id): void

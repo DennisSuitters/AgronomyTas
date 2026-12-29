@@ -67,6 +67,10 @@ final class SchemaTools
             'users' => ['id', 'username', 'name', 'email', 'password_hash', 'role', 'farms', 'active', 'two_factor', 'can_manage_plants', 'theme', 'webhook_url', 'notify', 'last_login_at', 'created_at', 'updated_at'],
             'password_resets' => ['id', 'user_id', 'token_hash', 'expires_at', 'used_at', 'created_at'],
             'feature_flags' => ['key', 'label', 'description', 'enabled', 'updated_at'],
+            'area_sections' => ['id', 'farm_id', 'feature_id', 'name', 'section_type', 'severity', 'lat', 'lng', 'width_m', 'height_m', 'rotation_deg', 'notes', 'version', 'created_at', 'updated_at'],
+            'soil_tests' => ['id', 'farm_id', 'feature_id', 'lab_name', 'sample_ref', 'sampled_on', 'received_on', 'notes', 'version', 'created_at', 'updated_at'],
+            'soil_test_depths' => ['id', 'farm_id', 'test_id', 'depth_from_cm', 'depth_to_cm', 'ph', 'organic_carbon_pct', 'nitrogen', 'phosphorus', 'potassium', 'sulfur', 'calcium', 'magnesium', 'lime_requirement_t_ha', 'note', 'sort_order', 'created_at'],
+            'soil_applications' => ['id', 'farm_id', 'feature_id', 'applied_on', 'kind', 'product', 'quantity', 'unit', 'n_pct', 'p_pct', 'k_pct', 's_pct', 'lime_equivalent_pct', 'notes', 'version', 'created_at', 'updated_at'],
         ];
     }
 
