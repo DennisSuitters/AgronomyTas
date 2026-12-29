@@ -22,7 +22,7 @@ dialog.aurorabox,dialog.aurorabox .panel,ab-dialog{transition:none!important;ani
 <script src="../vendor/aurorabox.min.js"></script>
 <script type="module">
 import { createFarmEditor } from '../assets/editor.js';
-import { sectionPointsFor } from '../assets/map.js';
+import { MapEngine, sectionPointsFor } from '../assets/map.js';
 import { until, click, json, installFetch, makeHost, clearKeys } from './mock-api.js';
 
 const perLng = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
@@ -85,8 +85,10 @@ let soilApplications = [{
 const soilSummary = {
   balances: [{
     feature_id: 1, feature_name: 'Soil paddock', area_ha: 4, lime_recommended_t: 12.8,
-    lime_applied_t: 2, lime_equivalent_t: 1.6, lime_balance_t: 11.2, fertiliser_kg: 0,
+    lime_suggested_rate_t_ha: 3.2, lime_applied_t: 2, lime_equivalent_t: 1.6,
+    lime_balance_t: 11.2, lime_gap_t: 11.2, fertiliser_kg: 0,
     n_kg: 0, p_kg: 0, k_kg: 0, s_kg: 0,
+    lime_explanation: 'Latest test suggests 3.2 t/ha lime. Spread about 11.2 t lime equivalent over 4 ha to cover the gap.',
   }],
   yield_inputs: [{
     feature_id: 1, feature_name: 'Soil paddock', year: '2026', harvest_count: 1,
@@ -167,6 +169,8 @@ installFetch(async ({ resource, method, params, body }) => {
       const row = {
         id: nextTestId += 1, farm_id: 1, feature_id: body.feature_id ?? null,
         feature_name: body.feature_id ? 'Soil paddock' : '', lab_name: body.lab_name,
+        section_id: body.section_id ?? null, section_name: '',
+        lat: body.lat ?? null, lng: body.lng ?? null, next_due_on: body.next_due_on || null,
         sample_ref: body.sample_ref || '', sampled_on: body.sampled_on || null,
         received_on: body.received_on || null, notes: body.notes || '', version: 1,
         created_at: '', updated_at: '',
@@ -221,6 +225,32 @@ const errors = [];
 window.addEventListener('error', (event) => errors.push(event.message));
 window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
 const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL ') + name + (okFlag || !detail ? '' : ' :: ' + detail));
+
+function mapProbe(mapState) {
+  const engine = Object.create(MapEngine.prototype);
+  const realCtx = document.createElement('canvas').getContext('2d');
+  const calls = { text: [], arcs: [] };
+  const ctx = new Proxy(realCtx, {
+    get(target, prop) {
+      if (prop === 'fillText') return (text, x, y) => calls.text.push({ text: String(text), x, y });
+      if (prop === 'arc') return (x, y, r) => calls.arcs.push({ x, y, r });
+      const value = target[prop];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+    set(target, prop, value) { target[prop] = value; return true; },
+  });
+  engine.ctx = ctx;
+  engine.cb = {};
+  engine.theme = 'light';
+  engine.palette = { halo: '#ffffff', accent: '#111111' };
+  engine.size = { w: 900, h: 700, dpr: 1 };
+  engine.view = { lat: -37.65, lng: 144.75, zoom: 15 };
+  engine.fontScale = 1;
+  engine.liveSection = null;
+  engine.sectionLabelRects = [];
+  engine.state = { ...mapState };
+  return { engine, calls };
+}
 
 (async () => {
   let editor = null;
@@ -473,6 +503,76 @@ const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL 
       && !document.querySelector('[data-section-row]'), 'section deleted');
     check('deleting a selected section removes it from the list', sectionRows.length === 0);
 
+    /* Soil map markers. */
+    const explicitMarkerProbe = mapProbe({
+      soilTests: [
+        { id: 2, section_id: null, lat: -37.651, lng: 144.752, depths: [{ ph: 6.2 }] },
+      ],
+    });
+    explicitMarkerProbe.engine.drawSoilTests(explicitMarkerProbe.engine.ctx);
+    const explicitPoint = explicitMarkerProbe.engine.toScreen([-37.651, 144.752]);
+    const explicitLabels = explicitMarkerProbe.calls.text.map((item) => item.text);
+    check('soil test marker uses its own lat and lng point',
+      explicitMarkerProbe.calls.arcs.length === 1
+        && Math.abs(explicitMarkerProbe.calls.arcs[0].x - explicitPoint.x) < 1.5
+        && Math.abs(explicitMarkerProbe.calls.arcs[0].y - explicitPoint.y) < 1.5
+        && explicitLabels.includes('pH 6.2'),
+      JSON.stringify({ arcs: explicitMarkerProbe.calls.arcs, labels: explicitLabels, explicitPoint }));
+
+    const fallbackProbe = mapProbe({
+      areaSections: [{
+        id: 6, feature_id: 1, name: 'Fallback patch', section_type: 'bad_soil', severity: 2,
+        lat: -37.649, lng: 144.752, width_m: 30, height_m: 30, rotation_deg: 0,
+      }],
+      soilTests: [
+        { id: 3, section_id: 6, lat: null, lng: null, depths: [{ ph: 5.4 }] },
+        { id: 4, section_id: 6, lat: '', lng: '', depths: [{ ph: 6.8 }] },
+      ],
+    });
+    fallbackProbe.engine.drawSoilTests(fallbackProbe.engine.ctx);
+    const fallbackPoint = fallbackProbe.engine.toScreen([-37.649, 144.752]);
+    const fallbackLabels = fallbackProbe.calls.text.map((item) => item.text);
+    check('focused check: soil markers fall back to the linked section centre when lat and lng are empty',
+      fallbackProbe.calls.arcs.length === 2
+        && fallbackProbe.calls.arcs.every((arc) => Math.abs(arc.x - fallbackPoint.x) < 1.5
+          && Math.abs(arc.y - fallbackPoint.y) < 1.5)
+        && fallbackLabels.includes('pH 5.4') && fallbackLabels.includes('pH 6.8')
+        && !fallbackProbe.calls.arcs.some((arc) => Math.abs(arc.x) < 1 && Math.abs(arc.y) < 1),
+      JSON.stringify({ arcs: fallbackProbe.calls.arcs, labels: fallbackLabels, fallbackPoint }));
+
+    /* Section label display modes. */
+    const labelProbe = mapProbe({});
+    const labelSections = [
+      { id: 11, feature_id: 1, name: 'Small patch', section_type: 'pest', severity: 2,
+        lat: -37.65, lng: 144.75, width_m: 10, height_m: 10, rotation_deg: 0 },
+      { id: 12, feature_id: 1, name: 'Large patch', section_type: 'bad_soil', severity: 4,
+        lat: -37.651, lng: 144.755, width_m: 400, height_m: 300, rotation_deg: 0 },
+    ];
+    const labelCounts = {};
+    const labelTexts = {};
+    for (const mode of ['all', 'selected', 'auto', 'off']) {
+      labelProbe.calls.text = [];
+      labelProbe.calls.arcs = [];
+      labelProbe.engine.state = { areaSections: labelSections, selectedSectionId: 11, sectionLabelMode: mode };
+      labelProbe.engine.drawAreaSections(labelProbe.engine.ctx);
+      labelCounts[mode] = labelProbe.calls.text.length;
+      labelTexts[mode] = labelProbe.calls.text.map((item) => item.text);
+    }
+    check('section label modes show all, selected only, zoomed-in labels or none',
+      labelCounts.all === 2 && labelCounts.selected === 1 && labelCounts.auto === 2 && labelCounts.off === 0
+        && labelTexts.selected.length === 1 && labelTexts.selected[0].startsWith('Small patch')
+        && labelTexts.all.some((text) => text.startsWith('Large patch'))
+        && labelTexts.auto.some((text) => text.startsWith('Large patch')),
+      JSON.stringify({ labelCounts, labelTexts }));
+    const labelModeSelect = await until(() => document.querySelector('[data-section-label-mode]'), 'section label control');
+    labelModeSelect.value = 'selected';
+    labelModeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => document.querySelector('[data-section-label-mode]')?.value === 'selected'
+      && localStorage.getItem('check-soil-sections-section-label-mode') === 'selected', 'section label mode saved');
+    check('the right panel section label control saves its mode',
+      document.querySelector('[data-section-label-mode]')?.value === 'selected'
+        && localStorage.getItem('check-soil-sections-section-label-mode') === 'selected');
+
     /* Soil and nutrition page. */
     const soilHost = makeHost('data-page="soil"', { storageKey: 'check-soil-sections-page', farmName: 'Soil farm' });
     soilEditor = createFarmEditor(soilHost, { storageKey: 'check-soil-sections-page', page: 'soil' });
@@ -541,6 +641,68 @@ const check = (name, okFlag, detail = '') => log.push((okFlag ? 'PASS ' : 'FAIL 
       JSON.stringify(appPost.body));
     await until(() => /Urea/.test(soilBox.textContent || '') && /N 46%/.test(soilBox.textContent || ''), 'new input row');
     check('a new input row shows its nutrient content', true);
+
+    /* Soil lab CSV import. */
+    click(soilBox.querySelector('[data-import-soil-tests]'));
+    const importForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="soil-import-dialog"] form[data-form="soil-import"]'), 'soil import form');
+    const rowsBeforeImport = soilBox.querySelectorAll('[data-soil-test-row]').length;
+    const importCsv = [
+      'lab_name,sample_ref,area,sampled_on,depth_from_cm,depth_to_cm,ph,lime_requirement_t_ha,next_due_on',
+      'Import Lab,CSV-1,Soil paddock,2026-07-01,0,10,6.1,2.2,2027-07-01',
+      'Import Lab,CSV-1,Soil paddock,2026-07-01,10,20,5.7,1.1,2027-07-01',
+    ].join('\n');
+    importForm.querySelector('textarea[name="csv"]').value = importCsv;
+    importForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const importPost = await until(() => soilCalls.find((call) => call.resource === 'soil-tests'
+      && call.method === 'POST' && call.body.lab_name === 'Import Lab'), 'soil import post');
+    await until(() => /Import Lab/.test(soilBox.textContent || '')
+      && soilBox.querySelectorAll('[data-soil-test-row]').length === rowsBeforeImport + 1, 'imported soil test row');
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="soil-import-dialog"]'), 'soil import dialog closed');
+    const importedRow = [...soilBox.querySelectorAll('[data-soil-test-row]')]
+      .find((row) => /Import Lab/.test(row.textContent || ''));
+    check('lab CSV import groups rows into one test with both depth rows',
+      importPost.body.lab_name === 'Import Lab' && importPost.body.sample_ref === 'CSV-1'
+        && Number(importPost.body.feature_id) === 1 && importPost.body.section_id === null
+        && importPost.body.sampled_on === '2026-07-01' && importPost.body.next_due_on === '2027-07-01'
+        && importPost.body.depths.length === 2
+        && Number(importPost.body.depths[0].depth_from_cm) === 0 && Number(importPost.body.depths[0].depth_to_cm) === 10
+        && Number(importPost.body.depths[0].ph) === 6.1 && Number(importPost.body.depths[0].lime_requirement_t_ha) === 2.2
+        && Number(importPost.body.depths[1].depth_from_cm) === 10 && Number(importPost.body.depths[1].depth_to_cm) === 20
+        && Number(importPost.body.depths[1].ph) === 5.7 && Number(importPost.body.depths[1].lime_requirement_t_ha) === 1.1,
+      JSON.stringify(importPost.body));
+    check('the imported soil test shows both depths, source details and next due date',
+      Boolean(importedRow) && /0–10 cm/.test(importedRow.textContent || '') && /10–20 cm/.test(importedRow.textContent || '')
+        && /ref CSV-1/.test(importedRow.textContent || '') && /sampled 2026-07-01/.test(importedRow.textContent || '')
+        && /next test 2027-07-01/.test(importedRow.textContent || '')
+        && !document.querySelector('dialog.aurorabox[open][data-fe-modal="soil-import-dialog"]'),
+      (importedRow?.textContent || '').slice(0, 240));
+
+    /* Printable soil report. */
+    let printedHtml = '';
+    let printCalled = false;
+    let printClosed = false;
+    const realWindowOpen = window.open;
+    window.open = () => ({
+      document: { write(html) { printedHtml += String(html); }, close() { printClosed = true; } },
+      focus() {},
+      print() { printCalled = true; },
+    });
+    try {
+      click(soilBox.querySelector('[data-print-soil-report]'));
+    } finally {
+      window.open = realWindowOpen;
+    }
+    check('the soil report prints sections, every depth row, inputs and lime advice',
+      printCalled && printClosed && /<h1>Monitoring sections and soil report<\/h1>/.test(printedHtml)
+        && /<h2>Monitoring sections<\/h2>/.test(printedHtml)
+        && /<h2>Soil tests<\/h2>/.test(printedHtml) && /<h2>Lime and fertiliser inputs<\/h2>/.test(printedHtml)
+        && /<h2>Lime and nutrient balances<\/h2>/.test(printedHtml)
+        && /Soil paddock/.test(printedHtml)
+        && /0–10 cm/.test(printedHtml) && /10–20 cm/.test(printedHtml)
+        && /Import Lab/.test(printedHtml) && /2027-07-01/.test(printedHtml)
+        && /Fine lime/.test(printedHtml) && /Urea/.test(printedHtml) && /Lime eq %/.test(printedHtml)
+        && /Latest test suggests 3\.2 t\/ha lime/.test(printedHtml),
+      printedHtml.slice(0, 500));
 
     /* Backup restore preview labels for the new tables. */
     const backupInput = document.getElementById('farm').querySelector('[data-el="backup-input"]');
