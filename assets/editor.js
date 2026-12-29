@@ -132,6 +132,7 @@ const REMINDER_KINDS = [
   ['drench', 'Drench'],
   ['vet', 'Vet check'],
   ['maintenance', 'Maintenance'],
+  ['pest', 'Pest check'],
   ['other', 'Other'],
 ];
 const HARVEST_UNITS = [
@@ -831,6 +832,9 @@ export function createFarmEditor(mount, options = {}) {
     gatePlacing: null,
     gatePick: GATE_SIZES[2],
     selectedGate: null,
+    gateHistory: { key: '', loading: false, error: '', items: [] },
+    gateBulk: { featureId: 0, indexes: [] },
+    gatePhotoDraft: null,
     shapes: [],
     extras: { key: '', records: [], animalRecords: [], photos: [], timeline: [], loading: false },
     photoTarget: null,
@@ -920,6 +924,8 @@ export function createFarmEditor(mount, options = {}) {
     storageLow: false,
     searchRecords: [],
     openIssues: [],
+    pestNames: [],
+    mapPestOnly: false,
     searchAnimalRecords: [],
     searchPhotos: [],
     photosLibrary: { items: [], loading: false, error: '', query: '', type: '', item: '', selected: [] },
@@ -2385,6 +2391,13 @@ export function createFarmEditor(mount, options = {}) {
     state.rainReport = { from: '', to: '', area: '', loading: false, error: '', data: null };
     state.issueReport = { from: '', to: '', type: '', severity: '', status: '', area: '', loading: false, error: '', data: null };
     state.withholdings = [];
+    state.openIssues = [];
+    state.chemicals = [];
+    state.pestNames = [];
+    state.mapPestOnly = false;
+    state.gateHistory = { key: '', loading: false, error: '', items: [] };
+    state.gateBulk = { featureId: 0, indexes: [] };
+    state.gatePhotoDraft = null;
     state.offlineMaps = [];
     state.reportRange = { from: '', to: '' };
     state.entityConflict = null;
@@ -5881,6 +5894,7 @@ export function createFarmEditor(mount, options = {}) {
       const name = String(gate?.name || '').trim();
       announce(`Gate ${index + 1} selected${name ? `, ${name}` : ''}. ${gateLabel(gate.width)}. ${gate?.condition ? `Condition ${gate.condition}.` : ''}`);
     }
+    void loadGateHistory(feature, index);
   }
 
   function syncMap() {
@@ -5890,8 +5904,9 @@ export function createFarmEditor(mount, options = {}) {
     state.selectedPoints = state.shapeEditing
       ? selectedPointIndexes(featureById(state.selectedFeatureId)) : [];
     state.conflictPreview = conflictPreviewItems();
+    const pestIds = state.mapPestOnly ? pestIssueFeatureIds() : null;
     engine.setState({
-      features: state.features,
+      features: pestIds ? state.features.filter((feature) => pestIds.has(Number(feature.id))) : state.features,
       animals: state.animals,
       selectedFeatureId: state.selectedFeatureId,
       selectedFeatureIds: [...state.selectedFeatureIds],
@@ -6456,6 +6471,10 @@ export function createFarmEditor(mount, options = {}) {
 
   function focusInitialUrlGate(applied) {
     if (!applied || applied.type !== 'feature' || !(applied.gateIndex >= 0)) return;
+    if (state.selectedGate) {
+      const feature = featureById(state.selectedGate.featureId);
+      if (feature) void loadGateHistory(feature, Number(state.selectedGate.index));
+    }
     const row = el.inspector?.querySelector(`[data-gate-row="${Number(applied.gateIndex)}"]`);
     if (!row) return;
     row.scrollIntoView({ block: 'nearest' });
@@ -6524,6 +6543,25 @@ export function createFarmEditor(mount, options = {}) {
       if (!rows.has(key)) rows.set(key, record);
     }
     return [...rows.values()];
+  }
+
+  function isOpenPestIssue(record) {
+    return PEST_TYPES.includes(record.issue_type) || Boolean(String(record.pest_name || '').trim());
+  }
+
+  function openPestCounts() {
+    const counts = new Map();
+    for (const record of allOpenIssues()) {
+      if (record.feature_id === null || record.feature_id === undefined || !isOpenPestIssue(record)) continue;
+      const id = Number(record.feature_id);
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    return counts;
+  }
+
+  /** Feature ids that have at least one open pest issue. */
+  function pestIssueFeatureIds() {
+    return new Set(openPestCounts().keys());
   }
 
   function rememberOpenIssue(record) {
@@ -6633,14 +6671,16 @@ export function createFarmEditor(mount, options = {}) {
         syncResult = await flushOfflineQueue({ silent: true });
       }
       if (sequence !== loadSequence || state.farmId !== farmId) return;
-      const [features, animalsResult, reminders, storage, recordsResult, openIssuesResult, withholdingsResult, animalRecordsResult, photosResult, treatmentRules, rainfallResult, plantingsResult, harvestsResult, zonesResult, locksResult, plantTypesResult, plantGroupsResult, plantChangesResult] = await Promise.all([
+      const [features, animalsResult, reminders, storage, recordsResult, openIssuesResult, pestNamesResult, withholdingsResult, chemicalsResult, animalRecordsResult, photosResult, treatmentRules, rainfallResult, plantingsResult, harvestsResult, zonesResult, locksResult, plantTypesResult, plantGroupsResult, plantChangesResult] = await Promise.all([
         request('features'),
         request('livestock', { params: { page: 1, per_page: ANIMAL_PAGE_SIZE } }),
         request('reminders').catch(() => []),
         request('storage').catch(() => null),
         request('records', { params: { page: 1, per_page: LIST_PAGE_SIZE } }).catch(() => []),
         request('records', { params: { issues: '1' } }).catch(() => []),
+        request('records', { params: { suggestions: '1' } }).catch(() => []),
         request('records', { params: { withholding: '1' } }).catch(() => []),
+        request('chemicals').catch(() => []),
         request('animal-records', { params: { page: 1, per_page: LIST_PAGE_SIZE } }).catch(() => []),
         request('photos', { params: { all: '1', page: 1, per_page: LIST_PAGE_SIZE } }).catch(() => []),
         request('treatment-rules').catch(() => []),
@@ -6672,7 +6712,9 @@ export function createFarmEditor(mount, options = {}) {
       state.reminders = listOf(reminders);
       state.searchRecords = recordsPage.items;
       state.openIssues = Array.isArray(openIssuesResult) ? openIssuesResult : listOf(openIssuesResult);
+      state.pestNames = Array.isArray(pestNamesResult) ? pestNamesResult : listOf(pestNamesResult);
       state.withholdings = Array.isArray(withholdingsResult) ? withholdingsResult : listOf(withholdingsResult);
+      state.chemicals = Array.isArray(chemicalsResult) ? chemicalsResult : listOf(chemicalsResult);
       state.searchAnimalRecords = animalRecordsPage.items;
       state.searchPhotos = photosPage.items;
       state.treatmentRules = listOf(treatmentRules);
@@ -7719,6 +7761,8 @@ export function createFarmEditor(mount, options = {}) {
       });
       replaceFeature(updated);
       renderAll();
+      const selectedIndex = selectedGateIndex(updated);
+      if (selectedIndex >= 0) void loadGateHistory(updated, selectedIndex);
       const kept = Array.isArray(updated.gates) ? updated.gates.length : gates.length;
       return kept < gates.length ? gates.length - kept : 0;
     } catch (error) {
@@ -10399,6 +10443,7 @@ export function createFarmEditor(mount, options = {}) {
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="qr-labels">QR labels</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="map-pack">Farm map pack</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="issue-report">Scouting issues</button>
+      <button type="button" class="fe-btn fe-small fe-ghost" data-action="gate-report">Gate inspection</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="data-quality">Data checks</button>
       <button type="button" class="fe-btn fe-small fe-ghost" data-action="audit-report">Change and audit report</button>
     </div>`;
@@ -10963,6 +11008,12 @@ export function createFarmEditor(mount, options = {}) {
     const manager = isManager();
     const counts = {};
     for (const feature of state.features) counts[feature.category] = (counts[feature.category] || 0) + 1;
+    const pestCounts = openPestCounts();
+    const pestByCategory = {};
+    for (const feature of state.features) {
+      const count = pestCounts.get(Number(feature.id)) || 0;
+      if (count) pestByCategory[feature.category] = (pestByCategory[feature.category] || 0) + count;
+    }
     const rows = LAYER_KEYS.map((key) => {
       const info = CATEGORIES[key];
       const labelsOn = Boolean(state.layerLabels[key]);
@@ -10971,6 +11022,7 @@ export function createFarmEditor(mount, options = {}) {
           <input type="checkbox" data-layer="${key}"${state.layers[key] ? ' checked' : ''}>
           <span class="fe-layer-dot" style="--dot:${info.color}"></span>
           <span>${escapeHtml(info.label)}</span>
+          ${pestByCategory[key] ? `<span class="fe-pest-badge" title="Open pest issues">Pest ${pestByCategory[key]}</span>` : ''}
           <small>${counts[key] || 0}</small>
         </label>
         <button type="button" class="fe-layer-labels-btn" data-layer-labels="${key}" aria-pressed="${labelsOn}" aria-label="Show labels for ${escapeHtml(info.label)}" data-tooltip="left">Aa</button>
@@ -10993,6 +11045,7 @@ export function createFarmEditor(mount, options = {}) {
         </label>
         <label><input type="checkbox" data-layer-toggle="animals"${state.showAnimals ? ' checked' : ''}>Animals</label>
         <label><input type="checkbox" data-layer-toggle="patterns"${state.mapPatterns ? ' checked' : ''}><span>Patterns (print safe)</span></label>
+        <label><input type="checkbox" data-layer-toggle="pests"${state.mapPestOnly ? ' checked' : ''}><span>Only areas with open pests</span></label>
       </div>
       <div class="fe-layer-tools">
         <button type="button" class="fe-btn fe-small fe-ghost" data-action="locate">${icon('target')}My location</button>
@@ -12030,12 +12083,15 @@ export function createFarmEditor(mount, options = {}) {
       return;
     }
     const query = String(state.filters.featureQuery || '').trim().toLowerCase();
-    const list = query
-      ? state.features.filter((feature) => [
+    const pestIds = state.mapPestOnly ? pestIssueFeatureIds() : null;
+    const list = state.features.filter((feature) => {
+      if (pestIds && !pestIds.has(Number(feature.id))) return false;
+      if (!query) return true;
+      return [
         feature.name, categoryLabel(feature.category), feature.crop_type, feature.fence_type,
         feature.asset_type, feature.irrigation_type, feature.water_supply_type, feature.notes,
-      ].filter(Boolean).join(' ').toLowerCase().includes(query))
-      : state.features;
+      ].filter(Boolean).join(' ').toLowerCase().includes(query);
+    });
     if (!list.length) {
       el['feature-list'].innerHTML = '<p class="fe-empty-list">No areas, fences or water items match this search.</p>';
       return;
@@ -12044,6 +12100,7 @@ export function createFarmEditor(mount, options = {}) {
     for (const animal of state.animals) {
       if (animal.area_id !== null) animalCounts.set(animal.area_id, (animalCounts.get(animal.area_id) || 0) + 1);
     }
+    const pestCounts = openPestCounts();
     const limit = Math.max(50, Number(state.featureLimit) || 200);
     const shown = list.length > limit ? list.slice(0, limit) : list;
     const more = list.length > shown.length
@@ -12054,6 +12111,7 @@ export function createFarmEditor(mount, options = {}) {
       .map((feature) => {
         const selected = state.selectedFeatureIds.includes(feature.id);
         const count = animalCounts.get(feature.id) || 0;
+        const pestCount = pestCounts.get(Number(feature.id)) || 0;
         const line = feature.geometry_type === 'line';
         return `<div class="fe-feature-row${selected ? ' is-selected' : ''}">
           <button type="button" class="fe-feature-main-btn" data-feature-row="${feature.id}">
@@ -12062,6 +12120,7 @@ export function createFarmEditor(mount, options = {}) {
               <strong>${escapeHtml(feature.name)}</strong>
               <small>${escapeHtml(featureDetail(feature))}</small>
             </span>
+            ${pestCount ? `<span class="fe-pest-badge" title="${pestCount} open pest ${pestCount === 1 ? 'issue' : 'issues'}">Pest ${pestCount}</span>` : ''}
             ${!line && isAnimalArea(feature) ? `<span class="fe-count" title="${count} animals">${count}</span>` : ''}
           </button>
           <button type="button" class="fe-row-action" data-focus-feature="${feature.id}" aria-label="Zoom to ${escapeHtml(feature.name)}" data-tooltip="top">${icon('target')}</button>
@@ -13164,6 +13223,171 @@ export function createFarmEditor(mount, options = {}) {
     return { next, due, text };
   }
 
+  /** Other areas that touch this gate, from a small probe on each side of its opening. */
+  function gateConnections(feature, gate) {
+    const shape = gateGeometry(feature.points, gate, { ring: feature.geometry_type !== 'line' });
+    if (!shape) return [];
+    const [a, b] = shape.opening;
+    const [lat, lng] = shape.centre;
+    const perLng = 111320 * Math.cos((lat * Math.PI) / 180);
+    const dx = (b[1] - a[1]) * perLng;
+    const dy = (b[0] - a[0]) * 110574;
+    const norm = Math.hypot(dx, dy);
+    if (!norm) return [];
+    const nx = -dy / norm;
+    const ny = dx / norm;
+    const probes = [1, 3].flatMap((dist) => [
+      [lat + (ny * dist) / 110574, lng + (nx * dist) / perLng],
+      [lat - (ny * dist) / 110574, lng - (nx * dist) / perLng],
+    ]);
+    const names = [];
+    for (const other of state.features || []) {
+      if (!other || Number(other.id) === Number(feature.id)) continue;
+      if (!Array.isArray(other.points) || other.points.length < 3) continue;
+      if (other.geometry_type === 'line') continue;
+      if (probes.some((point) => pointInPolygon(point[0], point[1], other.points))) {
+        const name = String(other.name || '').trim();
+        if (name && !names.includes(name)) names.push(name);
+      }
+    }
+    return names;
+  }
+
+  let gateHistorySequence = 0;
+
+  function gateHistoryKey(featureId, gate) {
+    return gate?.id ? `${featureId}:${gate.id}` : '';
+  }
+
+  async function prepareGatePhoto(input) {
+    const file = input.files?.[0];
+    if (!file) return;
+    const feature = featureById(state.selectedFeatureId);
+    const index = selectedGateIndex(feature);
+    const gate = feature && index >= 0 ? (feature.gates || [])[index] : null;
+    if (!gate) return;
+    try {
+      const photo = await readPhoto(file);
+      state.gatePhotoDraft = { featureId: feature.id, index, gateId: gate.id || '', ...photo };
+      updateGatePhotoDraftSection();
+      showToast('Photo ready. Add the condition entry to save it.');
+    } catch (error) {
+      input.value = '';
+      showToast(error.message, 'error');
+    }
+  }
+
+  function updateGateHistorySection(feature, gate) {
+    const node = el.inspector?.querySelector('[data-gate-history]');
+    if (!node) return;
+    const current = featureById(feature.id);
+    const index = selectedGateIndex(current);
+    const currentGate = current && index >= 0 ? (current.gates || [])[index] : null;
+    if (!currentGate || gateHistoryKey(current.id, currentGate) !== gateHistoryKey(feature.id, gate)) return;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = gateHistoryHtml(current, currentGate);
+    const next = wrap.firstElementChild;
+    if (next) node.replaceWith(next);
+  }
+
+  async function loadGateHistory(feature, index) {
+    const gate = feature?.gates?.[index];
+    const key = gateHistoryKey(feature?.id, gate);
+    if (!key) {
+      state.gateHistory = { key: '', loading: false, error: '', items: [] };
+      return;
+    }
+    const seq = ++gateHistorySequence;
+    state.gateHistory = {
+      key, loading: true, error: '',
+      items: state.gateHistory.key === key ? state.gateHistory.items : [],
+    };
+    updateGateHistorySection(feature, gate);
+    try {
+      const rows = await request('history', { params: { entity_type: 'feature', entity: feature.id, gate: gate.id } });
+      if (seq !== gateHistorySequence) return;
+      state.gateHistory = { key, loading: false, error: '', items: Array.isArray(rows) ? rows : [] };
+    } catch (error) {
+      if (seq !== gateHistorySequence) return;
+      state.gateHistory = { key, loading: false, error: error?.message || 'Could not load gate history.', items: [] };
+    }
+    updateGateHistorySection(feature, gate);
+  }
+
+  const GATE_HISTORY_FIELDS = [
+    ['name', 'Name'], ['notes', 'Notes'], ['gate_type', 'Type'], ['hinge_type', 'Hinge type'],
+    ['lock_type', 'Lock'], ['condition', 'Condition'], ['condition_note', 'Condition note'],
+    ['service_on', 'Service date'], ['service_days', 'Service days'], ['width', 'Width'],
+    ['swing', 'Swing'], ['hinge', 'Hinge'], ['at', 'Position'], ['condition_log', 'Condition log'],
+  ];
+
+  function gateHistoryChangeHtml(row) {
+    const before = row.before && typeof row.before === 'object' ? row.before : null;
+    const after = row.after && typeof row.after === 'object' ? row.after : null;
+    if (!before && !after) return '';
+    if (!after) return '<small>Gate removed</small>';
+    if (!before) return '<small>Gate added</small>';
+    const parts = [];
+    for (const [field, label] of GATE_HISTORY_FIELDS) {
+      const oldValue = before[field] ?? '';
+      const newValue = after[field] ?? '';
+      if (JSON.stringify(oldValue) === JSON.stringify(newValue)) continue;
+      const text = (value) => String(value === '' || value === null ? 'none' : value).slice(0, 80);
+      parts.push(`${label}: ${text(oldValue)} to ${text(newValue)}`);
+    }
+    return parts.length ? `<small>${escapeHtml(parts.join(' · '))}</small>` : '';
+  }
+
+  function gateHistoryHtml(feature, gate) {
+    const key = gateHistoryKey(feature.id, gate);
+    const info = state.gateHistory || {};
+    const loading = Boolean(info.loading && info.key === key);
+    const error = info.key === key ? info.error : '';
+    const items = info.key === key && Array.isArray(info.items) ? info.items : [];
+    const rows = items.map((row) => {
+      const actor = row.actor_name || row.actor || 'User';
+      const when = String(row.created_at || '').replace('T', ' ').slice(0, 16);
+      const summary = String(row.summary || '').trim();
+      const changes = gateHistoryChangeHtml(row);
+      return `<li><strong>${escapeHtml(when)}</strong> · ${escapeHtml(actor)} · ${escapeHtml(String(row.action || 'update').replace(/_/g, ' '))}${summary ? ` — ${escapeHtml(summary)}` : ''}${changes}</li>`;
+    }).join('');
+    return `<div class="fe-gate-history" data-gate-history>
+      <h4>Gate history</h4>
+      ${loading ? '<p class="fe-block-hint">Loading gate history…</p>' : ''}
+      ${error ? `<p class="fe-block-hint">${escapeHtml(error)}</p>` : ''}
+      ${!loading && !error && items.length ? `<ul>${rows}</ul>` : ''}
+      ${!loading && !error && !items.length ? '<p class="fe-block-hint">No saved changes for this gate yet.</p>' : ''}
+    </div>`;
+  }
+
+  function gatePhotoDraftHtml(featureId, index) {
+    const draft = state.gatePhotoDraft;
+    if (!draft || Number(draft.featureId) !== Number(featureId) || Number(draft.index) !== Number(index)) return '';
+    return `<span class="fe-gate-photo-draft" data-gate-photo-draft><img src="${escapeHtml(draft.thumbUrl || draft.dataUrl)}" alt="Condition photo preview"><button type="button" class="fe-mini" data-gate-photo-clear>Remove photo</button><small>Add the condition entry to save this photo.</small></span>`;
+  }
+
+  function updateGatePhotoDraftSection() {
+    const slot = el.inspector?.querySelector('[data-gate-photo-slot]');
+    const feature = featureById(state.selectedFeatureId);
+    const index = selectedGateIndex(feature);
+    if (!slot || !feature || index < 0) return;
+    slot.innerHTML = gatePhotoDraftHtml(feature.id, index);
+  }
+
+  function updateGateBulkUi(featureId) {
+    const block = el.inspector?.querySelector(`[data-gate-feature="${Number(featureId)}"]`);
+    if (!block) return;
+    const indexes = state.gateBulk.featureId === Number(featureId) ? state.gateBulk.indexes : [];
+    block.querySelectorAll('[data-gate-bulk]').forEach((box) => {
+      box.checked = indexes.includes(Number(box.dataset.gateBulk));
+    });
+    const bar = block.querySelector('[data-gate-bulk-bar]');
+    const apply = bar?.querySelector('[data-gate-bulk-apply]');
+    if (apply) apply.disabled = !indexes.length;
+    const hint = bar?.querySelector('.fe-block-hint');
+    if (hint) hint.textContent = `Bulk edit selected gates (${indexes.length})`;
+  }
+
   /** The gate detail fields as they show in the selected gate panel. */
   function gateDetailsFromDom(index) {
     const panel = el.inspector?.querySelector(`[data-gate-details="${Number(index)}"]`);
@@ -13197,7 +13421,9 @@ export function createFarmEditor(mount, options = {}) {
           gate.lock_type ? `Lock ${gate.lock_type}` : '',
           gate.condition ? `Condition ${gate.condition}` : '',
         ].filter(Boolean).join(' · ');
+        const bulkChecked = state.gateBulk.featureId === Number(feature.id) && state.gateBulk.indexes.includes(index);
         return `<li class="fe-gate-row${isSelected ? ' is-selected' : ''}" data-gate-row="${index}">
+          <input type="checkbox" class="fe-gate-bulk-check" data-gate-bulk="${index}"${bulkChecked ? ' checked' : ''} aria-label="Select Gate ${index + 1} for bulk edit">
           <button type="button" class="fe-gate-select" data-gate-select="${index}" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="Select Gate ${index + 1} of ${gates.length}">${escapeHtml(gateDisplayName(gate, index))}</button>
           <select data-gate-size="${index}" aria-label="Gate ${index + 1} width">${GATE_SIZES.map(
             (size) => `<option value="${size}"${Number(gate.width) === size ? ' selected' : ''}>${escapeHtml(gateLabel(size))}</option>`,
@@ -13219,10 +13445,13 @@ export function createFarmEditor(mount, options = {}) {
     const placement = selected ? gatePlacementInfo(feature, selected.at) : null;
     const service = selected ? gateServiceInfo(selected) : null;
     const log = Array.isArray(selected?.condition_log) ? selected.condition_log : [];
+    const gatePhotos = new Map((state.extras.photos || []).map((photo) => [Number(photo.id), photo]));
     const logHtml = log.length
-      ? `<ul class="fe-gate-condition-log" data-gate-condition-log>${log.slice().reverse().map((entry) => (
-        `<li><strong>${escapeHtml(entry.on || '')}</strong> · ${escapeHtml(entry.status || '')}${entry.note ? ` — ${escapeHtml(entry.note)}` : ''}</li>`
-      )).join('')}</ul>`
+      ? `<ul class="fe-gate-condition-log" data-gate-condition-log>${log.slice().reverse().map((entry) => {
+        const photo = entry.photo_id ? gatePhotos.get(Number(entry.photo_id)) : null;
+        const image = photo ? (photo.thumb_url || photo.data_url || '') : '';
+        return `<li><strong>${escapeHtml(entry.on || '')}</strong> · ${escapeHtml(entry.status || '')}${entry.note ? ` — ${escapeHtml(entry.note)}` : ''}${image ? ` <a class="fe-gate-condition-photo" data-gate-condition-photo href="${escapeHtml(photo.data_url || image)}" target="_blank" rel="noopener"><img src="${escapeHtml(image)}" alt="Gate condition photo" loading="lazy"></a>` : ''}</li>`;
+      }).join('')}</ul>`
       : '<p class="fe-block-hint">No condition entries yet.</p>';
     const selectOptions = (options, current) => options.map(([value, label]) => (
       `<option value="${escapeHtml(value)}"${String(current || '') === value ? ' selected' : ''}>${escapeHtml(label)}</option>`
@@ -13248,10 +13477,16 @@ export function createFarmEditor(mount, options = {}) {
         <button type="button" class="fe-mini" data-gate-zoom aria-label="Zoom to this gate" data-tooltip="top">${icon('target')}Zoom to gate</button>
         <button type="button" class="fe-mini" data-gate-copy-link aria-label="Copy a link to this gate" data-tooltip="top">Copy gate link</button>
       </div>
+      ${(() => {
+        const names = gateConnections(feature, selected);
+        return `<p class="fe-gate-connects" data-gate-connects>Connects: ${names.length ? names.map((name) => `<strong>${escapeHtml(name)}</strong>`).join(' and ') : '<span>No other area touches this gate.</span>'}</p>`;
+      })()}
       <label class="fe-field">Gate notes and access note <input data-gate-field="notes" maxlength="500" value="${escapeHtml(selected.notes || '')}" placeholder="e.g. Keep locked. Cattle access only."></label>
       <div class="fe-gate-condition">
         <label class="fe-field">Condition <select data-gate-field="condition" aria-label="Gate condition">${selectOptions(GATE_CONDITIONS, selected.condition || 'Good')}</select></label>
         <label class="fe-field">Condition note <input data-gate-field="condition_note" maxlength="300" value="${escapeHtml(selected.condition_note || '')}" placeholder="What is wrong or what was checked"></label>
+        <label class="fe-field fe-inline-field">Photo <input type="file" accept="image/*" data-gate-photo aria-label="Add a condition photo"></label>
+        <span class="fe-gate-photo-slot" data-gate-photo-slot>${gatePhotoDraftHtml(feature.id, selectedIndex)}</span>
         <button type="button" class="fe-mini" data-gate-log-condition>Add condition entry</button>
       </div>
       ${logHtml}
@@ -13261,12 +13496,25 @@ export function createFarmEditor(mount, options = {}) {
         <span class="fe-gate-service-due${service?.due ? ' is-due' : ''}" data-gate-service-due role="status">${escapeHtml(service?.text || 'No service reminder.')}</span>
         <button type="button" class="fe-mini" data-gate-service-task>Add service reminder</button>
       </div>
+      ${gateHistoryHtml(feature, selected)}
       <div class="fe-form-row">
         <button type="button" class="fe-btn fe-small fe-primary" data-gate-save-details>Save gate details</button>
         <span class="fe-block-hint">Change gate details, then save them.</span>
       </div>
     </div>` : '';
-    return `<section class="fe-block fe-gate-block" data-tree-hide>
+    const bulk = state.gateBulk.featureId === Number(feature.id) ? state.gateBulk.indexes : [];
+    const bulkBar = `<div class="fe-gate-bulk" data-gate-bulk-bar>
+      <span class="fe-block-hint">Bulk edit selected gates (${bulk.length})</span>
+      <label class="fe-field fe-inline-field">Type <select data-gate-bulk-field="gate_type"><option value="">No change</option>${selectOptions(GATE_TYPES, '')}</select></label>
+      <label class="fe-field fe-inline-field">Condition <select data-gate-bulk-field="condition"><option value="">No change</option>${selectOptions(GATE_CONDITIONS, '')}</select></label>
+      <label class="fe-field fe-inline-field">Lock <select data-gate-bulk-field="lock_type"><option value="">No change</option>${selectOptions(GATE_LOCK_TYPES, '')}</select></label>
+      <span class="fe-form-row">
+        <button type="button" class="fe-mini" data-gate-bulk-all>Check all</button>
+        <button type="button" class="fe-mini" data-gate-bulk-clear>Clear</button>
+        <button type="button" class="fe-mini fe-primary" data-gate-bulk-apply${bulk.length ? '' : ' disabled'}>Apply to selected</button>
+      </span>
+    </div>`;
+    return `<section class="fe-block fe-gate-block" data-tree-hide data-gate-feature="${feature.id}">
       <div class="fe-block-head"><h3>Gates</h3><small>${gates.length}</small></div>
       <div class="fe-form-row">
         <label class="fe-field">Gate size
@@ -13276,7 +13524,9 @@ export function createFarmEditor(mount, options = {}) {
         </label>
         <button type="button" class="fe-mini" data-add-gate>${icon('plus')}Add gate</button>
         <button type="button" class="fe-mini" data-add-gate-at>${icon('plus')}Add at start</button>
+        <button type="button" class="fe-mini" data-action="gate-report">Gate inspection report</button>
       </div>
+      ${gates.length ? bulkBar : ''}
       ${gates.length ? `<p class="fe-gate-selected" data-gate-selected="${selectedIndex}" aria-live="polite">${selected
         ? `Selected gate: <strong>Gate ${selectedIndex + 1} of ${gates.length}</strong>${selected.name ? ` · ${escapeHtml(selected.name)}` : ''} · ${escapeHtml(gateLabel(selected.width))}`
         : `No gate selected. Select a gate on the map or a Gate row to show it here.`}</p>` : ''}
@@ -13400,31 +13650,48 @@ export function createFarmEditor(mount, options = {}) {
 
   function recordExtraText(record) {
     const parts = [];
+    if (record.pest_name) parts.push(record.pest_name);
     if (record.product) parts.push(record.product);
     if (record.rate) parts.push(`Rate ${record.rate}`);
     if (record.reentry_until) parts.push(`Re-entry ${record.reentry_until}`);
-    if (record.harvest_withhold_until) parts.push(`Harvest hold ${record.harvest_withhold_until}`);
+    if (record.harvest_withhold_until) parts.push(`Harvest/grazing hold ${record.harvest_withhold_until}`);
+    if (record.pest_count !== null && record.pest_count !== undefined) parts.push(`Count ${record.pest_count}`);
+    if (record.affected_pct !== null && record.affected_pct !== undefined) parts.push(`${record.affected_pct}% affected`);
+    if (record.follow_up_on) parts.push(`Follow-up ${record.follow_up_on}`);
     if (record.kind === 'issue') {
       parts.push(`${record.issue_type || 'Other'} · ${record.severity || 'medium'} · ${String(record.issue_status || 'open').replace('_', ' ')}`);
     }
     return parts.length ? ` (${parts.join(' · ')})` : '';
   }
 
+  function chemicalStockOptions(selectedId) {
+    const rows = Array.isArray(state.chemicals) ? state.chemicals : [];
+    return ['<option value="">No stock item</option>', ...rows.map((item) => {
+      const label = `${item.name}${item.active_ingredient ? ` (${item.active_ingredient})` : ''} · ${Number(item.quantity) || 0} ${item.unit || ''}`.trim();
+      return `<option value="${Number(item.id)}"${Number(selectedId) === Number(item.id) ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    })].join('');
+  }
+
   function recordExtraFieldsHtml(record = null) {
     const product = record?.product || '';
     const rate = record?.rate || '';
     const issue = record?.kind === 'issue';
-    const productKind = ['spray', 'fertiliser'].includes(record?.kind || '');
+    const productKind = ['spray', 'fertiliser', 'issue'].includes(record?.kind || '');
     return `<span class="fe-extra-record-fields" data-product-fields${productKind ? '' : ' hidden'}>
+        <label class="fe-field fe-inline-field">Chemical stock <select name="chemical_id">${chemicalStockOptions(record?.chemical_id)}</select></label>
         <label class="fe-field fe-inline-field">Product <input name="product" maxlength="120" value="${escapeHtml(product)}" placeholder="Product name"></label>
         <label class="fe-field fe-inline-field">Rate <input name="rate" maxlength="120" value="${escapeHtml(rate)}" placeholder="e.g. 2 L/ha"></label>
         <label class="fe-field fe-inline-field">Re-entry date <input type="date" name="reentry_until" value="${escapeHtml(record?.reentry_until || '')}"></label>
-        <label class="fe-field fe-inline-field">Harvest withholding date <input type="date" name="harvest_withhold_until" value="${escapeHtml(record?.harvest_withhold_until || '')}"></label>
+        <label class="fe-field fe-inline-field">Grazing / harvest withholding <input type="date" name="harvest_withhold_until" value="${escapeHtml(record?.harvest_withhold_until || '')}"></label>
       </span>
       <span class="fe-extra-record-fields" data-issue-fields${issue ? '' : ' hidden'}>
         <label class="fe-field fe-inline-field">Issue type <select name="issue_type">${ISSUE_TYPES.map((value) => `<option value="${value}"${value === record?.issue_type ? ' selected' : ''}>${value}</option>`).join('')}</select></label>
+        <label class="fe-field fe-inline-field">Pest name <input name="pest_name" list="fe-pest-names" maxlength="120" value="${escapeHtml(record?.pest_name || '')}" placeholder="e.g. Scotch thistle"></label>
         <label class="fe-field fe-inline-field">Severity <select name="severity">${ISSUE_SEVERITIES.map(([value, label]) => `<option value="${value}"${value === (record?.severity || 'medium') ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
         <label class="fe-field fe-inline-field">Status <select name="issue_status">${ISSUE_STATUSES.map(([value, label]) => `<option value="${value}"${value === (record?.issue_status || 'open') ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label class="fe-field fe-inline-field">Pest count <input name="pest_count" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${escapeHtml(record?.pest_count ?? '')}" placeholder="Optional"></label>
+        <label class="fe-field fe-inline-field">Affected area (%) <input name="affected_pct" type="number" min="0" max="100" step="0.1" inputmode="decimal" value="${escapeHtml(record?.affected_pct ?? '')}" placeholder="0 to 100"></label>
+        <label class="fe-field fe-inline-field">Follow-up check <input type="date" name="follow_up_on" value="${escapeHtml(record?.follow_up_on || '')}"></label>
         <label class="fe-field fe-inline-field">Pin latitude <input name="lat" type="number" step="any" min="-85" max="85" inputmode="decimal" value="${escapeHtml(String(record?.lat ?? ''))}" placeholder="Optional"></label>
         <label class="fe-field fe-inline-field">Pin longitude <input name="lng" type="number" step="any" min="-180" max="180" inputmode="decimal" value="${escapeHtml(String(record?.lng ?? ''))}" placeholder="Optional"></label>
         <button type="button" class="fe-btn fe-small fe-ghost" data-record-locate>Use my location</button>
@@ -13434,16 +13701,21 @@ export function createFarmEditor(mount, options = {}) {
   function recordExtraBody(data, kind) {
     const raw = (name) => String(data.get(name) || '').trim();
     const body = {};
-    if (['spray', 'fertiliser'].includes(kind)) {
+    if (['spray', 'fertiliser', 'issue'].includes(kind)) {
       body.product = raw('product');
       body.rate = raw('rate');
       body.reentry_until = raw('reentry_until') || null;
       body.harvest_withhold_until = raw('harvest_withhold_until') || null;
+      body.chemical_id = raw('chemical_id') === '' ? null : Number(raw('chemical_id'));
     }
     if (kind === 'issue') {
       body.issue_type = raw('issue_type') || 'Other';
       body.severity = raw('severity') || 'medium';
       body.issue_status = raw('issue_status') || 'open';
+      body.pest_name = raw('pest_name');
+      body.pest_count = raw('pest_count') === '' ? null : Number(raw('pest_count'));
+      body.affected_pct = raw('affected_pct') === '' ? null : Number(raw('affected_pct'));
+      body.follow_up_on = raw('follow_up_on') || null;
       const lat = raw('lat');
       const lng = raw('lng');
       if ((lat === '') !== (lng === '')) throw new Error('Enter both pin latitude and longitude.');
@@ -13536,11 +13808,21 @@ export function createFarmEditor(mount, options = {}) {
         <input type="hidden" name="kind" value="issue">
         <select name="issue_type" aria-label="Pest type">${PEST_TYPES.map((value) => `<option value="${value}">${escapeHtml(value)}</option>`).join('')}</select>
         <input type="date" name="record_date" value="${todayIso()}" aria-label="Pest record date">
-        <input name="note" maxlength="2000" placeholder="Pest name, number and action…" aria-label="Pest note">
+        <input name="note" maxlength="2000" placeholder="What you saw and what you did…" aria-label="Pest note">
+        <input name="pest_name" list="fe-pest-names" maxlength="120" placeholder="Pest name" aria-label="Pest name">
+        <input name="pest_count" type="number" min="0" max="1000000" step="1" inputmode="numeric" placeholder="Pest count" aria-label="Pest count">
+        <input name="affected_pct" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="Affected area %" aria-label="Affected area percent">
         <select name="severity" aria-label="Pest severity">${ISSUE_SEVERITIES.map(([value, label]) => `<option value="${value}"${value === 'medium' ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
         <select name="issue_status" aria-label="Pest status">${ISSUE_STATUSES.map(([value, label]) => `<option value="${value}">${escapeHtml(label)}</option>`).join('')}</select>
+        <label class="fe-field fe-inline-field">Chemical stock <select name="chemical_id" aria-label="Chemical stock for treatment">${chemicalStockOptions(null)}</select></label>
+        <input name="product" maxlength="120" placeholder="Treatment product" aria-label="Treatment product">
+        <input name="rate" maxlength="120" placeholder="Rate, e.g. 2 L/ha" aria-label="Treatment rate">
+        <label class="fe-field fe-inline-field">Re-entry date <input type="date" name="reentry_until" aria-label="Re-entry date"></label>
+        <label class="fe-field fe-inline-field">Grazing / harvest withholding <input type="date" name="harvest_withhold_until" aria-label="Grazing or harvest withholding date"></label>
+        <label class="fe-field fe-inline-field">Follow-up check <input type="date" name="follow_up_on" aria-label="Follow-up pest check date"></label>
         <button class="fe-btn fe-small fe-primary" type="submit">Add pest record</button>
       </form>
+      <datalist id="fe-pest-names">${(state.pestNames || []).map((name) => `<option value="${escapeHtml(name)}"></option>`).join('')}</datalist>
       ${extras.loading ? '<p class="fe-block-hint">Loading pest records…</p>' : ''}
       ${records.length ? `<ul class="fe-record-list">${rows}</ul>` : '<p class="fe-block-hint">No pest records yet.</p>'}
     </section>`;
@@ -14002,6 +14284,11 @@ export function createFarmEditor(mount, options = {}) {
     }
     if (state.reportKind === 'issue') {
       renderIssueReport(printDate);
+      restoreControlFocus();
+      return;
+    }
+    if (state.reportKind === 'gate-inspection') {
+      renderGateInspectionReport(printDate);
       restoreControlFocus();
       return;
     }
@@ -18851,6 +19138,20 @@ export function createFarmEditor(mount, options = {}) {
     showToast('Irrigation zone added.');
   }
 
+  function rememberPestName(name) {
+    const value = String(name || '').trim();
+    if (!value) return;
+    state.pestNames = [...new Set([...(state.pestNames || []), value])]
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  async function refreshRemindersFromServer() {
+    try {
+      state.reminders = listOf(await request('reminders'));
+      sortReminders();
+    } catch { /* keep the current reminder list */ }
+  }
+
   async function addRecord(form) {
     const pestForm = form.hasAttribute('data-pest-form');
     const featureId = Number(form.dataset.featureId);
@@ -18914,8 +19215,10 @@ export function createFarmEditor(mount, options = {}) {
       const searchRow = { ...created, feature_name: feature?.name || '' };
       state.searchRecords = [searchRow, ...(state.searchRecords || []).filter((row) => Number(row.id) !== Number(created.id))];
       rememberOpenIssue(searchRow);
+      if (kind === 'issue') rememberPestName(created.pest_name || extraFields.pest_name);
     }
-    if (['spray', 'fertiliser'].includes(kind)) await refreshWithholdings();
+    if (['spray', 'fertiliser', 'issue'].includes(kind)) await refreshWithholdings();
+    if (kind === 'issue' && extraFields.follow_up_on) await refreshRemindersFromServer();
     await refreshExtras('feature', featureId);
     showToast(pestForm ? 'Pest record added.' : 'Record added.');
   }
@@ -18975,7 +19278,8 @@ export function createFarmEditor(mount, options = {}) {
         }
         await refreshExtras('feature', feature.id);
       }
-      if (['spray', 'fertiliser'].includes(known?.kind || '')) await refreshWithholdings();
+      if (['spray', 'fertiliser', 'issue'].includes(known?.kind || '')) await refreshWithholdings();
+      if (known?.kind === 'issue' && known?.follow_up_on) await refreshRemindersFromServer();
       const undo = known && feature ? {
         kind: 'recreate',
         resource: 'records',
@@ -18994,6 +19298,11 @@ export function createFarmEditor(mount, options = {}) {
           issue_type: known.issue_type || '',
           severity: known.severity || '',
           issue_status: known.issue_status || '',
+          chemical_id: known.chemical_id ?? null,
+          pest_name: known.pest_name || '',
+          pest_count: known.pest_count ?? null,
+          affected_pct: known.affected_pct ?? null,
+          follow_up_on: known.follow_up_on || null,
           lat: known.lat ?? null,
           lng: known.lng ?? null,
         },
@@ -19124,10 +19433,12 @@ export function createFarmEditor(mount, options = {}) {
         state.searchRecords = (state.searchRecords || []).map((row) => (Number(row.id) === id ? { ...row, ...updated } : row));
         const feature = featureById(state.selectedFeatureId);
         rememberOpenIssue({ ...(known || {}), ...updated, feature_name: feature?.name || known?.feature_name || '' });
+        if (kind === 'issue') rememberPestName(updated.pest_name);
         if (feature) await refreshExtras('feature', feature.id);
-        if (['spray', 'fertiliser'].includes(kind) || ['spray', 'fertiliser'].includes(known?.kind || '')) {
+        if (['spray', 'fertiliser', 'issue'].includes(kind) || ['spray', 'fertiliser', 'issue'].includes(known?.kind || '')) {
           await refreshWithholdings();
         }
+        if (kind === 'issue' && (updated.follow_up_on || known?.follow_up_on)) await refreshRemindersFromServer();
         showToast('Record saved.');
         return;
       }
@@ -23062,6 +23373,10 @@ export function createFarmEditor(mount, options = {}) {
         openIssueReport();
         return;
       }
+      if (action === 'gate-report') {
+        openGateInspectionReport();
+        return;
+      }
       if (action === 'issue-export') {
         exportIssueCsv();
         return;
@@ -23797,6 +24112,9 @@ export function createFarmEditor(mount, options = {}) {
       writeStore(`${storageKey}-patterns`, toggle.checked ? '1' : '0');
     } else if (toggle.dataset.layerToggle === 'animals') {
       state.showAnimals = toggle.checked;
+    } else if (toggle.dataset.layerToggle === 'pests') {
+      state.mapPestOnly = toggle.checked;
+      renderFeatureList();
     }
     syncMap();
   });
@@ -23886,6 +24204,34 @@ export function createFarmEditor(mount, options = {}) {
       if (file) void addRecordPhoto(Number(issuePhoto.dataset.issuePhoto), file);
       return;
     }
+    const gatePhotoInput = event.target.closest('[data-gate-photo]');
+    if (gatePhotoInput) {
+      void prepareGatePhoto(gatePhotoInput);
+      return;
+    }
+    const gateBulkBox = event.target.closest('[data-gate-bulk]');
+    if (gateBulkBox) {
+      const block = gateBulkBox.closest('.fe-gate-block');
+      const featureId = Number(block?.dataset.gateFeature);
+      if (!featureId) return;
+      const index = Number(gateBulkBox.dataset.gateBulk);
+      let indexes = state.gateBulk.featureId === featureId ? [...state.gateBulk.indexes] : [];
+      if (gateBulkBox.checked) {
+        if (!indexes.includes(index)) indexes.push(index);
+      } else {
+        indexes = indexes.filter((value) => value !== index);
+      }
+      state.gateBulk = { featureId, indexes };
+      updateGateBulkUi(featureId);
+      return;
+    }
+    const chemSelect = event.target.closest('form select[name="chemical_id"]');
+    if (chemSelect) {
+      const chemical = (state.chemicals || []).find((item) => Number(item.id) === Number(chemSelect.value));
+      const productInput = chemSelect.closest('form')?.querySelector('input[name="product"]');
+      if (chemical && productInput) productInput.value = chemical.name || '';
+      return;
+    }
     const doneBox = event.target.closest('[data-service-reminder-done]');
     if (doneBox) {
       if (!state.permissions.edit) { renderInspector(); return; }
@@ -23898,7 +24244,7 @@ export function createFarmEditor(mount, options = {}) {
     const fields = form?.querySelector('[data-harvest-fields]');
     if (fields) fields.hidden = kindField.value !== 'harvest';
     const productFields = form?.querySelector('[data-product-fields]');
-    if (productFields) productFields.hidden = !['spray', 'fertiliser'].includes(kindField.value);
+    if (productFields) productFields.hidden = !['spray', 'fertiliser', 'issue'].includes(kindField.value);
     const issueFields = form?.querySelector('[data-issue-fields]');
     if (issueFields) issueFields.hidden = kindField.value !== 'issue';
   });
@@ -25181,6 +25527,71 @@ export function createFarmEditor(mount, options = {}) {
 
   let issueReportSequence = 0;
 
+  function openGateInspectionReport() {
+    noteReportOpener();
+    state.reportKind = 'gate-inspection';
+    state.reportId = null;
+    state.reportOpen = true;
+    state.reportSnapshot = '';
+    state.reportData = { key: 'gate-inspection', records: [], animalRecords: [], photos: [], loading: false };
+    renderAll();
+    if (el.report) el.report.scrollTop = 0;
+    el.report?.querySelector('[data-report-print]')?.focus();
+  }
+
+  function renderGateInspectionReport(printDate) {
+    if (!el.report) return;
+    document.documentElement.style.setProperty('--fe-print-head',
+      JSON.stringify(`${currentFarmName()} — Gate inspection report · ${printDate}`));
+    document.documentElement.style.setProperty('--fe-print-foot', JSON.stringify(`Generated ${printDate} · `));
+    const rows = [];
+    let flaggedCount = 0;
+    const features = (state.features || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    for (const feature of features) {
+      const gates = Array.isArray(feature.gates) ? feature.gates : [];
+      gates.forEach((gate, index) => {
+        const service = gateServiceInfo(gate);
+        const condition = gate.condition || 'Good';
+        const flagged = condition !== 'Good' || service.due;
+        if (flagged) flaggedCount += 1;
+        const names = gateConnections(feature, gate);
+        rows.push({ feature, gate, index, service, condition, flagged, names });
+      });
+    }
+    const bodyRows = rows.map(({ feature, gate, index, service, condition, flagged, names }) => `<tr data-gate-inspection-row${flagged ? ' class="is-flagged"' : ''}>
+      <td>${escapeHtml(feature.name || 'Area')}</td>
+      <td>${escapeHtml(gateDisplayName(gate, index))}</td>
+      <td>${escapeHtml(gateLabel(gate.width))}</td>
+      <td>${escapeHtml(gate.gate_type || '—')}</td>
+      <td>${escapeHtml(condition)}${flagged ? ' <strong>Check</strong>' : ''}</td>
+      <td>${escapeHtml(service.due ? service.text : (service.next ? `Next ${service.next}` : '—'))}</td>
+      <td>${escapeHtml(names.length ? names.join(', ') : '—')}</td>
+      <td>${escapeHtml(gate.notes || '—')}</td>
+    </tr>`).join('');
+    const table = rows.length
+      ? `<p class="fe-block-hint" data-gate-inspection-summary>${rows.length} ${rows.length === 1 ? 'gate' : 'gates'} · ${flaggedCount} ${flaggedCount === 1 ? 'needs' : 'need'} a check.</p>
+        <div class="fe-report-table-wrap"><table class="fe-report-table fe-gate-inspection-table" data-gate-inspection-table>
+          <caption class="fe-sr">Gate inspection report</caption>
+          <thead><tr><th scope="col">Area or fence</th><th scope="col">Gate</th><th scope="col">Width</th><th scope="col">Type</th><th scope="col">Condition</th><th scope="col">Service</th><th scope="col">Connects</th><th scope="col">Notes</th></tr></thead>
+          <tbody>${bodyRows}</tbody>
+        </table></div>`
+      : '<p class="fe-block-hint" data-gate-inspection-empty>No gates recorded yet. Add gates to farm areas or fence lines first.</p>';
+    el.report.innerHTML = `<div class="fe-report-card fe-report-sheet" data-report-kind="gate-inspection">
+      <div class="fe-report-head">
+        <div>
+          <span class="fe-eyebrow">Gates</span>
+          <h2 id="fe-report-title">Gate inspection report</h2>
+          <p class="fe-block-hint">${escapeHtml(currentFarmName())} · ${rows.length} ${rows.length === 1 ? 'gate' : 'gates'} · Generated ${escapeHtml(printDate)}.</p>
+        </div>
+        <div class="fe-report-actions">
+          <button type="button" class="fe-btn fe-primary" data-report-print data-report-focus="print">Print report</button>
+          <button type="button" class="fe-btn fe-ghost" data-report-close data-report-focus="close">Close</button>
+        </div>
+      </div>
+      ${table}
+    </div>`;
+  }
+
   function openIssueReport() {
     noteReportOpener();
     state.issueReport = { from: '', to: '', type: '', severity: '', status: '', area: '', loading: true, error: '', data: null };
@@ -25254,8 +25665,14 @@ export function createFarmEditor(mount, options = {}) {
       <td>${escapeHtml(issue.record_date || '')}</td>
       <td>${escapeHtml(issue.feature_name || 'Area')}</td>
       <td>${escapeHtml(issue.issue_type || 'Other')}</td>
+      <td>${escapeHtml(issue.pest_name || '—')}</td>
+      <td>${escapeHtml(issue.pest_count ?? '—')}</td>
+      <td>${escapeHtml(issue.affected_pct ?? '—')}${issue.affected_pct !== null && issue.affected_pct !== undefined ? '%' : ''}</td>
       <td>${escapeHtml(issue.severity || 'medium')}</td>
       <td>${escapeHtml(String(issue.issue_status || 'open').replace('_', ' '))}</td>
+      <td>${escapeHtml([issue.product, issue.rate].filter(Boolean).join(' · ') || '—')}</td>
+      <td>${escapeHtml(issue.harvest_withhold_until || '—')}</td>
+      <td>${escapeHtml(issue.follow_up_on || '—')}</td>
       <td>${escapeHtml(issue.note || '—')}</td>
     </tr>`).join('');
     const summary = `Total ${Number(totals.total) || 0} · Open ${Number(totals.open) || 0} · In progress ${Number(totals.in_progress) || 0} · Resolved ${Number(totals.resolved) || 0} · High ${Number(totals.high) || 0}`;
@@ -25270,7 +25687,7 @@ export function createFarmEditor(mount, options = {}) {
       body = `<p class="fe-block-hint" data-issue-totals>${escapeHtml(summary)}</p>
         <div class="fe-report-table-wrap"><table class="fe-report-table" data-issue-table>
           <caption class="fe-sr">Scouting issues</caption>
-          <thead><tr><th scope="col">Date</th><th scope="col">Area</th><th scope="col">Type</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Note</th></tr></thead>
+          <thead><tr><th scope="col">Date</th><th scope="col">Area</th><th scope="col">Type</th><th scope="col">Pest</th><th scope="col">Count</th><th scope="col">Affected %</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Treatment</th><th scope="col">Withholding</th><th scope="col">Follow-up</th><th scope="col">Note</th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>`;
     }
@@ -25295,12 +25712,14 @@ export function createFarmEditor(mount, options = {}) {
 
   function exportIssueCsv() {
     const items = Array.isArray(state.issueReport.data?.items) ? state.issueReport.data.items : [];
-    const lines = [['id', 'record_date', 'feature_name', 'issue_type', 'severity', 'issue_status', 'note', 'lat', 'lng'].join(',')];
+    const lines = [['id', 'record_date', 'feature_name', 'issue_type', 'pest_name', 'pest_count', 'affected_pct', 'severity', 'issue_status', 'product', 'rate', 'reentry_until', 'harvest_withhold_until', 'follow_up_on', 'note', 'lat', 'lng'].join(',')];
     for (const issue of items) {
       lines.push([
         issue.id, issue.record_date || '', issue.feature_name || '', issue.issue_type || '',
-        issue.severity || '', issue.issue_status || '', issue.note || '',
-        issue.lat ?? '', issue.lng ?? '',
+        issue.pest_name || '', issue.pest_count ?? '', issue.affected_pct ?? '',
+        issue.severity || '', issue.issue_status || '', issue.product || '', issue.rate || '',
+        issue.reentry_until || '', issue.harvest_withhold_until || '', issue.follow_up_on || '',
+        issue.note || '', issue.lat ?? '', issue.lng ?? '',
       ].map(csvCell).join(','));
     }
     const filename = `scouting-issues-${todayIso()}.csv`;
@@ -28671,6 +29090,48 @@ export function createFarmEditor(mount, options = {}) {
       if (feature && index >= 0) await copyGateLink(feature, index);
       return;
     }
+    if (event.target.closest('[data-gate-photo-clear]')) {
+      state.gatePhotoDraft = null;
+      updateGatePhotoDraftSection();
+      return;
+    }
+    if (event.target.closest('[data-gate-bulk-all]')) {
+      const feature = featureById(state.selectedFeatureId);
+      if (feature) {
+        state.gateBulk = { featureId: Number(feature.id), indexes: (feature.gates || []).map((_, index) => index) };
+        updateGateBulkUi(feature.id);
+      }
+      return;
+    }
+    if (event.target.closest('[data-gate-bulk-clear]')) {
+      const feature = featureById(state.selectedFeatureId);
+      if (feature) {
+        state.gateBulk = { featureId: Number(feature.id), indexes: [] };
+        updateGateBulkUi(feature.id);
+      }
+      return;
+    }
+    if (event.target.closest('[data-gate-bulk-apply]')) {
+      const feature = featureById(state.selectedFeatureId);
+      if (!feature) return;
+      const indexes = state.gateBulk.featureId === Number(feature.id) ? [...state.gateBulk.indexes] : [];
+      const bar = event.target.closest('[data-gate-bulk-bar]');
+      if (!indexes.length || !bar) return;
+      const patch = {};
+      bar.querySelectorAll('[data-gate-bulk-field]').forEach((select) => {
+        if (select.value) patch[select.dataset.gateBulkField] = select.value;
+      });
+      if (!Object.keys(patch).length) {
+        showToast('Choose at least one field to change.', 'error');
+        return;
+      }
+      const gates = (feature.gates || []).map((gate, index) => (
+        indexes.includes(index) ? { ...gate, ...patch, ...(patch.condition ? { condition_on: todayIso() } : {}) } : gate));
+      state.gateBulk = { featureId: Number(feature.id), indexes: [] };
+      const dropped = await saveGates(feature, gates);
+      showToast(gateNotice(`Updated ${indexes.length} ${indexes.length === 1 ? 'gate' : 'gates'}.`, dropped), dropped ? 'error' : 'ok');
+      return;
+    }
     if (event.target.closest('[data-gate-save-details]')) {
       const feature = featureById(state.selectedFeatureId);
       const index = selectedGateIndex(feature);
@@ -28688,16 +29149,48 @@ export function createFarmEditor(mount, options = {}) {
       const gate = feature && index >= 0 ? (feature.gates || [])[index] : null;
       const patch = gate ? gateDetailsFromDom(index) || {} : null;
       if (gate && patch) {
+        let photoId = null;
+        const draft = state.gatePhotoDraft;
+        if (draft && Number(draft.featureId) === Number(feature.id) && Number(draft.index) === Number(index)) {
+          try {
+            const uploaded = await request('photos', {
+              method: 'POST',
+              body: {
+                entity_type: 'feature', entity_id: feature.id,
+                caption: `Gate ${gate.name || index + 1} condition`,
+                data_url: draft.dataUrl, thumb_url: draft.thumbUrl,
+              },
+            });
+            photoId = uploaded?.id || null;
+          } catch (error) {
+            showToast(error.message, 'error');
+            return;
+          }
+        }
         const entry = {
           on: todayIso(),
           status: patch.condition || gate.condition || 'Good',
           note: String(patch.condition_note ?? gate.condition_note ?? '').trim().slice(0, 300),
         };
+        if (photoId) entry.photo_id = photoId;
         const log = [...(Array.isArray(gate.condition_log) ? gate.condition_log : []), entry].slice(-20);
         state.selectedGate = { featureId: feature.id, index };
         const dropped = await updateGate(feature, index, {
           ...patch, condition: entry.status, condition_log: log, condition_on: entry.on, condition_note: '',
         });
+        if (photoId) {
+          const latest = featureById(feature.id);
+          const saved = Array.isArray(latest?.gates?.[index]?.condition_log)
+            && latest.gates[index].condition_log.some((item) => Number(item.photo_id) === Number(photoId));
+          if (!saved) {
+            try { await request('photos', { method: 'DELETE', id: photoId }); } catch { /* keep the draft if the photo cannot be removed */ }
+            updateGatePhotoDraftSection();
+            showToast('The gate did not save. The photo is still ready to add.', 'error');
+            return;
+          }
+          state.gatePhotoDraft = null;
+          await refreshExtras('feature', feature.id);
+        }
         showToast(gateNotice('Condition entry added.', dropped), dropped ? 'error' : 'ok');
       }
       return;

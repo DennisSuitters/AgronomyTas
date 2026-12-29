@@ -1216,6 +1216,126 @@ try {
         json_encode([$importPreview, $importRestore]),
     );
 
+    /* Gate and pest follow-ups: stock link, follow-up task, pest details, history and photos. */
+    $pestChemical = $store->createChemical([
+        'name' => 'Thistle spray 2026', 'active_ingredient' => 'Metsulfuron', 'quantity' => 5, 'unit' => 'L',
+    ]);
+    $pestIssue = $store->createRecord([
+        'feature_id' => $historyFeature['id'], 'kind' => 'issue', 'record_date' => '2026-12-20',
+        'note' => 'Thistles by the dam', 'issue_type' => 'Weed', 'severity' => 'high', 'issue_status' => 'open',
+        'pest_name' => 'Scotch thistle', 'pest_count' => 12, 'affected_pct' => 4.5,
+        'chemical_id' => $pestChemical['id'], 'rate' => '2 L/ha', 'harvest_withhold_until' => '2099-01-01',
+        'follow_up_on' => '2099-01-02',
+    ]);
+    $pestReminderId = (int) ($pestIssue['follow_up_reminder_id'] ?? 0);
+    $pestReminder = null;
+    foreach ($store->reminders() as $row) {
+        if ((int) $row['id'] === $pestReminderId) {
+            $pestReminder = $row;
+            break;
+        }
+    }
+    $held = array_values(array_filter($store->activeWithholdings(),
+        static fn (array $row): bool => (int) ($row['id'] ?? 0) === (int) $pestIssue['id']));
+    $check(
+        'a pest treatment links chemical stock, pest score and a follow-up check task',
+        (int) ($pestIssue['chemical_id'] ?? 0) === (int) $pestChemical['id']
+            && ($pestIssue['product'] ?? '') === 'Thistle spray 2026'
+            && ($pestIssue['pest_name'] ?? '') === 'Scotch thistle'
+            && (int) ($pestIssue['pest_count'] ?? 0) === 12
+            && abs((float) ($pestIssue['affected_pct'] ?? 0) - 4.5) < 0.01
+            && $pestReminder !== null && ($pestReminder['kind'] ?? '') === 'pest'
+            && ($pestReminder['due_on'] ?? '') === '2099-01-02'
+            && count($held) === 1,
+        json_encode([$pestIssue, $pestReminder, $held]),
+    );
+    $updatedPest = $store->updateRecord((int) $pestIssue['id'], [
+        'pest_count' => 8, 'follow_up_on' => '2099-01-05', 'base_version' => $pestIssue['version'],
+    ]);
+    $pestReminderAfter = null;
+    foreach ($store->reminders() as $row) {
+        if ((int) $row['id'] === (int) ($updatedPest['follow_up_reminder_id'] ?? 0)) {
+            $pestReminderAfter = $row;
+            break;
+        }
+    }
+    $check(
+        'editing a pest follow-up moves the linked task and pest names suggest past records',
+        (int) ($updatedPest['pest_count'] ?? 0) === 8
+            && $pestReminderAfter !== null && ($pestReminderAfter['due_on'] ?? '') === '2099-01-05'
+            && in_array('Scotch thistle', $store->pestNames(), true),
+        json_encode([$updatedPest, $pestReminderAfter, $store->pestNames()]),
+    );
+    $clearedPest = $store->updateRecord((int) $pestIssue['id'], [
+        'follow_up_on' => null, 'base_version' => $updatedPest['version'],
+    ]);
+    $pestReminderGone = true;
+    foreach ($store->reminders() as $row) {
+        if ((int) $row['id'] === $pestReminderId) {
+            $pestReminderGone = false;
+            break;
+        }
+    }
+    $check(
+        'clearing a pest follow-up date closes the linked task and clears the link',
+        empty($clearedPest['follow_up_reminder_id']) && $pestReminderGone,
+        json_encode([$clearedPest, $store->reminders()]),
+    );
+    $reopenedPest = $store->updateRecord((int) $pestIssue['id'], [
+        'follow_up_on' => '2099-01-06', 'base_version' => $clearedPest['version'],
+    ]);
+    $reopenedReminderId = (int) ($reopenedPest['follow_up_reminder_id'] ?? 0);
+    $changedPest = $store->updateRecord((int) $pestIssue['id'], [
+        'kind' => 'other', 'base_version' => $reopenedPest['version'],
+    ]);
+    $reopenedReminderGone = true;
+    foreach ($store->reminders() as $row) {
+        if ((int) $row['id'] === $reopenedReminderId) {
+            $reopenedReminderGone = false;
+            break;
+        }
+    }
+    $check(
+        'changing a pest record to another kind closes the linked task',
+        $reopenedReminderId > 0 && empty($changedPest['follow_up_reminder_id']) && $reopenedReminderGone,
+        json_encode([$reopenedPest, $changedPest, $store->reminders()]),
+    );
+    $pestIssue = $store->updateRecord((int) $pestIssue['id'], [
+        'kind' => 'issue', 'issue_type' => 'Weed', 'pest_name' => 'Scotch thistle',
+        'follow_up_on' => '2099-01-02', 'base_version' => $changedPest['version'],
+    ]);
+    $pestReminderId = (int) ($pestIssue['follow_up_reminder_id'] ?? 0);
+
+    $gateA = ['id' => 'g-check', 'at' => 0.1, 'width' => 2.4, 'swing' => 'in', 'hinge' => 'left', 'name' => '', 'notes' => 'First note', 'gate_type' => '', 'hinge_type' => '', 'lock_type' => '', 'condition' => 'Good', 'condition_log' => [], 'service_on' => '', 'service_days' => null];
+    $freshHistoryFeature = $store->feature((int) $historyFeature['id']);
+    $gateSaved = $store->updateFeature((int) $historyFeature['id'], ['gates' => [$gateA], 'base_version' => $freshHistoryFeature['version']]);
+    $gateUpdated = $store->updateFeature((int) $historyFeature['id'], [
+        'gates' => [[...$gateA, 'notes' => 'Second note', 'condition' => 'Needs repair', 'condition_log' => [['on' => '2026-12-20', 'status' => 'Needs repair', 'note' => 'Loose hinge', 'photo_id' => 777]]]],
+        'base_version' => $gateSaved['version'],
+    ]);
+    $gateLog = $store->gateHistory((int) $historyFeature['id'], 'g-check');
+    $check(
+        'gate history lists saved changes and keeps the condition photo link',
+        count($gateLog) >= 2 && ($gateLog[0]['after']['notes'] ?? '') === 'Second note'
+            && ($gateLog[0]['before']['notes'] ?? '') === 'First note'
+            && (int) ($gateUpdated['gates'][0]['condition_log'][0]['photo_id'] ?? 0) === 777,
+        json_encode($gateLog),
+    );
+
+    $store->deleteRecord((int) $pestIssue['id']);
+    $pestReminderDeleted = true;
+    foreach ($store->reminders() as $row) {
+        if ((int) $row['id'] === $pestReminderId && !$row['done']) {
+            $pestReminderDeleted = false;
+            break;
+        }
+    }
+    $check(
+        'deleting a pest record removes its linked follow-up task',
+        $pestReminderDeleted,
+        json_encode($store->reminders()),
+    );
+
     $store->saveClientOp('op-check-1', 'livestock', 201, json_encode(['id' => 42]));
     $cachedOp = $store->clientOp('op-check-1');
     $check(

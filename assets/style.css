@@ -3359,6 +3359,7 @@ body[data-theme="hc"] .fe-app .fe-gate-row.is-selected {
 /* The size picker and the Add gate button sit on one line, at one height. */
 .fe-gate-block .fe-form-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
 }
@@ -5898,3 +5899,30 @@ dialog.aurorabox[data-fe-modal="plant-card-settings-dialog"] .ab-panel.fe-ab-pan
 .fe-plant-meta { display: flex; flex-wrap: wrap; gap: 0.25rem 0.85rem; margin: 0.35rem 0 0; font-size: 0.8rem; opacity: 0.82; }
 .fe-plant-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-left: auto; }
 .fe-plant-form { border-top: 1px solid rgba(127, 127, 127, 0.25); margin-top: 0.75rem; padding-top: 0.75rem; }
+.fe-pest-badge {
+  display: inline-flex; align-items: center; margin-left: 0.35rem; padding: 0.08rem 0.42rem;
+  border-radius: 999px; background: #8a2f22; color: #fff; font-size: 0.68rem; font-weight: 650;
+  line-height: 1.35; white-space: nowrap;
+}
+.fe-gate-connects { margin: 0.45rem 0 0.6rem; font-size: 0.82rem; opacity: 0.9; overflow-wrap: anywhere; }
+.fe-gate-connects strong { font-weight: 650; }
+.fe-gate-photo-draft { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; margin: 0.3rem 0; }
+.fe-gate-photo-draft img { width: 72px; height: 54px; object-fit: cover; border-radius: 6px; border: 1px solid var(--fe-line); }
+.fe-gate-photo-draft small { flex-basis: 100%; font-size: 0.72rem; opacity: 0.75; }
+.fe-gate-condition-photo img { display: block; width: 84px; height: 62px; object-fit: cover; border-radius: 6px; border: 1px solid var(--fe-line); margin-top: 0.3rem; }
+.fe-gate-history { margin: 0.7rem 0; padding: 0.55rem 0.7rem; border: 1px solid var(--fe-line); border-radius: 8px; background: var(--fe-panel-soft, transparent); }
+.fe-gate-history h4 { margin: 0 0 0.35rem; font-size: 0.82rem; }
+.fe-gate-history ul { margin: 0; padding-left: 1rem; display: grid; gap: 0.25rem; font-size: 0.76rem; overflow-wrap: anywhere; }
+.fe-gate-history li small { display: block; margin-top: 2px; opacity: 0.8; }
+.fe-gate-bulk { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.45rem; min-width: 0; max-width: 100%; margin: 0.5rem 0; padding: 0.55rem 0.65rem; border: 1px dashed var(--fe-line); border-radius: 8px; }
+.fe-gate-bulk .fe-block-hint { flex-basis: 100%; margin: 0; }
+.fe-gate-bulk .fe-field { flex: 1 1 120px; min-width: 0; }
+.fe-gate-bulk select { width: 100%; max-width: 100%; min-width: 0; }
+.fe-gate-bulk .fe-form-row { flex-wrap: wrap; }
+.fe-gate-bulk .fe-form-row .fe-mini { height: 32px; }
+.fe-gate-bulk-check { flex: 0 0 24px; width: 24px; height: 24px; min-width: 24px; min-height: 24px; margin: 0; }
+.fe-gate-inspection-table .is-flagged td { background: rgba(180, 70, 40, 0.09); font-weight: 600; }
+@media print {
+  .fe-gate-inspection-table { font-size: 0.68rem; }
+  .fe-gate-inspection-table th, .fe-gate-inspection-table td { padding: 0.18rem 0.24rem; word-break: break-word; }
+}

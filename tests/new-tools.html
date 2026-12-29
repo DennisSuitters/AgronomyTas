@@ -1334,7 +1334,7 @@ const textOf = (selector) => document.querySelector(selector)?.textContent || ''
     URL.createObjectURL = originalIssueCreate;
     HTMLAnchorElement.prototype.click = originalIssueClick;
     check('the scouting issues report exports the filtered rows as CSV',
-      issueCsv.includes('id,record_date,feature_name,issue_type,severity,issue_status,note,lat,lng')
+      issueCsv.includes('id,record_date,feature_name,issue_type,pest_name,pest_count,affected_pct,severity,issue_status,product,rate,reentry_until,harvest_withhold_until,follow_up_on,note,lat,lng')
         && issueCsv.includes('Leaking trough') && !issueCsv.includes('Thistles by the gate'),
       issueCsv.slice(0, 200));
     click(document.querySelector('[data-report-close]'));

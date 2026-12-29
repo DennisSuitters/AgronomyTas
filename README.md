@@ -84,7 +84,9 @@ and last used IP fields, webhook secret rotation time, and the
 `notification_deliveries` table. Version 44 adds garden bed detail fields on
 areas, the `tree` category, the `garden_plantings`, `garden_harvests`,
 `irrigation_zones`, `plant_types`, `plant_groups` and `plant_type_changes`
-tables, and the `can_manage_plants` user option.
+tables, and the `can_manage_plants` user option. Version 45 adds `chemical_id`,
+`pest_name`, `pest_count`, `affected_pct`, `follow_up_on` and
+`follow_up_reminder_id` fields on records, and the `pest` reminder kind.
 
 ### 3. Set the connection
 
@@ -725,13 +727,23 @@ default: **On hover**, full labels, and every layer on.
   management** block. Pest records are scouting issue records with animal pest,
   weed, weed pest, invasive plant and invasive weed types. Each row can add a
   photo, **Make task**, edit or delete, and the records appear in the Scouting
-  issues report and on the map when they have a pin.
+  issues report and on the map when they have a pin. Pest records store a pest
+  name with suggestions from past records, pest count and affected area
+  percent. A treatment can link to chemical stock, fill the product name, set
+  re-entry and grazing or harvest withholding dates, and add a follow-up check
+  date. The follow-up date creates one linked **Pest check** task and moves or
+  closes it when the pest record changes. Areas with open pest issues show a
+  **Pest** badge, and **Layers** has **Only areas with open pests**. The
+  Scouting issues report and CSV include pest and treatment fields.
 - **Gate details and placement**: each gate stores a name, notes or access note,
   gate type, hinge type, lock type, condition log, last service date and service
   reminder. Select a gate to choose its edge and distance from the corner in
   metres, step it 0.5 m along the boundary, zoom to it, copy a gate link, or add
-  a linked service task. The gate list warns when two gates overlap or sit too
-  close, and Escape clears the gate selection.
+  a linked service task. A selected gate shows the areas that touch it, its own
+  history of saved changes, and a photo on each condition log entry. The gate
+  list warns when two gates overlap or sit too close, and Escape clears the gate
+  selection. Check gates for bulk edits, or open the printable **Gate inspection
+  report** from the gate block or **Reports**.
 - **Sale-ready list**: animals have a **Target sale weight (kg)** field.
   **Reports → Sale-ready list** shows current weight, target weight,
   weight to go and status (Ready, Under target or Withdrawal) and prints.

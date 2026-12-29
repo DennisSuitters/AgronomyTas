@@ -1424,6 +1424,12 @@ final class FarmApi
                 $this->respond($this->store->historyPreview($id));
                 return;
             }
+            $gateId = isset($_GET['gate']) ? trim((string) $_GET['gate']) : '';
+            $gateEntity = isset($_GET['entity']) ? (int) $_GET['entity'] : 0;
+            if ($gateId !== '' && $gateEntity > 0) {
+                $this->respond($this->store->gateHistory($gateEntity, $gateId));
+                return;
+            }
             $limit = isset($_GET['limit']) ? (int) $_GET['limit'] : 50;
             $type = isset($_GET['entity_type']) ? (string) $_GET['entity_type'] : null;
             $entity = isset($_GET['entity']) ? (int) $_GET['entity'] : null;
@@ -1528,6 +1534,10 @@ final class FarmApi
         if ($method === 'GET') {
             if (($_GET['issues'] ?? '') === '1') {
                 $this->respond($this->store->openIssues());
+                return;
+            }
+            if (($_GET['suggestions'] ?? '') === '1') {
+                $this->respond($this->store->pestNames());
                 return;
             }
             if (($_GET['withholding'] ?? '') === '1') {

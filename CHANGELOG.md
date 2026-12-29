@@ -9,6 +9,17 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 - Gate names and notes, gate type, hinge type, lock type, condition log and service reminder task.
 - Gate placement controls for edge, distance from corner in metres and 0.5 m step buttons, overlap and too-close warnings, copy gate link, zoom to gate, and Escape to clear the gate selection.
 - Pest management block for crops, pasture and garden beds with animal pest, weed, weed pest, invasive plant and invasive weed types, photos, Make task and scouting report rows.
+- Pest treatments link to chemical stock and grazing or harvest withholding dates, with pest name suggestions, count, affected area percent and a linked Pest check follow-up task.
+- Gate condition photos, connected-area names, gate-level history, bulk gate edits and a printable Gate inspection report.
+- Pest badges on areas and layers, and a Layers filter for areas with open pests.
+- Scouting issues report and CSV include pest and treatment fields.
+
+### Fixed
+- Clearing a pest follow-up date or changing the record kind closes the linked Pest check task.
+- Changing linked chemical stock updates the product name when the request does not send one.
+- Gate history loads into its own section without replacing the gate details panel or losing unsaved gate edits.
+- Bulk gate clears and condition photo previews no longer discard unsaved gate details.
+- A failed gate condition save removes the unused uploaded photo and keeps the photo draft ready.
 
 ## 1.0.2 - 2026-12-28
 

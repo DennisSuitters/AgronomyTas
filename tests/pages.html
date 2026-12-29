@@ -299,7 +299,8 @@ const noBackLink = (panel) => !panel.querySelector('.fe-layer-head a[href="./"]'
       }, 'reports page');
       const buttons = [...reportsPanel.querySelectorAll('.fe-layer-tools [data-action]')];
       check('the reports page shows every report button',
-        buttons.length === 17 && buttons.every((button) => button.textContent.trim().length > 0),
+        buttons.length === 18 && buttons.every((button) => button.textContent.trim().length > 0)
+          && buttons.some((button) => button.dataset.action === 'gate-report'),
         `${buttons.length} buttons`);
       check('the reports page has no back link to the map', noBackLink(reportsPanel), reportsPanel.querySelector('.fe-layer-head')?.textContent || '');
       check('the reports page does not show the map layers list',

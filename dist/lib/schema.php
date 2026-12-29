@@ -32,7 +32,7 @@ final class SchemaTools
                 'status', 'status_date', 'status_note', 'dam_id', 'sire_id', 'tag_history',
                 'deleted_at', 'created_at', 'updated_at',
             ],
-            'records' => ['id', 'farm_id', 'feature_id', 'kind', 'record_date', 'note', 'yield_amount', 'yield_unit', 'product', 'rate', 'reentry_until', 'harvest_withhold_until', 'issue_type', 'severity', 'issue_status', 'lat', 'lng', 'version', 'deleted_at', 'created_at'],
+            'records' => ['id', 'farm_id', 'feature_id', 'kind', 'record_date', 'note', 'yield_amount', 'yield_unit', 'product', 'rate', 'reentry_until', 'harvest_withhold_until', 'issue_type', 'severity', 'issue_status', 'lat', 'lng', 'chemical_id', 'pest_name', 'pest_count', 'affected_pct', 'follow_up_on', 'follow_up_reminder_id', 'version', 'deleted_at', 'created_at'],
             'photos' => ['id', 'farm_id', 'entity_type', 'entity_id', 'caption', 'data_url', 'thumb_url', 'file_path', 'taken_at', 'lat', 'lng', 'version', 'deleted_at', 'created_at'],
             'history' => ['id', 'farm_id', 'entity_type', 'entity_id', 'action', 'summary', 'details', 'actor', 'target_type', 'target_id', 'batch_id', 'created_at'],
             'reminders' => ['id', 'farm_id', 'title', 'kind', 'due_on', 'repeat_days', 'note', 'entity_type', 'entity_id', 'done', 'assignee', 'done_by', 'done_at', 'proof_photo_id', 'version', 'deleted_at', 'created_at'],

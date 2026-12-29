@@ -6,7 +6,7 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 44;
+    public const SCHEMA_VERSION = 45;
 
     /** Garden detail fields on a garden area. */
     public const GARDEN_FIELDS = [
@@ -23,9 +23,10 @@ final class FarmStore
     public const HEALTH = ['healthy', 'watch', 'sick', 'treatment'];
     public const RECORD_KINDS = ['grazing', 'crop', 'spray', 'fertiliser', 'harvest', 'maintenance', 'water', 'irrigation', 'issue', 'other'];
     public const ISSUE_TYPES = ['Weed', 'Pest', 'Animal pest', 'Weed pest', 'Invasive plant', 'Invasive weed', 'Disease', 'Fence damage', 'Water leak', 'Other'];
+    public const PEST_ISSUE_TYPES = ['Weed', 'Pest', 'Animal pest', 'Weed pest', 'Invasive plant', 'Invasive weed'];
     public const ISSUE_SEVERITIES = ['low', 'medium', 'high'];
     public const ISSUE_STATUSES = ['open', 'in_progress', 'resolved'];
-    public const REMINDER_KINDS = ['planting', 'harvest', 'dose', 'drench', 'vet', 'maintenance', 'other'];
+    public const REMINDER_KINDS = ['planting', 'harvest', 'dose', 'drench', 'vet', 'maintenance', 'pest', 'other'];
     public const YIELD_UNITS = ['kg', 't', 'lb', 'bu', 'bales'];
     public const ANIMAL_RECORD_KINDS = ['treatment', 'weight'];
     public const ANIMAL_STATUSES = ['active', 'sold', 'dead', 'transferred'];
@@ -395,7 +396,13 @@ SQL);
             'issue_status' => "ALTER TABLE `$records` ADD COLUMN `issue_status` VARCHAR(16) NOT NULL DEFAULT '' AFTER `severity`",
             'lat' => "ALTER TABLE `$records` ADD COLUMN `lat` DECIMAL(10,7) NULL DEFAULT NULL AFTER `issue_status`",
             'lng' => "ALTER TABLE `$records` ADD COLUMN `lng` DECIMAL(10,7) NULL DEFAULT NULL AFTER `lat`",
-            'version' => "ALTER TABLE `$records` ADD COLUMN `version` INT UNSIGNED NOT NULL DEFAULT 1 AFTER `lng`",
+            'chemical_id' => "ALTER TABLE `$records` ADD COLUMN `chemical_id` INT UNSIGNED NULL DEFAULT NULL AFTER `lng`",
+            'pest_name' => "ALTER TABLE `$records` ADD COLUMN `pest_name` VARCHAR(120) NOT NULL DEFAULT '' AFTER `chemical_id`",
+            'pest_count' => "ALTER TABLE `$records` ADD COLUMN `pest_count` INT UNSIGNED NULL DEFAULT NULL AFTER `pest_name`",
+            'affected_pct' => "ALTER TABLE `$records` ADD COLUMN `affected_pct` DECIMAL(5,2) NULL DEFAULT NULL AFTER `pest_count`",
+            'follow_up_on' => "ALTER TABLE `$records` ADD COLUMN `follow_up_on` DATE NULL DEFAULT NULL AFTER `affected_pct`",
+            'follow_up_reminder_id' => "ALTER TABLE `$records` ADD COLUMN `follow_up_reminder_id` INT UNSIGNED NULL DEFAULT NULL AFTER `follow_up_on`",
+            'version' => "ALTER TABLE `$records` ADD COLUMN `version` INT UNSIGNED NOT NULL DEFAULT 1 AFTER `follow_up_reminder_id`",
             'deleted_at' => "ALTER TABLE `$records` ADD COLUMN `deleted_at` DATETIME NULL DEFAULT NULL AFTER `version`",
         ] as $column => $sql) {
             if (!$this->columnExists($records, $column)) {
@@ -3732,7 +3739,11 @@ SQL);
             $summary[] = 'Reshaped boundary of ' . $payload['name'];
         }
         if ($summary) {
-            $details = json_encode(['before' => $existing], JSON_UNESCAPED_SLASHES);
+            $afterGates = json_decode((string) $payload['gates'], true);
+            $details = json_encode([
+                'before' => $existing,
+                'after_gates' => is_array($afterGates) ? $afterGates : [],
+            ], JSON_UNESCAPED_SLASHES);
             $this->log('feature', $id, 'update', implode('. ', $summary) . '.', $details ?: null);
         }
 
@@ -4142,23 +4153,41 @@ SQL);
                 if ($on === '' && $note === '') {
                     continue;
                 }
-                $log[] = ['on' => $on, 'status' => $status, 'note' => $note];
+                $item = ['on' => $on, 'status' => $status, 'note' => $note];
+                $photoId = (int) ($entry['photo_id'] ?? 0);
+                if ($photoId > 0) {
+                    $item['photo_id'] = $photoId;
+                }
+                $log[] = $item;
             }
         }
         $days = (int) ($gate['service_days'] ?? 0);
-        return [
-            'name' => mb_substr(trim((string) ($gate['name'] ?? '')), 0, 80),
-            'notes' => mb_substr(trim((string) ($gate['notes'] ?? '')), 0, 500),
-            'gate_type' => mb_substr(trim((string) ($gate['gate_type'] ?? '')), 0, 40),
-            'hinge_type' => mb_substr(trim((string) ($gate['hinge_type'] ?? '')), 0, 40),
-            'lock_type' => mb_substr(trim((string) ($gate['lock_type'] ?? '')), 0, 40),
-            'condition' => $condition,
-            'condition_on' => $date($gate['condition_on'] ?? ''),
-            'condition_note' => mb_substr(trim((string) ($gate['condition_note'] ?? '')), 0, 300),
-            'condition_log' => $log,
-            'service_on' => $date($gate['service_on'] ?? ''),
-            'service_days' => $days >= 1 && $days <= 3650 ? $days : null,
-        ];
+        $details = [];
+        $text = static function (string $key, int $limit) use ($gate): string {
+            return mb_substr(trim((string) ($gate[$key] ?? '')), 0, $limit);
+        };
+        foreach (['name' => 80, 'notes' => 500, 'gate_type' => 40, 'hinge_type' => 40, 'lock_type' => 40] as $key => $limit) {
+            $value = $text($key, $limit);
+            if ($value !== '') {
+                $details[$key] = $value;
+            }
+        }
+        if ($condition !== 'Good') {
+            $details['condition'] = $condition;
+        }
+        foreach (['condition_on' => 10, 'condition_note' => 300, 'service_on' => 10] as $key => $limit) {
+            $value = $key === 'condition_note' ? $text($key, $limit) : $date($gate[$key] ?? '');
+            if ($value !== '') {
+                $details[$key] = $value;
+            }
+        }
+        if ($log) {
+            $details['condition_log'] = $log;
+        }
+        if ($days >= 1 && $days <= 3650) {
+            $details['service_days'] = $days;
+        }
+        return $details;
     }
 
     /** A gate id starts with a letter, so it never looks like an old gate index. */
@@ -5123,6 +5152,12 @@ SQL);
             'issue_status' => (string) ($row['issue_status'] ?? ''),
             'lat' => isset($row['lat']) && $row['lat'] !== null ? (float) $row['lat'] : null,
             'lng' => isset($row['lng']) && $row['lng'] !== null ? (float) $row['lng'] : null,
+            'chemical_id' => isset($row['chemical_id']) && $row['chemical_id'] !== null ? (int) $row['chemical_id'] : null,
+            'pest_name' => (string) ($row['pest_name'] ?? ''),
+            'pest_count' => isset($row['pest_count']) && $row['pest_count'] !== null ? (int) $row['pest_count'] : null,
+            'affected_pct' => isset($row['affected_pct']) && $row['affected_pct'] !== null ? (float) $row['affected_pct'] : null,
+            'follow_up_on' => $row['follow_up_on'] ?? null,
+            'follow_up_reminder_id' => isset($row['follow_up_reminder_id']) && $row['follow_up_reminder_id'] !== null ? (int) $row['follow_up_reminder_id'] : null,
             'photo_thumb' => (string) ($row['photo_thumb'] ?? ''),
             'version' => (int) ($row['version'] ?? 1),
             'created_at' => $row['created_at'],
@@ -5144,7 +5179,7 @@ SQL);
         $today = $this->farmToday();
         $sql = "SELECT r.*, f.name AS feature_name, (SELECT p.thumb_url FROM `{$this->photos}` p WHERE p.farm_id = r.farm_id AND p.entity_type = 'record' AND p.entity_id = r.id AND p.deleted_at IS NULL ORDER BY p.id DESC LIMIT 1) AS photo_thumb
                 FROM `{$this->records}` r JOIN `{$this->features}` f ON f.id = r.feature_id AND f.farm_id = r.farm_id AND f.deleted_at IS NULL
-                WHERE r.farm_id = ? AND r.deleted_at IS NULL AND r.kind IN ('spray', 'fertiliser')
+                WHERE r.farm_id = ? AND r.deleted_at IS NULL AND r.kind IN ('spray', 'fertiliser', 'issue')
                     AND ((r.reentry_until IS NOT NULL AND r.reentry_until >= ?)
                         OR (r.harvest_withhold_until IS NOT NULL AND r.harvest_withhold_until >= ?))
                 ORDER BY f.name ASC, COALESCE(r.record_date, DATE(r.created_at)) DESC, r.id DESC";
@@ -5259,11 +5294,27 @@ SQL);
         return $value;
     }
 
-    /** Product, rate, re-entry, withholding and scouting fields for a record. */
+    /** Product, rate, re-entry, withholding, treatment and scouting fields for a record. */
     private function recordExtras(array $body, string $kind, ?array $existing = null): array
     {
-        $productKind = in_array($kind, ['spray', 'fertiliser'], true);
-        $product = $productKind ? mb_substr(trim((string) ($body['product'] ?? $existing['product'] ?? '')), 0, 120) : '';
+        $productKind = in_array($kind, ['spray', 'fertiliser', 'issue'], true);
+        $rawProduct = array_key_exists('product', $body) ? $body['product'] : ($existing['product'] ?? '');
+        $chemicalId = null;
+        $rawChemical = array_key_exists('chemical_id', $body) ? $body['chemical_id'] : ($existing['chemical_id'] ?? null);
+        if ($productKind && $rawChemical !== null && $rawChemical !== '' && (int) $rawChemical > 0) {
+            try {
+                $chemical = $this->stockById('chemical', (int) $rawChemical);
+            } catch (FarmStoreError) {
+                throw new FarmStoreError(400, 'Choose a chemical from stock.');
+            }
+            $chemicalId = (int) $chemical['id'];
+            $chemicalChanged = array_key_exists('chemical_id', $body)
+                && (int) ($existing['chemical_id'] ?? 0) !== $chemicalId;
+            if (trim((string) $rawProduct) === '' || ($chemicalChanged && !array_key_exists('product', $body))) {
+                $rawProduct = $chemical['name'];
+            }
+        }
+        $product = $productKind ? mb_substr(trim((string) $rawProduct), 0, 120) : '';
         $rate = $productKind ? mb_substr(trim((string) ($body['rate'] ?? $existing['rate'] ?? '')), 0, 120) : '';
         $reentry = $productKind ? $this->optionalDate($body, 'reentry_until', $existing) : null;
         $withhold = $productKind ? $this->optionalDate($body, 'harvest_withhold_until', $existing) : null;
@@ -5273,6 +5324,10 @@ SQL);
         $status = '';
         $lat = null;
         $lng = null;
+        $pestName = '';
+        $pestCount = null;
+        $affectedPct = null;
+        $followUp = null;
         if ($isIssue) {
             $issueType = (string) ($body['issue_type'] ?? $existing['issue_type'] ?? 'Other');
             if (!in_array($issueType, self::ISSUE_TYPES, true)) {
@@ -5286,6 +5341,22 @@ SQL);
             if (!in_array($status, self::ISSUE_STATUSES, true)) {
                 $status = 'open';
             }
+            $pestName = mb_substr(trim((string) ($body['pest_name'] ?? $existing['pest_name'] ?? '')), 0, 120);
+            $rawCount = array_key_exists('pest_count', $body) ? $body['pest_count'] : ($existing['pest_count'] ?? null);
+            if ($rawCount !== null && trim((string) $rawCount) !== '') {
+                if (!is_numeric($rawCount) || (int) $rawCount < 0 || (int) $rawCount > 1000000) {
+                    throw new FarmStoreError(400, 'Enter a pest count from 0 to 1000000.');
+                }
+                $pestCount = (int) $rawCount;
+            }
+            $rawAffected = array_key_exists('affected_pct', $body) ? $body['affected_pct'] : ($existing['affected_pct'] ?? null);
+            if ($rawAffected !== null && trim((string) $rawAffected) !== '') {
+                if (!is_numeric($rawAffected) || (float) $rawAffected < 0 || (float) $rawAffected > 100) {
+                    throw new FarmStoreError(400, 'Enter an affected area from 0 to 100 percent.');
+                }
+                $affectedPct = round((float) $rawAffected, 2);
+            }
+            $followUp = $this->optionalDate($body, 'follow_up_on', $existing);
             $rawLat = array_key_exists('lat', $body) ? $body['lat'] : ($existing['lat'] ?? null);
             $rawLng = array_key_exists('lng', $body) ? $body['lng'] : ($existing['lng'] ?? null);
             if ($rawLat !== null && $rawLat !== '' && $rawLng !== null && $rawLng !== '') {
@@ -5300,7 +5371,9 @@ SQL);
             'product' => $product, 'rate' => $rate,
             'reentry_until' => $reentry, 'harvest_withhold_until' => $withhold,
             'issue_type' => $issueType, 'severity' => $severity, 'issue_status' => $status,
-            'lat' => $lat, 'lng' => $lng,
+            'lat' => $lat, 'lng' => $lng, 'chemical_id' => $chemicalId,
+            'pest_name' => $pestName, 'pest_count' => $pestCount,
+            'affected_pct' => $affectedPct, 'follow_up_on' => $followUp,
         ];
     }
 
@@ -5332,14 +5405,17 @@ SQL);
 
         $extra = $this->recordExtras($body, $kind);
         $stmt = $this->pdo->prepare(
-            "INSERT INTO `{$this->records}` (farm_id, feature_id, kind, record_date, note, yield_amount, yield_unit, product, rate, reentry_until, harvest_withhold_until, issue_type, severity, issue_status, lat, lng) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO `{$this->records}` (farm_id, feature_id, kind, record_date, note, yield_amount, yield_unit, product, rate, reentry_until, harvest_withhold_until, issue_type, severity, issue_status, lat, lng, chemical_id, pest_name, pest_count, affected_pct, follow_up_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $stmt->execute([
             $this->farmId, $featureId, $kind, $date, $note, $yieldAmount, $yieldUnit,
             $extra['product'], $extra['rate'], $extra['reentry_until'], $extra['harvest_withhold_until'],
             $extra['issue_type'], $extra['severity'], $extra['issue_status'], $extra['lat'], $extra['lng'],
+            $extra['chemical_id'], $extra['pest_name'], $extra['pest_count'], $extra['affected_pct'],
+            $extra['follow_up_on'],
         ]);
         $id = (int) $this->pdo->lastInsertId();
+        $this->syncPestFollowUp($id, $feature, $kind, $extra['issue_type'], $extra['follow_up_on'], $extra['pest_name'], $note);
         $this->log('record', $id, 'create', 'Added a ' . $kind . ' record to ' . $feature['name'] . '.', null, 'feature', $featureId);
 
         foreach ($this->records($featureId) as $record) {
@@ -5379,14 +5455,20 @@ SQL);
         [$yieldAmount, $yieldUnit] = $this->recordYield($body, $kind, $row);
         $extra = $this->recordExtras($body, $kind, $row);
         $update = $this->pdo->prepare(
-            "UPDATE `{$this->records}` SET kind = ?, record_date = ?, note = ?, yield_amount = ?, yield_unit = ?, product = ?, rate = ?, reentry_until = ?, harvest_withhold_until = ?, issue_type = ?, severity = ?, issue_status = ?, lat = ?, lng = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
+            "UPDATE `{$this->records}` SET kind = ?, record_date = ?, note = ?, yield_amount = ?, yield_unit = ?, product = ?, rate = ?, reentry_until = ?, harvest_withhold_until = ?, issue_type = ?, severity = ?, issue_status = ?, lat = ?, lng = ?, chemical_id = ?, pest_name = ?, pest_count = ?, affected_pct = ?, follow_up_on = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
         );
         $update->execute([
             $kind, $date, $note, $yieldAmount, $yieldUnit,
             $extra['product'], $extra['rate'], $extra['reentry_until'], $extra['harvest_withhold_until'],
             $extra['issue_type'], $extra['severity'], $extra['issue_status'], $extra['lat'], $extra['lng'],
+            $extra['chemical_id'], $extra['pest_name'], $extra['pest_count'], $extra['affected_pct'],
+            $extra['follow_up_on'],
             $id, $this->farmId,
         ]);
+        $feature = $this->feature((int) $row['feature_id']);
+        if ($feature) {
+            $this->syncPestFollowUp($id, $feature, $kind, $extra['issue_type'], $extra['follow_up_on'], $extra['pest_name'], $note);
+        }
         $before = [
             'feature_id' => (int) $row['feature_id'], 'kind' => $row['kind'],
             'record_date' => $row['record_date'], 'note' => $row['note'],
@@ -5419,6 +5501,12 @@ SQL);
             "UPDATE `{$this->records}` SET deleted_at = NOW(), version = version + 1 WHERE id = ? AND farm_id = ?"
         );
         $delete->execute([$id, $this->farmId]);
+        if (!empty($row['follow_up_reminder_id'])) {
+            $closeTask = $this->pdo->prepare(
+                "UPDATE `{$this->reminders}` SET deleted_at = NOW(), version = version + 1 WHERE id = ? AND farm_id = ? AND deleted_at IS NULL"
+            );
+            $closeTask->execute([(int) $row['follow_up_reminder_id'], $this->farmId]);
+        }
         $this->removePhotoFilesForEntity('record', $id);
         $before = [
             'id' => $id, 'feature_id' => $featureId, 'kind' => $row['kind'],
@@ -5432,6 +5520,66 @@ SQL);
             (string) json_encode(['before' => $before], JSON_UNESCAPED_SLASHES),
             'feature', $featureId
         );
+    }
+
+    /** Create or update the task that asks for a follow-up pest check. */
+    private function syncPestFollowUp(int $recordId, array $feature, string $kind, string $issueType, ?string $followUpOn, string $pestName, string $note): ?int
+    {
+        $stmt = $this->pdo->prepare("SELECT follow_up_reminder_id FROM `{$this->records}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$recordId, $this->farmId]);
+        $linkedId = $stmt->fetchColumn();
+        $linkedId = $linkedId === false || $linkedId === null ? 0 : (int) $linkedId;
+        $isPestIssue = $kind === 'issue' && in_array($issueType, self::PEST_ISSUE_TYPES, true);
+        if (!$isPestIssue || $followUpOn === null) {
+            if ($linkedId > 0) {
+                $close = $this->pdo->prepare(
+                    "UPDATE `{$this->reminders}` SET deleted_at = NOW(), version = version + 1 WHERE id = ? AND farm_id = ? AND deleted_at IS NULL"
+                );
+                $close->execute([$linkedId, $this->farmId]);
+                $unlink = $this->pdo->prepare("UPDATE `{$this->records}` SET follow_up_reminder_id = NULL WHERE id = ? AND farm_id = ?");
+                $unlink->execute([$recordId, $this->farmId]);
+            }
+            return null;
+        }
+        $title = 'Check pest' . ($pestName !== '' ? ' ' . $pestName : '') . ': ' . $feature['name'];
+        $title = mb_substr($title, 0, 160);
+        $detail = 'Follow-up field check for pest record #' . $recordId . '.';
+        if ($note !== '') {
+            $detail .= ' ' . $note;
+        }
+        $detail = mb_substr($detail, 0, 500);
+        $reminderId = 0;
+        if ($linkedId > 0) {
+            $find = $this->pdo->prepare("SELECT id FROM `{$this->reminders}` WHERE id = ? AND farm_id = ? AND deleted_at IS NULL");
+            $find->execute([$linkedId, $this->farmId]);
+            if ($find->fetchColumn() !== false) {
+                $reminderId = $linkedId;
+                $update = $this->pdo->prepare(
+                    "UPDATE `{$this->reminders}` SET title = ?, kind = 'pest', due_on = ?, note = ?, done = 0, done_by = '', done_at = NULL, version = version + 1 WHERE id = ? AND farm_id = ?"
+                );
+                $update->execute([$title, $followUpOn, $detail, $reminderId, $this->farmId]);
+            }
+        }
+        if ($reminderId === 0) {
+            $insert = $this->pdo->prepare(
+                "INSERT INTO `{$this->reminders}` (farm_id, title, kind, due_on, note, entity_type, entity_id, done) VALUES (?, ?, 'pest', ?, ?, 'feature', ?, 0)"
+            );
+            $insert->execute([$this->farmId, $title, $followUpOn, $detail, (int) $feature['id']]);
+            $reminderId = (int) $this->pdo->lastInsertId();
+        }
+        $link = $this->pdo->prepare("UPDATE `{$this->records}` SET follow_up_reminder_id = ? WHERE id = ? AND farm_id = ?");
+        $link->execute([$reminderId, $recordId, $this->farmId]);
+        return $reminderId;
+    }
+
+    /** Distinct pest names used before on this farm. */
+    public function pestNames(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT DISTINCT pest_name FROM `{$this->records}` WHERE farm_id = ? AND deleted_at IS NULL AND kind = 'issue' AND pest_name <> '' ORDER BY pest_name ASC LIMIT 200"
+        );
+        $stmt->execute([$this->farmId]);
+        return array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN));
     }
 
     /** Check the harvest yield fields of a record. */
@@ -6817,6 +6965,53 @@ SQL);
             'total' => $total,
             'pages' => $total > 0 ? (int) ceil($total / $perPage) : 0,
         ];
+    }
+
+    /** History entries that changed one gate of an area, newest first. */
+    public function gateHistory(int $featureId, string $gateId): array
+    {
+        $gateId = trim($gateId);
+        if ($featureId <= 0 || !$this->feature($featureId)) {
+            throw new FarmStoreError(404, 'Area or feature not found.');
+        }
+        if (!preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,31}$/', $gateId)) {
+            return [];
+        }
+        $stmt = $this->pdo->prepare(
+            "SELECT id, action, summary, details, actor, created_at FROM `{$this->history}`
+             WHERE farm_id = ? AND entity_type = 'feature' AND entity_id = ? ORDER BY id DESC LIMIT 300"
+        );
+        $stmt->execute([$this->farmId, $featureId]);
+        $findGate = static function (mixed $list) use ($gateId): ?array {
+            if (!is_array($list)) {
+                return null;
+            }
+            foreach ($list as $gate) {
+                if (is_array($gate) && (string) ($gate['id'] ?? '') === $gateId) {
+                    return $gate;
+                }
+            }
+            return null;
+        };
+        $items = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $details = json_decode((string) ($row['details'] ?? ''), true);
+            $before = is_array($details) ? $findGate($details['before']['gates'] ?? null) : null;
+            $after = is_array($details) ? $findGate($details['after_gates'] ?? null) : null;
+            if ($before === null && $after === null) {
+                continue;
+            }
+            $items[] = [
+                'id' => (int) $row['id'],
+                'action' => (string) $row['action'],
+                'summary' => (string) $row['summary'],
+                'actor' => (string) ($row['actor'] ?? ''),
+                'created_at' => (string) $row['created_at'],
+                'before' => $before,
+                'after' => $after,
+            ];
+        }
+        return $items;
     }
 
     /** Distinct non-empty actor names in this farm history. */

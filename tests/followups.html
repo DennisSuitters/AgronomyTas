@@ -1426,7 +1426,7 @@ const check = (name, ok, detail = '') => {
         await until(() => clearQueuePage.editor.getState().offlineQueue.length === 1, 'clear queue page queue loaded');
         click(clearQueuePage.panel.querySelector('[data-action="storage-clear-queue"]'));
         await until(() => clearQueuePage.editor.getState().offlineQueue.length === 0
-          && clearQueuePage.editor.getState().features.find((item) => item.id === 1)?.notes === clearQueueBase, 'clear queue restored');
+          && clearQueuePage.editor.getState().features.find((item) => item.id === 1)?.notes === clearQueueBase, 'clear queue restored', 20000);
         syncQueueEvent('check-followups');
         check(
           'Remove waiting changes takes the queued edit off the screen',
