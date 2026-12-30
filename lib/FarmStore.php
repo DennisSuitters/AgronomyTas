@@ -17043,6 +17043,31 @@ SQL);
         return $metric;
     }
 
+    private static function sensorPositiveId(mixed $raw): ?int
+    {
+        if (is_int($raw)) {
+            return $raw > 0 ? $raw : null;
+        }
+        if (is_string($raw)) {
+            $text = trim($raw);
+            if ($text !== '' && ctype_digit($text) && (int) $text > 0) {
+                return (int) $text;
+            }
+        }
+        return null;
+    }
+
+    private static function sensorText(mixed $raw, int $max, string $message): string
+    {
+        if ($raw === null) {
+            return '';
+        }
+        if (!is_string($raw) && !is_int($raw) && !is_float($raw)) {
+            throw new FarmStoreError(400, $message);
+        }
+        return mb_substr(trim((string) $raw), 0, $max);
+    }
+
     private function sensorReadingOut(array $row): array
     {
         $values = json_decode((string) ($row['values_json'] ?? ''), true);
@@ -17137,14 +17162,17 @@ SQL);
     {
         $sensorId = 0;
         if (array_key_exists('sensor_id', $body) && $body['sensor_id'] !== null && $body['sensor_id'] !== '') {
-            if (!is_numeric($body['sensor_id']) || (int) $body['sensor_id'] <= 0) {
+            $sensorId = self::sensorPositiveId($body['sensor_id']) ?? 0;
+            if ($sensorId <= 0) {
                 throw new FarmStoreError(400, 'Sensor id is required.');
             }
-            $sensorId = (int) $body['sensor_id'];
         }
         $deviceId = '';
-        if (array_key_exists('device_id', $body) && is_scalar($body['device_id'])) {
-            $deviceId = trim((string) $body['device_id']);
+        if (array_key_exists('device_id', $body) && $body['device_id'] !== null && $body['device_id'] !== '') {
+            if (!is_string($body['device_id'])) {
+                throw new FarmStoreError(400, 'Use a valid device ID.');
+            }
+            $deviceId = trim($body['device_id']);
         }
         if ($sensorId > 0) {
             $sensor = $this->sensorById($sensorId);
@@ -17167,38 +17195,41 @@ SQL);
             }
             return $existing !== null && array_key_exists($key, $existing) ? $existing[$key] : $default;
         };
-        $deviceId = mb_substr(trim((string) $get('device_id', '')), 0, 80);
+        $deviceRaw = $get('device_id', '');
+        if (!is_string($deviceRaw) && !is_int($deviceRaw)) {
+            throw new FarmStoreError(400, 'Add a device ID.');
+        }
+        $deviceId = trim((string) $deviceRaw);
         if ($deviceId === '') {
             throw new FarmStoreError(400, 'Add a device ID.');
         }
         if (!preg_match('/^[A-Za-z0-9._:-]{1,80}$/', $deviceId)) {
             throw new FarmStoreError(400, 'Use letters, numbers, dots, dashes, underscores or colons for the device ID.');
         }
-        $name = mb_substr(trim((string) $get('name', '')), 0, 120);
+        $name = self::sensorText($get('name', ''), 120, 'Use a name up to 120 characters.');
         if ($name === '') {
             $name = $deviceId;
         }
-        $type = (string) $get('sensor_type', 'general');
+        $typeRaw = $get('sensor_type', 'general');
         $types = ['soil', 'weather', 'water', 'fuel', 'equipment', 'tank', 'general', 'other'];
-        if (!in_array($type, $types, true)) {
-            $type = $existing['sensor_type'] ?? 'general';
-            if (!in_array($type, $types, true)) {
-                $type = 'general';
-            }
+        if (!is_string($typeRaw) || !in_array($typeRaw, $types, true)) {
+            throw new FarmStoreError(400, 'Use a valid sensor type: ' . implode(', ', $types) . '.');
         }
-        $status = (string) $get('status', 'active');
-        if (!in_array($status, ['active', 'inactive'], true)) {
-            $status = $existing['status'] ?? 'active';
+        $type = $typeRaw;
+        $statusRaw = $get('status', 'active');
+        if (!is_string($statusRaw) || !in_array($statusRaw, ['active', 'inactive'], true)) {
+            throw new FarmStoreError(400, 'Use status active or inactive.');
         }
-        $location = mb_substr(trim((string) $get('location', '')), 0, 160);
-        $notes = mb_substr(trim((string) $get('notes', '')), 0, 500);
+        $status = $statusRaw;
+        $location = self::sensorText($get('location', ''), 160, 'Use a location up to 160 characters.');
+        $notes = self::sensorText($get('notes', ''), 500, 'Use notes up to 500 characters.');
         $featureId = null;
         $featureRaw = $get('feature_id', null);
         if ($featureRaw !== null && !(is_string($featureRaw) && trim($featureRaw) === '')) {
-            if (!is_numeric($featureRaw) || (int) $featureRaw <= 0) {
+            $featureId = self::sensorPositiveId($featureRaw);
+            if ($featureId === null) {
                 throw new FarmStoreError(400, 'Choose a valid area.');
             }
-            $featureId = (int) $featureRaw;
             $stmt = $this->pdo->prepare("SELECT id FROM `{$this->features}` WHERE id = ? AND farm_id = ?");
             $stmt->execute([$featureId, $this->farmId]);
             if ($stmt->fetchColumn() === false) {
@@ -17218,10 +17249,7 @@ SQL);
         $units = [];
         foreach ($rawUnits as $metric => $unit) {
             $metric = $this->sensorMetricName($metric);
-            if (!is_scalar($unit)) {
-                throw new FarmStoreError(400, 'Each unit must be text.');
-            }
-            $unit = mb_substr(trim((string) $unit), 0, 20);
+            $unit = self::sensorText($unit, 20, 'Each unit must be text.');
             if ($unit !== '') {
                 $units[$metric] = $unit;
             }
@@ -17328,6 +17356,21 @@ SQL);
         $this->log('farm', $this->farmId, 'delete', 'Removed sensor ' . $existing['name'] . '.');
     }
 
+    private function sensorBoundedNumber(mixed $raw, float $min, float $max, string $message): ?float
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (!is_int($raw) && !is_float($raw)) {
+            throw new FarmStoreError(400, $message);
+        }
+        $number = (float) $raw;
+        if (!is_finite($number) || $number < $min || $number > $max) {
+            throw new FarmStoreError(400, $message);
+        }
+        return round($number, 2);
+    }
+
     private function sensorReadingInput(array $reading): array
     {
         if (!array_key_exists('recorded_at', $reading) || $reading['recorded_at'] === null || $reading['recorded_at'] === '') {
@@ -17356,28 +17399,8 @@ SQL);
             }
             $clean[$metric] = round($number, 6);
         }
-        $battery = null;
-        if (array_key_exists('battery_pct', $reading) && $reading['battery_pct'] !== null && $reading['battery_pct'] !== '') {
-            if (!is_int($reading['battery_pct']) && !is_float($reading['battery_pct'])) {
-                throw new FarmStoreError(400, 'Battery percent must be between 0 and 100.');
-            }
-            $battery = (float) $reading['battery_pct'];
-            if (!is_finite($battery) || $battery < 0 || $battery > 100) {
-                throw new FarmStoreError(400, 'Battery percent must be between 0 and 100.');
-            }
-            $battery = round($battery, 2);
-        }
-        $signal = null;
-        if (array_key_exists('signal', $reading) && $reading['signal'] !== null && $reading['signal'] !== '') {
-            if (!is_int($reading['signal']) && !is_float($reading['signal'])) {
-                throw new FarmStoreError(400, 'Signal must be between -200 and 100.');
-            }
-            $signal = (float) $reading['signal'];
-            if (!is_finite($signal) || $signal < -200 || $signal > 100) {
-                throw new FarmStoreError(400, 'Signal must be between -200 and 100.');
-            }
-            $signal = round($signal, 2);
-        }
+        $battery = $this->sensorBoundedNumber($reading['battery_pct'] ?? null, 0, 100, 'Battery percent must be between 0 and 100.');
+        $signal = $this->sensorBoundedNumber($reading['signal'] ?? null, -200, 100, 'Signal must be between -200 and 100.');
         return [
             'recorded_at' => $recordedAt,
             'values_json' => json_encode($clean, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
@@ -17411,6 +17434,14 @@ SQL);
             throw new FarmStoreError(404, 'Sensor reading not found.');
         }
         return $this->sensorReadingOut($row);
+    }
+
+    private function resolveSensorMetricAlerts(int $sensorId, string $metric): void
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->sensorAlerts}` SET status = 'resolved', resolved_at = UTC_TIMESTAMP() WHERE farm_id = ? AND sensor_id = ? AND metric = ? AND status = 'open'"
+        );
+        $stmt->execute([$this->farmId, $sensorId, $metric]);
     }
 
     private function evaluateSensorAlerts(int $sensorId, int $readingId, array $values, string $recordedAt): int
@@ -17487,8 +17518,15 @@ SQL);
         return $created;
     }
 
-    public function createSensorReadings(array $body): array
+    public function createSensorReadings(array $body, ?string $idempotencyKey = null): array
     {
+        if ($idempotencyKey !== null) {
+            $cached = $this->sensorBatchResult($idempotencyKey);
+            if ($cached !== null) {
+                $cached['duplicate'] = true;
+                return $cached;
+            }
+        }
         $isBatch = array_key_exists('readings', $body);
         $sensor = $this->sensorForBody($body, $isBatch ? 'Add a device_id or sensor_id for the batch.' : 'Add a sensor_id or device_id.');
         $sensorId = (int) $sensor['id'];
@@ -17506,6 +17544,27 @@ SQL);
         }
         $this->pdo->beginTransaction();
         try {
+            if ($idempotencyKey !== null) {
+                $reserve = $this->pdo->prepare(
+                    "INSERT INTO `{$this->sensorBatches}` (farm_id, idempotency_key, result_json) VALUES (?, ?, '{}')"
+                );
+                try {
+                    $reserve->execute([$this->farmId, $idempotencyKey]);
+                } catch (PDOException $error) {
+                    if ((int) ($error->errorInfo[1] ?? 0) !== 1062) {
+                        throw $error;
+                    }
+                    if ($this->pdo->inTransaction()) {
+                        $this->pdo->rollBack();
+                    }
+                    $cached = $this->sensorBatchResult($idempotencyKey);
+                    if ($cached === null) {
+                        throw $error;
+                    }
+                    $cached['duplicate'] = true;
+                    return $cached;
+                }
+            }
             $readingIds = [];
             $alertsCreated = 0;
             foreach ($readings as $index => $reading) {
@@ -17519,6 +17578,31 @@ SQL);
             }
             $seenStmt = $this->pdo->prepare("UPDATE `{$this->sensors}` SET last_seen_at = ? WHERE id = ? AND farm_id = ?");
             $seenStmt->execute([gmdate('Y-m-d H:i:s'), $sensorId, $this->farmId]);
+            if ($isBatch) {
+                $result = [
+                    'created' => count($readingIds),
+                    'sensor_id' => $sensorId,
+                    'device_id' => (string) $sensor['device_id'],
+                    'sensor_name' => (string) $sensor['name'],
+                    'reading_ids' => $readingIds,
+                    'alerts_created' => $alertsCreated,
+                ];
+            } else {
+                $result = $this->sensorReadingById($readingIds[0]);
+                $result['sensor_name'] = (string) $sensor['name'];
+                $result['device_id'] = (string) $sensor['device_id'];
+                $result['alerts_created'] = $alertsCreated;
+            }
+            if ($idempotencyKey !== null) {
+                $save = $this->pdo->prepare(
+                    "UPDATE `{$this->sensorBatches}` SET result_json = ? WHERE farm_id = ? AND idempotency_key = ?"
+                );
+                $save->execute([
+                    json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                    $this->farmId,
+                    $idempotencyKey,
+                ]);
+            }
             $this->pdo->commit();
         } catch (Throwable $error) {
             if ($this->pdo->inTransaction()) {
@@ -17526,21 +17610,7 @@ SQL);
             }
             throw $error;
         }
-        if ($isBatch) {
-            return [
-                'created' => count($readingIds),
-                'sensor_id' => $sensorId,
-                'device_id' => (string) $sensor['device_id'],
-                'sensor_name' => (string) $sensor['name'],
-                'reading_ids' => $readingIds,
-                'alerts_created' => $alertsCreated,
-            ];
-        }
-        $out = $this->sensorReadingById($readingIds[0]);
-        $out['sensor_name'] = (string) $sensor['name'];
-        $out['device_id'] = (string) $sensor['device_id'];
-        $out['alerts_created'] = $alertsCreated;
-        return $out;
+        return $result;
     }
 
     public function sensorReadings(?int $sensorId = null, ?string $deviceId = null, ?string $from = null, ?string $to = null, int $limit = 200): array
@@ -17642,7 +17712,8 @@ SQL);
     {
         $sensor = $this->sensorForBody($body, 'Sensor id is required.');
         $sensorId = (int) $sensor['id'];
-        if (!array_key_exists('metric', $body) || $body['metric'] === null || trim((string) $body['metric']) === '') {
+        if (!array_key_exists('metric', $body) || $body['metric'] === null
+            || (is_string($body['metric']) && trim($body['metric']) === '')) {
             throw new FarmStoreError(400, 'Add a metric name.');
         }
         $metric = $this->sensorMetricName($body['metric']);
@@ -17672,7 +17743,10 @@ SQL);
             throw new FarmStoreError(400, 'Low limit must not be higher than high limit.');
         }
         $enabledRaw = $get('enabled', true);
-        $enabled = !in_array($enabledRaw, [false, 0, '0', 'false', 'off'], true) ? 1 : 0;
+        if (!is_bool($enabledRaw) && !is_int($enabledRaw) && !is_string($enabledRaw)) {
+            throw new FarmStoreError(400, 'Use true or false to enable or disable the threshold.');
+        }
+        $enabled = in_array($enabledRaw, [false, 0, '0', 'false', 'off'], true) ? 0 : 1;
         if ($existingRow !== null) {
             $stmt = $this->pdo->prepare(
                 "UPDATE `{$this->sensorThresholds}` SET low_limit = ?, high_limit = ?, enabled = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
@@ -17688,6 +17762,9 @@ SQL);
             $id = (int) $this->pdo->lastInsertId();
             $created = true;
         }
+        if ($enabled === 0) {
+            $this->resolveSensorMetricAlerts($sensorId, $metric);
+        }
         $this->log('farm', $this->farmId, $created ? 'create' : 'update', 'Set alert threshold for ' . $sensor['name'] . ' ' . $metric . '.');
         return ['threshold' => $this->sensorThresholdById($id), 'created' => $created];
     }
@@ -17697,6 +17774,7 @@ SQL);
         $existing = $this->sensorThresholdById($id);
         $stmt = $this->pdo->prepare("DELETE FROM `{$this->sensorThresholds}` WHERE id = ? AND farm_id = ?");
         $stmt->execute([$id, $this->farmId]);
+        $this->resolveSensorMetricAlerts((int) $existing['sensor_id'], (string) $existing['metric']);
         $this->log('farm', $this->farmId, 'delete', 'Removed alert threshold for ' . $existing['sensor_name'] . ' ' . $existing['metric'] . '.');
     }
 
@@ -17759,17 +17837,6 @@ SQL);
         return is_array($data) ? $data : null;
     }
 
-    public function saveSensorBatchResult(string $key, array $result): void
-    {
-        $stmt = $this->pdo->prepare(
-            "INSERT INTO `{$this->sensorBatches}` (farm_id, idempotency_key, result_json) VALUES (?, ?, ?)"
-        );
-        try {
-            $stmt->execute([$this->farmId, $key, json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]);
-        } catch (Throwable) {
-            /* a parallel request with the same key already saved the result */
-        }
-    }
 }
 
 final class FarmStoreError extends RuntimeException

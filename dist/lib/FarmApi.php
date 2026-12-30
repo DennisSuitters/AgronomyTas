@@ -2041,10 +2041,23 @@ final class FarmApi
         $this->fail(405, 'That method is not allowed.');
     }
 
+    private function sensorQueryText(string $key): ?string
+    {
+        $value = $_GET[$key] ?? null;
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if (!is_scalar($value)) {
+            $this->fail(400, 'Use a valid query value.');
+        }
+        $text = trim((string) $value);
+        return $text === '' ? null : $text;
+    }
+
     private function sensorQueryLimit(int $default = 200): int
     {
-        $raw = isset($_GET['limit']) ? trim((string) $_GET['limit']) : '';
-        if ($raw === '') {
+        $raw = $this->sensorQueryText('limit');
+        if ($raw === null) {
             return $default;
         }
         if (!ctype_digit($raw) || (int) $raw < 1 || (int) $raw > 1000) {
@@ -2055,11 +2068,14 @@ final class FarmApi
 
     private function sensorQueryId(): ?int
     {
-        $raw = isset($_GET['sensor']) && $_GET['sensor'] !== '' ? $_GET['sensor'] : ($_GET['sensor_id'] ?? '');
-        if ($raw === '') {
+        $raw = $_GET['sensor'] ?? null;
+        if ($raw === null || $raw === '') {
+            $raw = $_GET['sensor_id'] ?? null;
+        }
+        if ($raw === null || $raw === '') {
             return null;
         }
-        if (!ctype_digit((string) $raw) || (int) $raw <= 0) {
+        if (!is_scalar($raw) || !ctype_digit(trim((string) $raw)) || (int) $raw <= 0) {
             $this->fail(400, 'Sensor id must be a positive number.');
         }
         return (int) $raw;
@@ -2084,9 +2100,9 @@ final class FarmApi
     {
         if ($method === 'GET') {
             $sensorId = $this->sensorQueryId();
-            $deviceId = isset($_GET['device_id']) ? trim((string) $_GET['device_id']) : null;
-            $from = isset($_GET['from']) ? trim((string) $_GET['from']) : null;
-            $to = isset($_GET['to']) ? trim((string) $_GET['to']) : null;
+            $deviceId = $this->sensorQueryText('device_id');
+            $from = $this->sensorQueryText('from');
+            $to = $this->sensorQueryText('to');
             $limit = $this->sensorQueryLimit();
             $this->respond($this->store->sensorReadings($sensorId, $deviceId, $from, $to, $limit)); return;
         }
@@ -2099,22 +2115,11 @@ final class FarmApi
                 }
                 $key = trim($body['idempotency_key']);
             }
-            if ($key !== '') {
-                if (!preg_match('/^[A-Za-z0-9._:-]{1,120}$/', $key)) {
-                    $this->fail(400, 'Use letters, numbers, dots, dashes, colons or underscores for the idempotency key.');
-                }
-                $cached = $this->store->sensorBatchResult($key);
-                if ($cached !== null) {
-                    $cached['duplicate'] = true;
-                    $this->respond($cached, 200);
-                    return;
-                }
+            if ($key !== '' && !preg_match('/^[A-Za-z0-9._:-]{1,120}$/', $key)) {
+                $this->fail(400, 'Use letters, numbers, dots, dashes, colons or underscores for the idempotency key.');
             }
-            $result = $this->store->createSensorReadings($body);
-            if ($key !== '') {
-                $this->store->saveSensorBatchResult($key, $result);
-            }
-            $this->respond($result, 201);
+            $result = $this->store->createSensorReadings($body, $key === '' ? null : $key);
+            $this->respond($result, ($result['duplicate'] ?? false) === true ? 200 : 201);
             return;
         }
         $this->fail(405, 'That method is not allowed.');
@@ -2144,7 +2149,8 @@ final class FarmApi
             $this->fail(405, 'That method is not allowed.');
         }
         $sensorId = $this->sensorQueryId();
-        $status = isset($_GET['status']) ? strtolower(trim((string) $_GET['status'])) : 'open';
+        $statusRaw = $this->sensorQueryText('status');
+        $status = $statusRaw === null ? 'open' : strtolower($statusRaw);
         if (!in_array($status, ['open', 'resolved', 'all'], true)) {
             $this->fail(400, 'Use status open, resolved or all.');
         }
