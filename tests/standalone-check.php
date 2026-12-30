@@ -189,6 +189,11 @@ try {
         $result[$top . '/SHA256SUMS.sig'] = base64_encode(sodium_crypto_sign_detached($manifest, $signSecret)) . "\n";
         return $result;
     };
+    $updatesLeftover = static function (string $app): array {
+        return array_values(array_filter(scandir($app . '/updates') ?: [], static fn (string $name): bool =>
+            !in_array($name, ['.', '..', '.htaccess', 'installed-files.json'], true)
+            && !str_starts_with($name, 'backup-')));
+    };
     $updater = new FarmUpdater($updateApp, FarmUpdater::REPOSITORY, $signPublic);
     $newerRelease = $updater->releaseStatus([
         'tag_name' => 'v1.2.0',
@@ -224,7 +229,8 @@ try {
     }
     $zip->close();
     $upgrade = $updater->installArchive($package);
-    $leftover = array_values(array_filter(scandir($updateApp . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
+    $leftover = $updatesLeftover($updateApp);
+    $firstBackup = glob($updateApp . '/updates/backup-*' . '/files/index.php') ?: [];
     $check(
         'an update archive copies dist files over the app, keeps local data and removes the package',
         $upgrade === ['from' => '1.0.0', 'to' => '1.2.0']
@@ -236,8 +242,11 @@ try {
             && file_get_contents($updateApp . '/uploads/keep.txt') === "keep upload\n"
             && file_get_contents($updateApp . '/backups/keep.txt') === "keep backup\n"
             && !file_exists($package) && $leftover === []
+            && count($firstBackup) === 1
+            && file_get_contents($firstBackup[0]) === "old index\n"
+            && is_file($updateApp . '/updates/installed-files.json')
             && str_contains((string) file_get_contents($updateApp . '/updates/.htaccess'), 'Require all denied'),
-        json_encode([$upgrade, $leftover]),
+        json_encode([$upgrade, $leftover, $firstBackup]),
     );
     $badPackage = $updateApp . '/updates/bad.zip';
     $zip->open($badPackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
@@ -314,15 +323,20 @@ try {
     );
     // The updater downloads the latest GitHub release ZIP and applies it.
     $fakeGithub = $tempRoot . '/fake-github';
-    if (!mkdir($fakeGithub, 0777, true) && !is_dir($fakeGithub)) {
+    if (!mkdir($fakeGithub . '/downloads', 0777, true) && !is_dir($fakeGithub . '/downloads')) {
         throw new RuntimeException('Could not make the fake GitHub folder.');
     }
-    $autoZip = $fakeGithub . '/AgronomyTas-v1.4.0.zip';
-    $zip->open($autoZip, ZipArchive::CREATE | ZipArchive::OVERWRITE);
-    foreach (array_merge($releaseFiles, ['VERSION' => "1.4.0\n", 'index.php' => "downloaded index\n"]) as $path => $content) {
-        $zip->addFromString('AgronomyTas-1.4.0/dist/' . $path, $content);
-    }
-    $zip->close();
+    $makeZip = static function (string $file, array $files) use ($zip): void {
+        $zip->open($file, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        foreach ($files as $path => $content) {
+            $zip->addFromString('dist/' . $path, $content);
+        }
+        $zip->close();
+    };
+    $makeZip($fakeGithub . '/downloads/AgronomyTas-v1.4.0.zip',
+        array_merge($releaseFiles, ['VERSION' => "1.4.0\n", 'index.php' => "downloaded index\n", 'extra/old.txt' => "old only\n"]));
+    $makeZip($fakeGithub . '/downloads/AgronomyTas-v1.6.0.zip',
+        array_merge($releaseFiles, ['VERSION' => "1.6.0\n", 'index.php' => "fallback index\n"]));
     $fakeSocket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
     if (!$fakeSocket) {
         throw new RuntimeException('Could not find a free port for the fake GitHub server: ' . $errstr);
@@ -334,26 +348,18 @@ try {
     file_put_contents($fakeRouter, <<<'PHP'
 <?php
 $path = (string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-$port = (int) $_SERVER['SERVER_PORT'];
 if ($path === '/repos/DennisSuitters/AgronomyTas/releases/latest') {
     header('Content-Type: application/json');
-    $badUrl = is_file(__DIR__ . '/bad-url');
-    echo json_encode([
-        'tag_name' => $badUrl ? 'v1.5.0' : 'v1.4.0',
-        'html_url' => 'https://github.com/DennisSuitters/AgronomyTas/releases/tag/v1.4.0',
-        'assets' => [[
-            'name' => 'AgronomyTas-v1.4.0.zip',
-            'browser_download_url' => $badUrl
-                ? 'https://example.com/AgronomyTas-v1.5.0.zip'
-                : 'http://127.0.0.1:' . $port . '/download/AgronomyTas-v1.4.0.zip',
-        ]],
-    ]);
+    readfile(__DIR__ . '/latest.json');
     exit;
 }
-if ($path === '/download/AgronomyTas-v1.4.0.zip') {
-    header('Content-Type: application/zip');
-    readfile(__DIR__ . '/AgronomyTas-v1.4.0.zip');
-    exit;
+if (str_starts_with($path, '/download/')) {
+    $file = __DIR__ . '/downloads/' . basename($path);
+    if (is_file($file)) {
+        header('Content-Type: application/zip');
+        readfile($file);
+        exit;
+    }
 }
 http_response_code(404);
 PHP);
@@ -385,35 +391,124 @@ PHP);
         @proc_close($fakeProc);
         throw new RuntimeException('The fake GitHub server did not start. ' . @file_get_contents($fakeLog));
     }
-    $autoUpdater = new FarmUpdater($updateApp, FarmUpdater::REPOSITORY, null, 'http://127.0.0.1:' . $fakePort);
+    $setLatest = static function (string $tag, ?string $assetName, ?string $downloadUrl) use ($fakeGithub): void {
+        $assets = [];
+        if ($assetName !== null && $downloadUrl !== null) {
+            $assets[] = ['name' => $assetName, 'browser_download_url' => $downloadUrl];
+        }
+        file_put_contents($fakeGithub . '/latest.json', json_encode([
+            'tag_name' => $tag,
+            'html_url' => 'https://github.com/DennisSuitters/AgronomyTas/releases/tag/' . $tag,
+            'assets' => $assets,
+        ]));
+    };
+    $fakeBase = 'http://127.0.0.1:' . $fakePort;
+    $setLatest('v1.4.0', 'AgronomyTas-v1.4.0.zip', $fakeBase . '/download/AgronomyTas-v1.4.0.zip');
+    $autoUpdater = new FarmUpdater($updateApp, FarmUpdater::REPOSITORY, null, $fakeBase);
     $autoUpgrade = $autoUpdater->installLatest();
-    $autoLeftover = array_values(array_filter(scandir($updateApp . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
+    $autoLeftover = $updatesLeftover($updateApp);
+    $autoOk = $autoUpgrade === ['from' => '1.3.0', 'to' => '1.4.0']
+        && file_get_contents($updateApp . '/VERSION') === "1.4.0\n"
+        && file_get_contents($updateApp . '/index.php') === "downloaded index\n"
+        && file_get_contents($updateApp . '/core/config.local.php') === "local config\n"
+        && file_get_contents($updateApp . '/extra/old.txt') === "old only\n"
+        && $autoLeftover === [];
     $upToDateMessage = '';
     try {
         $autoUpdater->installLatest();
     } catch (RuntimeException $error) {
         $upToDateMessage = $error->getMessage();
     }
-    $badLinkMessage = '';
-    file_put_contents($fakeGithub . '/bad-url', '1');
-    try {
-        $autoUpdater->installLatest();
-    } catch (RuntimeException $error) {
-        $badLinkMessage = $error->getMessage();
+    $failure = static function (FarmUpdater $target): string {
+        try {
+            $target->installLatest();
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+        return '';
+    };
+    $setLatest('v1.7.0', null, null);
+    $noAssetMessage = $failure($autoUpdater);
+    $setLatest('v1.7.0', 'AgronomyTas-v1.7.0.zip', 'https://example.com/AgronomyTas-v1.7.0.zip');
+    $badLinkMessage = $failure($autoUpdater);
+    $setLatest('v1.7.0', 'AgronomyTas-v1.7.0.zip', $fakeBase . '/missing.zip');
+    $badStatusMessage = $failure($autoUpdater);
+    $setLatest('v1.7.0', 'AgronomyTas-v1.7.0.zip', $fakeBase . '/download/AgronomyTas-v1.6.0.zip');
+    $mismatchMessage = $failure($autoUpdater);
+    $smallLimit = new FarmUpdater($updateApp, FarmUpdater::REPOSITORY, null, $fakeBase, 10);
+    $tooLargeMessage = $failure($smallLimit);
+    $check(
+        'the updater downloads the latest release and reports up-to-date, missing asset, bad link, bad status, version mismatch and large files',
+        $autoOk
+            && str_contains($upToDateMessage, 'up to date')
+            && str_contains($noAssetMessage, 'no ZIP archive')
+            && str_contains($badLinkMessage, 'not a GitHub address')
+            && str_contains($badStatusMessage, 'HTTP 404')
+            && str_contains($mismatchMessage, 'does not match the GitHub release')
+            && str_contains($tooLargeMessage, 'too large')
+            && file_get_contents($updateApp . '/VERSION') === "1.4.0\n",
+        json_encode([$autoUpgrade, $autoLeftover, $upToDateMessage, $noAssetMessage, $badLinkMessage, $badStatusMessage, $mismatchMessage, $tooLargeMessage]),
+    );
+    // A later release removes a file that the previous release shipped.
+    $setLatest('v1.6.0', 'AgronomyTas-v1.6.0.zip', $fakeBase . '/download/AgronomyTas-v1.6.0.zip');
+    $upgradeNext = $autoUpdater->installLatest();
+    $check(
+        'an update removes files from the previous release that are no longer shipped',
+        $upgradeNext === ['from' => '1.4.0', 'to' => '1.6.0']
+            && file_get_contents($updateApp . '/VERSION') === "1.6.0\n"
+            && !file_exists($updateApp . '/extra/old.txt')
+            && !is_dir($updateApp . '/extra')
+            && file_get_contents($updateApp . '/core/config.local.php') === "local config\n",
+        json_encode($upgradeNext),
+    );
+    // The download falls back to streams when PHP curl is not available.
+    $fallbackApp = $tempRoot . '/fallback-app';
+    foreach (['core', 'lib', 'uploads', 'backups', 'updates'] as $dir) {
+        if (!mkdir($fallbackApp . '/' . $dir, 0777, true) && !is_dir($fallbackApp . '/' . $dir)) {
+            throw new RuntimeException('Could not make the fallback test folder.');
+        }
     }
+    file_put_contents($fallbackApp . '/VERSION', "1.2.0\n");
+    file_put_contents($fallbackApp . '/index.php', "old index\n");
+    file_put_contents($fallbackApp . '/lib/FarmStore.php', "old store\n");
+    file_put_contents($fallbackApp . '/core/config.local.php', "local config\n");
+    $fallbackCode = 'require ' . var_export(dirname(__DIR__) . '/lib/FarmUpdater.php', true) . ';'
+        . ' $u = new FarmUpdater(' . var_export($fallbackApp, true) . ', FarmUpdater::REPOSITORY, null, '
+        . var_export($fakeBase, true) . ');'
+        . ' echo json_encode($u->installLatest());';
+    $fallbackProc = proc_open(
+        [PHP_BINARY, '-d', 'disable_functions=curl_init', '-r', $fallbackCode],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $fallbackPipes
+    );
+    $fallbackOut = '';
+    $fallbackErr = '';
+    if (is_resource($fallbackProc)) {
+        if (isset($fallbackPipes[0]) && is_resource($fallbackPipes[0])) {
+            fclose($fallbackPipes[0]);
+        }
+        $fallbackOut = (string) stream_get_contents($fallbackPipes[1]);
+        $fallbackErr = (string) stream_get_contents($fallbackPipes[2]);
+        fclose($fallbackPipes[1]);
+        fclose($fallbackPipes[2]);
+        proc_close($fallbackProc);
+    }
+    $fallbackResult = json_decode($fallbackOut, true);
+    $fallbackBackups = glob($fallbackApp . '/updates/backup-*' . '/files/index.php') ?: [];
+    $check(
+        'the updater downloads without PHP curl and keeps a backup of the replaced files',
+        $fallbackResult === ['from' => '1.2.0', 'to' => '1.6.0']
+            && file_get_contents($fallbackApp . '/VERSION') === "1.6.0\n"
+            && file_get_contents($fallbackApp . '/index.php') === "fallback index\n"
+            && file_get_contents($fallbackApp . '/core/config.local.php') === "local config\n"
+            && !file_exists($fallbackApp . '/extra/old.txt')
+            && count($fallbackBackups) === 1
+            && file_get_contents($fallbackBackups[0]) === "old index\n"
+            && is_file($fallbackApp . '/updates/installed-files.json'),
+        json_encode([$fallbackResult, $fallbackOut, $fallbackErr]),
+    );
     @proc_terminate($fakeProc, 15);
     @proc_close($fakeProc);
-    $check(
-        'the updater downloads and installs the latest release ZIP and reports when up to date',
-        $autoUpgrade === ['from' => '1.3.0', 'to' => '1.4.0']
-            && file_get_contents($updateApp . '/VERSION') === "1.4.0\n"
-            && file_get_contents($updateApp . '/index.php') === "downloaded index\n"
-            && file_get_contents($updateApp . '/core/config.local.php') === "local config\n"
-            && $autoLeftover === []
-            && str_contains($upToDateMessage, 'up to date')
-            && str_contains($badLinkMessage, 'not a GitHub address'),
-        json_encode([$autoUpgrade, $autoLeftover, $upToDateMessage, $badLinkMessage]),
-    );
     $unsafePackage = $updateApp . '/updates/unsafe.zip';
     $zip->open($unsafePackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
     $zip->addFromString('../escape.txt', 'bad path');
@@ -465,7 +560,7 @@ PHP);
     } catch (RuntimeException $error) {
         $rollbackError = $error->getMessage();
     }
-    $rollbackLeftover = array_values(array_filter(scandir($rollbackApp . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
+    $rollbackLeftover = $updatesLeftover($rollbackApp);
     $check(
         'a failed dist copy restores the previous files and removes new files',
         str_contains($rollbackError, 'Could not write the updated file: backups')
@@ -475,7 +570,9 @@ PHP);
             && file_get_contents($rollbackApp . '/lib/FarmStore.php') === "old store\n"
             && !file_exists($rollbackApp . '/lib/new.php')
             && !file_exists($rollbackApp . '/newdir')
-            && !file_exists($rollbackPackage) && $rollbackLeftover === [],
+            && !file_exists($rollbackPackage) && $rollbackLeftover === []
+            && (glob($rollbackApp . '/updates/backup-*') ?: []) === []
+            && !file_exists($rollbackApp . '/updates/installed-files.json'),
         json_encode([$rollbackError, $rollbackLeftover]),
     );
 

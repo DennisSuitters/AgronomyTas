@@ -233,12 +233,19 @@ to the install page or the sign-in page when needed. The login page has a
   release** downloads the release ZIP from GitHub and installs it. A manager can
   also download the release archive from GitHub and upload the ZIP by hand. No
   key or other setting is needed. `lib/FarmUpdater.php` saves the package in
-  `updates/`, copies the archive `dist/` files over the app files while keeping
-  `core/config.local.php`, uploads and backups, then deletes the package and
-  temporary extract files. The `updates/` folder is blocked from web
-  access. Pushing a tag in the form `v1.2.0` that matches `VERSION` runs
-  `.github/workflows/release.yml`. The workflow builds `dist/` and publishes a
-  GitHub release with `AgronomyTas-v1.2.0.zip`, which holds the `dist/` folder.
+  `updates/`, checks that a downloaded archive `VERSION` matches the GitHub tag,
+  copies the archive `dist/` files over the app files while keeping
+  `core/config.local.php`, uploads and backups, and keeps a backup of the
+  replaced files in `updates/` (the three newest backups stay). It removes files
+  from the previous update that the new release no longer ships, then deletes the
+  package and temporary extract files. The `updates/` folder is blocked from web
+  access. The Updates page disables **Update to latest release** when the last
+  check shows the copy is up to date, asks for confirmation before an update, and
+  the audit log records whether the update was downloaded or uploaded. Pushing a
+  tag in the form `v1.2.0` that matches `VERSION` runs
+  `.github/workflows/release.yml`. The workflow builds `dist/`, runs
+  `bin/check-all.sh` and publishes a GitHub release with
+  `AgronomyTas-v1.2.0.zip`, which holds the `dist/` folder.
   Optional signed check: set `update_public_key` in config or
   `FARM_UPDATE_PUBLIC_KEY` to require a valid Ed25519 signature in
   `dist/SHA256SUMS.sig` and a matching `dist/SHA256SUMS` file list. Run
@@ -329,6 +336,16 @@ A private calendar feed uses a signed token with `kind=calendar`.
 `GET ?resource=calendar` returns its state and URL, `POST` turns it on or
 rotates the link, and `DELETE` turns it off. The link serves an ICS file without
 login at `GET ?resource=calendar&token=...`.
+
+### Upgrade by hand
+
+To update without the Settings page, copy the contents of `dist/` over the app
+folder on the server. Do not copy or replace `core/config.local.php`. Keep your
+`uploads/`, `backups/` and `updates/` folders, and keep the same file owner and
+permissions. Reload the page once. The app then makes a pre-upgrade database
+backup when the schema changes and upgrades the tables itself. Manual copies do
+not remove files from an older version and have no rollback. Files from an older
+version that stay behind do no harm.
 
 ### 4. Open the editor
 

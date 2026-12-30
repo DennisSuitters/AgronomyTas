@@ -250,7 +250,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $store->audit(
                     (string) $user['username'],
                     'app_update',
-                    'Updated the app from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to,
+                    'Updated the app from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to
+                        . ($action === 'update_latest' ? ' (downloaded)' : ' (uploaded)'),
                     0,
                     $ip
                 );
@@ -391,11 +392,13 @@ if ($error !== '' && $errorSection === '') {
                 <a href="<?= FarmPage::escape($updater->releasesUrl()) ?>" target="_blank" rel="noopener noreferrer">Releases on GitHub</a>
             </div>
         </form>
-        <form method="post" action="<?= $base ?>account" class="stack">
+        <form method="post" action="<?= $base ?>account" class="stack" data-confirm="Download and install the latest release? The app files will be replaced. A backup of the replaced files is kept in updates/.">
             <?= FarmPage::csrfField() ?>
             <input type="hidden" name="action" value="update_latest">
+            <?php $upToDate = $updateCheck !== null && empty($updateCheck['update_available']); ?>
             <div class="actions">
-                <button type="submit" class="btn">Update to latest release</button>
+                <button type="submit" class="btn"<?= $upToDate ? ' disabled' : '' ?>>Update to latest release</button>
+                <?php if ($upToDate): ?><span class="hint">This copy is up to date.</span><?php endif; ?>
             </div>
         </form>
         <p class="hint">Or upload a release archive by hand:</p>
@@ -438,7 +441,7 @@ if ($error !== '' && $errorSection === '') {
                 <button type="submit" class="btn">Save source</button>
             </div>
         </form>
-        <form method="post" action="<?= $base ?>account" class="stack" data-confirm="Clear the weather key for every farm?">
+        <form method="post" action="<?= $base ?>account" class="stack" data-confirm="Clear the weather key for every farm?" data-confirm-action="clear-key">
             <?= FarmPage::csrfField() ?>
             <input type="hidden" name="preference_form" value="weather">
             <label class="field">OpenWeatherMap API key
@@ -561,7 +564,8 @@ if ($error !== '' && $errorSection === '') {
                 forms.forEach(function (form) {
                     form.addEventListener('submit', function (event) {
                         var submitter = event.submitter;
-                        if (!submitter || submitter.value !== 'clear-key') return;
+                        var expectedAction = form.getAttribute('data-confirm-action');
+                        if (expectedAction && (!submitter || submitter.value !== expectedAction)) return;
                         if (!window.confirm(form.getAttribute('data-confirm') || 'Continue?')) event.preventDefault();
                     });
                 });

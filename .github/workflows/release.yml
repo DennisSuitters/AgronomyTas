@@ -11,6 +11,19 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: aurora
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Get the code
         uses: actions/checkout@v4
@@ -24,7 +37,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: sodium
+          extensions: sodium, pdo_mysql, zip, curl, mbstring, openssl, gd
           coverage: none
 
       - name: Check the tag matches VERSION
@@ -38,6 +51,16 @@ jobs:
 
       - name: Build dist
         run: bash bin/build-dist.sh
+
+      - name: Install check helper packages
+        run: python3 -m pip install --quiet websockets pillow
+
+      - name: Run checks
+        env:
+          FARM_DSN: mysql:host=127.0.0.1;dbname=aurora;charset=utf8mb4
+          FARM_DB_USER: root
+          FARM_DB_PASSWORD: ''
+        run: bash bin/check-all.sh
 
       - name: Sign dist
         if: ${{ env.FARM_UPDATE_SIGNING_KEY != '' }}

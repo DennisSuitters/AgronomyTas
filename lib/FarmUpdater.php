@@ -16,12 +16,14 @@ final class FarmUpdater
     private string $repository;
     private ?string $publicKey;
     private string $apiBase;
+    private int $maxDownloadBytes;
 
     public function __construct(
         ?string $root = null,
         string $repository = self::REPOSITORY,
         ?string $publicKey = null,
-        ?string $apiBase = null
+        ?string $apiBase = null,
+        int $maxDownloadBytes = 0
     ) {
         $this->root = rtrim($root !== null ? $root : dirname(__DIR__), '/\\');
         $repository = trim($repository);
@@ -36,6 +38,7 @@ final class FarmUpdater
         $parsed = $apiBase !== '' ? parse_url($apiBase) : false;
         $this->apiBase = is_array($parsed) && !empty($parsed['scheme']) && !empty($parsed['host'])
             ? rtrim($apiBase, '/') : 'https://api.github.com';
+        $this->maxDownloadBytes = $maxDownloadBytes > 0 ? $maxDownloadBytes : self::MAX_UNPACKED_BYTES;
     }
 
     public function currentVersion(): string
@@ -122,7 +125,7 @@ final class FarmUpdater
         $url = $this->releaseArchiveUrl($release);
         $path = $this->downloadArchive($url);
         try {
-            return $this->installArchive($path);
+            return $this->installArchive($path, $status['latest']);
         } catch (Throwable $error) {
             @unlink($path);
             throw $error;
@@ -166,7 +169,7 @@ final class FarmUpdater
             throw new RuntimeException('The release download link is not a GitHub address.');
         }
         $target = $this->updatesDir() . '/download-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(6)) . '.zip';
-        $max = self::MAX_UNPACKED_BYTES;
+        $max = $this->maxDownloadBytes;
         $size = 0;
         $ok = false;
         $tooBig = false;
@@ -253,7 +256,7 @@ final class FarmUpdater
     }
 
     /** Apply a release ZIP in updates/ and remove it when done. */
-    public function installArchive(string $archivePath): array
+    public function installArchive(string $archivePath, ?string $expectedVersion = null): array
     {
         if (!is_file($archivePath)) {
             throw new RuntimeException('The release archive was not found.');
@@ -294,7 +297,14 @@ final class FarmUpdater
             $this->verifySignature($dist);
             $from = $this->currentVersion();
             $to = $this->versionFromDir($dist);
+            if ($expectedVersion !== null && trim($expectedVersion) !== '' && $to !== trim($expectedVersion)) {
+                throw new RuntimeException('The release archive version (v' . $to . ') does not match the GitHub release (v' . trim($expectedVersion) . ').');
+            }
+            $oldFiles = $this->readInstalledManifest();
+            $newFiles = $this->distFileList($dist);
             $this->copyDist($dist, $this->root);
+            $this->removeStaleFiles(array_values(array_diff($oldFiles, $newFiles)));
+            $this->writeInstalledManifest($newFiles);
             return ['from' => $from, 'to' => $to];
         } finally {
             if ($opened) {
@@ -518,23 +528,21 @@ final class FarmUpdater
         );
         foreach ($iterator as $item) {
             $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($source) + 1));
-            if ($relative === '' || $relative === 'core/config.local.php'
-                || $relative === 'SHA256SUMS' || $relative === 'SHA256SUMS.sig'
-                || str_starts_with($relative, '.git/')
-                || $relative === 'updates' || str_starts_with($relative, 'updates/')) {
+            if ($this->isSkippedRelative($relative)) {
                 continue;
             }
             $items[] = [$relative, $item->isDir(), $item->getPathname()];
         }
         usort($items, static fn (array $a, array $b): int => strcmp($a[0], $b[0]));
 
-        $backupDir = $this->updatesDir() . '/rollback-' . bin2hex(random_bytes(8));
+        $backupDir = $this->updatesDir() . '/backup-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(4));
         $backedUp = [];
         $createdFiles = [];
         $createdDirs = [];
+        $keepBackup = false;
         try {
             if (!mkdir($backupDir, 0775, true) && !is_dir($backupDir)) {
-                throw new RuntimeException('Could not create a rollback folder in updates/.');
+                throw new RuntimeException('Could not create a backup folder in updates/.');
             }
             foreach ($items as [$relative, $isDir, $pathname]) {
                 $target = $destination . '/' . $relative;
@@ -562,11 +570,118 @@ final class FarmUpdater
                 }
                 @chmod($target, is_executable($pathname) ? 0755 : 0644);
             }
+            $keepBackup = $backedUp !== [];
         } catch (Throwable $error) {
             $this->rollbackCopy($destination, $backupDir, $backedUp, $createdFiles, $createdDirs);
             throw $error;
         } finally {
-            $this->removeDir($backupDir);
+            if ($keepBackup) {
+                $this->pruneBackups();
+            } else {
+                $this->removeDir($backupDir);
+            }
+        }
+    }
+
+    /** Paths in dist/ that must not replace app files or be tracked in the manifest. */
+    private function isSkippedRelative(string $relative): bool
+    {
+        return $relative === '' || $relative === 'core/config.local.php'
+            || $relative === 'SHA256SUMS' || $relative === 'SHA256SUMS.sig'
+            || str_starts_with($relative, '.git/')
+            || $relative === 'updates' || str_starts_with($relative, 'updates/');
+    }
+
+    /** Relative file paths in a release dist/ folder that the updater copies. */
+    private function distFileList(string $distDir): array
+    {
+        $files = [];
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($distDir, FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($iterator as $item) {
+            if (!$item->isFile()) {
+                continue;
+            }
+            $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($distDir) + 1));
+            if ($this->isSkippedRelative($relative)) {
+                continue;
+            }
+            $files[] = $relative;
+        }
+        sort($files, SORT_STRING);
+        return $files;
+    }
+
+    /** Files written by the last update, so the next update can remove old ones. */
+    private function readInstalledManifest(): array
+    {
+        $file = $this->updatesDir() . '/installed-files.json';
+        if (!is_file($file)) {
+            return [];
+        }
+        $data = json_decode((string) @file_get_contents($file), true);
+        if (!is_array($data)) {
+            return [];
+        }
+        $files = [];
+        foreach ($data as $relative) {
+            if (!is_string($relative) || $relative === '' || str_starts_with($relative, '/')
+                || str_contains($relative, "\0") || preg_match('#(^|/)\.\.(/|$)#', $relative) === 1
+                || $this->isSkippedRelative($relative)) {
+                continue;
+            }
+            $files[] = $relative;
+        }
+        return $files;
+    }
+
+    private function writeInstalledManifest(array $files): void
+    {
+        $file = $this->updatesDir() . '/installed-files.json';
+        @file_put_contents($file, json_encode(array_values($files), JSON_UNESCAPED_SLASHES));
+    }
+
+    /** Remove files from the last update that the new release no longer ships. */
+    private function removeStaleFiles(array $oldFiles): void
+    {
+        foreach ($oldFiles as $relative) {
+            if (!is_string($relative) || $relative === '' || str_starts_with($relative, '/')
+                || str_contains($relative, "\0") || preg_match('#(^|/)\.\.(/|$)#', $relative) === 1
+                || $this->isSkippedRelative($relative)) {
+                continue;
+            }
+            $target = $this->root . '/' . $relative;
+            if (!is_file($target)) {
+                continue;
+            }
+            @unlink($target);
+            $dir = dirname($target);
+            while ($dir !== $this->root && str_starts_with($dir, $this->root . '/')) {
+                if (!@rmdir($dir)) {
+                    break;
+                }
+                $dir = dirname($dir);
+            }
+        }
+    }
+
+    /** Keep the three newest file backups in updates/. */
+    private function pruneBackups(): void
+    {
+        $dirs = [];
+        foreach (scandir($this->updatesDir()) ?: [] as $name) {
+            if (preg_match('/^backup-\d{8}-\d{6}-[a-f0-9]+$/', $name) === 1
+                && is_dir($this->updatesDir() . '/' . $name)) {
+                $dirs[] = $name;
+            }
+        }
+        sort($dirs, SORT_STRING);
+        while (count($dirs) > 3) {
+            $old = array_shift($dirs);
+            if (is_string($old)) {
+                $this->removeDir($this->updatesDir() . '/' . $old);
+            }
         }
     }
 

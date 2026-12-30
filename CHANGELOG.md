@@ -48,6 +48,10 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 ### Changed
 - App updates no longer need an update key: a manager can upload the GitHub release ZIP to update. Only a manager can check for updates or install one. The `update_public_key` check is optional now.
 - Managers can update with **Update to latest release** in Settings, which downloads and installs the latest GitHub release ZIP. Manual upload of a release ZIP still works.
+- App updates keep a backup of the replaced files in `updates/` (three newest) and remove files from the previous update that the new release no longer ships. A downloaded archive must match the GitHub release tag.
+- The Updates page disables **Update to latest release** when the last check shows the copy is up to date, asks for confirmation, and the audit log records whether an update was downloaded or uploaded.
+- The release workflow runs `bin/check-all.sh` before it signs or publishes a release.
+- Added an **Upgrade by hand** section to the README and in-app docs.
 - Monitoring section labels draw above map features, and small sections get a callout that does not overlap other labels.
 - Schema version 52 adds tables and fields for monitoring sections, soil tests and inputs, gates, pest treatments, equipment, fuel and sensors.
 - Updated the README, in-app docs and `EMBEDDING.md` for the new pages, routes, CSV import and export, sensor retention and standalone page views.
