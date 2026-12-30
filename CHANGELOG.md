@@ -5,6 +5,8 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 ## Unreleased
 
 ### Added
+- Sensor monitoring API with device and sensor registration, single and batch JSON readings, reading history, alert thresholds, open and resolved alerts, idempotency keys and API token access.
+- Sensors page with latest values, units and open alerts, plus sensor tables in backup export and restore.
 - Monitoring sections link to pest and area records and to soil tests and soil inputs, with section selectors in the record and soil forms and `?resource=records&section=ID` filtering.
 - Section check dates, change history, linked items, check reminders and follow-up tasks from a section.
 - Bulk section actions: apply grade or type, copy to another area, merge same-type sections into one box, delete checked sections, and an overlap warning for sections in the same area.

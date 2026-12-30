@@ -620,6 +620,94 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}fuel_stock` (
     KEY `farm_idx` (`farm_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Registered sensor devices, with units for each named value.
+CREATE TABLE IF NOT EXISTS `{{prefix}}sensors` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `device_id` VARCHAR(80) NOT NULL,
+    `name` VARCHAR(120) NOT NULL,
+    `sensor_type` VARCHAR(24) NOT NULL DEFAULT 'general',
+    `feature_id` INT UNSIGNED NULL DEFAULT NULL,
+    `location` VARCHAR(160) NOT NULL DEFAULT '',
+    `status` VARCHAR(16) NOT NULL DEFAULT 'active',
+    `units_json` TEXT NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `last_seen_at` DATETIME NULL DEFAULT NULL,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `farm_device_unique` (`farm_id`, `device_id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Sensor readings with named numeric values in JSON, stored in UTC.
+CREATE TABLE IF NOT EXISTS `{{prefix}}sensor_readings` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `sensor_id` INT UNSIGNED NOT NULL,
+    `recorded_at` DATETIME NOT NULL,
+    `values_json` TEXT NOT NULL,
+    `battery_pct` DOUBLE NULL DEFAULT NULL,
+    `signal` DOUBLE NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `sensor_time_idx` (`farm_id`, `sensor_id`, `recorded_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Low and high alert limits for one sensor value.
+CREATE TABLE IF NOT EXISTS `{{prefix}}sensor_thresholds` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `sensor_id` INT UNSIGNED NOT NULL,
+    `metric` VARCHAR(60) NOT NULL,
+    `low_limit` DOUBLE NULL DEFAULT NULL,
+    `high_limit` DOUBLE NULL DEFAULT NULL,
+    `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `farm_sensor_metric_unique` (`farm_id`, `sensor_id`, `metric`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `sensor_idx` (`sensor_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Open and resolved sensor alerts made by reading thresholds.
+CREATE TABLE IF NOT EXISTS `{{prefix}}sensor_alerts` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `sensor_id` INT UNSIGNED NOT NULL,
+    `metric` VARCHAR(60) NOT NULL,
+    `reading_id` INT UNSIGNED NULL DEFAULT NULL,
+    `level` VARCHAR(8) NOT NULL DEFAULT 'low',
+    `value` DOUBLE NOT NULL DEFAULT 0,
+    `threshold_value` DOUBLE NOT NULL DEFAULT 0,
+    `status` VARCHAR(12) NOT NULL DEFAULT 'open',
+    `message` VARCHAR(300) NOT NULL DEFAULT '',
+    `triggered_at` DATETIME NOT NULL,
+    `resolved_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `sensor_idx` (`sensor_id`),
+    KEY `status_idx` (`farm_id`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Saved results for sensor reading idempotency keys.
+CREATE TABLE IF NOT EXISTS `{{prefix}}sensor_batches` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `idempotency_key` VARCHAR(120) NOT NULL,
+    `result_json` MEDIUMTEXT NOT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `farm_key_unique` (`farm_id`, `idempotency_key`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Chemical stock for treatments and spray records.
 CREATE TABLE IF NOT EXISTS `{{prefix}}chemicals` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,

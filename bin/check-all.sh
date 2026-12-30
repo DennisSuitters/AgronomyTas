@@ -36,6 +36,7 @@ PHP_CHECKS=(
   soil-sections-store-check
   soil-api-check
   equipment-api-check
+  sensor-api-check
   followups-api-check
   access-check
   auth-hardening-check
@@ -96,6 +97,7 @@ BROWSER_PAGES=(
   shape-layout.html
   soil-offline.html
   equipment.html
+  sensors.html
   soil-sections.html
   ten-followups.html
   toasts.html

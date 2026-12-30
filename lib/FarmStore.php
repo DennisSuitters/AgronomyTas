@@ -6,7 +6,7 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 49;
+    public const SCHEMA_VERSION = 50;
 
     /** Garden detail fields on a garden area. */
     public const GARDEN_FIELDS = [
@@ -90,6 +90,11 @@ final class FarmStore
     private string $equipmentService;
     private string $equipmentHistory;
     private string $fuelStock;
+    private string $sensors;
+    private string $sensorReadings;
+    private string $sensorThresholds;
+    private string $sensorAlerts;
+    private string $sensorBatches;
     private string $meta;
     private array $settings;
     private int $farmId = 0;
@@ -144,6 +149,11 @@ final class FarmStore
         $this->equipmentService = $prefix . 'equipment_service';
         $this->equipmentHistory = $prefix . 'equipment_history';
         $this->fuelStock = $prefix . 'fuel_stock';
+        $this->sensors = $prefix . 'sensors';
+        $this->sensorReadings = $prefix . 'sensor_readings';
+        $this->sensorThresholds = $prefix . 'sensor_thresholds';
+        $this->sensorAlerts = $prefix . 'sensor_alerts';
+        $this->sensorBatches = $prefix . 'sensor_batches';
         $this->meta = $prefix . 'meta';
         $this->settings = $settings;
         $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -1409,6 +1419,100 @@ CREATE TABLE IF NOT EXISTS `$this->fuelStock` (
     KEY `farm_idx` (`farm_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->sensors` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `device_id` VARCHAR(80) NOT NULL,
+    `name` VARCHAR(120) NOT NULL,
+    `sensor_type` VARCHAR(24) NOT NULL DEFAULT 'general',
+    `feature_id` INT UNSIGNED NULL DEFAULT NULL,
+    `location` VARCHAR(160) NOT NULL DEFAULT '',
+    `status` VARCHAR(16) NOT NULL DEFAULT 'active',
+    `units_json` TEXT NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `last_seen_at` DATETIME NULL DEFAULT NULL,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `farm_device_unique` (`farm_id`, `device_id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `feature_idx` (`feature_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->sensorReadings` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `sensor_id` INT UNSIGNED NOT NULL,
+    `recorded_at` DATETIME NOT NULL,
+    `values_json` TEXT NOT NULL,
+    `battery_pct` DOUBLE NULL DEFAULT NULL,
+    `signal` DOUBLE NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `sensor_time_idx` (`farm_id`, `sensor_id`, `recorded_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->sensorThresholds` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `sensor_id` INT UNSIGNED NOT NULL,
+    `metric` VARCHAR(60) NOT NULL,
+    `low_limit` DOUBLE NULL DEFAULT NULL,
+    `high_limit` DOUBLE NULL DEFAULT NULL,
+    `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `farm_sensor_metric_unique` (`farm_id`, `sensor_id`, `metric`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `sensor_idx` (`sensor_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->sensorAlerts` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `sensor_id` INT UNSIGNED NOT NULL,
+    `metric` VARCHAR(60) NOT NULL,
+    `reading_id` INT UNSIGNED NULL DEFAULT NULL,
+    `level` VARCHAR(8) NOT NULL DEFAULT 'low',
+    `value` DOUBLE NOT NULL DEFAULT 0,
+    `threshold_value` DOUBLE NOT NULL DEFAULT 0,
+    `status` VARCHAR(12) NOT NULL DEFAULT 'open',
+    `message` VARCHAR(300) NOT NULL DEFAULT '',
+    `triggered_at` DATETIME NOT NULL,
+    `resolved_at` DATETIME NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `sensor_idx` (`sensor_id`),
+    KEY `status_idx` (`farm_id`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->sensorBatches` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `idempotency_key` VARCHAR(120) NOT NULL,
+    `result_json` MEDIUMTEXT NOT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `farm_key_unique` (`farm_id`, `idempotency_key`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
         $this->pdo->exec(
             "INSERT IGNORE INTO `{$this->featureFlags}` (`key`, `label`, `description`, `enabled`) VALUES"
             . " ('weather', 'Weather', 'Weather forecast widget, API key settings and weather alerts.', 1),"
@@ -9478,7 +9582,11 @@ SQL);
             'equipment_service' => $this->equipmentService(),
             'equipment_history' => $this->equipmentHistory(),
             'fuel_stock' => $this->fuelStock(),
-            'irrigation_zones' => $this->irrigationZones(),
+            'sensors' => $this->sensors(),
+            'sensor_readings' => $this->sensorReadings(null, null, null, null, 0),
+            'sensor_thresholds' => $this->sensorThresholds(),
+            'sensor_alerts' => $this->sensorAlerts(null, 'all', 0),
+            'irrigation_zones'  => $this->irrigationZones(),
             'plant_types' => $this->plantTypes(),
             'plant_groups' => $this->plantGroups(),
             'history' => $history,
@@ -9790,7 +9898,11 @@ SQL);
             'equipment_service' => $count($this->equipmentService, false),
             'equipment_history' => $count($this->equipmentHistory, false),
             'fuel_stock' => $count($this->fuelStock, false),
-            'saved_views' => is_array($savedViews) ? count($savedViews) : 0,
+            'sensors' => $count($this->sensors, false),
+            'sensor_readings' => $count($this->sensorReadings, false),
+            'sensor_thresholds' => $count($this->sensorThresholds, false),
+            'sensor_alerts' => $count($this->sensorAlerts, false),
+            'saved_views'  => is_array($savedViews) ? count($savedViews) : 0,
             'history' => $count($this->history, false),
         ];
     }
@@ -9834,7 +9946,11 @@ SQL);
             'equipment_service' => is_array($payload['equipment_service'] ?? null) ? count($payload['equipment_service']) : 0,
             'equipment_history' => is_array($payload['equipment_history'] ?? null) ? count($payload['equipment_history']) : 0,
             'fuel_stock' => is_array($payload['fuel_stock'] ?? null) ? count($payload['fuel_stock']) : 0,
-            'saved_views' => is_array($farm['saved_views'] ?? null) ? count($farm['saved_views']) : 0,
+            'sensors' => is_array($payload['sensors'] ?? null) ? count($payload['sensors']) : 0,
+            'sensor_readings' => is_array($payload['sensor_readings'] ?? null) ? count($payload['sensor_readings']) : 0,
+            'sensor_thresholds' => is_array($payload['sensor_thresholds'] ?? null) ? count($payload['sensor_thresholds']) : 0,
+            'sensor_alerts' => is_array($payload['sensor_alerts'] ?? null) ? count($payload['sensor_alerts']) : 0,
+            'saved_views'  => is_array($farm['saved_views'] ?? null) ? count($farm['saved_views']) : 0,
             'history' => is_array($payload['history'] ?? null) ? count($payload['history']) : 0,
         ];
         $current = $this->backupCounts();
@@ -9878,6 +9994,10 @@ SQL);
         $equipmentServiceRows = is_array($payload['equipment_service'] ?? null) ? $payload['equipment_service'] : [];
         $equipmentHistoryRows = is_array($payload['equipment_history'] ?? null) ? $payload['equipment_history'] : [];
         $fuelStockRows = is_array($payload['fuel_stock'] ?? null) ? $payload['fuel_stock'] : [];
+        $sensorRows = is_array($payload['sensors'] ?? null) ? $payload['sensors'] : [];
+        $sensorReadingRows = is_array($payload['sensor_readings'] ?? null) ? $payload['sensor_readings'] : [];
+        $sensorThresholdRows = is_array($payload['sensor_thresholds'] ?? null) ? $payload['sensor_thresholds'] : [];
+        $sensorAlertRows = is_array($payload['sensor_alerts'] ?? null) ? $payload['sensor_alerts'] : [];
         $movements = is_array($payload['animal_movements'] ?? null) ? $payload['animal_movements'] : [];
         $rainfall = is_array($payload['rainfall'] ?? null) ? $payload['rainfall'] : [];
         $plantings = is_array($payload['garden_plantings'] ?? null) ? $payload['garden_plantings'] : [];
@@ -9904,7 +10024,7 @@ SQL);
             if ($farmSettings) {
                 $this->updateFarm($this->farmId, $farmSettings);
             }
-            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->equipmentService, $this->equipmentHistory, $this->equipment, $this->fuelStock, $this->animalMovements, $this->rainfall, $this->gardenHarvests, $this->plantings, $this->areaSectionHistory, $this->areaSections, $this->soilDepths, $this->soilTests, $this->soilApplications, $this->irrigationZones, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
+            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->equipmentService, $this->equipmentHistory, $this->equipment, $this->fuelStock, $this->sensorAlerts, $this->sensorThresholds, $this->sensorReadings, $this->sensors, $this->sensorBatches, $this->animalMovements, $this->rainfall, $this->gardenHarvests, $this->plantings, $this->areaSectionHistory, $this->areaSections, $this->soilDepths, $this->soilTests, $this->soilApplications, $this->irrigationZones, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
                 $clear = $this->pdo->prepare("DELETE FROM `{$clearTable}` WHERE farm_id = ?");
                 $clear->execute([$this->farmId]);
             }
@@ -10443,6 +10563,84 @@ SQL);
                     $input = $item;
                     unset($input['id'], $input['farm_id'], $input['version'], $input['created_at'], $input['updated_at']);
                     $this->insertFuelStockData($this->fuelStockInput($input));
+                } catch (Throwable) { continue; }
+            }
+            $sensorIdByOld = [];
+            foreach ($sensorRows as $item) {
+                if (!is_array($item)) continue;
+                try {
+                    $input = $item;
+                    unset($input['id'], $input['farm_id'], $input['version'], $input['created_at'], $input['updated_at'], $input['last_seen_at'], $input['last_reading_at'], $input['latest'], $input['open_alerts'], $input['feature_name']);
+                    $oldFeature = (int) ($item['feature_id'] ?? 0);
+                    $input['feature_id'] = $oldFeature > 0 ? ($featureIdByOld[$oldFeature] ?? null) : null;
+                    $data = $this->sensorInput($input);
+                    $newId = $this->insertSensorData($data);
+                    $oldId = (int) ($item['id'] ?? 0);
+                    if ($oldId > 0) {
+                        $sensorIdByOld[$oldId] = $newId;
+                    }
+                    $seen = trim((string) ($item['last_seen_at'] ?? ''));
+                    if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $seen)) {
+                        $seenStmt = $this->pdo->prepare("UPDATE `{$this->sensors}` SET last_seen_at = ? WHERE id = ? AND farm_id = ?");
+                        $seenStmt->execute([$seen, $newId, $this->farmId]);
+                    }
+                } catch (Throwable) { continue; }
+            }
+            foreach ($sensorThresholdRows as $item) {
+                if (!is_array($item)) continue;
+                $newSensorId = $sensorIdByOld[(int) ($item['sensor_id'] ?? 0)] ?? 0;
+                if ($newSensorId <= 0) continue;
+                try {
+                    $metric = $this->sensorMetricName($item['metric'] ?? null);
+                    $low = $this->sensorThresholdLimit($item['low_limit'] ?? null, 'Enter a low limit number.');
+                    $high = $this->sensorThresholdLimit($item['high_limit'] ?? null, 'Enter a high limit number.');
+                    if ($low === null && $high === null) continue;
+                    if ($low !== null && $high !== null && $low > $high) continue;
+                    $enabled = !empty($item['enabled']) ? 1 : 0;
+                    $stmt = $this->pdo->prepare(
+                        "INSERT INTO `{$this->sensorThresholds}` (farm_id, sensor_id, metric, low_limit, high_limit, enabled) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE low_limit = VALUES(low_limit), high_limit = VALUES(high_limit), enabled = VALUES(enabled)"
+                    );
+                    $stmt->execute([$this->farmId, $newSensorId, $metric, $low, $high, $enabled]);
+                } catch (Throwable) { continue; }
+            }
+            $sensorReadingIdByOld = [];
+            foreach ($sensorReadingRows as $item) {
+                if (!is_array($item)) continue;
+                $newSensorId = $sensorIdByOld[(int) ($item['sensor_id'] ?? 0)] ?? 0;
+                if ($newSensorId <= 0) continue;
+                try {
+                    $data = $this->sensorReadingInput($item);
+                    $newReadingId = $this->insertSensorReading($newSensorId, $data);
+                    $oldReadingId = (int) ($item['id'] ?? 0);
+                    if ($oldReadingId > 0) {
+                        $sensorReadingIdByOld[$oldReadingId] = $newReadingId;
+                    }
+                } catch (Throwable) { continue; }
+            }
+            foreach ($sensorAlertRows as $item) {
+                if (!is_array($item)) continue;
+                $newSensorId = $sensorIdByOld[(int) ($item['sensor_id'] ?? 0)] ?? 0;
+                if ($newSensorId <= 0) continue;
+                try {
+                    $metric = $this->sensorMetricName($item['metric'] ?? null);
+                    $level = in_array((string) ($item['level'] ?? ''), ['low', 'high'], true) ? (string) $item['level'] : 'low';
+                    $status = in_array((string) ($item['status'] ?? ''), ['open', 'resolved'], true) ? (string) $item['status'] : 'open';
+                    $value = is_numeric($item['value'] ?? null) ? (float) $item['value'] : 0.0;
+                    $thresholdValue = is_numeric($item['threshold_value'] ?? null) ? (float) $item['threshold_value'] : 0.0;
+                    $triggeredAt = $this->sensorTimestamp($item['triggered_at'] ?? null, false, 'Use a valid alert time.');
+                    $resolvedAt = null;
+                    if ($status === 'resolved' && !empty($item['resolved_at'])) {
+                        $resolvedAt = $this->sensorTimestamp($item['resolved_at'], false, 'Use a valid alert time.');
+                    }
+                    $oldReading = (int) ($item['reading_id'] ?? 0);
+                    $newReadingId = $oldReading > 0 ? ($sensorReadingIdByOld[$oldReading] ?? null) : null;
+                    $message = mb_substr(trim((string) ($item['message'] ?? '')), 0, 300);
+                    $stmt = $this->pdo->prepare(
+                        "INSERT INTO `{$this->sensorAlerts}` (farm_id, sensor_id, metric, reading_id, level, value, threshold_value, status, message, triggered_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    );
+                    $stmt->execute([
+                        $this->farmId, $newSensorId, $metric, $newReadingId, $level, $value, $thresholdValue, $status, $message, $triggeredAt, $resolvedAt,
+                    ]);
                 } catch (Throwable) { continue; }
             }
             $rainCount = 0;
@@ -16767,6 +16965,811 @@ SQL);
         $this->log('farm', $this->farmId, 'delete', 'Removed fuel stock ' . $existing['name'] . '.');
     }
 
+
+    /* ------------------------- sensors and readings ------------------------ */
+
+    private static function sensorNumberText(float $value): string
+    {
+        $text = rtrim(rtrim(number_format($value, 3, '.', ''), '0'), '.');
+        return $text === '-0' ? '0' : $text;
+    }
+
+    private static function sensorIso(?string $db): ?string
+    {
+        if ($db === null || trim($db) === '') {
+            return null;
+        }
+        return str_replace(' ', 'T', substr(trim($db), 0, 19)) . 'Z';
+    }
+
+    private function sensorDateTimeValue(mixed $raw, string $message): string
+    {
+        if (!is_string($raw)) {
+            throw new FarmStoreError(400, $message);
+        }
+        $text = trim($raw);
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/', $text, $match)) {
+            throw new FarmStoreError(400, $message);
+        }
+        $year = (int) $match[1];
+        $month = (int) $match[2];
+        $day = (int) $match[3];
+        $hour = (int) $match[4];
+        $minute = (int) $match[5];
+        $second = (int) $match[6];
+        if (!checkdate($month, $day, $year) || $hour > 23 || $minute > 59 || $second > 59) {
+            throw new FarmStoreError(400, $message);
+        }
+        $zone = $match[7];
+        if ($zone !== 'Z') {
+            $offsetHour = (int) substr($zone, 1, 2);
+            $offsetMinute = (int) substr($zone, 4, 2);
+            if ($offsetHour > 14 || $offsetMinute > 59) {
+                throw new FarmStoreError(400, $message);
+            }
+        }
+        try {
+            $date = new DateTimeImmutable($text);
+            return $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        } catch (Throwable) {
+            throw new FarmStoreError(400, $message);
+        }
+    }
+
+    private function sensorTimestamp(mixed $raw, bool $endOfDay, string $message): string
+    {
+        if (!is_string($raw)) {
+            throw new FarmStoreError(400, $message);
+        }
+        $text = trim($raw);
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $text, $match)) {
+            if (!checkdate((int) $match[2], (int) $match[3], (int) $match[1])) {
+                throw new FarmStoreError(400, $message);
+            }
+            return $text . ($endOfDay ? ' 23:59:59' : ' 00:00:00');
+        }
+        return $this->sensorDateTimeValue($text, $message);
+    }
+
+    private function sensorMetricName(mixed $raw): string
+    {
+        if (!is_string($raw) && !is_int($raw)) {
+            throw new FarmStoreError(400, 'Use a valid metric name: letters, numbers, dots, dashes or underscores, up to 60 characters.');
+        }
+        $metric = trim((string) $raw);
+        if (!preg_match('/^[A-Za-z][A-Za-z0-9_.-]{0,59}$/', $metric)) {
+            throw new FarmStoreError(400, 'Use a valid metric name: letters, numbers, dots, dashes or underscores, up to 60 characters.');
+        }
+        return $metric;
+    }
+
+    private function sensorReadingOut(array $row): array
+    {
+        $values = json_decode((string) ($row['values_json'] ?? ''), true);
+        if (!is_array($values)) {
+            $values = [];
+        }
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'sensor_id' => (int) $row['sensor_id'],
+            'sensor_name' => (string) ($row['sensor_name'] ?? ''),
+            'device_id' => (string) ($row['device_id'] ?? ''),
+            'recorded_at' => self::sensorIso((string) $row['recorded_at']),
+            'values' => $values,
+            'battery_pct' => $row['battery_pct'] === null ? null : (float) $row['battery_pct'],
+            'signal' => $row['signal'] === null ? null : (float) $row['signal'],
+            'created_at' => $row['created_at'],
+        ];
+    }
+
+    private function sensorOut(array $row, ?array $latestRow, int $openAlerts): array
+    {
+        $units = json_decode((string) ($row['units_json'] ?? ''), true);
+        if (!is_array($units)) {
+            $units = [];
+        }
+        $latest = $latestRow === null ? null : $this->sensorReadingOut($latestRow);
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'device_id' => (string) $row['device_id'],
+            'name' => (string) $row['name'],
+            'sensor_type' => (string) $row['sensor_type'],
+            'feature_id' => $row['feature_id'] === null ? null : (int) $row['feature_id'],
+            'feature_name' => isset($row['feature_name']) && $row['feature_name'] !== null ? (string) $row['feature_name'] : null,
+            'location' => (string) $row['location'],
+            'status' => (string) $row['status'],
+            'units' => $units,
+            'notes' => (string) $row['notes'],
+            'last_seen_at' => $row['last_seen_at'],
+            'last_reading_at' => $latest['recorded_at'] ?? null,
+            'latest' => $latest,
+            'open_alerts' => $openAlerts,
+            'version' => (int) $row['version'],
+            'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'],
+        ];
+    }
+
+    private function sensorRawRow(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT s.*, f.name AS feature_name FROM `{$this->sensors}` s
+             LEFT JOIN `{$this->features}` f ON f.id = s.feature_id AND f.farm_id = s.farm_id
+             WHERE s.id = ? AND s.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new FarmStoreError(404, 'Sensor not found.');
+        }
+        return $row;
+    }
+
+    private function sensorById(int $id): array
+    {
+        $row = $this->sensorRawRow($id);
+        $latestStmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->sensorReadings}` WHERE farm_id = ? AND sensor_id = ? ORDER BY recorded_at DESC, id DESC LIMIT 1"
+        );
+        $latestStmt->execute([$this->farmId, $id]);
+        $latest = $latestStmt->fetch() ?: null;
+        $alertStmt = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM `{$this->sensorAlerts}` WHERE farm_id = ? AND sensor_id = ? AND status = 'open'"
+        );
+        $alertStmt->execute([$this->farmId, $id]);
+        return $this->sensorOut($row, $latest, (int) $alertStmt->fetchColumn());
+    }
+
+    private function sensorByDeviceId(string $deviceId): array
+    {
+        $stmt = $this->pdo->prepare("SELECT id FROM `{$this->sensors}` WHERE farm_id = ? AND device_id = ?");
+        $stmt->execute([$this->farmId, $deviceId]);
+        $id = $stmt->fetchColumn();
+        if ($id === false) {
+            throw new FarmStoreError(404, 'Sensor not found.');
+        }
+        return $this->sensorById((int) $id);
+    }
+
+    private function sensorForBody(array $body, string $missingMessage = 'Add a sensor_id or device_id.'): array
+    {
+        $sensorId = 0;
+        if (array_key_exists('sensor_id', $body) && $body['sensor_id'] !== null && $body['sensor_id'] !== '') {
+            if (!is_numeric($body['sensor_id']) || (int) $body['sensor_id'] <= 0) {
+                throw new FarmStoreError(400, 'Sensor id is required.');
+            }
+            $sensorId = (int) $body['sensor_id'];
+        }
+        $deviceId = '';
+        if (array_key_exists('device_id', $body) && is_scalar($body['device_id'])) {
+            $deviceId = trim((string) $body['device_id']);
+        }
+        if ($sensorId > 0) {
+            $sensor = $this->sensorById($sensorId);
+            if ($deviceId !== '' && strcasecmp($deviceId, (string) $sensor['device_id']) !== 0) {
+                throw new FarmStoreError(400, 'The sensor_id and device_id do not match.');
+            }
+            return $sensor;
+        }
+        if ($deviceId !== '') {
+            return $this->sensorByDeviceId($deviceId);
+        }
+        throw new FarmStoreError(400, $missingMessage);
+    }
+
+    private function sensorInput(array $body, ?array $existing = null): array
+    {
+        $get = static function (string $key, mixed $default = null) use ($body, $existing): mixed {
+            if (array_key_exists($key, $body)) {
+                return $body[$key];
+            }
+            return $existing !== null && array_key_exists($key, $existing) ? $existing[$key] : $default;
+        };
+        $deviceId = mb_substr(trim((string) $get('device_id', '')), 0, 80);
+        if ($deviceId === '') {
+            throw new FarmStoreError(400, 'Add a device ID.');
+        }
+        if (!preg_match('/^[A-Za-z0-9._:-]{1,80}$/', $deviceId)) {
+            throw new FarmStoreError(400, 'Use letters, numbers, dots, dashes, underscores or colons for the device ID.');
+        }
+        $name = mb_substr(trim((string) $get('name', '')), 0, 120);
+        if ($name === '') {
+            $name = $deviceId;
+        }
+        $type = (string) $get('sensor_type', 'general');
+        $types = ['soil', 'weather', 'water', 'fuel', 'equipment', 'tank', 'general', 'other'];
+        if (!in_array($type, $types, true)) {
+            $type = $existing['sensor_type'] ?? 'general';
+            if (!in_array($type, $types, true)) {
+                $type = 'general';
+            }
+        }
+        $status = (string) $get('status', 'active');
+        if (!in_array($status, ['active', 'inactive'], true)) {
+            $status = $existing['status'] ?? 'active';
+        }
+        $location = mb_substr(trim((string) $get('location', '')), 0, 160);
+        $notes = mb_substr(trim((string) $get('notes', '')), 0, 500);
+        $featureId = null;
+        $featureRaw = $get('feature_id', null);
+        if ($featureRaw !== null && !(is_string($featureRaw) && trim($featureRaw) === '')) {
+            if (!is_numeric($featureRaw) || (int) $featureRaw <= 0) {
+                throw new FarmStoreError(400, 'Choose a valid area.');
+            }
+            $featureId = (int) $featureRaw;
+            $stmt = $this->pdo->prepare("SELECT id FROM `{$this->features}` WHERE id = ? AND farm_id = ?");
+            $stmt->execute([$featureId, $this->farmId]);
+            if ($stmt->fetchColumn() === false) {
+                throw new FarmStoreError(400, 'Choose a valid area.');
+            }
+        }
+        $rawUnits = $get('units', []);
+        if ($rawUnits === null || $rawUnits === '') {
+            $rawUnits = [];
+        }
+        if (!is_array($rawUnits) || ($rawUnits !== [] && array_is_list($rawUnits))) {
+            throw new FarmStoreError(400, 'Units must be an object of metric names and units.');
+        }
+        if (count($rawUnits) > 50) {
+            throw new FarmStoreError(400, 'Add no more than 50 units.');
+        }
+        $units = [];
+        foreach ($rawUnits as $metric => $unit) {
+            $metric = $this->sensorMetricName($metric);
+            if (!is_scalar($unit)) {
+                throw new FarmStoreError(400, 'Each unit must be text.');
+            }
+            $unit = mb_substr(trim((string) $unit), 0, 20);
+            if ($unit !== '') {
+                $units[$metric] = $unit;
+            }
+        }
+        return [
+            'device_id' => $deviceId,
+            'name' => $name,
+            'sensor_type' => $type,
+            'feature_id' => $featureId,
+            'location' => $location,
+            'status' => $status,
+            'units_json' => $units ? json_encode($units, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null,
+            'notes' => $notes,
+        ];
+    }
+
+    private function insertSensorData(array $data): int
+    {
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->sensors}` (`farm_id`, `device_id`, `name`, `sensor_type`, `feature_id`, `location`, `status`, `units_json`, `notes`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId,
+            $data['device_id'],
+            $data['name'],
+            $data['sensor_type'],
+            $data['feature_id'],
+            $data['location'],
+            $data['status'],
+            $data['units_json'],
+            $data['notes'],
+        ]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    public function sensors(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT s.*, f.name AS feature_name FROM `{$this->sensors}` s
+             LEFT JOIN `{$this->features}` f ON f.id = s.feature_id AND f.farm_id = s.farm_id
+             WHERE s.farm_id = ? ORDER BY s.name ASC, s.id ASC"
+        );
+        $stmt->execute([$this->farmId]);
+        $rows = $stmt->fetchAll();
+        $latestStmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->sensorReadings}` WHERE farm_id = ? AND sensor_id = ? ORDER BY recorded_at DESC, id DESC LIMIT 1"
+        );
+        $alertStmt = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM `{$this->sensorAlerts}` WHERE farm_id = ? AND sensor_id = ? AND status = 'open'"
+        );
+        $result = [];
+        foreach ($rows as $row) {
+            $latestStmt->execute([$this->farmId, (int) $row['id']]);
+            $latest = $latestStmt->fetch() ?: null;
+            $alertStmt->execute([$this->farmId, (int) $row['id']]);
+            $result[] = $this->sensorOut($row, $latest, (int) $alertStmt->fetchColumn());
+        }
+        return $result;
+    }
+
+    public function createSensor(array $body): array
+    {
+        $data = $this->sensorInput($body);
+        $stmt = $this->pdo->prepare("SELECT id FROM `{$this->sensors}` WHERE farm_id = ? AND device_id = ?");
+        $stmt->execute([$this->farmId, $data['device_id']]);
+        if ($stmt->fetchColumn() !== false) {
+            throw new FarmStoreError(409, 'A sensor with that device ID already exists.', 'device_exists');
+        }
+        $id = $this->insertSensorData($data);
+        $this->log('farm', $this->farmId, 'create', 'Added sensor ' . $data['name'] . '.');
+        return $this->sensorById($id);
+    }
+
+    public function updateSensor(int $id, array $body): array
+    {
+        $existing = $this->sensorById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->sensorInput($body, $existing);
+        $stmt = $this->pdo->prepare("SELECT id FROM `{$this->sensors}` WHERE farm_id = ? AND device_id = ? AND id <> ?");
+        $stmt->execute([$this->farmId, $data['device_id'], $id]);
+        if ($stmt->fetchColumn() !== false) {
+            throw new FarmStoreError(409, 'A sensor with that device ID already exists.', 'device_exists');
+        }
+        $stmt = $this->pdo->prepare(
+            "UPDATE `{$this->sensors}` SET device_id = ?, name = ?, sensor_type = ?, feature_id = ?, location = ?, status = ?, units_json = ?, notes = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
+        );
+        $stmt->execute([
+            $data['device_id'], $data['name'], $data['sensor_type'], $data['feature_id'],
+            $data['location'], $data['status'], $data['units_json'], $data['notes'], $id, $this->farmId,
+        ]);
+        $this->log('farm', $this->farmId, 'update', 'Changed sensor ' . $data['name'] . '.');
+        return $this->sensorById($id);
+    }
+
+    public function deleteSensor(int $id): void
+    {
+        $existing = $this->sensorById($id);
+        foreach ([$this->sensorAlerts, $this->sensorThresholds, $this->sensorReadings] as $table) {
+            $stmt = $this->pdo->prepare("DELETE FROM `{$table}` WHERE farm_id = ? AND sensor_id = ?");
+            $stmt->execute([$this->farmId, $id]);
+        }
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->sensors}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('farm', $this->farmId, 'delete', 'Removed sensor ' . $existing['name'] . '.');
+    }
+
+    private function sensorReadingInput(array $reading): array
+    {
+        if (!array_key_exists('recorded_at', $reading) || $reading['recorded_at'] === null || $reading['recorded_at'] === '') {
+            throw new FarmStoreError(400, 'Add a recorded_at date and time in UTC, such as 2026-12-29T02:30:00Z.');
+        }
+        $recordedAt = $this->sensorDateTimeValue(
+            $reading['recorded_at'],
+            'Use an ISO 8601 date and time in UTC, such as 2026-12-29T02:30:00Z.'
+        );
+        $values = $reading['values'] ?? null;
+        if (!is_array($values) || $values === [] || array_is_list($values)) {
+            throw new FarmStoreError(400, 'Add one or more named numeric values.');
+        }
+        if (count($values) > 50) {
+            throw new FarmStoreError(400, 'Send no more than 50 values in one reading.');
+        }
+        $clean = [];
+        foreach ($values as $metric => $value) {
+            $metric = $this->sensorMetricName($metric);
+            if (!is_int($value) && !is_float($value)) {
+                throw new FarmStoreError(400, 'Value for ' . $metric . ' must be a number.');
+            }
+            $number = (float) $value;
+            if (!is_finite($number)) {
+                throw new FarmStoreError(400, 'Value for ' . $metric . ' must be a number.');
+            }
+            $clean[$metric] = round($number, 6);
+        }
+        $battery = null;
+        if (array_key_exists('battery_pct', $reading) && $reading['battery_pct'] !== null && $reading['battery_pct'] !== '') {
+            if (!is_int($reading['battery_pct']) && !is_float($reading['battery_pct'])) {
+                throw new FarmStoreError(400, 'Battery percent must be between 0 and 100.');
+            }
+            $battery = (float) $reading['battery_pct'];
+            if (!is_finite($battery) || $battery < 0 || $battery > 100) {
+                throw new FarmStoreError(400, 'Battery percent must be between 0 and 100.');
+            }
+            $battery = round($battery, 2);
+        }
+        $signal = null;
+        if (array_key_exists('signal', $reading) && $reading['signal'] !== null && $reading['signal'] !== '') {
+            if (!is_int($reading['signal']) && !is_float($reading['signal'])) {
+                throw new FarmStoreError(400, 'Signal must be between -200 and 100.');
+            }
+            $signal = (float) $reading['signal'];
+            if (!is_finite($signal) || $signal < -200 || $signal > 100) {
+                throw new FarmStoreError(400, 'Signal must be between -200 and 100.');
+            }
+            $signal = round($signal, 2);
+        }
+        return [
+            'recorded_at' => $recordedAt,
+            'values_json' => json_encode($clean, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'values' => $clean,
+            'battery_pct' => $battery,
+            'signal' => $signal,
+        ];
+    }
+
+    private function insertSensorReading(int $sensorId, array $data): int
+    {
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->sensorReadings}` (`farm_id`, `sensor_id`, `recorded_at`, `values_json`, `battery_pct`, `signal`) VALUES (?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $sensorId, $data['recorded_at'], $data['values_json'], $data['battery_pct'], $data['signal'],
+        ]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function sensorReadingById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT r.*, s.name AS sensor_name, s.device_id FROM `{$this->sensorReadings}` r
+             JOIN `{$this->sensors}` s ON s.id = r.sensor_id AND s.farm_id = r.farm_id
+             WHERE r.id = ? AND r.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new FarmStoreError(404, 'Sensor reading not found.');
+        }
+        return $this->sensorReadingOut($row);
+    }
+
+    private function evaluateSensorAlerts(int $sensorId, int $readingId, array $values, string $recordedAt): int
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->sensorThresholds}` WHERE farm_id = ? AND sensor_id = ? AND enabled = 1 ORDER BY metric ASC"
+        );
+        $stmt->execute([$this->farmId, $sensorId]);
+        $thresholds = $stmt->fetchAll();
+        if (!$thresholds) {
+            return 0;
+        }
+        $openStmt = $this->pdo->prepare(
+            "SELECT * FROM `{$this->sensorAlerts}` WHERE farm_id = ? AND sensor_id = ? AND status = 'open' ORDER BY id ASC"
+        );
+        $openStmt->execute([$this->farmId, $sensorId]);
+        $openByMetric = [];
+        foreach ($openStmt->fetchAll() as $alert) {
+            $openByMetric[(string) $alert['metric']][] = $alert;
+        }
+        $resolve = $this->pdo->prepare(
+            "UPDATE `{$this->sensorAlerts}` SET status = 'resolved', resolved_at = ? WHERE farm_id = ? AND sensor_id = ? AND id = ?"
+        );
+        $insert = $this->pdo->prepare(
+            "INSERT INTO `{$this->sensorAlerts}` (farm_id, sensor_id, metric, reading_id, level, value, threshold_value, status, message, triggered_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)"
+        );
+        $created = 0;
+        foreach ($thresholds as $threshold) {
+            $metric = (string) $threshold['metric'];
+            if (!array_key_exists($metric, $values)) {
+                continue;
+            }
+            $value = (float) $values[$metric];
+            $level = '';
+            $limit = null;
+            if ($threshold['low_limit'] !== null && $value < (float) $threshold['low_limit']) {
+                $level = 'low';
+                $limit = (float) $threshold['low_limit'];
+            } elseif ($threshold['high_limit'] !== null && $value > (float) $threshold['high_limit']) {
+                $level = 'high';
+                $limit = (float) $threshold['high_limit'];
+            }
+            $open = $openByMetric[$metric] ?? [];
+            if ($level === '') {
+                foreach ($open as $alert) {
+                    $resolve->execute([$recordedAt, $this->farmId, $sensorId, (int) $alert['id']]);
+                }
+                unset($openByMetric[$metric]);
+                continue;
+            }
+            $sameLevelOpen = false;
+            foreach ($open as $alert) {
+                if ((string) $alert['level'] === $level) {
+                    $sameLevelOpen = true;
+                } else {
+                    $resolve->execute([$recordedAt, $this->farmId, $sensorId, (int) $alert['id']]);
+                }
+            }
+            if ($sameLevelOpen) {
+                continue;
+            }
+            $where = $level === 'low' ? 'below the low limit' : 'above the high limit';
+            $message = $metric . ' ' . self::sensorNumberText($value) . ' is ' . $where . ' ' . self::sensorNumberText($limit) . '.';
+            $insert->execute([
+                $this->farmId, $sensorId, $metric, $readingId, $level, $value, $limit, mb_substr($message, 0, 300), $recordedAt,
+            ]);
+            $openByMetric[$metric][] = [
+                'id' => (int) $this->pdo->lastInsertId(),
+                'metric' => $metric,
+                'level' => $level,
+            ];
+            $created += 1;
+        }
+        return $created;
+    }
+
+    public function createSensorReadings(array $body): array
+    {
+        $isBatch = array_key_exists('readings', $body);
+        $sensor = $this->sensorForBody($body, $isBatch ? 'Add a device_id or sensor_id for the batch.' : 'Add a sensor_id or device_id.');
+        $sensorId = (int) $sensor['id'];
+        $readings = $isBatch ? $body['readings'] : [$body];
+        if ($isBatch) {
+            if (!is_array($readings) || !array_is_list($readings)) {
+                throw new FarmStoreError(400, 'Readings must be a list.');
+            }
+            if ($readings === []) {
+                throw new FarmStoreError(400, 'Add at least one reading.');
+            }
+            if (count($readings) > 500) {
+                throw new FarmStoreError(400, 'Send no more than 500 readings in one batch.');
+            }
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $readingIds = [];
+            $alertsCreated = 0;
+            foreach ($readings as $index => $reading) {
+                if (!is_array($reading) || ($reading !== [] && array_is_list($reading))) {
+                    throw new FarmStoreError(400, 'Reading ' . ($index + 1) . ' must be an object.');
+                }
+                $data = $this->sensorReadingInput($reading);
+                $readingId = $this->insertSensorReading($sensorId, $data);
+                $alertsCreated += $this->evaluateSensorAlerts($sensorId, $readingId, $data['values'], $data['recorded_at']);
+                $readingIds[] = $readingId;
+            }
+            $seenStmt = $this->pdo->prepare("UPDATE `{$this->sensors}` SET last_seen_at = ? WHERE id = ? AND farm_id = ?");
+            $seenStmt->execute([gmdate('Y-m-d H:i:s'), $sensorId, $this->farmId]);
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        if ($isBatch) {
+            return [
+                'created' => count($readingIds),
+                'sensor_id' => $sensorId,
+                'device_id' => (string) $sensor['device_id'],
+                'sensor_name' => (string) $sensor['name'],
+                'reading_ids' => $readingIds,
+                'alerts_created' => $alertsCreated,
+            ];
+        }
+        $out = $this->sensorReadingById($readingIds[0]);
+        $out['sensor_name'] = (string) $sensor['name'];
+        $out['device_id'] = (string) $sensor['device_id'];
+        $out['alerts_created'] = $alertsCreated;
+        return $out;
+    }
+
+    public function sensorReadings(?int $sensorId = null, ?string $deviceId = null, ?string $from = null, ?string $to = null, int $limit = 200): array
+    {
+        $sql = "SELECT r.*, s.name AS sensor_name, s.device_id FROM `{$this->sensorReadings}` r
+                JOIN `{$this->sensors}` s ON s.id = r.sensor_id AND s.farm_id = r.farm_id
+                WHERE r.farm_id = ?";
+        $params = [$this->farmId];
+        if ($sensorId !== null && $sensorId > 0) {
+            $sql .= ' AND r.sensor_id = ?';
+            $params[] = $sensorId;
+        }
+        if ($deviceId !== null && trim($deviceId) !== '') {
+            $sql .= ' AND s.device_id = ?';
+            $params[] = trim($deviceId);
+        }
+        if ($from !== null && trim($from) !== '') {
+            $sql .= ' AND r.recorded_at >= ?';
+            $params[] = $this->sensorTimestamp($from, false, 'Use a valid from date and time.');
+        }
+        if ($to !== null && trim($to) !== '') {
+            $sql .= ' AND r.recorded_at <= ?';
+            $params[] = $this->sensorTimestamp($to, true, 'Use a valid to date and time.');
+        }
+        $sql .= ' ORDER BY r.recorded_at DESC, r.id DESC';
+        if ($limit > 0) {
+            $sql .= ' LIMIT ' . max(1, min(1000, $limit));
+        }
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return array_map(fn (array $row): array => $this->sensorReadingOut($row), $stmt->fetchAll());
+    }
+
+    private function sensorThresholdOut(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'sensor_id' => (int) $row['sensor_id'],
+            'sensor_name' => (string) ($row['sensor_name'] ?? ''),
+            'device_id' => (string) ($row['device_id'] ?? ''),
+            'metric' => (string) $row['metric'],
+            'low_limit' => $row['low_limit'] === null ? null : (float) $row['low_limit'],
+            'high_limit' => $row['high_limit'] === null ? null : (float) $row['high_limit'],
+            'enabled' => (bool) (int) $row['enabled'],
+            'version' => (int) $row['version'],
+            'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'],
+        ];
+    }
+
+    private function sensorThresholdById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT t.*, s.name AS sensor_name, s.device_id FROM `{$this->sensorThresholds}` t
+             JOIN `{$this->sensors}` s ON s.id = t.sensor_id AND s.farm_id = t.farm_id
+             WHERE t.id = ? AND t.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new FarmStoreError(404, 'Alert threshold not found.');
+        }
+        return $this->sensorThresholdOut($row);
+    }
+
+    private function sensorThresholdLimit(mixed $raw, string $message): ?float
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (!is_int($raw) && !is_float($raw)) {
+            throw new FarmStoreError(400, $message);
+        }
+        $number = (float) $raw;
+        if (!is_finite($number)) {
+            throw new FarmStoreError(400, $message);
+        }
+        return round($number, 6);
+    }
+
+    public function sensorThresholds(?int $sensorId = null): array
+    {
+        $sql = "SELECT t.*, s.name AS sensor_name, s.device_id FROM `{$this->sensorThresholds}` t
+                JOIN `{$this->sensors}` s ON s.id = t.sensor_id AND s.farm_id = t.farm_id
+                WHERE t.farm_id = ?";
+        $params = [$this->farmId];
+        if ($sensorId !== null && $sensorId > 0) {
+            $sql .= ' AND t.sensor_id = ?';
+            $params[] = $sensorId;
+        }
+        $sql .= ' ORDER BY s.name ASC, t.metric ASC, t.id ASC';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return array_map(fn (array $row): array => $this->sensorThresholdOut($row), $stmt->fetchAll());
+    }
+
+    public function saveSensorThreshold(array $body): array
+    {
+        $sensor = $this->sensorForBody($body, 'Sensor id is required.');
+        $sensorId = (int) $sensor['id'];
+        if (!array_key_exists('metric', $body) || $body['metric'] === null || trim((string) $body['metric']) === '') {
+            throw new FarmStoreError(400, 'Add a metric name.');
+        }
+        $metric = $this->sensorMetricName($body['metric']);
+        $stmt = $this->pdo->prepare(
+            "SELECT t.*, s.name AS sensor_name, s.device_id FROM `{$this->sensorThresholds}` t
+             JOIN `{$this->sensors}` s ON s.id = t.sensor_id AND s.farm_id = t.farm_id
+             WHERE t.farm_id = ? AND t.sensor_id = ? AND t.metric = ?"
+        );
+        $stmt->execute([$this->farmId, $sensorId, $metric]);
+        $existingRow = $stmt->fetch() ?: null;
+        $existing = $existingRow ? $this->sensorThresholdOut($existingRow) : null;
+        if ($existing !== null) {
+            $this->assertFresh($existing, $body);
+        }
+        $get = static function (string $key, mixed $default = null) use ($body, $existing): mixed {
+            if (array_key_exists($key, $body)) {
+                return $body[$key];
+            }
+            return $existing !== null && array_key_exists($key, $existing) ? $existing[$key] : $default;
+        };
+        $low = $this->sensorThresholdLimit($get('low_limit', null), 'Enter a low limit number.');
+        $high = $this->sensorThresholdLimit($get('high_limit', null), 'Enter a high limit number.');
+        if ($low === null && $high === null) {
+            throw new FarmStoreError(400, 'Add a low or high alert limit.');
+        }
+        if ($low !== null && $high !== null && $low > $high) {
+            throw new FarmStoreError(400, 'Low limit must not be higher than high limit.');
+        }
+        $enabledRaw = $get('enabled', true);
+        $enabled = !in_array($enabledRaw, [false, 0, '0', 'false', 'off'], true) ? 1 : 0;
+        if ($existingRow !== null) {
+            $stmt = $this->pdo->prepare(
+                "UPDATE `{$this->sensorThresholds}` SET low_limit = ?, high_limit = ?, enabled = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
+            );
+            $stmt->execute([$low, $high, $enabled, (int) $existingRow['id'], $this->farmId]);
+            $id = (int) $existingRow['id'];
+            $created = false;
+        } else {
+            $stmt = $this->pdo->prepare(
+                "INSERT INTO `{$this->sensorThresholds}` (farm_id, sensor_id, metric, low_limit, high_limit, enabled) VALUES (?, ?, ?, ?, ?, ?)"
+            );
+            $stmt->execute([$this->farmId, $sensorId, $metric, $low, $high, $enabled]);
+            $id = (int) $this->pdo->lastInsertId();
+            $created = true;
+        }
+        $this->log('farm', $this->farmId, $created ? 'create' : 'update', 'Set alert threshold for ' . $sensor['name'] . ' ' . $metric . '.');
+        return ['threshold' => $this->sensorThresholdById($id), 'created' => $created];
+    }
+
+    public function deleteSensorThreshold(int $id): void
+    {
+        $existing = $this->sensorThresholdById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->sensorThresholds}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('farm', $this->farmId, 'delete', 'Removed alert threshold for ' . $existing['sensor_name'] . ' ' . $existing['metric'] . '.');
+    }
+
+    private function sensorAlertOut(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'farm_id' => (int) $row['farm_id'],
+            'sensor_id' => (int) $row['sensor_id'],
+            'sensor_name' => (string) ($row['sensor_name'] ?? ''),
+            'device_id' => (string) ($row['device_id'] ?? ''),
+            'metric' => (string) $row['metric'],
+            'reading_id' => $row['reading_id'] === null ? null : (int) $row['reading_id'],
+            'level' => (string) $row['level'],
+            'value' => (float) $row['value'],
+            'threshold_value' => (float) $row['threshold_value'],
+            'status' => (string) $row['status'],
+            'message' => (string) $row['message'],
+            'triggered_at' => self::sensorIso((string) $row['triggered_at']),
+            'resolved_at' => self::sensorIso($row['resolved_at'] === null ? null : (string) $row['resolved_at']),
+            'created_at' => $row['created_at'],
+        ];
+    }
+
+    public function sensorAlerts(?int $sensorId = null, string $status = 'open', int $limit = 200): array
+    {
+        if (!in_array($status, ['open', 'resolved', 'all'], true)) {
+            $status = 'open';
+        }
+        $sql = "SELECT a.*, s.name AS sensor_name, s.device_id FROM `{$this->sensorAlerts}` a
+                JOIN `{$this->sensors}` s ON s.id = a.sensor_id AND s.farm_id = a.farm_id
+                WHERE a.farm_id = ?";
+        $params = [$this->farmId];
+        if ($sensorId !== null && $sensorId > 0) {
+            $sql .= ' AND a.sensor_id = ?';
+            $params[] = $sensorId;
+        }
+        if ($status !== 'all') {
+            $sql .= ' AND a.status = ?';
+            $params[] = $status;
+        }
+        $sql .= ' ORDER BY a.triggered_at DESC, a.id DESC';
+        if ($limit > 0) {
+            $sql .= ' LIMIT ' . max(1, min(1000, $limit));
+        }
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return array_map(fn (array $row): array => $this->sensorAlertOut($row), $stmt->fetchAll());
+    }
+
+    public function sensorBatchResult(string $key): ?array
+    {
+        $stmt = $this->pdo->prepare("SELECT result_json FROM `{$this->sensorBatches}` WHERE farm_id = ? AND idempotency_key = ?");
+        $stmt->execute([$this->farmId, $key]);
+        $raw = $stmt->fetchColumn();
+        if ($raw === false) {
+            return null;
+        }
+        $data = json_decode((string) $raw, true);
+        return is_array($data) ? $data : null;
+    }
+
+    public function saveSensorBatchResult(string $key, array $result): void
+    {
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->sensorBatches}` (farm_id, idempotency_key, result_json) VALUES (?, ?, ?)"
+        );
+        try {
+            $stmt->execute([$this->farmId, $key, json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]);
+        } catch (Throwable) {
+            /* a parallel request with the same key already saved the result */
+        }
+    }
 }
 
 final class FarmStoreError extends RuntimeException

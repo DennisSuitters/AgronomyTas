@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sensor page check</title>
+<!--
+  Focused browser check for the sensor page with latest values and open alerts.
+  Run: bin/check-all.sh browser:sensors.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1000px}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Sensor farm" data-storage-key="check-sensors"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { until, click, json, installFetch, clearKeys } from './mock-api.js';
+
+const farms = [{ id: 1, name: 'Sensor farm', area_unit: 'ha', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [], version: 1, created_at: '', feature_count: 0, animal_count: 0 }];
+let sensors = [{
+  id: 21, farm_id: 1, device_id: 'weather-01', name: 'North weather station', sensor_type: 'weather',
+  feature_id: null, feature_name: null, location: 'North paddock', status: 'active',
+  units: { soil_moisture_pct: '%', soil_temp_c: 'C' }, notes: '',
+  last_seen_at: '2026-12-29 04:05:00', last_reading_at: '2026-12-29T04:00:00Z',
+  latest: {
+    id: 101, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01',
+    recorded_at: '2026-12-29T04:00:00Z', values: { soil_moisture_pct: 20.5, soil_temp_c: 18.6 },
+    battery_pct: 87, signal: -72, created_at: '',
+  },
+  open_alerts: 1, version: 1, created_at: '', updated_at: '',
+}];
+let alerts = [{
+  id: 31, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01',
+  metric: 'soil_moisture_pct', reading_id: 101, level: 'low', value: 20.5, threshold_value: 25,
+  status: 'open', message: 'soil_moisture_pct 20.5 is below the low limit 25.',
+  triggered_at: '2026-12-29T04:00:00Z', resolved_at: null, created_at: '',
+}];
+const calls = [];
+const errors = [];
+
+installFetch(async ({ resource, method, params, body }) => {
+  if (resource === 'auth') return json({ mode: 'login', user: { username: 'check', name: 'Check Manager', role: 'manager', farms: '*', theme: 'light' } });
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features' || resource === 'livestock' || resource === 'reminders' || resource === 'records'
+    || resource === 'animal-records' || resource === 'photos' || resource === 'weather-settings'
+    || resource === 'api-tokens' || resource === 'webhooks' || resource === 'notifications'
+    || resource === 'chemicals' || resource === 'feed-stock' || resource === 'rainfall'
+    || resource === 'area-sections' || resource === 'soil-tests' || resource === 'soil-applications'
+    || resource === 'plant-types' || resource === 'plant-groups' || resource === 'garden-plantings'
+    || resource === 'garden-harvests' || resource === 'irrigation-zones') return json([]);
+  if (resource === 'changes') return json({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
+  if (resource === 'history') return json({ items: [], total: 0 });
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'storage') return json({ photos: { count: 0, bytes: 0, quota_bytes: 1 }, tiles: {} });
+  if (resource === 'weather') return json({ current: null, items: [], alerts: [] });
+  if (resource === 'backup') return json({ snapshots: [], automatic: {}, migration: { schema_version: 50, target_version: 50 } });
+  if (resource === 'sensors') {
+    calls.push({ resource, method, params, body });
+    return json(sensors);
+  }
+  if (resource === 'sensor-alerts') {
+    calls.push({ resource, method, params, body });
+    return json(params.status && params.status !== 'open' ? [] : alerts);
+  }
+  return json({});
+});
+
+async function run() {
+  let editor = null;
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), { storageKey: 'check-sensors', page: 'sensors' });
+    const box = await until(() => {
+      const node = document.querySelector('[data-sensors-box]');
+      return node && /North weather station/.test(node.textContent || '') ? node : null;
+    }, 'sensor page loaded');
+    check('sensor page lists the sensor name, device, location and latest values with units',
+      /North weather station/.test(box.textContent) && /Device weather-01/.test(box.textContent)
+        && /North paddock/.test(box.textContent) && /soil_moisture_pct: 20\.5 %/.test(box.textContent)
+        && /soil_temp_c: 18\.6 C/.test(box.textContent) && /1 sensor/.test(box.textContent),
+      box.textContent.slice(0, 700));
+    const row = document.querySelector('[data-sensor-row="21"]');
+    check('the sensor row shows the open alert message', Boolean(row) && /soil_moisture_pct 20\.5 is below the low limit 25\./.test(row.textContent), row?.textContent.slice(0, 500));
+    const alertsBox = document.querySelector('[data-sensor-alerts-box]');
+    check('the open alerts section lists the alert and its sensor',
+      Boolean(alertsBox) && /North weather station/.test(alertsBox.textContent)
+        && /soil_moisture_pct 20\.5 is below the low limit 25\./.test(alertsBox.textContent)
+        && /1 open alert/.test(alertsBox.textContent),
+      alertsBox?.textContent.slice(0, 500));
+
+    sensors = [{ ...sensors[0], latest: { ...sensors[0].latest, values: { soil_moisture_pct: 55 }, recorded_at: '2026-12-29T04:30:00Z' }, open_alerts: 0 }];
+    alerts = [];
+    click(box.querySelector('[data-refresh-sensors]'));
+    await until(() => /soil_moisture_pct: 55 %/.test(document.querySelector('[data-sensors-box]')?.textContent || ''), 'sensor refresh');
+    const refreshedBox = document.querySelector('[data-sensors-box]');
+    const refreshedAlerts = document.querySelector('[data-sensor-alerts-box]');
+    check('Refresh loads the latest values again and clears resolved alerts',
+      /soil_moisture_pct: 55 %/.test(refreshedBox.textContent)
+        && /No open alerts\./.test(refreshedAlerts.textContent)
+        && calls.filter((call) => call.resource === 'sensors').length >= 2
+        && calls.filter((call) => call.resource === 'sensor-alerts').length >= 2,
+      refreshedBox.textContent.slice(0, 400) + ' | ' + refreshedAlerts.textContent.slice(0, 300));
+
+    check('all browser actions ran without an uncaught error', errors.length === 0, errors.join('; '));
+  } catch (error) {
+    check('browser check ran without an error', false, String(error.stack || error.message).replace(/\n/g, ' | '));
+  } finally {
+    editor?.destroy?.();
+    clearKeys('check-sensors');
+  }
+  const failures = log.filter((line) => line.startsWith('FAIL '));
+  const summary = `SENSORS ${log.length - failures.length}/${log.length} ${failures.length ? 'FAIL' : 'PASS'}`;
+  const pre = document.createElement('pre');
+  pre.id = 'check-output';
+  pre.textContent = [...log, summary].join('\n');
+  document.body.appendChild(pre);
+  document.title = summary;
+  window.__checkDone = true;
+}
+
+const log = [];
+function check(name, ok, detail = '') {
+  log.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok || !detail ? '' : ' :: ' + detail}`);
+}
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason)));
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void run(); });
+else void run();
+</script>
+</body>
+</html>

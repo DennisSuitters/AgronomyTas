@@ -76,6 +76,11 @@ final class SchemaTools
             'equipment_service' => ['id', 'farm_id', 'equipment_id', 'service_on', 'service_type', 'meter_reading', 'description', 'parts_cost', 'labour_cost', 'mechanic', 'next_due_hours', 'next_due_on', 'notes', 'created_at'],
             'equipment_history' => ['id', 'farm_id', 'equipment_id', 'event_on', 'action', 'meter_reading', 'notes', 'created_at'],
             'fuel_stock' => ['id', 'farm_id', 'name', 'fuel_type', 'quantity', 'unit', 'capacity', 'low_level', 'supplier', 'last_delivery_on', 'unit_price', 'notes', 'version', 'created_at', 'updated_at'],
+            'sensors' => ['id', 'farm_id', 'device_id', 'name', 'sensor_type', 'feature_id', 'location', 'status', 'units_json', 'notes', 'last_seen_at', 'version', 'created_at', 'updated_at'],
+            'sensor_readings' => ['id', 'farm_id', 'sensor_id', 'recorded_at', 'values_json', 'battery_pct', 'signal', 'created_at'],
+            'sensor_thresholds' => ['id', 'farm_id', 'sensor_id', 'metric', 'low_limit', 'high_limit', 'enabled', 'version', 'created_at', 'updated_at'],
+            'sensor_alerts' => ['id', 'farm_id', 'sensor_id', 'metric', 'reading_id', 'level', 'value', 'threshold_value', 'status', 'message', 'triggered_at', 'resolved_at', 'created_at'],
+            'sensor_batches' => ['id', 'farm_id', 'idempotency_key', 'result_json', 'created_at'],
         ];
     }
 

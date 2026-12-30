@@ -45,7 +45,7 @@ cp sw.js manifest.webmanifest schema.sql VERSION LICENSE dist/
 cp index.php .htaccess dist/
 cp core/api.php core/config.php core/login.php core/logout.php core/install.php dist/core/
 cp core/account.php core/forgot-password.php core/reset-password.php core/login-background.php dist/core/
-cp core/admin-users.php core/admin-user.php core/admin-features.php core/reports.php core/chemical-stock.php core/feed-stock.php core/equipment.php core/rainfall.php core/plant-settings.php core/photos.php core/docs.php core/router.php dist/core/
+cp core/admin-users.php core/admin-user.php core/admin-features.php core/reports.php core/chemical-stock.php core/feed-stock.php core/equipment.php core/sensors.php core/soil.php core/rainfall.php core/plant-settings.php core/photos.php core/docs.php core/router.php dist/core/
 
 # These files are all the app needs at run time.
 cp lib/FarmStore.php lib/FarmApi.php lib/FarmAccess.php lib/FarmAccounts.php \

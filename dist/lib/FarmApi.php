@@ -90,6 +90,7 @@ final class FarmApi
                     'rainfall', 'animal-movements', 'treatment-rules', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock',
                     'garden-plantings', 'garden-harvests', 'irrigation-zones', 'plant-types', 'plant-groups',
                     'area-sections', 'soil-tests', 'soil-applications',
+                    'sensors', 'sensor-readings', 'sensor-thresholds', 'sensor-alerts',
                 ];
                 if ($method === 'GET' || $method === 'HEAD') {
                     $tokenResources[] = 'farms';
@@ -196,7 +197,7 @@ final class FarmApi
             if ($this->shareMode && in_array($resource, [
                 'auth-log', 'share', 'history', 'history-actors', 'backup', 'export', 'import',
                 'geojson', 'geojson-undo', 'trash', 'sessions', 'calendar',
-                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock', 'soil-tests', 'soil-applications', 'soil-summary', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
+                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock', 'sensors', 'sensor-readings', 'sensor-thresholds', 'sensor-alerts', 'soil-tests', 'soil-applications', 'soil-summary', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
                 'weather', 'weather-settings', 'weather-test', 'weather-location-search',
             ], true)) {
                 $this->fail(403, 'This link is read-only.', 'forbidden_role');
@@ -411,6 +412,22 @@ final class FarmApi
 
                 case 'fuel-stock':
                     $this->handleFuelStock($method, $id);
+                    return;
+
+                case 'sensors':
+                    $this->handleSensors($method, $id);
+                    return;
+
+                case 'sensor-readings':
+                    $this->handleSensorReadings($method, $id);
+                    return;
+
+                case 'sensor-thresholds':
+                    $this->handleSensorThresholds($method, $id);
+                    return;
+
+                case 'sensor-alerts':
+                    $this->handleSensorAlerts($method, $id);
                     return;
 
                 case 'animal-movements':
@@ -2022,6 +2039,117 @@ final class FarmApi
             $this->store->deleteFuelStock($id); $this->noContent(); return;
         }
         $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function sensorQueryLimit(int $default = 200): int
+    {
+        $raw = isset($_GET['limit']) ? trim((string) $_GET['limit']) : '';
+        if ($raw === '') {
+            return $default;
+        }
+        if (!ctype_digit($raw) || (int) $raw < 1 || (int) $raw > 1000) {
+            $this->fail(400, 'Use a limit from 1 to 1000.');
+        }
+        return (int) $raw;
+    }
+
+    private function sensorQueryId(): ?int
+    {
+        $raw = isset($_GET['sensor']) && $_GET['sensor'] !== '' ? $_GET['sensor'] : ($_GET['sensor_id'] ?? '');
+        if ($raw === '') {
+            return null;
+        }
+        if (!ctype_digit((string) $raw) || (int) $raw <= 0) {
+            $this->fail(400, 'Sensor id must be a positive number.');
+        }
+        return (int) $raw;
+    }
+
+    private function handleSensors(string $method, int $id): void
+    {
+        if ($method === 'GET') { $this->respond($this->store->sensors()); return; }
+        if ($method === 'POST') { $this->respond($this->store->createSensor($this->body()), 201); return; }
+        if ($method === 'PATCH') {
+            if ($id <= 0) $this->fail(400, 'Sensor id is required.');
+            $this->respond($this->store->updateSensor($id, $this->body())); return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) $this->fail(400, 'Sensor id is required.');
+            $this->store->deleteSensor($id); $this->noContent(); return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleSensorReadings(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $sensorId = $this->sensorQueryId();
+            $deviceId = isset($_GET['device_id']) ? trim((string) $_GET['device_id']) : null;
+            $from = isset($_GET['from']) ? trim((string) $_GET['from']) : null;
+            $to = isset($_GET['to']) ? trim((string) $_GET['to']) : null;
+            $limit = $this->sensorQueryLimit();
+            $this->respond($this->store->sensorReadings($sensorId, $deviceId, $from, $to, $limit)); return;
+        }
+        if ($method === 'POST') {
+            $body = $this->body();
+            $key = trim((string) ($_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? $_SERVER['HTTP_X_IDEMPOTENCY_KEY'] ?? ''));
+            if ($key === '' && array_key_exists('idempotency_key', $body) && $body['idempotency_key'] !== null) {
+                if (!is_string($body['idempotency_key'])) {
+                    $this->fail(400, 'Use letters, numbers, dots, dashes, colons or underscores for the idempotency key.');
+                }
+                $key = trim($body['idempotency_key']);
+            }
+            if ($key !== '') {
+                if (!preg_match('/^[A-Za-z0-9._:-]{1,120}$/', $key)) {
+                    $this->fail(400, 'Use letters, numbers, dots, dashes, colons or underscores for the idempotency key.');
+                }
+                $cached = $this->store->sensorBatchResult($key);
+                if ($cached !== null) {
+                    $cached['duplicate'] = true;
+                    $this->respond($cached, 200);
+                    return;
+                }
+            }
+            $result = $this->store->createSensorReadings($body);
+            if ($key !== '') {
+                $this->store->saveSensorBatchResult($key, $result);
+            }
+            $this->respond($result, 201);
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleSensorThresholds(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $sensorId = $this->sensorQueryId();
+            $this->respond($this->store->sensorThresholds($sensorId)); return;
+        }
+        if ($method === 'POST') {
+            $result = $this->store->saveSensorThreshold($this->body());
+            $this->respond($result['threshold'], $result['created'] ? 201 : 200);
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) $this->fail(400, 'Threshold id is required.');
+            $this->store->deleteSensorThreshold($id); $this->noContent(); return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleSensorAlerts(string $method, int $id): void
+    {
+        if ($method !== 'GET') {
+            $this->fail(405, 'That method is not allowed.');
+        }
+        $sensorId = $this->sensorQueryId();
+        $status = isset($_GET['status']) ? strtolower(trim((string) $_GET['status'])) : 'open';
+        if (!in_array($status, ['open', 'resolved', 'all'], true)) {
+            $this->fail(400, 'Use status open, resolved or all.');
+        }
+        $limit = $this->sensorQueryLimit();
+        $this->respond($this->store->sensorAlerts($sensorId, $status, $limit));
     }
 
     private function handleTreatmentRules(string $method, int $id): void

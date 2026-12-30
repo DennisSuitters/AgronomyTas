@@ -639,7 +639,7 @@ export function createFarmEditor(mount, options = {}) {
 
   const pageViewRaw = String(options.page || data.page || '').trim();
   const normalisedPageView = pageViewRaw === 'plant-settings' ? 'plants' : pageViewRaw;
-  const pageView = ['preferences', 'reports', 'rainfall', 'photos', 'chemical-stock', 'feed-stock', 'equipment', 'soil', 'plants'].includes(normalisedPageView) ? normalisedPageView : '';
+  const pageView = ['preferences', 'reports', 'rainfall', 'photos', 'chemical-stock', 'feed-stock', 'equipment', 'soil', 'sensors', 'plants'].includes(normalisedPageView) ? normalisedPageView : '';
   const query = new URLSearchParams(window.location.search);
   const initialShareToken = String(query.get('share') || '').trim();
   const lockedReadOnly = options.readOnly === true
@@ -887,6 +887,8 @@ export function createFarmEditor(mount, options = {}) {
     equipmentService: [],
     equipmentHistory: [],
     fuelStock: [],
+    sensors: [],
+    sensorAlerts: [],
     selectedEquipmentId: null,
     equipmentPlacing: null,
     chemicalEditId: 0,
@@ -1218,6 +1220,7 @@ export function createFarmEditor(mount, options = {}) {
               <a class="fe-mini" data-el="chemicals-link" href="chemical-stock" hidden>Chemical stock</a>
               <a class="fe-mini" data-el="feed-link" href="feed-stock" hidden>Feed stock</a>
               <a class="fe-mini" href="equipment">Equipment</a>
+              <a class="fe-mini" href="sensors">Sensors</a>
               <a class="fe-mini" data-el="reports-link" href="reports" hidden>Reports</a>
               <a class="fe-mini" data-el="rainfall-link" href="rainfall" hidden>Rainfall</a>
             </span>
@@ -11065,6 +11068,85 @@ export function createFarmEditor(mount, options = {}) {
     return `<option value="">No area</option>${rows}`;
   }
 
+  function sensorValueText(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? String(Number(number.toFixed(3))) : escapeHtml(String(value));
+  }
+
+  function sensorsPageHtml() {
+    return `<section class="fe-layer-box" data-sensors-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Sensor readings</h2><small data-sensors-count></small></div>
+        <button type="button" class="fe-btn fe-small fe-ghost" data-refresh-sensors>Refresh</button>
+      </div>
+      <p class="fe-block-hint">Latest values from registered sensor devices. Send new readings to the sensor-readings API resource with a write API token.</p>
+      <div data-sensors-list class="fe-rules-list"><p class="fe-block-hint">Loading sensors…</p></div>
+    </section>
+    <section class="fe-layer-box" data-sensor-alerts-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Open sensor alerts</h2><small data-sensor-alerts-count></small></div>
+      </div>
+      <div data-sensor-alerts-list class="fe-rules-list"><p class="fe-block-hint">Loading alerts…</p></div>
+    </section>`;
+  }
+
+  async function refreshSensorsData() {
+    const [sensorsResult, alertsResult] = await Promise.allSettled([request('sensors'), request('sensor-alerts')]);
+    if (sensorsResult.status === 'fulfilled' && Array.isArray(sensorsResult.value)) state.sensors = sensorsResult.value;
+    if (alertsResult.status === 'fulfilled' && Array.isArray(alertsResult.value)) state.sensorAlerts = alertsResult.value;
+  }
+
+  function renderSensorsPage(panel) {
+    const list = panel.querySelector('[data-sensors-list]');
+    if (!list) return;
+    const sensors = Array.isArray(state.sensors) ? state.sensors : [];
+    const alerts = Array.isArray(state.sensorAlerts) ? state.sensorAlerts : [];
+    const count = panel.querySelector('[data-sensors-count]');
+    if (count) count.textContent = sensors.length === 1 ? '1 sensor' : `${sensors.length} sensors`;
+    if (!sensors.length) {
+      list.innerHTML = '<p class="fe-block-hint">No sensors are registered yet.</p>';
+    } else {
+      list.innerHTML = sensors.map((sensor) => {
+        const latest = sensor.latest && typeof sensor.latest === 'object' ? sensor.latest : null;
+        const values = latest && latest.values && typeof latest.values === 'object' ? latest.values : {};
+        const units = sensor.units && typeof sensor.units === 'object' ? sensor.units : {};
+        const metrics = Object.keys(values);
+        const valuesHtml = latest
+          ? (metrics.length
+            ? metrics.map((metric) => `<span class="fe-badge">${escapeHtml(metric)}: ${sensorValueText(values[metric])}${units[metric] ? ' ' + escapeHtml(String(units[metric])) : ''}</span>`).join(' ')
+            : '<span class="fe-block-hint">No values in the latest reading.</span>')
+          : '<span class="fe-block-hint">No readings yet.</span>';
+        const open = alerts.filter((alert) => Number(alert.sensor_id) === Number(sensor.id));
+        const alertHtml = open.length
+          ? `<div class="fe-form-error" data-sensor-alert-summary>${open.map((alert) => escapeHtml(alert.message || `${alert.metric} ${alert.level}`)).join(' | ')}</div>`
+          : '';
+        const meta = [
+          sensor.device_id ? `Device ${sensor.device_id}` : '',
+          sensor.sensor_type || '',
+          sensor.feature_name || '',
+          sensor.location || '',
+          sensor.status === 'inactive' ? 'Inactive' : 'Active',
+        ].filter(Boolean).map((part) => escapeHtml(String(part))).join(' · ');
+        const seen = latest?.recorded_at ? humanTime(latest.recorded_at) : (sensor.last_seen_at ? humanTime(sensor.last_seen_at) : 'Never');
+        return `<div class="fe-rule-row" data-sensor-row="${escapeHtml(String(sensor.id))}"><div><strong>${escapeHtml(sensor.name || sensor.device_id || 'Sensor')}</strong><div class="fe-block-hint">${meta}</div><div class="fe-rule-meta">${valuesHtml}</div><div class="fe-block-hint">Last reading: ${escapeHtml(seen)}</div>${alertHtml}</div></div>`;
+      }).join('');
+    }
+    const alertsList = panel.querySelector('[data-sensor-alerts-list]');
+    const alertCount = panel.querySelector('[data-sensor-alerts-count]');
+    if (alertCount) alertCount.textContent = alerts.length === 1 ? '1 open alert' : `${alerts.length} open alerts`;
+    if (alertsList) {
+      alertsList.innerHTML = alerts.length
+        ? alerts.map((alert) => `<div class="fe-rule-row" data-sensor-alert-row="${escapeHtml(String(alert.id))}"><div><strong>${escapeHtml(alert.sensor_name || ('Sensor ' + alert.sensor_id))}</strong><div class="fe-rule-meta">${escapeHtml(alert.message || '')}</div><div class="fe-block-hint">${escapeHtml(humanTime(alert.triggered_at || alert.created_at || ''))}</div></div></div>`).join('')
+        : '<p class="fe-block-hint">No open alerts.</p>';
+    }
+    const refresh = panel.querySelector('[data-refresh-sensors]');
+    if (refresh) {
+      refresh.onclick = () => {
+        void refreshSensorsData().then(() => { if (pageView === 'sensors') renderPageView(); else renderLayersExtras(); });
+      };
+    }
+  }
+
   function equipmentPageHtml() {
     return `<section class="fe-layer-box" data-equipment-box>
       <div class="fe-block-head">
@@ -12450,6 +12532,11 @@ export function createFarmEditor(mount, options = {}) {
       renderLayersExtras();
       return;
     }
+    if (pageView === 'sensors') {
+      panel.innerHTML = pageShellHtml(sensorsPageHtml(), false);
+      renderLayersExtras();
+      return;
+    }
     if (pageView === 'soil') {
       panel.innerHTML = pageShellHtml(soilPageHtml(), false);
       renderLayersExtras();
@@ -12511,7 +12598,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function loadPageViewData() {
-    if (pageView === 'preferences' || pageView === 'rainfall' || pageView === 'chemical-stock' || pageView === 'feed-stock' || pageView === 'equipment' || pageView === 'soil') void loadLayersExtras();
+    if (pageView === 'preferences' || pageView === 'rainfall' || pageView === 'chemical-stock' || pageView === 'feed-stock' || pageView === 'equipment' || pageView === 'soil' || pageView === 'sensors') void loadLayersExtras();
     if (pageView === 'plants') renderPlantSettings();
     if (pageView === 'preferences') void loadTrash();
     if (pageView === 'photos') void loadPhotoLibrary();
@@ -29944,6 +30031,10 @@ export function createFarmEditor(mount, options = {}) {
         stockJobs.push(request('equipment-history').then((rows) => { state.equipmentHistory = Array.isArray(rows) ? rows : []; }).catch(() => {}));
         stockJobs.push(request('fuel-stock').then((rows) => { state.fuelStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       }
+      if (panel.querySelector('[data-sensors-box]')) {
+        stockJobs.push(request('sensors').then((rows) => { state.sensors = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+        stockJobs.push(request('sensor-alerts').then((rows) => { state.sensorAlerts = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      }
       if (stockJobs.length) {
         await Promise.allSettled(stockJobs);
         renderLayersExtras();
@@ -29984,6 +30075,10 @@ export function createFarmEditor(mount, options = {}) {
       jobs.push(request('equipment-history').then((rows) => { state.equipmentHistory = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       jobs.push(request('fuel-stock').then((rows) => { state.fuelStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
     }
+    if (panel.querySelector('[data-sensors-box]')) {
+      jobs.push(request('sensors').then((rows) => { state.sensors = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      jobs.push(request('sensor-alerts').then((rows) => { state.sensorAlerts = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+    }
     if (panel.querySelector('[data-soil-box]')) {
       jobs.push(request('soil-tests').then((rows) => { state.soilTests = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       jobs.push(request('soil-applications').then((rows) => { state.soilApplications = Array.isArray(rows) ? rows : []; }).catch(() => {}));
@@ -30007,6 +30102,7 @@ export function createFarmEditor(mount, options = {}) {
     if (panel.querySelector('[data-photo-library-box]')) renderPhotoLibraryList();
     if (panel.querySelector('[data-soil-box]')) renderSoilPage(panel);
     if (panel.querySelector('[data-equipment-box]')) renderEquipmentPage(panel);
+    if (panel.querySelector('[data-sensors-box]')) renderSensorsPage(panel);
     const activeNode = document.activeElement;
     const focusSelector = activeNode && panel.contains(activeNode)
       ? layersFocusSelector(activeNode, panel) : '';
