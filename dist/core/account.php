@@ -19,6 +19,9 @@ $updater = new FarmUpdater(
     (string) ($config['update_public_key'] ?? '')
 );
 $updateCheck = is_array($_SESSION['farm_update_check'] ?? null) ? $_SESSION['farm_update_check'] : null;
+if ($updateCheck !== null && (string) ($updateCheck['current'] ?? '') !== $updater->currentVersion()) {
+    $updateCheck = null;
+}
 $error = '';
 $errorSection = '';
 $badBackground = false;
