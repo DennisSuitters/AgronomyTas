@@ -349,6 +349,8 @@ async def run(root):
             # Right panel: hover and keyboard focus. The buttons are near the right edge,
             # so their tooltips need clamping inside the window.
             await move_mouse(cdp, 720, 300)
+            await cdp.evaluate("document.querySelector(\".fe-sidebar.fe-right [data-open-task-sheet='1']\")?.scrollIntoView({ block: 'center' })")
+            await asyncio.sleep(0.2)
             await check_zone(cdp, "right panel hover tooltip is black, unclipped, above the panel and beside its control",
                              ".fe-sidebar.fe-right [data-open-task-sheet='1']", "hover")
             await move_mouse(cdp, 720, 300)

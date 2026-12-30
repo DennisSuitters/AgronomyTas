@@ -796,8 +796,9 @@ let drawnAt = [];
     setEditField('variety', 'Genovese');
     setEditField('quantity', '9');
     setEditField('status', 'growing');
+    const basilHarvestOn = addIsoDays(isoToday, 20);
     setEditField('planted_on', '2026-11-01');
-    setEditField('expected_harvest_on', '2026-12-30');
+    setEditField('expected_harvest_on', basilHarvestOn);
     setEditField('spacing_cm', '35');
     editForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await until(() => plantings.find((row) => Number(row.id) === 2)?.quantity === 9, 'edited planting saved');
@@ -806,7 +807,7 @@ let drawnAt = [];
     const editedRow = plantings.find((row) => Number(row.id) === 2);
     check('the map panel edits a planting and the map label updates',
       editedRow?.variety === 'Genovese' && editedRow?.status === 'growing'
-        && editedRow?.expected_harvest_on === '2026-12-30' && editedRow?.spacing_cm === 35
+        && editedRow?.expected_harvest_on === basilHarvestOn && editedRow?.spacing_cm === 35
         && editedRow?.version === 2 && /Genovese/.test(panel.querySelector('[data-bed-planting-row="2"]')?.textContent || '')
         && /Basil ×9/.test(srStatus()),
       `${JSON.stringify(editedRow)} / ${srStatus()}`);
