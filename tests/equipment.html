@@ -26,6 +26,8 @@ let nextEquipmentId = 30;
 let nextServiceId = 40;
 let nextHistoryId = 50;
 let nextFuelId = 60;
+let nextFuelRecordId = 70;
+let fuelRecords = [];
 let equipment = [
   { id: 11, farm_id: 1, name: 'Green tractor', equipment_type: 'tractor', brand: 'John Deere', model: '6120M', serial_number: 'JD123', registration: 'T12', year: 2022, status: 'active', ownership: 'owned', meter_type: 'hours', meter_reading: 1250, fuel_type: 'diesel', tank_capacity: 180, service_interval_hours: 500, service_interval_days: 365, last_service_hours: 1000, last_service_on: '2026-01-10', next_service_hours: 1500, next_service_on: '2027-01-10', purchase_on: '2022-03-01', purchase_price: 120000, warranty_until: '2025-03-01', insurance_policy: 'POL-1', insurance_until: '2027-03-01', assigned_area_id: null, lat: -37.65, lng: 144.75, width_m: 6, height_m: 3, rotation_deg: 0, notes: '', version: 1, created_at: '', updated_at: '' },
   { id: 12, farm_id: 1, name: 'Pivot irrigator', equipment_type: 'irrigator', brand: 'Valley', model: '8000', serial_number: '', registration: '', year: 2020, status: 'maintenance', ownership: 'owned', meter_type: 'hours', meter_reading: null, fuel_type: 'electric', tank_capacity: null, service_interval_hours: null, service_interval_days: 180, last_service_hours: null, last_service_on: null, next_service_hours: null, next_service_on: '2026-01-01', purchase_on: null, purchase_price: null, warranty_until: null, insurance_policy: '', insurance_until: null, assigned_area_id: null, lat: -37.652, lng: 144.755, width_m: 80, height_m: 4, rotation_deg: 35, notes: '', version: 1, created_at: '', updated_at: '' },
@@ -116,6 +118,85 @@ installFetch(async ({ resource, method, params, body }) => {
     }
     if (method === 'DELETE') { history = history.filter((item) => Number(item.id) !== Number(params.id)); calls.push({ resource, method, params, body }); return json({ ok: true }); }
     return json(history);
+  }
+  if (resource === 'equipment-meter') {
+    if (method === 'GET') {
+      return json(history.filter((row) => row.meter_reading !== null && row.meter_reading !== undefined && (!params.equipment || Number(row.equipment_id) === Number(params.equipment))));
+    }
+    if (method === 'POST') {
+      const machine = equipment.find((item) => Number(item.id) === Number(body.equipment_id));
+      if (!machine) return json({ error: 'Equipment not found.' }, 404);
+      machine.meter_reading = Number(body.meter_reading);
+      machine.version = (machine.version || 0) + 1;
+      const entry = { id: nextHistoryId++, farm_id: 1, equipment_id: machine.id, event_on: body.event_on, action: 'meter', status: '', meter_reading: Number(body.meter_reading), notes: body.notes || 'Meter reading logged.', created_at: '' };
+      history.unshift(entry);
+      calls.push({ resource, method, params, body });
+      return json({ equipment: machine, history: entry }, 201);
+    }
+    return json([]);
+  }
+  if (resource === 'equipment-alerts') return json([]);
+  if (resource === 'equipment-report') {
+    const items = equipment.map((machine) => {
+      const machineServices = services.filter((row) => Number(row.equipment_id) === Number(machine.id));
+      const machineFuel = fuelRecords.filter((row) => Number(row.equipment_id) === Number(machine.id) && row.record_type === 'use');
+      const parts = machineServices.reduce((sum, row) => sum + (Number(row.parts_cost) || 0), 0);
+      const labour = machineServices.reduce((sum, row) => sum + (Number(row.labour_cost) || 0), 0);
+      const fuelCost = machineFuel.reduce((sum, row) => sum + (Number(row.total_cost) || 0), 0);
+      const total = parts + labour + fuelCost;
+      const usage = Number(machine.meter_reading) || 0;
+      return {
+        id: machine.id, name: machine.name, equipment_type: machine.equipment_type, status: machine.status,
+        meter_type: machine.meter_type, meter_reading: machine.meter_reading, service_count: machineServices.length,
+        parts_cost: parts, labour_cost: labour, service_cost: parts + labour, fuel_quantity: machineFuel.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0),
+        fuel_cost: fuelCost, hours_used: 0, total_cost: total, usage_units: usage, cost_per_unit: usage > 0 ? total / usage : null, downtime_days: 0,
+      };
+    });
+    return json({ from: params.from || null, to: params.to || null, items, totals: { parts_cost: 0, labour_cost: 0, service_cost: 0, fuel_quantity: 0, fuel_cost: 0, hours_used: 0, downtime_days: 0, total_cost: 0 } });
+  }
+  if (resource === 'fuel-records') {
+    if (method === 'GET') {
+      return json(fuelRecords.filter((row) => !params.equipment || Number(row.equipment_id) === Number(params.equipment)));
+    }
+    if (method === 'POST') {
+      const stock = fuel.find((item) => Number(item.id) === Number(body.fuel_stock_id));
+      const machine = equipment.find((item) => Number(item.id) === Number(body.equipment_id));
+      if (!stock) return json({ error: 'Fuel stock not found.' }, 404);
+      const type = body.record_type || 'delivery';
+      const qty = Number(body.quantity) || 0;
+      if (type === 'use' && Number(stock.quantity) - qty < 0) return json({ error: 'Not enough fuel stock for this use.' }, 400);
+      if (type === 'delivery' && stock.capacity !== null && Number(stock.quantity) + qty > Number(stock.capacity)) return json({ error: 'That delivery is more than the tank capacity.' }, 400);
+      stock.quantity = type === 'delivery' ? Number(stock.quantity) + qty : Number(stock.quantity) - qty;
+      const price = body.unit_price !== null && body.unit_price !== undefined && body.unit_price !== '' ? Number(body.unit_price) : (stock.unit_price ?? null);
+      const row = {
+        id: nextFuelRecordId++, farm_id: 1, fuel_stock_id: stock.id, fuel_stock_name: stock.name,
+        equipment_id: body.equipment_id ? Number(body.equipment_id) : null, equipment_name: machine?.name || '',
+        record_type: type, occurred_on: body.occurred_on || '2026-12-30', quantity: qty, unit: stock.unit || 'L',
+        unit_price: price, total_cost: price !== null ? Math.round(qty * price * 100) / 100 : null,
+        meter_reading: body.meter_reading === null || body.meter_reading === undefined || body.meter_reading === '' ? null : Number(body.meter_reading),
+        feature_id: body.feature_id ? Number(body.feature_id) : null, feature_name: '',
+        reference: body.reference || '', notes: body.notes || '', created_at: '',
+      };
+      fuelRecords.unshift(row);
+      if (machine && row.meter_reading !== null) {
+        machine.meter_reading = row.meter_reading;
+        machine.version = (machine.version || 0) + 1;
+      }
+      if (machine) history.unshift({ id: nextHistoryId++, farm_id: 1, equipment_id: machine.id, event_on: row.occurred_on, action: 'fuel', status: '', meter_reading: row.meter_reading, notes: 'Used fuel', created_at: '' });
+      calls.push({ resource, method, params, body });
+      return json(row, 201);
+    }
+    if (method === 'DELETE') {
+      const row = fuelRecords.find((item) => Number(item.id) === Number(params.id));
+      if (row) {
+        const stock = fuel.find((item) => Number(item.id) === Number(row.fuel_stock_id));
+        if (stock) stock.quantity = row.record_type === 'delivery' ? Number(stock.quantity) - Number(row.quantity) : Number(stock.quantity) + Number(row.quantity);
+      }
+      fuelRecords = fuelRecords.filter((item) => Number(item.id) !== Number(params.id));
+      calls.push({ resource, method, params, body });
+      return json({ ok: true });
+    }
+    return json([]);
   }
   if (resource === 'fuel-stock') {
     if (method === 'POST') {
@@ -297,6 +378,56 @@ function mapProbe(mapState) {
     check('new fuel row shows its type, unit and low stock warning', /AdBlue/.test(document.querySelector('[data-fuel-stock-box]')?.textContent || '')
       && /200 kg of 1000 kg/.test(document.querySelector('[data-fuel-stock-box]')?.textContent || '') && /Low stock/.test(document.querySelector('[data-fuel-stock-box]')?.textContent || ''),
       document.querySelector('[data-fuel-stock-box]')?.textContent.slice(0, 500));
+
+    /* Fuel in/out ledger, quick meter, alerts and report. */
+    click(document.querySelector('[data-fuel-stock-box] [data-open-fuel-record-form]'));
+    const fuelRecordForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="fuel-record-dialog"] form[data-form="fuel-record"]'), 'fuel record form');
+    fuelRecordForm.querySelector('[name="fuel_stock_id"]').value = String(fuel[0].id);
+    fuelRecordForm.querySelector('[name="record_type"]').value = 'use';
+    fuelRecordForm.querySelector('[name="occurred_on"]').value = '2026-12-05';
+    fuelRecordForm.querySelector('[name="quantity"]').value = '10';
+    fuelRecordForm.querySelector('[name="equipment_id"]').value = String(newId);
+    fuelRecordForm.querySelector('[name="meter_reading"]').value = '1050';
+    fuelRecordForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const fuelRecordPost = await until(() => calls.find((call) => call.resource === 'fuel-records' && call.method === 'POST'), 'fuel record post');
+    check('fuel in/out dialog sends stock, type, quantity, machine and meter reading',
+      Number(fuelRecordPost.body.fuel_stock_id) === Number(fuel[0].id) && fuelRecordPost.body.record_type === 'use'
+        && Number(fuelRecordPost.body.quantity) === 10 && Number(fuelRecordPost.body.equipment_id) === newId
+        && Number(fuelRecordPost.body.meter_reading) === 1050,
+      JSON.stringify(fuelRecordPost.body));
+    await until(() => /290 L of 5000 L/.test(document.querySelector('[data-fuel-stock-box]')?.textContent || '')
+      && document.querySelector('[data-fuel-records-box]')?.textContent.includes('Round baler'), 'fuel ledger row and adjusted stock');
+    check('fuel use adjusts stock and shows the ledger row with machine and date',
+      /290 L of 5000 L/.test(document.querySelector('[data-fuel-stock-box]')?.textContent || '')
+        && /2026-12-05/.test(document.querySelector('[data-fuel-records-box]')?.textContent || '')
+        && /Round baler/.test(document.querySelector('[data-fuel-records-box]')?.textContent || ''),
+      document.querySelector('[data-fuel-records-box]')?.textContent.slice(0, 400));
+
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="fuel-record-dialog"]'), 'fuel record dialog closed');
+    click(document.querySelector(`[data-equipment-row="${newId}"] [data-open-equipment-meter="${newId}"]`));
+    const meterForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="equipment-meter-dialog"] form[data-form="equipment-meter"]'), 'meter form');
+    meterForm.querySelector('[name="event_on"]').value = '2026-12-06';
+    meterForm.querySelector('[name="meter_reading"]').value = '1060';
+    meterForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => /1060/.test(document.querySelector(`[data-equipment-row="${newId}"] [data-equipment-meter-history]`)?.textContent || ''), 'meter reading logged');
+    check('quick meter dialog updates machine meter and shows meter history',
+      /1060/.test(document.querySelector(`[data-equipment-row="${newId}"]`)?.textContent || '')
+        && /2026-12-06 1060 h/.test(document.querySelector(`[data-equipment-row="${newId}"] [data-equipment-meter-history]`)?.textContent || ''),
+      document.querySelector(`[data-equipment-row="${newId}"] [data-equipment-meter-history]`)?.textContent || '');
+
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="equipment-meter-dialog"]'), 'meter dialog closed');
+    click(document.querySelector('[data-refresh-equipment-report]'));
+    await until(() => document.querySelector(`[data-equipment-report-row="${newId}"]`), 'equipment report row');
+    check('equipment report shows service cost and fuel cost for a machine',
+      /Round baler/.test(document.querySelector('[data-equipment-report]')?.textContent || '')
+        && /19\.50/.test(document.querySelector(`[data-equipment-report-row="${newId}"]`)?.textContent || ''),
+      document.querySelector('[data-equipment-report]')?.textContent.slice(0, 400));
+
+    check('equipment alerts and worklist include overdue service and low fuel',
+      /AdBlue drum is low on fuel/.test(document.querySelector('[data-equipment-alerts-list]')?.textContent || '')
+        && /Pivot irrigator service is overdue/.test(document.querySelector('[data-equipment-alerts-list]')?.textContent || '')
+        && /Pivot irrigator service is overdue/.test(document.querySelector('[data-el="worklist"]')?.textContent || ''),
+      document.querySelector('[data-equipment-alerts-list]')?.textContent.slice(0, 400) + ' | worklist ' + document.querySelector('[data-el="worklist"]')?.textContent.slice(0, 300));
 
     /* Map icons, hit test and selected label. */
     const probe = mapProbe({ equipment: [equipment[0]], selectedEquipmentId: 11 });

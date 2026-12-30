@@ -173,6 +173,9 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}records` (
     `section_id` INT UNSIGNED NULL DEFAULT NULL,
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
     `deleted_at` DATETIME NULL DEFAULT NULL,
+    `equipment_id` INT UNSIGNED NULL DEFAULT NULL,
+    `operator` VARCHAR(80) NOT NULL DEFAULT '',
+    `hours_used` DOUBLE NULL DEFAULT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `feature_idx` (`feature_id`),
@@ -548,6 +551,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}equipment` (
     `warranty_until` DATE NULL DEFAULT NULL,
     `insurance_policy` VARCHAR(80) NOT NULL DEFAULT '',
     `insurance_until` DATE NULL DEFAULT NULL,
+    `registration_until` DATE NULL DEFAULT NULL,
     `assigned_area_id` INT UNSIGNED NULL DEFAULT NULL,
     `lat` DECIMAL(10,7) NULL DEFAULT NULL,
     `lng` DECIMAL(10,7) NULL DEFAULT NULL,
@@ -591,6 +595,7 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}equipment_history` (
     `equipment_id` INT UNSIGNED NOT NULL,
     `event_on` DATE NULL DEFAULT NULL,
     `action` VARCHAR(24) NOT NULL DEFAULT 'note',
+    `status` VARCHAR(24) NOT NULL DEFAULT '',
     `meter_reading` DOUBLE NULL DEFAULT NULL,
     `notes` VARCHAR(500) NOT NULL DEFAULT '',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -618,6 +623,30 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}fuel_stock` (
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Fuel in and out records linked to stock and machines.
+CREATE TABLE IF NOT EXISTS `{{prefix}}fuel_records` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `fuel_stock_id` INT UNSIGNED NOT NULL,
+    `equipment_id` INT UNSIGNED NULL DEFAULT NULL,
+    `record_type` VARCHAR(12) NOT NULL DEFAULT 'delivery',
+    `occurred_on` DATE NOT NULL,
+    `quantity` DOUBLE NOT NULL DEFAULT 0,
+    `unit` VARCHAR(20) NOT NULL DEFAULT 'L',
+    `unit_price` DECIMAL(10,3) NULL DEFAULT NULL,
+    `total_cost` DECIMAL(12,2) NULL DEFAULT NULL,
+    `meter_reading` DOUBLE NULL DEFAULT NULL,
+    `feature_id` INT UNSIGNED NULL DEFAULT NULL,
+    `reference` VARCHAR(120) NOT NULL DEFAULT '',
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `equipment_idx` (`equipment_id`),
+    KEY `stock_idx` (`fuel_stock_id`),
+    KEY `date_idx` (`farm_id`, `occurred_on`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Registered sensor devices, with units for each named value.

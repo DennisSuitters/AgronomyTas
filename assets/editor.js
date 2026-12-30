@@ -887,6 +887,8 @@ export function createFarmEditor(mount, options = {}) {
     equipmentService: [],
     equipmentHistory: [],
     fuelStock: [],
+    fuelRecords: [],
+    equipmentReport: null,
     sensors: [],
     sensorAlerts: [],
     selectedEquipmentId: null,
@@ -1693,6 +1695,8 @@ export function createFarmEditor(mount, options = {}) {
       ${equipmentServiceDialogHtml()}
       ${equipmentHistoryDialogHtml()}
       ${fuelDialogHtml()}
+      ${fuelRecordDialogHtml()}
+      ${equipmentMeterDialogHtml()}
       ${rainfallDialogHtml()}
       ${reminderDialogHtml()}
       ${plantDialogHtml()}
@@ -2196,7 +2200,7 @@ export function createFarmEditor(mount, options = {}) {
     }
     renderQueueList();
   }
-  const offlineResources = new Set(['features', 'livestock', 'reminders', 'records', 'animal-records', 'animal-movements', 'rainfall', 'chemicals', 'feed-stock', 'photos', 'farms', 'area-sections', 'soil-tests', 'soil-applications', 'divide', 'merge', 'trash']);
+  const offlineResources = new Set(['features', 'livestock', 'reminders', 'records', 'animal-records', 'animal-movements', 'rainfall', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock', 'fuel-records', 'equipment-meter', 'photos', 'farms', 'area-sections', 'soil-tests', 'soil-applications', 'divide', 'merge', 'trash']);
   let tempIdCounter = 0;
   let lastDataCache = '';
   let queueSyncPromise = null;
@@ -2916,6 +2920,8 @@ export function createFarmEditor(mount, options = {}) {
   const OFFLINE_SIMPLE_LISTS = {
     chemicals: 'chemicals', 'feed-stock': 'feedStock', rainfall: 'rainfall',
     'area-sections': 'areaSections', 'soil-tests': 'soilTests', 'soil-applications': 'soilApplications',
+    equipment: 'equipment', 'equipment-service': 'equipmentService', 'equipment-history': 'equipmentHistory',
+    'fuel-stock': 'fuelStock', 'fuel-records': 'fuelRecords',
   };
 
   function replaySimpleListChange(item, body, id) {
@@ -3151,6 +3157,7 @@ export function createFarmEditor(mount, options = {}) {
       equipmentService: state.equipmentService,
       equipmentHistory: state.equipmentHistory,
       fuelStock: state.fuelStock,
+      fuelRecords: state.fuelRecords,
       areaSections: state.areaSections,
       soilTests: state.soilTests,
       soilApplications: state.soilApplications,
@@ -3218,6 +3225,24 @@ export function createFarmEditor(mount, options = {}) {
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     if (method === 'PATCH') {
       const { base_version: _baseVersion, ...patch } = body && typeof body === 'object' ? body : {};
+      if (resource === 'equipment') {
+        const item = (state.equipment || []).find((row) => Number(row.id) === Number(id)) || { id };
+        const next = { ...item, ...patch, id, version: (item.version || 0) + 1, updated_at: now };
+        if (patch.assigned_area_id !== undefined) next.assigned_area_id = patch.assigned_area_id ? Number(patch.assigned_area_id) : null;
+        return next;
+      }
+      if (resource === 'equipment-service') {
+        const item = (state.equipmentService || []).find((row) => Number(row.id) === Number(id)) || { id };
+        return { ...item, ...patch, id, version: 1 };
+      }
+      if (resource === 'equipment-history') {
+        const item = (state.equipmentHistory || []).find((row) => Number(row.id) === Number(id)) || { id };
+        return { ...item, ...patch, id };
+      }
+      if (resource === 'fuel-stock') {
+        const item = (state.fuelStock || []).find((row) => Number(row.id) === Number(id)) || { id };
+        return { ...item, ...patch, id, version: (item.version || 0) + 1, updated_at: now };
+      }
       if (resource === 'features') {
         const item = featureById(id);
         if (!item) return { ...patch, id, version: 1 };
@@ -3428,6 +3453,82 @@ export function createFarmEditor(mount, options = {}) {
         notes: String(body.notes || ''), version: 1, created_at: now, updated_at: now,
       };
     }
+    if (resource === 'equipment') {
+      return {
+        id, farm_id: state.farmId || 1, name: String(body.name || ''), equipment_type: String(body.equipment_type || 'other'),
+        brand: String(body.brand || ''), model: String(body.model || ''), serial_number: String(body.serial_number || ''),
+        registration: String(body.registration || ''), year: body.year === '' || body.year === null || body.year === undefined ? null : Number(body.year),
+        status: String(body.status || 'active'), ownership: String(body.ownership || 'owned'), meter_type: String(body.meter_type || 'hours'),
+        meter_reading: offlineNullableNumber(body.meter_reading), fuel_type: String(body.fuel_type || 'diesel'),
+        tank_capacity: offlineNullableNumber(body.tank_capacity), service_interval_hours: offlineNullableNumber(body.service_interval_hours),
+        service_interval_days: offlineNullableNumber(body.service_interval_days), last_service_hours: offlineNullableNumber(body.last_service_hours),
+        last_service_on: body.last_service_on || null, next_service_hours: offlineNullableNumber(body.next_service_hours),
+        next_service_on: body.next_service_on || null, purchase_on: body.purchase_on || null, purchase_price: offlineNullableNumber(body.purchase_price),
+        warranty_until: body.warranty_until || null, insurance_policy: String(body.insurance_policy || ''),
+        insurance_until: body.insurance_until || null, registration_until: body.registration_until || null,
+        assigned_area_id: body.assigned_area_id ? Number(body.assigned_area_id) : null,
+        lat: offlineNullableNumber(body.lat), lng: offlineNullableNumber(body.lng),
+        width_m: Number(body.width_m) || 6, height_m: Number(body.height_m) || 3, rotation_deg: Number(body.rotation_deg) || 0,
+        notes: String(body.notes || ''), version: 1, created_at: now, updated_at: now,
+      };
+    }
+    if (resource === 'equipment-service') {
+      return {
+        id, farm_id: state.farmId || 1, equipment_id: Number(body.equipment_id) || 0, service_on: String(body.service_on || todayIso()),
+        service_type: String(body.service_type || 'service'), meter_reading: offlineNullableNumber(body.meter_reading),
+        description: String(body.description || ''), parts_cost: offlineNullableNumber(body.parts_cost),
+        labour_cost: offlineNullableNumber(body.labour_cost), mechanic: String(body.mechanic || ''),
+        next_due_hours: offlineNullableNumber(body.next_due_hours), next_due_on: body.next_due_on || null,
+        notes: String(body.notes || ''), created_at: now,
+      };
+    }
+    if (resource === 'equipment-history') {
+      return {
+        id, farm_id: state.farmId || 1, equipment_id: Number(body.equipment_id) || 0, event_on: body.event_on || todayIso(),
+        action: String(body.action || 'note'), status: String(body.status || ''), meter_reading: offlineNullableNumber(body.meter_reading),
+        notes: String(body.notes || ''), created_at: now,
+      };
+    }
+    if (resource === 'equipment-meter') {
+      const equipmentId = Number(body.equipment_id) || 0;
+      const machine = (state.equipment || []).find((row) => Number(row.id) === equipmentId) || { id: equipmentId };
+      const reading = Number(body.meter_reading);
+      const updated = { ...machine, meter_reading: reading, version: (machine.version || 0) + 1, updated_at: now };
+      state.equipment = (state.equipment || []).map((row) => Number(row.id) === equipmentId ? updated : row);
+      const entry = {
+        id, farm_id: state.farmId || 1, equipment_id: equipmentId, event_on: body.event_on || todayIso(),
+        action: 'meter', status: '', meter_reading: reading, notes: String(body.notes || 'Meter reading logged.'), created_at: now,
+      };
+      state.equipmentHistory = [entry, ...(state.equipmentHistory || [])];
+      return { equipment: updated, history: entry };
+    }
+    if (resource === 'fuel-stock') {
+      return {
+        id, farm_id: state.farmId || 1, name: String(body.name || ''), fuel_type: String(body.fuel_type || 'diesel'),
+        quantity: Number(body.quantity) || 0, unit: String(body.unit || 'L'), capacity: offlineNullableNumber(body.capacity),
+        low_level: Number(body.low_level) || 0, supplier: String(body.supplier || ''),
+        last_delivery_on: body.last_delivery_on || null, unit_price: offlineNullableNumber(body.unit_price),
+        notes: String(body.notes || ''), version: 1, created_at: now, updated_at: now,
+      };
+    }
+    if (resource === 'fuel-records') {
+      const stock = (state.fuelStock || []).find((row) => Number(row.id) === Number(body.fuel_stock_id));
+      const machine = (state.equipment || []).find((row) => Number(row.id) === Number(body.equipment_id));
+      const feature = body.feature_id ? featureById(Number(body.feature_id)) : null;
+      const type = String(body.record_type || 'delivery');
+      const quantity = Number(body.quantity) || 0;
+      const unitPrice = offlineNullableNumber(body.unit_price);
+      const price = unitPrice === null ? (stock?.unit_price ?? null) : unitPrice;
+      return {
+        id, farm_id: state.farmId || 1, fuel_stock_id: Number(body.fuel_stock_id) || 0,
+        fuel_stock_name: stock?.name || '', equipment_id: body.equipment_id ? Number(body.equipment_id) : null,
+        equipment_name: machine?.name || '', record_type: type, occurred_on: body.occurred_on || todayIso(),
+        quantity, unit: stock?.unit || 'L', unit_price: price, total_cost: price !== null ? Math.round(quantity * price * 100) / 100 : null,
+        meter_reading: offlineNullableNumber(body.meter_reading), feature_id: body.feature_id ? Number(body.feature_id) : null,
+        feature_name: feature?.name || '', reference: String(body.reference || ''), notes: String(body.notes || ''),
+        version: 1, created_at: now,
+      };
+    }
     if (resource === 'records') {
       const feature = featureById(Number(body.feature_id));
       return {
@@ -3435,7 +3536,11 @@ export function createFarmEditor(mount, options = {}) {
         section_id: body.section_id ? Number(body.section_id) : null,
         section_name: sectionName(Number(body.section_id)) || '',
         kind: String(body.kind || 'grazing'),
-        record_date: body.record_date ?? null, note: String(body.note || ''), created_at: now,
+        record_date: body.record_date ?? null, note: String(body.note || ''),
+        operator: String(body.operator || ''), hours_used: offlineNullableNumber(body.hours_used),
+        equipment_id: body.equipment_id ? Number(body.equipment_id) : null,
+        equipment_name: body.equipment_id ? ((state.equipment || []).find((row) => Number(row.id) === Number(body.equipment_id))?.name || '') : '',
+        created_at: now,
       };
     }
     if (resource === 'animal-records') {
@@ -3606,6 +3711,7 @@ export function createFarmEditor(mount, options = {}) {
     if ('feature_id' in copy) copy.feature_id = remap(copy.feature_id, 'features');
     if (Array.isArray(copy.feature_ids)) copy.feature_ids = copy.feature_ids.map((value) => remap(value, 'features'));
     if ('animal_id' in copy) copy.animal_id = remap(copy.animal_id, 'livestock');
+    if ('equipment_id' in copy) copy.equipment_id = remap(copy.equipment_id, 'equipment');
     if (Array.isArray(copy.animal_ids)) copy.animal_ids = copy.animal_ids.map((value) => remap(value, 'livestock'));
     if ('area_id' in copy) copy.area_id = remap(copy.area_id, 'features');
     if ('from_area_id' in copy) copy.from_area_id = remap(copy.from_area_id, 'features');
@@ -3817,6 +3923,8 @@ export function createFarmEditor(mount, options = {}) {
     features: 'Area / fence', livestock: 'Animal', reminders: 'Reminder', records: 'Area record',
     'animal-records': 'Animal record', 'animal-movements': 'Animal movement', rainfall: 'Rain record',
     chemicals: 'Chemical stock', 'feed-stock': 'Feed stock',
+    equipment: 'Equipment', 'equipment-service': 'Service record', 'equipment-history': 'Equipment history',
+    'fuel-stock': 'Fuel stock', 'fuel-records': 'Fuel record', 'equipment-meter': 'Meter reading',
     'area-sections': 'Monitoring section', 'soil-tests': 'Soil lab test', 'soil-applications': 'Soil input',
     photos: 'Photo', farms: 'Farm settings',
     trash: 'Bin', divide: 'Divide area', merge: 'Merge area',
@@ -7106,6 +7214,7 @@ export function createFarmEditor(mount, options = {}) {
         state.equipmentService = Array.isArray(cached.equipmentService) ? cached.equipmentService : [];
         state.equipmentHistory = Array.isArray(cached.equipmentHistory) ? cached.equipmentHistory : [];
         state.fuelStock = Array.isArray(cached.fuelStock) ? cached.fuelStock : [];
+        state.fuelRecords = Array.isArray(cached.fuelRecords) ? cached.fuelRecords : [];
         state.areaSections = Array.isArray(cached.areaSections) ? cached.areaSections : [];
         state.soilTests = Array.isArray(cached.soilTests) ? cached.soilTests : [];
         state.soilApplications = Array.isArray(cached.soilApplications) ? cached.soilApplications : [];
@@ -11151,17 +11260,49 @@ export function createFarmEditor(mount, options = {}) {
     return `<section class="fe-layer-box" data-equipment-box>
       <div class="fe-block-head">
         <div class="fe-stock-title"><h2>Equipment inventory</h2><small data-equipment-count></small></div>
-        <button type="button" class="fe-btn fe-small fe-primary" data-open-equipment-form aria-label="Add equipment">Add equipment</button>
+        <span class="fe-rule-actions">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-export-equipment-csv>Download CSV</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-import-equipment-csv>Import CSV</button>
+          <button type="button" class="fe-btn fe-small fe-primary" data-open-equipment-form aria-label="Add equipment">Add equipment</button>
+        </span>
       </div>
-      <p class="fe-block-hint">Keep brand, model, meter, service history and map size and rotation in one place. Use Map to place a machine on the farm map.</p>
+      <p class="fe-block-hint">Keep brand, model, meter, service history and map size and rotation in one place. Use Map to place a machine on the farm map. CSV files cover equipment, service records and fuel stock.</p>
       <div data-equipment-list class="fe-rules-list"></div>
+    </section>
+    <section class="fe-layer-box" data-equipment-alerts-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Equipment and fuel alerts</h2><small data-equipment-alerts-count></small></div>
+      </div>
+      <p class="fe-block-hint">Service dates within 14 days, service hours within 50 units, warranty, insurance or registration within 30 days, low fuel and over-capacity tanks.</p>
+      <div data-equipment-alerts-list class="fe-rules-list"></div>
     </section>
     <section class="fe-layer-box" data-fuel-stock-box>
       <div class="fe-block-head">
         <div class="fe-stock-title"><h2>Fuel stock</h2><small data-fuel-count></small></div>
-        <button type="button" class="fe-btn fe-small fe-primary" data-open-fuel-form aria-label="Add fuel stock">Add fuel</button>
+        <span class="fe-rule-actions">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-open-fuel-record-form>Record fuel in/out</button>
+          <button type="button" class="fe-btn fe-small fe-primary" data-open-fuel-form aria-label="Add fuel stock">Add fuel</button>
+        </span>
       </div>
       <div data-fuel-list class="fe-rules-list"></div>
+    </section>
+    <section class="fe-layer-box" data-fuel-records-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Fuel in/out ledger</h2><small data-fuel-record-count></small></div>
+      </div>
+      <p class="fe-block-hint">Deliveries add fuel to stock and uses take fuel out. Each use can link a machine, an area and a meter reading.</p>
+      <div data-fuel-records-list class="fe-rules-list"></div>
+    </section>
+    <section class="fe-layer-box" data-equipment-report-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Equipment cost and usage report</h2><small data-equipment-report-count></small></div>
+        <span class="fe-rule-actions">
+          <label class="fe-field fe-inline-field">From <input type="date" data-equipment-report-from aria-label="Report start date"></label>
+          <label class="fe-field fe-inline-field">To <input type="date" data-equipment-report-to aria-label="Report end date"></label>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-refresh-equipment-report>Refresh report</button>
+        </span>
+      </div>
+      <div data-equipment-report class="fe-rules-list"><p class="fe-block-hint">Open the report to see service cost, fuel cost, hours used, downtime and cost per hour or kilometre.</p></div>
     </section>`;
   }
 
@@ -11216,6 +11357,7 @@ export function createFarmEditor(mount, options = {}) {
             <label class="fe-field">Warranty until <input name="warranty_until" type="date"></label>
             <label class="fe-field">Insurance policy <input name="insurance_policy" maxlength="80" placeholder="Optional"></label>
             <label class="fe-field">Insurance until <input name="insurance_until" type="date"></label>
+            <label class="fe-field">Registration until <input name="registration_until" type="date"></label>
           </div>
           <label class="fe-field">Notes <textarea name="notes" maxlength="500" rows="2" placeholder="Optional notes"></textarea></label>
           <p class="fe-form-error" role="alert" hidden></p>
@@ -11311,6 +11453,58 @@ export function createFarmEditor(mount, options = {}) {
     </dialog>`;
   }
 
+  function fuelRecordDialogHtml() {
+    return `<dialog class="fe-dialog" data-el="fuel-record-dialog" aria-labelledby="fuel-record-dialog-title">
+      <div class="fe-dialog-card">
+        <h2 id="fuel-record-dialog-title">Record fuel in or out</h2>
+        <form class="fe-mini-form" data-form="fuel-record">
+          <div class="fe-form-row">
+            <label class="fe-field">Fuel stock <select name="fuel_stock_id" required></select></label>
+            <label class="fe-field">Type <select name="record_type"><option value="delivery">Delivery (fuel in)</option><option value="use">Use (fuel out)</option></select></label>
+            <label class="fe-field">Date <input name="occurred_on" type="date" required></label>
+            <label class="fe-field">Quantity <input name="quantity" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="Litres or kg"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Machine <select name="equipment_id"></select></label>
+            <label class="fe-field">Area <select name="feature_id">${equipmentAreaOptionsHtml('')}</select></label>
+            <label class="fe-field">Meter reading <input name="meter_reading" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Price per unit <input name="unit_price" type="number" min="0" step="0.001" inputmode="decimal" placeholder="Optional"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Reference / invoice <input name="reference" maxlength="120" placeholder="Optional"></label>
+            <label class="fe-field">Notes <input name="notes" maxlength="500" placeholder="Optional"></label>
+          </div>
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-fuel-record>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">Save fuel record</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
+  function equipmentMeterDialogHtml() {
+    return `<dialog class="fe-dialog" data-el="equipment-meter-dialog" aria-labelledby="equipment-meter-dialog-title">
+      <div class="fe-dialog-card">
+        <h2 id="equipment-meter-dialog-title" data-equipment-meter-title>Log meter reading</h2>
+        <form class="fe-mini-form" data-form="equipment-meter">
+          <input type="hidden" name="equipment_id" value="">
+          <div class="fe-form-row">
+            <label class="fe-field">Date <input name="event_on" type="date" required></label>
+            <label class="fe-field">Meter reading <input name="meter_reading" type="number" min="0" step="0.1" inputmode="decimal" required placeholder="Hours or km"></label>
+          </div>
+          <label class="fe-field">Notes <input name="notes" maxlength="500" placeholder="Optional"></label>
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-equipment-meter>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">Save reading</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
   function canManageEquipment() {
     return Boolean(state.permissions.edit) && state.permissions.structure !== false && !state.readOnly;
   }
@@ -11324,10 +11518,25 @@ export function createFarmEditor(mount, options = {}) {
 
   async function refreshEquipmentData() {
     try {
-      const [equipmentRows, historyRows] = await Promise.all([request('equipment'), request('equipment-history')]);
+      const [equipmentRows, historyRows, stockRows, recordRows] = await Promise.all([
+        request('equipment'), request('equipment-history'), request('fuel-stock'), request('fuel-records'),
+      ]);
       if (Array.isArray(equipmentRows)) state.equipment = equipmentRows;
       if (Array.isArray(historyRows)) state.equipmentHistory = historyRows;
+      if (Array.isArray(stockRows)) state.fuelStock = stockRows;
+      if (Array.isArray(recordRows)) state.fuelRecords = recordRows;
     } catch { /* keep the local lists */ }
+  }
+
+  async function loadEquipmentReport(from = '', to = '') {
+    try {
+      const params = {};
+      if (from) params.from = from;
+      if (to) params.to = to;
+      const result = await request('equipment-report', { params });
+      if (result && Array.isArray(result.items)) state.equipmentReport = result;
+      renderLayersExtras();
+    } catch (error) { showToast(error.message, 'error'); }
   }
 
   function renderEquipmentPage(panel) {
@@ -11375,20 +11584,24 @@ export function createFarmEditor(mount, options = {}) {
           item.warranty_until ? `Warranty to ${escapeHtml(item.warranty_until)}` : '',
           item.insurance_policy ? `Insurance ${escapeHtml(item.insurance_policy)}` : '',
           item.insurance_until ? `Insurance to ${escapeHtml(item.insurance_until)}` : '',
+          item.registration_until ? `Registration to ${escapeHtml(item.registration_until)}` : '',
         ].filter(Boolean);
         const serviceRows = itemServices.length ? `<table class="fe-report-table"><thead><tr><th>Date</th><th>Type</th><th>Meter</th><th>Description</th><th>Cost</th><th>Next due</th><th></th></tr></thead><tbody>${itemServices.map((row) => {
           const costValue = (Number(row.parts_cost) || 0) + (Number(row.labour_cost) || 0);
           const nextDue = [row.next_due_on ? escapeHtml(row.next_due_on) : '', row.next_due_hours !== null ? `${escapeHtml(String(row.next_due_hours))} ${meterUnit}` : ''].filter(Boolean).join(' · ');
           return `<tr><td>${escapeHtml(row.service_on)}</td><td>${escapeHtml(row.service_type)}</td><td>${row.meter_reading !== null ? `${escapeHtml(String(row.meter_reading))} ${meterUnit}` : ''}</td><td>${escapeHtml(row.description || row.notes || '')}${row.mechanic ? ` · ${escapeHtml(row.mechanic)}` : ''}</td><td>${costValue ? escapeHtml(costValue.toFixed(2)) : ''}</td><td>${nextDue}</td><td>${canEdit ? `<button type="button" class="fe-btn fe-small fe-ghost" data-edit-equipment-service="${row.id}" data-equipment-id="${row.equipment_id}">Edit</button>` : ''}${canDelete ? ` <button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment-service="${row.id}">Delete</button>` : ''}</td></tr>`;
         }).join('')}</tbody></table>` : '<p class="fe-block-hint">No service records yet.</p>';
-        const historyRows = itemHistory.length ? `<ul class="fe-equipment-history">${itemHistory.map((row) => `<li><strong>${escapeHtml(row.event_on || humanTime(row.created_at))}</strong> · ${escapeHtml(row.action)}${row.meter_reading !== null ? ` · ${escapeHtml(String(row.meter_reading))} ${meterUnit}` : ''}${row.notes ? ` · ${escapeHtml(row.notes)}` : ''}${canDelete ? ` <button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment-history="${row.id}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="fe-block-hint">No history entries yet.</p>';
+        const meterRows = itemHistory.filter((row) => row.meter_reading !== null && row.meter_reading !== undefined).slice(0, 8);
+        const meterHistoryHtml = meterRows.length ? `<p class="fe-block-hint" data-equipment-meter-history>Meter readings: ${meterRows.map((row) => `${escapeHtml(row.event_on || '')} ${escapeHtml(String(row.meter_reading))} ${meterUnit}`).join(' · ')}</p>` : '';
+        const historyRows = itemHistory.length ? `<ul class="fe-equipment-history">${itemHistory.map((row) => `<li><strong>${escapeHtml(row.event_on || humanTime(row.created_at))}</strong> · ${escapeHtml(row.action)}${row.status ? ` · ${escapeHtml(row.status)}` : ''}${row.meter_reading !== null ? ` · ${escapeHtml(String(row.meter_reading))} ${meterUnit}` : ''}${row.notes ? ` · ${escapeHtml(row.notes)}` : ''}${canDelete ? ` <button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment-history="${row.id}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="fe-block-hint">No history entries yet.</p>';
         return `<div class="fe-rule-row fe-equipment-row" data-equipment-row="${id}">
           <div class="fe-equipment-head">
             <span><strong>${escapeHtml(item.name)}</strong> <span class="fe-badge">${escapeHtml(equipmentTypeLabel(item.equipment_type))}</span> ${serviceBadge}<br><small>${meta}</small></span>
-            ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-place-equipment="${id}">Place on map</button><button type="button" class="fe-btn fe-small fe-ghost" data-edit-equipment="${id}">Edit</button><button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-service="${id}">Add service</button><button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-history="${id}">Add history</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment="${id}">Delete</button>` : ''}</span>` : ''}
+            ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-place-equipment="${id}">Place on map</button><button type="button" class="fe-btn fe-small fe-ghost" data-edit-equipment="${id}">Edit</button><button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-service="${id}">Add service</button><button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-meter="${id}">Log meter</button><button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-history="${id}">Add history</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment="${id}">Delete</button>` : ''}</span>` : ''}
           </div>
           <p class="fe-equipment-detail">${details.join(' · ')}${item.notes ? ` · ${escapeHtml(item.notes)}` : ''}</p>
           <details class="fe-equipment-details"><summary>Service history (${itemServices.length})</summary>${serviceRows}</details>
+          ${meterHistoryHtml}
           <details class="fe-equipment-details"><summary>History (${itemHistory.length})</summary>${historyRows}</details>
         </div>`;
       }).join('') : '<p class="fe-block-hint">No equipment yet. Add a tractor, implement, irrigator or other machine.</p>';
@@ -11400,6 +11613,7 @@ export function createFarmEditor(mount, options = {}) {
     if (fuelList) {
       fuelList.innerHTML = fuels.length ? fuels.map((row) => {
         const low = Number(row.low_level) > 0 && Number(row.quantity) <= Number(row.low_level);
+        const over = row.capacity !== null && row.capacity !== undefined && Number(row.capacity) > 0 && Number(row.quantity) > Number(row.capacity);
         const unit = escapeHtml(row.unit || 'L');
         const parts = [
           `${escapeHtml(String(row.quantity))} ${unit}${row.capacity !== null ? ` of ${escapeHtml(String(row.capacity))} ${unit}` : ''}`,
@@ -11409,11 +11623,49 @@ export function createFarmEditor(mount, options = {}) {
           row.notes ? escapeHtml(row.notes) : '',
         ].filter(Boolean);
         return `<div class="fe-rule-row fe-fuel-row" data-fuel-row="${row.id}">
-          <span><strong>${escapeHtml(row.name)}</strong> <span class="fe-badge">${escapeHtml(fuelStockTypeLabel(row.fuel_type))}</span>${low ? ' <span class="fe-badge fe-badge-warn">Low stock</span>' : ''}<br><small>${parts.join(' · ')}</small></span>
-          ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-edit-fuel="${row.id}">Edit</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-fuel="${row.id}">Delete</button>` : ''}</span>` : ''}
+          <span><strong>${escapeHtml(row.name)}</strong> <span class="fe-badge">${escapeHtml(fuelStockTypeLabel(row.fuel_type))}</span>${low ? ' <span class="fe-badge fe-badge-warn">Low stock</span>' : ''}${over ? ' <span class="fe-badge fe-badge-warn">Over capacity</span>' : ''}<br><small>${parts.join(' · ')}</small></span>
+          ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-open-fuel-record-form="${row.id}">Record in/out</button><button type="button" class="fe-btn fe-small fe-ghost" data-edit-fuel="${row.id}">Edit</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-fuel="${row.id}">Delete</button>` : ''}</span>` : ''}
         </div>`;
       }).join('') : '<p class="fe-block-hint">No fuel stock yet. Add diesel, petrol, AdBlue, oil or LPG.</p>';
     }
+    const exportBtn = panel.querySelector('[data-export-equipment-csv]');
+    const importBtn = panel.querySelector('[data-import-equipment-csv]');
+    if (exportBtn) exportBtn.disabled = !isManager();
+    if (importBtn) importBtn.disabled = !isManager() || !state.permissions.edit;
+    const alertList = panel.querySelector('[data-equipment-alerts-list]');
+    const alerts = localEquipmentAlerts();
+    const alertCount = panel.querySelector('[data-equipment-alerts-count]');
+    if (alertCount) alertCount.textContent = `${alerts.length} ${alerts.length === 1 ? 'alert' : 'alerts'}`;
+    if (alertList) {
+      alertList.innerHTML = alerts.length ? alerts.map((alert) => `<div class="fe-rule-row" data-equipment-alert-row="${escapeHtml(alert.key)}"><span><strong>${escapeHtml(alert.title)}</strong><br><small>${escapeHtml(alert.meta)}</small></span></div>`).join('')
+        : '<p class="fe-block-hint">No equipment or fuel alerts.</p>';
+    }
+    const fuelRecords = Array.isArray(state.fuelRecords) ? state.fuelRecords.slice() : [];
+    const recordCount = panel.querySelector('[data-fuel-record-count]');
+    if (recordCount) recordCount.textContent = `${fuelRecords.length} ${fuelRecords.length === 1 ? 'record' : 'records'}`;
+    const recordList = panel.querySelector('[data-fuel-records-list]');
+    if (recordList) {
+      recordList.innerHTML = fuelRecords.length ? `<table class="fe-report-table"><thead><tr><th>Date</th><th>Type</th><th>Stock</th><th>Quantity</th><th>Machine</th><th>Area</th><th>Cost</th><th>Reference</th><th></th></tr></thead><tbody>${fuelRecords.map((row) => `<tr data-fuel-record-row="${row.id}"><td>${escapeHtml(row.occurred_on || '')}</td><td>${row.record_type === 'use' ? 'Fuel out' : 'Fuel in'}</td><td>${escapeHtml(row.fuel_stock_name || '')}</td><td>${escapeHtml(String(row.quantity))} ${escapeHtml(row.unit || '')}${row.meter_reading !== null && row.meter_reading !== undefined ? ` · meter ${escapeHtml(String(row.meter_reading))}` : ''}</td><td>${escapeHtml(row.equipment_name || '')}</td><td>${escapeHtml(row.feature_name || '')}</td><td>${row.total_cost !== null && row.total_cost !== undefined ? escapeHtml(String(row.total_cost)) : ''}</td><td>${escapeHtml(row.reference || row.notes || '')}</td><td>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-fuel-record="${row.id}">Delete</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+        : '<p class="fe-block-hint">No fuel in/out records yet. Use Record fuel in/out to add a delivery or a use.</p>';
+    }
+    const reportBox = panel.querySelector('[data-equipment-report]');
+    const reportCount = panel.querySelector('[data-equipment-report-count]');
+    const report = state.equipmentReport;
+    if (reportBox) {
+      if (!report || !Array.isArray(report.items)) {
+        reportBox.innerHTML = '<p class="fe-block-hint">Open the report to see service cost, fuel cost, hours used, downtime and cost per hour or kilometre.</p>';
+      } else if (!report.items.length) {
+        reportBox.innerHTML = '<p class="fe-block-hint">No machines to report yet.</p>';
+      } else {
+        const t = report.totals || {};
+        reportBox.innerHTML = `<table class="fe-report-table"><thead><tr><th>Machine</th><th>Services</th><th>Service cost</th><th>Fuel used</th><th>Fuel cost</th><th>Record hours</th><th>Downtime</th><th>Total cost</th><th>Cost per unit</th></tr></thead><tbody>${report.items.map((row) => `<tr data-equipment-report-row="${row.id}"><td>${escapeHtml(row.name)}</td><td>${escapeHtml(String(row.service_count))}</td><td>${escapeHtml(Number(row.service_cost).toFixed(2))}</td><td>${escapeHtml(String(row.fuel_quantity))}</td><td>${escapeHtml(Number(row.fuel_cost).toFixed(2))}</td><td>${escapeHtml(String(row.hours_used))} h</td><td>${escapeHtml(String(row.downtime_days))} d</td><td>${escapeHtml(Number(row.total_cost).toFixed(2))}</td><td>${row.cost_per_unit !== null && row.cost_per_unit !== undefined ? `${escapeHtml(Number(row.cost_per_unit).toFixed(2))} / ${row.meter_type === 'km' ? 'km' : 'h'}` : '—'}</td></tr>`).join('')}</tbody><tfoot><tr><th>Total</th><th></th><th>${escapeHtml(Number(t.parts_cost || 0).toFixed(2))} parts + ${escapeHtml(Number(t.labour_cost || 0).toFixed(2))} labour</th><th>${escapeHtml(String(t.fuel_quantity ?? 0))}</th><th>${escapeHtml(Number(t.fuel_cost || 0).toFixed(2))}</th><th>${escapeHtml(String(t.hours_used ?? 0))} h</th><th>${escapeHtml(String(t.downtime_days ?? 0))} d</th><th>${escapeHtml(Number(t.total_cost || 0).toFixed(2))}</th><th></th></tr></tfoot></table>`;
+      }
+    }
+    if (reportCount) reportCount.textContent = report && Array.isArray(report.items) ? `${report.items.length} ${report.items.length === 1 ? 'machine' : 'machines'}` : '';
+    const fromInput = panel.querySelector('[data-equipment-report-from]');
+    const toInput = panel.querySelector('[data-equipment-report-to]');
+    if (fromInput && !fromInput.value && report?.from) fromInput.value = report.from;
+    if (toInput && !toInput.value && report?.to) toInput.value = report.to;
   }
 
   function setFormValues(form, values) {
@@ -11445,7 +11697,7 @@ export function createFarmEditor(mount, options = {}) {
       width_m: item?.width_m ?? 6, height_m: item?.height_m ?? 3, rotation_deg: item?.rotation_deg ?? 0,
       lat: item?.lat ?? '', lng: item?.lng ?? '', purchase_on: item?.purchase_on || '',
       purchase_price: item?.purchase_price ?? '', warranty_until: item?.warranty_until || '',
-      insurance_policy: item?.insurance_policy || '', insurance_until: item?.insurance_until || '', notes: item?.notes || '',
+      insurance_policy: item?.insurance_policy || '', insurance_until: item?.insurance_until || '', registration_until: item?.registration_until || '', notes: item?.notes || '',
     };
     setFormValues(form, values);
     const title = dialog.querySelector('[data-equipment-dialog-title]');
@@ -11472,7 +11724,7 @@ export function createFarmEditor(mount, options = {}) {
       next_service_on: text('next_service_on') || null, next_service_hours: num('next_service_hours'),
       purchase_on: text('purchase_on') || null, purchase_price: num('purchase_price'),
       warranty_until: text('warranty_until') || null, insurance_policy: text('insurance_policy'),
-      insurance_until: text('insurance_until') || null, assigned_area_id: num('assigned_area_id'),
+      insurance_until: text('insurance_until') || null, registration_until: text('registration_until') || null, assigned_area_id: num('assigned_area_id'),
       lat: num('lat'), lng: num('lng'), width_m: num('width_m') ?? 6, height_m: num('height_m') ?? 3,
       rotation_deg: num('rotation_deg') ?? 0, notes: text('notes'),
     };
@@ -11502,6 +11754,7 @@ export function createFarmEditor(mount, options = {}) {
       state.equipment = (state.equipment || []).filter((row) => Number(row.id) !== Number(id));
       state.equipmentService = (state.equipmentService || []).filter((row) => Number(row.equipment_id) !== Number(id));
       state.equipmentHistory = (state.equipmentHistory || []).filter((row) => Number(row.equipment_id) !== Number(id));
+      state.fuelRecords = (state.fuelRecords || []).filter((row) => Number(row.equipment_id) !== Number(id));
       if (Number(state.selectedEquipmentId) === Number(id)) state.selectedEquipmentId = null;
       syncMap();
       renderLayersExtras();
@@ -11747,10 +12000,127 @@ export function createFarmEditor(mount, options = {}) {
     try {
       await request('fuel-stock', { method: 'DELETE', id });
       state.fuelStock = (state.fuelStock || []).filter((row) => Number(row.id) !== Number(id));
+      state.fuelRecords = (state.fuelRecords || []).filter((row) => Number(row.fuel_stock_id) !== Number(id));
       renderLayersExtras();
       saveDataCache();
       showToast('Fuel stock removed.');
     } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  function openFuelRecordDialog(stockId = 0) {
+    if (!canManageEquipment()) return;
+    const dialog = el['fuel-record-dialog'];
+    const form = dialog?.querySelector('form[data-form="fuel-record"]');
+    if (!form) return;
+    const stocks = state.fuelStock || [];
+    const stockSelect = form.querySelector('select[name="fuel_stock_id"]');
+    if (stockSelect) stockSelect.innerHTML = stocks.length
+      ? stocks.map((row) => `<option value="${row.id}"${Number(row.id) === Number(stockId) ? ' selected' : ''}>${escapeHtml(row.name)} · ${escapeHtml(String(row.quantity))} ${escapeHtml(row.unit || 'L')}</option>`).join('')
+      : '<option value="">Add fuel stock first</option>';
+    form.querySelector('select[name="equipment_id"]').innerHTML = equipmentSelectOptionsHtml('');
+    form.querySelector('select[name="feature_id"]').innerHTML = equipmentAreaOptionsHtml('');
+    form.reset();
+    if (stockSelect) stockSelect.innerHTML = stocks.length
+      ? stocks.map((row) => `<option value="${row.id}"${Number(row.id) === Number(stockId) ? ' selected' : ''}>${escapeHtml(row.name)} · ${escapeHtml(String(row.quantity))} ${escapeHtml(row.unit || 'L')}</option>`).join('')
+      : '<option value="">Add fuel stock first</option>';
+    form.querySelector('select[name="equipment_id"]').innerHTML = equipmentSelectOptionsHtml('');
+    form.querySelector('select[name="feature_id"]').innerHTML = equipmentAreaOptionsHtml('');
+    setFormValues(form, { occurred_on: todayIso() });
+    clearFormError(form, form.querySelector('.fe-form-error'));
+    openModal('fuel-record-dialog');
+    window.setTimeout(() => form.querySelector('input[name="quantity"]')?.focus(), 0);
+  }
+
+  async function saveFuelRecord(form) {
+    if (!canManageEquipment()) return;
+    const data = new FormData(form);
+    const text = (key) => String(data.get(key) || '').trim();
+    const num = (key) => { const raw = text(key); return raw === '' ? null : Number(raw); };
+    const stockId = Number(text('fuel_stock_id'));
+    if (!stockId) throw new Error('Add and choose a fuel stock first.');
+    const body = {
+      fuel_stock_id: stockId, record_type: text('record_type') || 'delivery',
+      occurred_on: text('occurred_on') || todayIso(), quantity: num('quantity'),
+      equipment_id: num('equipment_id'), feature_id: num('feature_id'),
+      meter_reading: num('meter_reading'), unit_price: num('unit_price'),
+      reference: text('reference'), notes: text('notes'),
+    };
+    const created = await request('fuel-records', { method: 'POST', body });
+    if (created) {
+      state.fuelRecords = [created, ...(state.fuelRecords || [])];
+      const stock = (state.fuelStock || []).find((row) => Number(row.id) === stockId);
+      if (stock) {
+        stock.quantity = created.record_type === 'delivery' ? Number(stock.quantity) + Number(created.quantity) : Number(stock.quantity) - Number(created.quantity);
+        if (created.unit_price !== null && created.unit_price !== undefined) stock.unit_price = created.unit_price;
+        if (created.record_type === 'delivery') stock.last_delivery_on = created.occurred_on;
+      }
+      if (created.equipment_id && created.meter_reading !== null && created.meter_reading !== undefined) {
+        state.equipment = (state.equipment || []).map((row) => Number(row.id) === Number(created.equipment_id) ? { ...row, meter_reading: created.meter_reading } : row);
+      }
+      if (created.id > 0) {
+        await refreshEquipmentData();
+        await refreshEquipmentHistory();
+      }
+    }
+    closeModal('fuel-record-dialog');
+    renderLayersExtras();
+    saveDataCache();
+    showToast('Fuel record saved.');
+  }
+
+  async function deleteFuelRecord(id) {
+    if (!state.permissions.delete || state.readOnly) return;
+    try {
+      const record = (state.fuelRecords || []).find((row) => Number(row.id) === Number(id));
+      await request('fuel-records', { method: 'DELETE', id });
+      state.fuelRecords = (state.fuelRecords || []).filter((row) => Number(row.id) !== Number(id));
+      if (record) {
+        const stock = (state.fuelStock || []).find((row) => Number(row.id) === Number(record.fuel_stock_id));
+        if (stock) {
+          stock.quantity = record.record_type === 'delivery' ? Number(stock.quantity) - Number(record.quantity) : Number(stock.quantity) + Number(record.quantity);
+        }
+      }
+      if (Number(id) > 0) await refreshEquipmentData();
+      renderLayersExtras();
+      saveDataCache();
+      showToast('Fuel record deleted.');
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  function openEquipmentMeterDialog(equipmentId) {
+    if (!canManageEquipment()) return;
+    const dialog = el['equipment-meter-dialog'];
+    const form = dialog?.querySelector('form[data-form="equipment-meter"]');
+    if (!form) return;
+    const item = (state.equipment || []).find((row) => Number(row.id) === Number(equipmentId));
+    if (!item) return;
+    form.reset();
+    const unit = item.meter_type === 'km' ? 'km' : 'hours';
+    setFormValues(form, { equipment_id: item.id, event_on: todayIso(), meter_reading: item.meter_reading ?? '', notes: '' });
+    const title = dialog.querySelector('[data-equipment-meter-title]');
+    if (title) title.textContent = `Log meter reading · ${item.name} (${unit})`;
+    clearFormError(form, form.querySelector('.fe-form-error'));
+    openModal('equipment-meter-dialog');
+    window.setTimeout(() => form.querySelector('input[name="meter_reading"]')?.focus(), 0);
+  }
+
+  async function saveEquipmentMeter(form) {
+    if (!canManageEquipment()) return;
+    const data = new FormData(form);
+    const text = (key) => String(data.get(key) || '').trim();
+    const body = {
+      equipment_id: Number(text('equipment_id')), event_on: text('event_on') || todayIso(),
+      meter_reading: text('meter_reading') === '' ? null : Number(text('meter_reading')), notes: text('notes'),
+    };
+    const result = await request('equipment-meter', { method: 'POST', body });
+    if (result?.equipment) {
+      state.equipment = (state.equipment || []).map((row) => Number(row.id) === Number(result.equipment.id) ? result.equipment : row);
+    }
+    if (result?.history) state.equipmentHistory = [result.history, ...(state.equipmentHistory || [])];
+    closeModal('equipment-meter-dialog');
+    renderLayersExtras();
+    saveDataCache();
+    showToast('Meter reading saved.');
   }
 
   function soilPageHtml() {
@@ -12530,6 +12900,10 @@ export function createFarmEditor(mount, options = {}) {
     if (pageView === 'equipment') {
       panel.innerHTML = pageShellHtml(equipmentPageHtml(), false);
       renderLayersExtras();
+      if (!state.offline && navigator.onLine !== false) {
+        void request('fuel-records').then((rows) => { if (Array.isArray(rows)) state.fuelRecords = rows; }).catch(() => {})
+          .finally(() => { void loadEquipmentReport(); });
+      }
       return;
     }
     if (pageView === 'sensors') {
@@ -12689,6 +13063,10 @@ export function createFarmEditor(mount, options = {}) {
             <option value="records" selected>Area records</option>
             <option value="animal-records">Animal records</option>
             <option value="reminders">Reminders</option>
+            <option value="equipment">Equipment</option>
+            <option value="equipment-service">Equipment service records</option>
+            <option value="fuel-stock">Fuel stock</option>
+            <option value="fuel-records">Fuel in/out records</option>
             <option value="calendar">Reminder calendar (.ics)</option>
           </select>
         </label>
@@ -12697,7 +13075,7 @@ export function createFarmEditor(mount, options = {}) {
           <button type="button" class="fe-btn fe-small fe-ghost" data-action="import-csv"${manager ? '' : ' disabled'}>${icon('upload')}Import CSV</button>
         </div>
         ${manager ? '' : '<p class="fe-block-hint" data-manager-hint>Only a manager can export, import or restore farm data.</p>'}
-        <p class="fe-block-hint">Import a CSV with area, animal, record, animal record or reminder columns. You can check the rows before they save.</p>
+        <p class="fe-block-hint">Import a CSV with area, animal, record, animal record, reminder, equipment, equipment service or fuel stock columns. You can check the rows before they save.</p>
       </div>`;
     renderQueueList();
     renderOfflineMapsList();
@@ -12958,6 +13336,45 @@ export function createFarmEditor(mount, options = {}) {
     return pointInPolygon(lat, lng, area.points) ? null : area;
   }
 
+  function localEquipmentAlerts() {
+    const today = todayIso();
+    const serviceSoon = addDays(today, 14) || today;
+    const expirySoon = addDays(today, 30) || today;
+    const items = [];
+    for (const machine of (state.equipment || [])) {
+      const id = Number(machine.id);
+      const name = machine.name || 'Machine';
+      if (machine.next_service_on && String(machine.next_service_on) <= serviceSoon) {
+        const due = String(machine.next_service_on);
+        items.push({ key: `equipment-service-date:${id}`, title: `${name} ${due < today ? 'service is overdue' : `service due ${due}`}`, meta: `Next service ${due}`, urgent: true, linkedType: 'equipment', linkedId: id, reminderId: null, due });
+      }
+      if (machine.next_service_hours !== null && machine.next_service_hours !== undefined && machine.meter_reading !== null && machine.meter_reading !== undefined
+        && Number(machine.next_service_hours) <= Number(machine.meter_reading) + 50) {
+        const meter = Number(machine.meter_reading);
+        const dueHours = Number(machine.next_service_hours);
+        const unit = machine.meter_type === 'km' ? 'km' : 'h';
+        items.push({ key: `equipment-service-hours:${id}`, title: `${name} ${meter >= dueHours ? 'service is due by meter' : 'service due soon by meter'}`, meta: `${meter} ${unit} now · next service at ${dueHours} ${unit}`, urgent: true, linkedType: 'equipment', linkedId: id, reminderId: null, due: today });
+      }
+      for (const [field, label] of [['warranty_until', 'Warranty'], ['insurance_until', 'Insurance'], ['registration_until', 'Registration']]) {
+        const date = machine[field];
+        if (!date || String(date) > expirySoon) continue;
+        items.push({ key: `equipment-expiry:${id}:${field}`, title: `${name} ${label.toLowerCase()} ${String(date) < today ? 'has expired' : `expires ${date}`}`, meta: `${label} until ${date}`, urgent: true, linkedType: 'equipment', linkedId: id, reminderId: null, due: String(date) });
+      }
+    }
+    for (const stock of (state.fuelStock || [])) {
+      const id = Number(stock.id);
+      const name = stock.name || 'Fuel stock';
+      const unit = stock.unit || 'L';
+      if (Number(stock.low_level) > 0 && Number(stock.quantity) <= Number(stock.low_level)) {
+        items.push({ key: `fuel-low:${id}`, title: `${name} is low on fuel`, meta: `${stock.quantity} ${unit} left · low level ${stock.low_level} ${unit}`, urgent: true, linkedType: 'fuel', linkedId: id, reminderId: null, due: today });
+      }
+      if (stock.capacity !== null && stock.capacity !== undefined && Number(stock.capacity) > 0 && Number(stock.quantity) > Number(stock.capacity)) {
+        items.push({ key: `fuel-over:${id}`, title: `${name} is over tank capacity`, meta: `${stock.quantity} ${unit} in stock · capacity ${stock.capacity} ${unit}`, urgent: true, linkedType: 'fuel', linkedId: id, reminderId: null, due: today });
+      }
+    }
+    return items;
+  }
+
   function worklistItems() {
     const today = todayIso();
     const items = [];
@@ -13067,6 +13484,7 @@ export function createFarmEditor(mount, options = {}) {
         due: '',
       });
     }
+    items.push(...localEquipmentAlerts());
     return items.sort((a, b) => Number(b.urgent) - Number(a.urgent) || String(a.due).localeCompare(String(b.due)));
   }
 
@@ -15880,6 +16298,9 @@ export function createFarmEditor(mount, options = {}) {
     if (record.kind === 'issue') {
       parts.push(`${record.issue_type || 'Other'} · ${record.severity || 'medium'} · ${String(record.issue_status || 'open').replace('_', ' ')}`);
     }
+    if (record.equipment_name) parts.push(`Machine ${record.equipment_name}`);
+    if (record.operator) parts.push(`Operator ${record.operator}`);
+    if (record.hours_used !== null && record.hours_used !== undefined && record.hours_used !== '') parts.push(`${record.hours_used} h used`);
     return parts.length ? ` (${parts.join(' · ')})` : '';
   }
 
@@ -15891,12 +16312,27 @@ export function createFarmEditor(mount, options = {}) {
     })].join('');
   }
 
+  function equipmentSelectOptionsHtml(selected = '') {
+    const id = Number(selected) || 0;
+    const rows = (state.equipment || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
+      .map((machine) => `<option value="${machine.id}"${Number(machine.id) === id ? ' selected' : ''}>${escapeHtml(machine.name || 'Machine')}</option>`).join('');
+    return `<option value="">No machine</option>${rows}`;
+  }
+
+  function recordEquipmentFieldsHtml(record = null) {
+    return `<span class="fe-extra-record-fields" data-record-equipment-fields>
+        <label class="fe-field fe-inline-field">Machine <select name="equipment_id">${equipmentSelectOptionsHtml(record?.equipment_id)}</select></label>
+        <label class="fe-field fe-inline-field">Operator <input name="operator" maxlength="80" value="${escapeHtml(record?.operator || '')}" placeholder="Operator name"></label>
+        <label class="fe-field fe-inline-field">Hours used <input name="hours_used" type="number" min="0" max="1000000" step="0.1" inputmode="decimal" value="${escapeHtml(record?.hours_used ?? '')}" placeholder="Optional"></label>
+      </span>`;
+  }
+
   function recordExtraFieldsHtml(record = null) {
     const product = record?.product || '';
     const rate = record?.rate || '';
     const issue = record?.kind === 'issue';
     const productKind = ['spray', 'fertiliser', 'issue'].includes(record?.kind || '');
-    return `<span class="fe-extra-record-fields" data-product-fields${productKind ? '' : ' hidden'}>
+    return `${recordEquipmentFieldsHtml(record)}<span class="fe-extra-record-fields" data-product-fields${productKind ? '' : ' hidden'}>
         <label class="fe-field fe-inline-field">Chemical stock <select name="chemical_id">${chemicalStockOptions(record?.chemical_id)}</select></label>
         <label class="fe-field fe-inline-field">Product <input name="product" maxlength="120" value="${escapeHtml(product)}" placeholder="Product name"></label>
         <label class="fe-field fe-inline-field">Rate <input name="rate" maxlength="120" value="${escapeHtml(rate)}" placeholder="e.g. 2 L/ha"></label>
@@ -15929,6 +16365,11 @@ export function createFarmEditor(mount, options = {}) {
       body.chemical_id = raw('chemical_id') === '' ? null : Number(raw('chemical_id'));
       body.chemical_qty = raw('chemical_qty') === '' ? 0 : Number(raw('chemical_qty'));
     }
+    const equipmentRaw = raw('equipment_id');
+    body.equipment_id = equipmentRaw === '' ? null : Number(equipmentRaw);
+    body.operator = raw('operator');
+    const hoursRaw = raw('hours_used');
+    body.hours_used = hoursRaw === '' ? null : Number(hoursRaw);
     if (kind === 'issue') {
       body.issue_type = raw('issue_type') || 'Other';
       body.severity = raw('severity') || 'medium';
@@ -18258,6 +18699,14 @@ export function createFarmEditor(mount, options = {}) {
   /* -------------------------------- actions -------------------------------- */
 
   function openReminderTarget(type, id) {
+    if (type === 'equipment') {
+      openEquipmentDialog(Number(id));
+      return;
+    }
+    if (type === 'fuel') {
+      openFuelDialog(Number(id));
+      return;
+    }
     if (type === 'feature') {
       const feature = featureById(id);
       if (!feature) return;
@@ -22810,6 +23259,9 @@ export function createFarmEditor(mount, options = {}) {
       [Number(source?.records) || 0, 'area record', 'area records'],
       [Number(source?.animal_records) || 0, 'animal record', 'animal records'],
       [Number(source?.reminders) || 0, 'reminder', 'reminders'],
+      [Number(source?.equipment) || 0, 'equipment item', 'equipment items'],
+      [Number(source?.equipment_service) || 0, 'service record', 'service records'],
+      [Number(source?.fuel_stock) || 0, 'fuel stock item', 'fuel stock items'],
     ].filter(([count]) => count > 0)
       .map(([count, one, many]) => `${count} ${count === 1 ? one : many}`);
     if (!parts.length) return '';
@@ -22957,6 +23409,7 @@ export function createFarmEditor(mount, options = {}) {
   const IMPORT_TYPE_LABELS = {
     areas: 'areas and fences', animals: 'animals', records: 'area records',
     'animal-records': 'animal records', reminders: 'reminders',
+    equipment: 'equipment', 'equipment-service': 'equipment service records', 'fuel-stock': 'fuel stock',
   };
 
   function buildImportPreview(fileName, text) {
@@ -22968,13 +23421,16 @@ export function createFarmEditor(mount, options = {}) {
       headers.map((header, index) => [header, String(row[index] ?? '').trim()]),
     ));
     let type = '';
-    if (has('eid')) type = 'animals';
+    if (has('equipment_name') && has('service_on')) type = 'equipment-service';
+    else if (has('equipment_type') && has('name')) type = 'equipment';
+    else if (has('fuel_type') && has('quantity') && has('name')) type = 'fuel-stock';
+    else if (has('eid')) type = 'animals';
     else if (has('animal_eid')) type = 'animal-records';
     else if (has('feature_name')) type = 'records';
     else if (has('title') && (has('due_on') || has('repeat_days') || has('entity_ref') || has('kind'))) type = 'reminders';
     else if (has('points') || has('name')) type = 'areas';
     if (!type) {
-      throw new Error('The CSV needs area columns (name and points), animal columns (eID), area record columns (feature_name), animal record columns (animal_eid) or reminder columns (title).');
+      throw new Error('The CSV needs area columns (name and points), animal columns (eID), area record columns (feature_name), animal record columns (animal_eid), reminder columns (title), equipment columns (name and equipment_type), equipment service columns (equipment_name and service_on) or fuel stock columns (name, fuel_type and quantity).');
     }
     const body = {};
     const sample = [];
@@ -23031,6 +23487,28 @@ export function createFarmEditor(mount, options = {}) {
           gates: Array.isArray(gates) ? gates : [],
         };
       });
+    } else if (type === 'equipment') {
+      body.equipment = objects.map((row, index) => {
+        if (!row.name) problems.push(`Row ${index + 2}: needs an equipment name.`);
+        else validCount += 1;
+        if (sample.length < 5 && row.name) sample.push(`${row.name}${row.equipment_type ? ` · ${row.equipment_type}` : ''}`);
+        return { ...row };
+      });
+    } else if (type === 'equipment-service') {
+      body.equipment_service = objects.map((row, index) => {
+        if (!row.equipment_name) problems.push(`Row ${index + 2}: needs an equipment name.`);
+        else if (!row.service_on) problems.push(`Row ${index + 2}: needs a service date.`);
+        else validCount += 1;
+        if (sample.length < 5 && row.equipment_name) sample.push(`${row.equipment_name} · ${row.service_on || 'service'}`);
+        return { ...row };
+      });
+    } else if (type === 'fuel-stock') {
+      body.fuel_stock = objects.map((row, index) => {
+        if (!row.name) problems.push(`Row ${index + 2}: needs a fuel stock name.`);
+        else validCount += 1;
+        if (sample.length < 5 && row.name) sample.push(`${row.name}${row.fuel_type ? ` · ${row.fuel_type}` : ''}`);
+        return { ...row };
+      });
     } else if (type === 'records') {
       body.records = objects.map((row, index) => {
         if (!row.feature_name) problems.push(`Row ${index + 2}: needs an area name.`);
@@ -23040,6 +23518,8 @@ export function createFarmEditor(mount, options = {}) {
         return {
           feature_name: row.feature_name || row.area_name || '', kind: row.kind || 'other',
           record_date: row.record_date || '', note: row.note || '',
+          equipment_name: row.equipment_name || '', equipment_id: row.equipment_id || '',
+          operator: row.operator || '', hours_used: row.hours_used || '',
         };
       });
     } else if (type === 'animal-records') {
@@ -24640,6 +25120,33 @@ export function createFarmEditor(mount, options = {}) {
       return;
     }
     if (event.target.closest('[data-open-equipment-form]')) { openEquipmentDialog(); return; }
+    if (event.target.closest('[data-export-equipment-csv]')) {
+      if (!isManager()) { showToast('Only a manager can export farm data.', 'error'); return; }
+      void downloadCsv('equipment');
+      return;
+    }
+    if (event.target.closest('[data-import-equipment-csv]')) {
+      if (!isManager()) { showToast('Only a manager can import farm data.', 'error'); return; }
+      if (!state.permissions.edit) return;
+      el['import-input'].value = '';
+      el['import-input'].click();
+      return;
+    }
+    const fuelRecordButton = event.target.closest('[data-open-fuel-record-form]');
+    if (fuelRecordButton) { openFuelRecordDialog(Number(fuelRecordButton.dataset.openFuelRecordForm || 0)); return; }
+    const deleteFuelRecordButton = event.target.closest('[data-delete-fuel-record]');
+    if (deleteFuelRecordButton) { void deleteFuelRecord(Number(deleteFuelRecordButton.dataset.deleteFuelRecord)); return; }
+    if (event.target.closest('[data-cancel-fuel-record]')) { closeModal('fuel-record-dialog'); return; }
+    const meterButton = event.target.closest('[data-open-equipment-meter]');
+    if (meterButton) { openEquipmentMeterDialog(Number(meterButton.dataset.openEquipmentMeter)); return; }
+    if (event.target.closest('[data-cancel-equipment-meter]')) { closeModal('equipment-meter-dialog'); return; }
+    if (event.target.closest('[data-refresh-equipment-report]')) {
+      const panel = event.target.closest('[data-equipment-report-box]');
+      const from = panel?.querySelector('[data-equipment-report-from]')?.value || '';
+      const to = panel?.querySelector('[data-equipment-report-to]')?.value || '';
+      void loadEquipmentReport(from, to);
+      return;
+    }
     if (event.target.closest('[data-cancel-equipment-place]')) { cancelEquipmentPlacement(); return; }
     const editEquipmentButton = event.target.closest('[data-edit-equipment]');
     if (editEquipmentButton) { openEquipmentDialog(Number(editEquipmentButton.dataset.editEquipment)); return; }
@@ -30030,6 +30537,7 @@ export function createFarmEditor(mount, options = {}) {
         stockJobs.push(request('equipment-service').then((rows) => { state.equipmentService = Array.isArray(rows) ? rows : []; }).catch(() => {}));
         stockJobs.push(request('equipment-history').then((rows) => { state.equipmentHistory = Array.isArray(rows) ? rows : []; }).catch(() => {}));
         stockJobs.push(request('fuel-stock').then((rows) => { state.fuelStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+        stockJobs.push(request('fuel-records').then((rows) => { state.fuelRecords = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       }
       if (panel.querySelector('[data-sensors-box]')) {
         stockJobs.push(request('sensors').then((rows) => { state.sensors = Array.isArray(rows) ? rows : []; }).catch(() => {}));
@@ -30074,6 +30582,7 @@ export function createFarmEditor(mount, options = {}) {
       jobs.push(request('equipment-service').then((rows) => { state.equipmentService = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       jobs.push(request('equipment-history').then((rows) => { state.equipmentHistory = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       jobs.push(request('fuel-stock').then((rows) => { state.fuelStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      jobs.push(request('fuel-records').then((rows) => { state.fuelRecords = Array.isArray(rows) ? rows : []; }).catch(() => {}));
     }
     if (panel.querySelector('[data-sensors-box]')) {
       jobs.push(request('sensors').then((rows) => { state.sensors = Array.isArray(rows) ? rows : []; }).catch(() => {}));
@@ -30902,6 +31411,18 @@ export function createFarmEditor(mount, options = {}) {
       await submitModalForm(equipmentHistoryForm, () => saveEquipmentHistory(equipmentHistoryForm));
       return;
     }
+    const fuelRecordForm = event.target.closest('form[data-form="fuel-record"]');
+    if (fuelRecordForm) {
+      event.preventDefault();
+      await submitModalForm(fuelRecordForm, () => saveFuelRecord(fuelRecordForm));
+      return;
+    }
+    const equipmentMeterForm = event.target.closest('form[data-form="equipment-meter"]');
+    if (equipmentMeterForm) {
+      event.preventDefault();
+      await submitModalForm(equipmentMeterForm, () => saveEquipmentMeter(equipmentMeterForm));
+      return;
+    }
     const fuelForm = event.target.closest('form[data-form="fuel-stock"]');
     if (fuelForm) {
       event.preventDefault();
@@ -31207,7 +31728,7 @@ export function createFarmEditor(mount, options = {}) {
     state.quickPhotoFile = null;
   });
 
-  for (const name of ['equipment-dialog', 'equipment-service-dialog', 'equipment-history-dialog', 'fuel-dialog']) {
+  for (const name of ['equipment-dialog', 'equipment-service-dialog', 'equipment-history-dialog', 'fuel-dialog', 'fuel-record-dialog', 'equipment-meter-dialog']) {
     const dialog = el[name];
     if (!dialog) continue;
     listen(dialog, 'submit', handleModalSubmit);

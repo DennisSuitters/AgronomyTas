@@ -856,6 +856,167 @@ try {
             . ', writes ' . json_encode($shareWriteStatuses, JSON_UNESCAPED_SLASHES),
     );
 
+    /* ---------------- fuel ledger, meter, alerts, report, records, CSV ------- */
+    $ledgerName = 'Ledger tractor ' . $suffix;
+    [$ledgerMachineStatus, $ledgerMachine] = $http('manager', 'POST', $api . 'equipment&farm=' . $farm, [
+        'name' => $ledgerName, 'equipment_type' => 'tractor', 'meter_reading' => 1200,
+        'next_service_on' => gmdate('Y-m-d', strtotime('+5 days')), 'warranty_until' => gmdate('Y-m-d', strtotime('+10 days')),
+        'next_service_hours' => 1220, 'registration_until' => gmdate('Y-m-d', strtotime('+20 days')),
+    ], $write);
+    $ledgerMachineId = (int) ($ledgerMachine['id'] ?? 0);
+    [$ledgerFuelStatus, $ledgerFuel, $rawLedgerFuel] = $http('manager', 'POST', $api . 'fuel-stock&farm=' . $farm, [
+        'name' => 'Ledger diesel ' . $suffix, 'fuel_type' => 'diesel', 'quantity' => 50, 'unit' => 'L',
+        'capacity' => 100, 'low_level' => 80, 'unit_price' => 2,
+    ], $write);
+    $ledgerFuelId = (int) ($ledgerFuel['id'] ?? 0);
+    [$deliveryStatus, $delivery, $rawDelivery] = $http('manager', 'POST', $api . 'fuel-records&farm=' . $farm, [
+        'fuel_stock_id' => $ledgerFuelId, 'record_type' => 'delivery', 'occurred_on' => '2026-12-01',
+        'quantity' => 30, 'unit_price' => 2, 'reference' => 'INV-1',
+    ], $write);
+    $deliveryId = (int) ($delivery['id'] ?? 0);
+    [$useStatus, $useRecord, $rawUse] = $http('manager', 'POST', $api . 'fuel-records&farm=' . $farm, [
+        'fuel_stock_id' => $ledgerFuelId, 'record_type' => 'use', 'occurred_on' => '2026-12-02',
+        'quantity' => 10, 'equipment_id' => $ledgerMachineId, 'meter_reading' => 1300, 'reference' => 'Field 4',
+    ], $write);
+    $useId = (int) ($useRecord['id'] ?? 0);
+    [, $stockAfterLedger] = $http('manager', 'GET', $api . 'fuel-stock&farm=' . $farm);
+    $ledgerStockQty = null;
+    foreach (is_array($stockAfterLedger) ? $stockAfterLedger : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $ledgerFuelId) { $ledgerStockQty = (float) ($row['quantity'] ?? -1); break; }
+    }
+    [$ledgerMachineAfterFuel] = (static function () use ($http, $api, $farm, $ledgerMachineId): array {
+        [$status, $rows] = $http('manager', 'GET', $api . 'equipment&farm=' . $farm);
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if ((int) ($row['id'] ?? 0) === $ledgerMachineId) return [$row];
+        }
+        return [null];
+    })();
+    [$overUseStatus, $overUse] = $http('manager', 'POST', $api . 'fuel-records&farm=' . $farm, [
+        'fuel_stock_id' => $ledgerFuelId, 'record_type' => 'use', 'quantity' => 500, 'equipment_id' => $ledgerMachineId,
+    ], $write);
+    [$overCapacityStatus, $overCapacity] = $http('manager', 'POST', $api . 'fuel-records&farm=' . $farm, [
+        'fuel_stock_id' => $ledgerFuelId, 'record_type' => 'delivery', 'quantity' => 100,
+    ], $write);
+    [$ledgerListStatus, $ledgerList] = $http('manager', 'GET', $api . 'fuel-records&farm=' . $farm . '&equipment=' . $ledgerMachineId);
+    $check(
+        'fuel records add and subtract stock, link machines, update meters and reject over-use or over-capacity',
+        $ledgerMachineStatus === 201 && $ledgerFuelStatus === 201 && $deliveryStatus === 201 && $deliveryId > 0
+            && (float) ($delivery['total_cost'] ?? 0) === 60.0
+            && $useStatus === 201 && $useId > 0 && (float) ($useRecord['total_cost'] ?? 0) === 20.0
+            && $ledgerStockQty === 70.0
+            && is_array($ledgerMachineAfterFuel) && (float) ($ledgerMachineAfterFuel['meter_reading'] ?? 0) === 1300.0
+            && $overUseStatus === 400 && $overCapacityStatus === 400
+            && $ledgerListStatus === 200 && is_array($ledgerList) && count($ledgerList) === 1,
+        "machine {$ledgerMachineStatus}, fuel {$ledgerFuelStatus} {$rawLedgerFuel}, delivery {$deliveryStatus} {$rawDelivery}, use {$useStatus} {$rawUse}, stock " . json_encode($ledgerStockQty) . ', machine ' . json_encode($ledgerMachineAfterFuel, JSON_UNESCAPED_SLASHES) . ', list ' . json_encode($ledgerList, JSON_UNESCAPED_SLASHES) . ", overuse {$overUseStatus}, overcapacity {$overCapacityStatus}, list {$ledgerListStatus}",
+    );
+
+    [$meterStatus, $meterResult, $rawMeter] = $http('manager', 'POST', $api . 'equipment-meter&farm=' . $farm, [
+        'equipment_id' => $ledgerMachineId, 'meter_reading' => 1310, 'event_on' => '2026-12-03', 'notes' => 'Quick check',
+    ], $write);
+    [$meterLowerStatus, $meterLower] = $http('manager', 'POST', $api . 'equipment-meter&farm=' . $farm, [
+        'equipment_id' => $ledgerMachineId, 'meter_reading' => 900,
+    ], $write);
+    [$meterHistoryStatus, $meterHistory] = $http('manager', 'GET', $api . 'equipment-meter&farm=' . $farm . '&equipment=' . $ledgerMachineId);
+    $meterActions = array_map(static fn (array $row): string => (string) ($row['action'] ?? ''), is_array($meterHistory) ? $meterHistory : []);
+    $check(
+        'quick meter readings update the machine and add meter history, and reject a lower reading',
+        $meterStatus === 201 && (float) ($meterResult['equipment']['meter_reading'] ?? 0) === 1310.0
+            && ($meterResult['history']['action'] ?? '') === 'meter'
+            && $meterLowerStatus === 400 && $meterHistoryStatus === 200
+            && in_array('meter', $meterActions, true),
+        "meter {$meterStatus} {$rawMeter}, lower {$meterLowerStatus}, history {$meterHistoryStatus} " . json_encode($meterActions),
+    );
+
+    [$alertsStatus, $alerts] = $http('manager', 'GET', $api . 'equipment-alerts&farm=' . $farm . '&today=' . gmdate('Y-m-d'));
+    $alertText = json_encode($alerts, JSON_UNESCAPED_SLASHES);
+    $check(
+        'equipment alerts include service, expiry and fuel warnings',
+        $alertsStatus === 200 && is_array($alerts)
+            && str_contains($alertText, $ledgerName) && str_contains($alertText, 'warranty')
+            && str_contains($alertText, 'registration') && str_contains($alertText, 'fuel'),
+        "alerts {$alertsStatus} " . substr($alertText, 0, 500),
+    );
+
+    $linkedRecordDate = '2026-12-04';
+    [$linkedRecordStatus, $linkedRecord, $rawLinkedRecord] = $http('manager', 'POST', $api . 'records&farm=' . $farm, [
+        'feature_id' => $areaId, 'kind' => 'other', 'record_date' => $linkedRecordDate, 'note' => 'Ledger work',
+        'equipment_id' => $ledgerMachineId, 'operator' => 'Sam', 'hours_used' => 2.5,
+    ], $write);
+    [$linkedRecordPatchStatus, $linkedRecordPatched] = $http('manager', 'PATCH', $api . 'records&farm=' . $farm . '&id=' . (int) ($linkedRecord['id'] ?? 0), [
+        'operator' => 'Alex', 'hours_used' => 3.5, 'base_version' => (int) ($linkedRecord['version'] ?? 0),
+    ], $write);
+    [$badRecordStatus] = $http('manager', 'POST', $api . 'records&farm=' . $farm, [
+        'feature_id' => $areaId, 'kind' => 'other', 'record_date' => $linkedRecordDate, 'note' => 'Bad link', 'equipment_id' => 999999,
+    ], $write);
+    $check(
+        'area records link to equipment with operator and hours used, and reject a missing machine',
+        $linkedRecordStatus === 201 && (int) ($linkedRecord['equipment_id'] ?? 0) === $ledgerMachineId
+            && ($linkedRecord['operator'] ?? '') === 'Sam' && (float) ($linkedRecord['hours_used'] ?? 0) === 2.5
+            && $linkedRecordPatchStatus === 200 && ($linkedRecordPatched['operator'] ?? '') === 'Alex'
+            && (float) ($linkedRecordPatched['hours_used'] ?? 0) === 3.5 && $badRecordStatus === 400,
+        "create {$linkedRecordStatus} {$rawLinkedRecord}, patch {$linkedRecordPatchStatus}, bad {$badRecordStatus}",
+    );
+
+    [$reportStatus, $report, $rawReport] = $http('manager', 'GET', $api . 'equipment-report&farm=' . $farm . '&from=2026-01-01&to=2026-12-31');
+    $reportItem = null;
+    foreach (is_array($report['items'] ?? null) ? $report['items'] : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $ledgerMachineId) { $reportItem = $row; break; }
+    }
+    $check(
+        'equipment report totals service cost, fuel cost, record hours and cost per unit',
+        $reportStatus === 200 && is_array($reportItem)
+            && (float) ($reportItem['fuel_quantity'] ?? 0) === 10.0 && (float) ($reportItem['fuel_cost'] ?? 0) === 20.0
+            && (float) ($reportItem['hours_used'] ?? 0) === 3.5 && (float) ($reportItem['total_cost'] ?? 0) === 20.0
+            && (float) ($reportItem['usage_units'] ?? 0) === 3.5 && (float) ($reportItem['cost_per_unit'] ?? 0) === 5.71,
+        "report {$reportStatus} item " . json_encode($reportItem, JSON_UNESCAPED_SLASHES) . ' raw ' . substr($rawReport, 0, 300),
+    );
+
+    [$deleteUseStatus] = $http('manager', 'DELETE', $api . 'fuel-records&farm=' . $farm . '&id=' . $useId, null, $write);
+    [, $stockAfterDelete] = $http('manager', 'GET', $api . 'fuel-stock&farm=' . $farm);
+    $ledgerStockAfterDelete = null;
+    foreach (is_array($stockAfterDelete) ? $stockAfterDelete : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $ledgerFuelId) { $ledgerStockAfterDelete = (float) ($row['quantity'] ?? -1); break; }
+    }
+    $check(
+        'deleting a fuel use record puts the fuel back into stock',
+        $deleteUseStatus === 204 && $ledgerStockAfterDelete === 80.0,
+        "delete {$deleteUseStatus}, stock " . json_encode($ledgerStockAfterDelete),
+    );
+
+    $csvStatuses = [];
+    foreach (['equipment', 'equipment-service', 'fuel-stock', 'fuel-records', 'records'] as $csvType) {
+        [$status, , $rawCsv] = $http('manager', 'GET', $api . 'export&farm=' . $farm . '&type=' . $csvType);
+        $csvStatuses[$csvType] = [$status, str_contains((string) $rawCsv, $csvType === 'records' ? 'equipment_name' : ($csvType === 'equipment-service' ? 'equipment_name' : ($csvType === 'fuel-records' ? 'fuel_stock_name' : 'name')))];
+    }
+    [$importStatus, $importResult, $rawImport] = $http('manager', 'POST', $api . 'import&farm=' . $farm, [
+        'equipment' => [[
+            'name' => 'CSV machine ' . $suffix, 'equipment_type' => 'vehicle', 'registration_until' => '2027-06-01',
+        ]],
+        'equipment_service' => [[
+            'equipment_name' => 'CSV machine ' . $suffix, 'service_on' => '2026-11-01', 'description' => 'CSV service',
+            'parts_cost' => 12, 'labour_cost' => 8, 'next_due_on' => '2027-05-01',
+        ]],
+        'fuel_stock' => [[
+            'name' => 'CSV fuel ' . $suffix, 'fuel_type' => 'oil', 'quantity' => 40, 'unit' => 'L', 'capacity' => 200, 'low_level' => 10,
+        ]],
+    ], $write);
+    [, $equipmentAfterCsv] = $http('manager', 'GET', $api . 'equipment&farm=' . $farm);
+    $csvMachineFound = false;
+    foreach (is_array($equipmentAfterCsv) ? $equipmentAfterCsv : [] as $row) {
+        if (($row['name'] ?? '') === 'CSV machine ' . $suffix && ($row['registration_until'] ?? '') === '2027-06-01') { $csvMachineFound = true; break; }
+    }
+    $check(
+        'CSV export covers equipment, service, fuel stock, fuel records and linked records; CSV import adds equipment, service and fuel stock',
+        $csvStatuses === [
+            'equipment' => [200, true], 'equipment-service' => [200, true], 'fuel-stock' => [200, true],
+            'fuel-records' => [200, true], 'records' => [200, true],
+        ]
+            && $importStatus === 200 && (int) ($importResult['equipment'] ?? 0) === 1
+            && (int) ($importResult['equipment_service'] ?? 0) === 1 && (int) ($importResult['fuel_stock'] ?? 0) === 1
+            && ($importResult['errors'] ?? null) === [] && $csvMachineFound,
+        'csv ' . json_encode($csvStatuses) . ", import {$importStatus} {$rawImport}",
+    );
+
     /* --------------------------- equipment cascade delete ------------------- */
     [$cascadeStatus, $cascadeEquipment, $rawCascade] = $http('manager', 'POST', $api . 'equipment&farm=' . $farm, [
         'name' => 'Cascade machine ' . $suffix, 'equipment_type' => 'other',

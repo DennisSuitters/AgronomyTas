@@ -5,6 +5,7 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 ## Unreleased
 
 ### Added
+- Equipment and fuel follow-up: fuel in/out ledger linked to stock, machines and areas; quick meter readings with meter history; service, warranty, insurance, registration, low fuel and over-capacity alerts in the page, Worklist and daily digest; equipment cost and usage report; area record links to machine, operator and hours used; offline queue support for equipment, service, history, fuel stock, fuel records and meter readings; and CSV import and export for equipment, service records, fuel stock and fuel records.
 - Sensor monitoring API with device and sensor registration, single and batch JSON readings, reading history, alert thresholds, open and resolved alerts, idempotency keys and API token access.
 - Sensors page with latest values, units and open alerts, plus sensor tables in backup export and restore.
 - Monitoring sections link to pest and area records and to soil tests and soil inputs, with section selectors in the record and soil forms and `?resource=records&section=ID` filtering.

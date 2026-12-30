@@ -18,6 +18,7 @@ final class FarmApi
         'harvest-report' => 'reports',
         'rain-report' => 'reports',
         'issue-report' => 'reports',
+        'equipment-report' => 'reports',
         'export' => 'reports',
         'import' => 'reports',
         'geojson' => 'reports',
@@ -87,7 +88,7 @@ final class FarmApi
                 }
                 $tokenResources = [
                     'features', 'livestock', 'records', 'animal-records', 'reminders', 'photos',
-                    'rainfall', 'animal-movements', 'treatment-rules', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock',
+                    'rainfall', 'animal-movements', 'treatment-rules', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock', 'fuel-records', 'equipment-meter',
                     'garden-plantings', 'garden-harvests', 'irrigation-zones', 'plant-types', 'plant-groups',
                     'area-sections', 'soil-tests', 'soil-applications',
                     'sensors', 'sensor-readings', 'sensor-thresholds', 'sensor-alerts',
@@ -99,6 +100,8 @@ final class FarmApi
                     $tokenResources[] = 'harvest-report';
                     $tokenResources[] = 'rain-report';
                     $tokenResources[] = 'issue-report';
+                    $tokenResources[] = 'equipment-report';
+                    $tokenResources[] = 'equipment-alerts';
                     $tokenResources[] = 'soil-summary';
                 }
                 if (!in_array($resource, $tokenResources, true)) {
@@ -197,7 +200,7 @@ final class FarmApi
             if ($this->shareMode && in_array($resource, [
                 'auth-log', 'share', 'history', 'history-actors', 'backup', 'export', 'import',
                 'geojson', 'geojson-undo', 'trash', 'sessions', 'calendar',
-                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock', 'sensors', 'sensor-readings', 'sensor-thresholds', 'sensor-alerts', 'soil-tests', 'soil-applications', 'soil-summary', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
+                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock', 'fuel-records', 'equipment-meter', 'equipment-report', 'equipment-alerts', 'sensors', 'sensor-readings', 'sensor-thresholds', 'sensor-alerts', 'soil-tests', 'soil-applications', 'soil-summary', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
                 'weather', 'weather-settings', 'weather-test', 'weather-location-search',
             ], true)) {
                 $this->fail(403, 'This link is read-only.', 'forbidden_role');
@@ -412,6 +415,22 @@ final class FarmApi
 
                 case 'fuel-stock':
                     $this->handleFuelStock($method, $id);
+                    return;
+
+                case 'fuel-records':
+                    $this->handleFuelRecords($method, $id);
+                    return;
+
+                case 'equipment-meter':
+                    $this->handleEquipmentMeter($method, $id);
+                    return;
+
+                case 'equipment-alerts':
+                    $this->handleEquipmentAlerts($method);
+                    return;
+
+                case 'equipment-report':
+                    $this->handleEquipmentReport($method);
                     return;
 
                 case 'sensors':
@@ -2039,6 +2058,62 @@ final class FarmApi
             $this->store->deleteFuelStock($id); $this->noContent(); return;
         }
         $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleFuelRecords(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $equipment = isset($_GET['equipment']) && $_GET['equipment'] !== '' ? (int) $_GET['equipment'] : null;
+            $stock = isset($_GET['fuel_stock']) && $_GET['fuel_stock'] !== '' ? (int) $_GET['fuel_stock'] : null;
+            $from = isset($_GET['from']) && trim((string) $_GET['from']) !== '' ? trim((string) $_GET['from']) : null;
+            $to = isset($_GET['to']) && trim((string) $_GET['to']) !== '' ? trim((string) $_GET['to']) : null;
+            $this->respond($this->store->fuelRecords($equipment, $stock, $from, $to));
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->createFuelRecord($this->body()), 201);
+            return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) $this->fail(400, 'Fuel record id is required.');
+            $this->store->deleteFuelRecord($id);
+            $this->noContent();
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleEquipmentMeter(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $equipment = isset($_GET['equipment']) && $_GET['equipment'] !== '' ? (int) $_GET['equipment'] : null;
+            $this->respond($this->store->equipmentMeterHistory($equipment));
+            return;
+        }
+        if ($method === 'POST') {
+            $this->respond($this->store->recordEquipmentMeter($this->body()), 201);
+            return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleEquipmentAlerts(string $method): void
+    {
+        if ($method !== 'GET') {
+            $this->fail(405, 'That method is not allowed.');
+        }
+        $today = isset($_GET['today']) && trim((string) $_GET['today']) !== '' ? trim((string) $_GET['today']) : null;
+        $this->respond($this->store->equipmentAlerts($today));
+    }
+
+    private function handleEquipmentReport(string $method): void
+    {
+        if ($method !== 'GET') {
+            $this->fail(405, 'That method is not allowed.');
+        }
+        $from = isset($_GET['from']) && trim((string) $_GET['from']) !== '' ? trim((string) $_GET['from']) : null;
+        $to = isset($_GET['to']) && trim((string) $_GET['to']) !== '' ? trim((string) $_GET['to']) : null;
+        $this->respond($this->store->equipmentReport($from, $to));
     }
 
     private function sensorQueryText(string $key): ?string
