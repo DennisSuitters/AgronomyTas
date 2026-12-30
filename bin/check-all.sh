@@ -35,6 +35,7 @@ PHP_CHECKS=(
   gate-pest-followups-store-check
   soil-sections-store-check
   soil-api-check
+  equipment-api-check
   followups-api-check
   access-check
   auth-hardening-check
@@ -94,6 +95,7 @@ BROWSER_PAGES=(
   shape-followups.html
   shape-layout.html
   soil-offline.html
+  equipment.html
   soil-sections.html
   ten-followups.html
   toasts.html

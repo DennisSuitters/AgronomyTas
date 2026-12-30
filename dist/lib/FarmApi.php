@@ -87,7 +87,7 @@ final class FarmApi
                 }
                 $tokenResources = [
                     'features', 'livestock', 'records', 'animal-records', 'reminders', 'photos',
-                    'rainfall', 'animal-movements', 'treatment-rules', 'chemicals', 'feed-stock',
+                    'rainfall', 'animal-movements', 'treatment-rules', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock',
                     'garden-plantings', 'garden-harvests', 'irrigation-zones', 'plant-types', 'plant-groups',
                     'area-sections', 'soil-tests', 'soil-applications',
                 ];
@@ -196,7 +196,7 @@ final class FarmApi
             if ($this->shareMode && in_array($resource, [
                 'auth-log', 'share', 'history', 'history-actors', 'backup', 'export', 'import',
                 'geojson', 'geojson-undo', 'trash', 'sessions', 'calendar',
-                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'feed-stock', 'soil-tests', 'soil-applications', 'soil-summary', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
+                'api-tokens', 'webhooks', 'notifications', 'chemicals', 'feed-stock', 'equipment', 'equipment-service', 'equipment-history', 'fuel-stock', 'soil-tests', 'soil-applications', 'soil-summary', 'medicine-report', 'harvest-report', 'rain-report', 'issue-report',
                 'weather', 'weather-settings', 'weather-test', 'weather-location-search',
             ], true)) {
                 $this->fail(403, 'This link is read-only.', 'forbidden_role');
@@ -395,6 +395,22 @@ final class FarmApi
 
                 case 'feed-stock':
                     $this->handleFeedStock($method, $id);
+                    return;
+
+                case 'equipment':
+                    $this->handleEquipment($method, $id);
+                    return;
+
+                case 'equipment-service':
+                    $this->handleEquipmentService($method, $id);
+                    return;
+
+                case 'equipment-history':
+                    $this->handleEquipmentHistory($method, $id);
+                    return;
+
+                case 'fuel-stock':
+                    $this->handleFuelStock($method, $id);
                     return;
 
                 case 'animal-movements':
@@ -1941,6 +1957,69 @@ final class FarmApi
             $this->store->deleteFeedStock($id);
             $this->noContent();
             return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+
+    private function handleEquipment(string $method, int $id): void
+    {
+        if ($method === 'GET') { $this->respond($this->store->equipment()); return; }
+        if ($method === 'POST') { $this->respond($this->store->createEquipment($this->body()), 201); return; }
+        if ($method === 'PATCH') {
+            if ($id <= 0) $this->fail(400, 'Equipment id is required.');
+            $this->respond($this->store->updateEquipment($id, $this->body())); return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) $this->fail(400, 'Equipment id is required.');
+            $this->store->deleteEquipment($id); $this->noContent(); return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleEquipmentService(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $equipment = isset($_GET['equipment']) && $_GET['equipment'] !== '' ? (int) $_GET['equipment'] : null;
+            $this->respond($this->store->equipmentService($equipment)); return;
+        }
+        if ($method === 'POST') { $this->respond($this->store->createEquipmentService($this->body()), 201); return; }
+        if ($method === 'PATCH') {
+            if ($id <= 0) $this->fail(400, 'Service record id is required.');
+            $this->respond($this->store->updateEquipmentService($id, $this->body())); return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) $this->fail(400, 'Service record id is required.');
+            $this->store->deleteEquipmentService($id); $this->noContent(); return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleEquipmentHistory(string $method, int $id): void
+    {
+        if ($method === 'GET') {
+            $equipment = isset($_GET['equipment']) && $_GET['equipment'] !== '' ? (int) $_GET['equipment'] : null;
+            $this->respond($this->store->equipmentHistory($equipment)); return;
+        }
+        if ($method === 'POST') { $this->respond($this->store->createEquipmentHistory($this->body()), 201); return; }
+        if ($method === 'DELETE') {
+            if ($id <= 0) $this->fail(400, 'History entry id is required.');
+            $this->store->deleteEquipmentHistory($id); $this->noContent(); return;
+        }
+        $this->fail(405, 'That method is not allowed.');
+    }
+
+    private function handleFuelStock(string $method, int $id): void
+    {
+        if ($method === 'GET') { $this->respond($this->store->fuelStock()); return; }
+        if ($method === 'POST') { $this->respond($this->store->createFuelStock($this->body()), 201); return; }
+        if ($method === 'PATCH') {
+            if ($id <= 0) $this->fail(400, 'Fuel stock id is required.');
+            $this->respond($this->store->updateFuelStock($id, $this->body())); return;
+        }
+        if ($method === 'DELETE') {
+            if ($id <= 0) $this->fail(400, 'Fuel stock id is required.');
+            $this->store->deleteFuelStock($id); $this->noContent(); return;
         }
         $this->fail(405, 'That method is not allowed.');
     }

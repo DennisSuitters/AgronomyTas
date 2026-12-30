@@ -615,9 +615,31 @@ export function createFarmEditor(mount, options = {}) {
   const appVersion = String(options.version || data.version || '').trim();
   const farmName = options.farmName || data.farmName || 'Briar Ridge Farm';
   const storageKey = options.storageKey || data.storageKey || 'farm-editor-theme';
+  const EQUIPMENT_TYPE_OPTIONS = [
+    ['tractor', 'Tractor'], ['implement', 'Implement'], ['irrigator', 'Irrigator'], ['harvester', 'Harvester'],
+    ['sprayer', 'Sprayer'], ['vehicle', 'Vehicle / ute'], ['atv', 'ATV / quad'], ['trailer', 'Trailer'],
+    ['seeder', 'Seeder / planter'], ['baler', 'Baler'], ['mower', 'Mower'], ['other', 'Other'],
+  ];
+  const EQUIPMENT_STATUS_OPTIONS = [
+    ['active', 'Active'], ['maintenance', 'In maintenance'], ['out_of_service', 'Out of service'],
+    ['sold', 'Sold'], ['retired', 'Retired'],
+  ];
+  const EQUIPMENT_OWNERSHIP_OPTIONS = [['owned', 'Owned'], ['leased', 'Leased'], ['hired', 'Hired']];
+  const EQUIPMENT_FUEL_OPTIONS = [
+    ['diesel', 'Diesel'], ['petrol', 'Petrol'], ['adblue', 'AdBlue'], ['lpg', 'LPG'],
+    ['electric', 'Electric'], ['manual', 'Manual / none'], ['none', 'Not applicable'], ['other', 'Other'],
+  ];
+  const EQUIPMENT_SERVICE_TYPE_OPTIONS = [
+    ['service', 'Service'], ['repair', 'Repair'], ['inspection', 'Inspection'], ['fuel', 'Fuel'], ['other', 'Other'],
+  ];
+  const EQUIPMENT_HISTORY_ACTION_OPTIONS = [
+    ['note', 'Note'], ['use', 'Use / job'], ['fuel', 'Fuel'], ['move', 'Move'], ['inspection', 'Inspection'], ['other', 'Other'],
+  ];
+  const FUEL_STOCK_TYPES = [['diesel', 'Diesel'], ['petrol', 'Petrol'], ['adblue', 'AdBlue'], ['oil', 'Oil / lubricant'], ['lpg', 'LPG'], ['other', 'Other']];
+
   const pageViewRaw = String(options.page || data.page || '').trim();
   const normalisedPageView = pageViewRaw === 'plant-settings' ? 'plants' : pageViewRaw;
-  const pageView = ['preferences', 'reports', 'rainfall', 'photos', 'chemical-stock', 'feed-stock', 'soil', 'plants'].includes(normalisedPageView) ? normalisedPageView : '';
+  const pageView = ['preferences', 'reports', 'rainfall', 'photos', 'chemical-stock', 'feed-stock', 'equipment', 'soil', 'plants'].includes(normalisedPageView) ? normalisedPageView : '';
   const query = new URLSearchParams(window.location.search);
   const initialShareToken = String(query.get('share') || '').trim();
   const lockedReadOnly = options.readOnly === true
@@ -861,6 +883,12 @@ export function createFarmEditor(mount, options = {}) {
     treatmentRules: [],
     chemicals: [],
     feedStock: [],
+    equipment: [],
+    equipmentService: [],
+    equipmentHistory: [],
+    fuelStock: [],
+    selectedEquipmentId: null,
+    equipmentPlacing: null,
     chemicalEditId: 0,
     feedEditId: 0,
     rainfall: [],
@@ -1189,6 +1217,7 @@ export function createFarmEditor(mount, options = {}) {
               <a class="fe-mini" data-el="photos-link" href="photos" hidden>Photos</a>
               <a class="fe-mini" data-el="chemicals-link" href="chemical-stock" hidden>Chemical stock</a>
               <a class="fe-mini" data-el="feed-link" href="feed-stock" hidden>Feed stock</a>
+              <a class="fe-mini" href="equipment">Equipment</a>
               <a class="fe-mini" data-el="reports-link" href="reports" hidden>Reports</a>
               <a class="fe-mini" data-el="rainfall-link" href="rainfall" hidden>Rainfall</a>
             </span>
@@ -1657,6 +1686,10 @@ export function createFarmEditor(mount, options = {}) {
       ${soilTestDialogHtml()}
       ${soilApplicationDialogHtml()}
       ${soilImportDialogHtml()}
+      ${equipmentDialogHtml()}
+      ${equipmentServiceDialogHtml()}
+      ${equipmentHistoryDialogHtml()}
+      ${fuelDialogHtml()}
       ${rainfallDialogHtml()}
       ${reminderDialogHtml()}
       ${plantDialogHtml()}
@@ -1694,7 +1727,7 @@ export function createFarmEditor(mount, options = {}) {
       pagePanel.hidden = false;
       pagePanel.setAttribute('aria-label', {
         preferences: 'Farm tools panel', reports: 'Report tools', rainfall: 'Rainfall entries', photos: 'Farm photos',
-        'chemical-stock': 'Chemical stock', 'feed-stock': 'Feed stock', soil: 'Soil and nutrition', plants: 'Plants page',
+        'chemical-stock': 'Chemical stock', 'feed-stock': 'Feed stock', equipment: 'Equipment and fuel', soil: 'Soil and nutrition', plants: 'Plants page',
       }[pageView]);
       pageWrap.appendChild(pagePanel);
     }
@@ -2378,6 +2411,7 @@ export function createFarmEditor(mount, options = {}) {
     state.areaSections = [];
     state.selectedSectionId = null;
     state.sectionPlacing = null;
+    state.equipmentPlacing = null;
     state.soilTests = [];
     state.soilApplications = [];
     state.soilSummary = { balances: [], yield_inputs: [] };
@@ -3110,6 +3144,10 @@ export function createFarmEditor(mount, options = {}) {
       withholdings: state.withholdings,
       chemicals: state.chemicals,
       feedStock: state.feedStock,
+      equipment: state.equipment,
+      equipmentService: state.equipmentService,
+      equipmentHistory: state.equipmentHistory,
+      fuelStock: state.fuelStock,
       areaSections: state.areaSections,
       soilTests: state.soilTests,
       soilApplications: state.soilApplications,
@@ -6101,6 +6139,10 @@ export function createFarmEditor(mount, options = {}) {
     engine.setState({
       features: pestIds ? state.features.filter((feature) => pestIds.has(Number(feature.id))) : state.features,
       areaSections: state.areaSections || [],
+      equipment: state.equipment || [],
+      selectedEquipmentId: state.selectedEquipmentId,
+      equipmentEditable: canManageEquipment(),
+      equipmentPlacing: Boolean(state.equipmentPlacing),
       soilTests: state.soilTests || [],
       selectedSectionId: state.selectedSectionId,
       sectionPlacing: state.sectionPlacing ? { ...state.sectionPlacing } : null,
@@ -6390,6 +6432,18 @@ export function createFarmEditor(mount, options = {}) {
       },
       onSelectSection(id) {
         selectMonitoringSection(id);
+      },
+      onPlaceEquipment(latLng) {
+        if (!canManageEquipment()) return;
+        void placeEquipmentAt(latLng);
+      },
+      onSelectEquipment(id) {
+        state.selectedEquipmentId = Number(id) || null;
+        syncMap();
+      },
+      onEquipmentGeometry(id, geometry) {
+        if (!canManageEquipment()) return;
+        void updateEquipmentGeometry(Number(id), geometry);
       },
       onSectionGeometry(id, geometry, source) {
         if (!state.permissions.edit || state.readOnly) return;
@@ -6883,7 +6937,7 @@ export function createFarmEditor(mount, options = {}) {
         syncResult = await flushOfflineQueue({ silent: true });
       }
       if (sequence !== loadSequence || state.farmId !== farmId) return;
-      const [features, animalsResult, reminders, storage, recordsResult, openIssuesResult, pestNamesResult, withholdingsResult,       chemicalsResult, animalRecordsResult, photosResult, treatmentRules, rainfallResult, plantingsResult, harvestsResult, zonesResult, locksResult, plantTypesResult, plantGroupsResult, plantChangesResult, sectionsResult, soilTestsResult, soilAppsResult] = await Promise.all([
+      const [features, animalsResult, reminders, storage, recordsResult, openIssuesResult, pestNamesResult, withholdingsResult,       chemicalsResult, animalRecordsResult, photosResult, treatmentRules, rainfallResult, plantingsResult, harvestsResult, zonesResult, locksResult, plantTypesResult, plantGroupsResult, plantChangesResult, sectionsResult, soilTestsResult, soilAppsResult, equipmentResult] = await Promise.all([
         request('features'),
         request('livestock', { params: { page: 1, per_page: ANIMAL_PAGE_SIZE } }),
         request('reminders').catch(() => []),
@@ -6907,6 +6961,7 @@ export function createFarmEditor(mount, options = {}) {
         request('area-sections').catch(() => []),
         request('soil-tests').catch(() => []),
         request('soil-applications').catch(() => []),
+        request('equipment').catch(() => []),
       ]);
       if (sequence !== loadSequence || state.farmId !== farmId) return;
       const animalsPage = pagedList(animalsResult, ANIMAL_PAGE_SIZE);
@@ -6930,6 +6985,7 @@ export function createFarmEditor(mount, options = {}) {
       state.pestNames = Array.isArray(pestNamesResult) ? pestNamesResult : listOf(pestNamesResult);
       state.withholdings = Array.isArray(withholdingsResult) ? withholdingsResult : listOf(withholdingsResult);
       state.chemicals = Array.isArray(chemicalsResult) ? chemicalsResult : listOf(chemicalsResult);
+      state.equipment = Array.isArray(equipmentResult) ? equipmentResult : listOf(equipmentResult);
       state.areaSections = Array.isArray(sectionsResult) ? sectionsResult : listOf(sectionsResult);
       state.soilTests = Array.isArray(soilTestsResult) ? soilTestsResult : listOf(soilTestsResult);
       state.soilApplications = Array.isArray(soilAppsResult) ? soilAppsResult : listOf(soilAppsResult);
@@ -6968,6 +7024,7 @@ export function createFarmEditor(mount, options = {}) {
       const deepItem = applyInitialUrlItem();
       const restoredDrafts = applyShapeDrafts();
       renderAll();
+      applyPendingEquipmentPlacement();
       if (pageView) loadPageViewData();
       void refreshWeatherForFarm();
       focusInitialUrlGate(deepItem);
@@ -7042,6 +7099,10 @@ export function createFarmEditor(mount, options = {}) {
         state.withholdings = Array.isArray(cached.withholdings) ? cached.withholdings : [];
         state.chemicals = Array.isArray(cached.chemicals) ? cached.chemicals : [];
         state.feedStock = Array.isArray(cached.feedStock) ? cached.feedStock : [];
+        state.equipment = Array.isArray(cached.equipment) ? cached.equipment : [];
+        state.equipmentService = Array.isArray(cached.equipmentService) ? cached.equipmentService : [];
+        state.equipmentHistory = Array.isArray(cached.equipmentHistory) ? cached.equipmentHistory : [];
+        state.fuelStock = Array.isArray(cached.fuelStock) ? cached.fuelStock : [];
         state.areaSections = Array.isArray(cached.areaSections) ? cached.areaSections : [];
         state.soilTests = Array.isArray(cached.soilTests) ? cached.soilTests : [];
         state.soilApplications = Array.isArray(cached.soilApplications) ? cached.soilApplications : [];
@@ -10982,6 +11043,634 @@ export function createFarmEditor(mount, options = {}) {
     return value === null || value === undefined || value === '' ? '—' : `${escapeHtml(String(value))}${suffix}`;
   }
 
+  function equipmentOptionList(options, selected) {
+    return options.map(([value, label]) => `<option value="${value}"${String(selected ?? '') === value ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
+  }
+  function equipmentTypeLabel(value) {
+    return (EQUIPMENT_TYPE_OPTIONS.find(([key]) => key === value) || ['other', 'Other'])[1];
+  }
+  function equipmentStatusLabel(value) {
+    return (EQUIPMENT_STATUS_OPTIONS.find(([key]) => key === value) || ['active', 'Active'])[1];
+  }
+  function fuelTypeLabel(value) {
+    return (EQUIPMENT_FUEL_OPTIONS.find(([key]) => key === value) || [value || 'other', value || 'Other'])[1];
+  }
+  function fuelStockTypeLabel(value) {
+    return (FUEL_STOCK_TYPES.find(([key]) => key === value) || [value || 'other', value || 'Other'])[1];
+  }
+  function equipmentAreaOptionsHtml(selected) {
+    const id = Number(selected) || 0;
+    const rows = (state.features || []).filter((feature) => feature.geometry_type !== 'line')
+      .map((feature) => `<option value="${feature.id}"${Number(feature.id) === id ? ' selected' : ''}>${escapeHtml(feature.name || 'Area')}</option>`).join('');
+    return `<option value="">No area</option>${rows}`;
+  }
+
+  function equipmentPageHtml() {
+    return `<section class="fe-layer-box" data-equipment-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Equipment inventory</h2><small data-equipment-count></small></div>
+        <button type="button" class="fe-btn fe-small fe-primary" data-open-equipment-form aria-label="Add equipment">Add equipment</button>
+      </div>
+      <p class="fe-block-hint">Keep brand, model, meter, service history and map size and rotation in one place. Use Map to place a machine on the farm map.</p>
+      <div data-equipment-list class="fe-rules-list"></div>
+    </section>
+    <section class="fe-layer-box" data-fuel-stock-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Fuel stock</h2><small data-fuel-count></small></div>
+        <button type="button" class="fe-btn fe-small fe-primary" data-open-fuel-form aria-label="Add fuel stock">Add fuel</button>
+      </div>
+      <div data-fuel-list class="fe-rules-list"></div>
+    </section>`;
+  }
+
+  function equipmentDialogHtml() {
+    return `<dialog class="fe-dialog fe-equipment-dialog" data-el="equipment-dialog" aria-labelledby="equipment-dialog-title">
+      <div class="fe-dialog-card">
+        <h2 id="equipment-dialog-title" data-equipment-dialog-title>Add equipment</h2>
+        <form class="fe-mini-form" data-form="equipment">
+          <input type="hidden" name="id" value="">
+          <div class="fe-form-row">
+            <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Green tractor"></label>
+            <label class="fe-field">Type <select name="equipment_type">${equipmentOptionList(EQUIPMENT_TYPE_OPTIONS, 'tractor')}</select></label>
+            <label class="fe-field">Brand <input name="brand" maxlength="80" placeholder="e.g. John Deere"></label>
+            <label class="fe-field">Model number <input name="model" maxlength="80" placeholder="e.g. 6120M"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Serial number <input name="serial_number" maxlength="80" placeholder="Optional"></label>
+            <label class="fe-field">Registration <input name="registration" maxlength="40" placeholder="Optional"></label>
+            <label class="fe-field">Year <input name="year" type="number" min="1900" max="2200" step="1" inputmode="numeric" placeholder="Optional"></label>
+            <label class="fe-field">Status <select name="status">${equipmentOptionList(EQUIPMENT_STATUS_OPTIONS, 'active')}</select></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Ownership <select name="ownership">${equipmentOptionList(EQUIPMENT_OWNERSHIP_OPTIONS, 'owned')}</select></label>
+            <label class="fe-field">Meter unit <select name="meter_type"><option value="hours">Hours</option><option value="km">Kilometres</option></select></label>
+            <label class="fe-field">Meter reading <input name="meter_reading" type="number" min="0" step="0.1" inputmode="decimal" placeholder="e.g. 1250"></label>
+            <label class="fe-field">Fuel type <select name="fuel_type">${equipmentOptionList(EQUIPMENT_FUEL_OPTIONS, 'diesel')}</select></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Tank capacity <input name="tank_capacity" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Litres"></label>
+            <label class="fe-field">Assigned area <select name="assigned_area_id">${equipmentAreaOptionsHtml('')}</select></label>
+            <label class="fe-field">Service interval hours <input name="service_interval_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="e.g. 500"></label>
+            <label class="fe-field">Service interval days <input name="service_interval_days" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 365"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Last service date <input name="last_service_on" type="date"></label>
+            <label class="fe-field">Last service hours <input name="last_service_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Next service due date <input name="next_service_on" type="date"></label>
+            <label class="fe-field">Next service due hours <input name="next_service_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional"></label>
+          </div>
+          <div class="fe-block-head"><h3>Map size, rotation and place</h3></div>
+          <p class="fe-block-hint">Width and height are in metres. Rotation is degrees from east. Negative turns left. You can also drag the icon on the map.</p>
+          <div class="fe-form-row">
+            <label class="fe-field">Width (m) <input name="width_m" type="number" min="0.5" max="500" step="0.1" inputmode="decimal" value="6"></label>
+            <label class="fe-field">Height (m) <input name="height_m" type="number" min="0.5" max="500" step="0.1" inputmode="decimal" value="3"></label>
+            <label class="fe-field">Rotation (deg) <input name="rotation_deg" type="number" min="-180" max="180" step="1" inputmode="decimal" value="0"></label>
+            <label class="fe-field">Latitude <input name="lat" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Longitude <input name="lng" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Purchase date <input name="purchase_on" type="date"></label>
+            <label class="fe-field">Purchase price <input name="purchase_price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Warranty until <input name="warranty_until" type="date"></label>
+            <label class="fe-field">Insurance policy <input name="insurance_policy" maxlength="80" placeholder="Optional"></label>
+            <label class="fe-field">Insurance until <input name="insurance_until" type="date"></label>
+          </div>
+          <label class="fe-field">Notes <textarea name="notes" maxlength="500" rows="2" placeholder="Optional notes"></textarea></label>
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-equipment>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">Add equipment</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
+  function equipmentServiceDialogHtml() {
+    return `<dialog class="fe-dialog" data-el="equipment-service-dialog" aria-labelledby="equipment-service-title">
+      <div class="fe-dialog-card">
+        <h2 id="equipment-service-title" data-equipment-service-title>Add service record</h2>
+        <form class="fe-mini-form" data-form="equipment-service">
+          <input type="hidden" name="id" value="">
+          <input type="hidden" name="equipment_id" value="">
+          <div class="fe-form-row">
+            <label class="fe-field">Service date <input name="service_on" type="date" required></label>
+            <label class="fe-field">Type <select name="service_type">${equipmentOptionList(EQUIPMENT_SERVICE_TYPE_OPTIONS, 'service')}</select></label>
+            <label class="fe-field">Meter reading <input name="meter_reading" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Hours or km"></label>
+            <label class="fe-field">Mechanic / shop <input name="mechanic" maxlength="80" placeholder="Optional"></label>
+          </div>
+          <label class="fe-field">Description <input name="description" maxlength="300" placeholder="e.g. Engine oil and filters"></label>
+          <div class="fe-form-row">
+            <label class="fe-field">Parts cost <input name="parts_cost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Labour cost <input name="labour_cost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Next due hours <input name="next_due_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Next due date <input name="next_due_on" type="date"></label>
+          </div>
+          <label class="fe-field">Notes <input name="notes" maxlength="500" placeholder="Optional"></label>
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-equipment-service>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">Add service</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
+  function equipmentHistoryDialogHtml() {
+    return `<dialog class="fe-dialog" data-el="equipment-history-dialog" aria-labelledby="equipment-history-title">
+      <div class="fe-dialog-card">
+        <h2 id="equipment-history-title" data-equipment-history-title>Add history entry</h2>
+        <form class="fe-mini-form" data-form="equipment-history">
+          <input type="hidden" name="equipment_id" value="">
+          <div class="fe-form-row">
+            <label class="fe-field">Date <input name="event_on" type="date" required></label>
+            <label class="fe-field">Action <select name="action">${equipmentOptionList(EQUIPMENT_HISTORY_ACTION_OPTIONS, 'note')}</select></label>
+            <label class="fe-field">Meter reading <input name="meter_reading" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional"></label>
+          </div>
+          <label class="fe-field">Notes <textarea name="notes" maxlength="500" rows="2" placeholder="e.g. Slashed north block"></textarea></label>
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-equipment-history>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">Add history</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
+  function fuelDialogHtml() {
+    return `<dialog class="fe-dialog" data-el="fuel-dialog" aria-labelledby="fuel-dialog-title">
+      <div class="fe-dialog-card">
+        <h2 id="fuel-dialog-title" data-fuel-dialog-title>Add fuel stock</h2>
+        <form class="fe-mini-form" data-form="fuel-stock">
+          <input type="hidden" name="id" value="">
+          <div class="fe-form-row">
+            <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Main diesel tank"></label>
+            <label class="fe-field">Fuel type <select name="fuel_type">${equipmentOptionList(FUEL_STOCK_TYPES, 'diesel')}</select></label>
+            <label class="fe-field">Quantity <input name="quantity" type="number" min="0" step="0.01" inputmode="decimal" required placeholder="0"></label>
+            <label class="fe-field">Unit <input name="unit" maxlength="20" value="L" placeholder="L"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Tank capacity <input name="capacity" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Low level warning <input name="low_level" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0 = off"></label>
+            <label class="fe-field">Supplier <input name="supplier" maxlength="120" placeholder="Optional"></label>
+            <label class="fe-field">Last delivery date <input name="last_delivery_on" type="date"></label>
+            <label class="fe-field">Price per unit <input name="unit_price" type="number" min="0" step="0.001" inputmode="decimal" placeholder="Optional"></label>
+          </div>
+          <label class="fe-field">Notes <input name="notes" maxlength="300" placeholder="Optional"></label>
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-fuel>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">Add fuel</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
+  function canManageEquipment() {
+    return Boolean(state.permissions.edit) && state.permissions.structure !== false && !state.readOnly;
+  }
+
+  async function refreshEquipmentHistory() {
+    try {
+      const rows = await request('equipment-history');
+      if (Array.isArray(rows)) state.equipmentHistory = rows;
+    } catch { /* keep the local list */ }
+  }
+
+  async function refreshEquipmentData() {
+    try {
+      const [equipmentRows, historyRows] = await Promise.all([request('equipment'), request('equipment-history')]);
+      if (Array.isArray(equipmentRows)) state.equipment = equipmentRows;
+      if (Array.isArray(historyRows)) state.equipmentHistory = historyRows;
+    } catch { /* keep the local lists */ }
+  }
+
+  function renderEquipmentPage(panel) {
+    const canEdit = canManageEquipment();
+    const canDelete = Boolean(state.permissions.delete) && !state.readOnly;
+    const addEquipment = panel.querySelector('[data-open-equipment-form]');
+    const addFuel = panel.querySelector('[data-open-fuel-form]');
+    if (addEquipment) addEquipment.hidden = !canEdit;
+    if (addFuel) addFuel.hidden = !canEdit;
+    const rows = Array.isArray(state.equipment) ? state.equipment.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))) : [];
+    const services = Array.isArray(state.equipmentService) ? state.equipmentService : [];
+    const history = Array.isArray(state.equipmentHistory) ? state.equipmentHistory : [];
+    const countNode = panel.querySelector('[data-equipment-count]');
+    if (countNode) countNode.textContent = `${rows.length} ${rows.length === 1 ? 'machine' : 'machines'}`;
+    const list = panel.querySelector('[data-equipment-list]');
+    if (list) {
+      const today = todayIso();
+      list.innerHTML = rows.length ? rows.map((item) => {
+        const id = Number(item.id);
+        const itemServices = services.filter((row) => Number(row.equipment_id) === id);
+        const itemHistory = history.filter((row) => Number(row.equipment_id) === id);
+        const meterUnit = item.meter_type === 'km' ? 'km' : 'h';
+        const dueParts = [];
+        if (item.next_service_on && String(item.next_service_on) <= today) dueParts.push(`date due ${escapeHtml(item.next_service_on)}`);
+        if (item.next_service_hours !== null && item.meter_reading !== null && Number(item.meter_reading) >= Number(item.next_service_hours)) dueParts.push('hours due');
+        const serviceBadge = dueParts.length ? `<span class="fe-badge fe-badge-warn">Service ${dueParts.join(' · ')}</span>` : '';
+        const meta = [
+          equipmentTypeLabel(item.equipment_type), item.brand, item.model,
+          item.year ? String(item.year) : '', item.registration, item.serial_number ? `S/N ${item.serial_number}` : '',
+        ].filter(Boolean).map(escapeHtml).join(' · ');
+        const details = [
+          `Status: ${equipmentStatusLabel(item.status)}`, `Ownership: ${escapeHtml((EQUIPMENT_OWNERSHIP_OPTIONS.find(([key]) => key === item.ownership) || ['owned', 'Owned'])[1])}`,
+          item.meter_reading !== null ? `Meter: ${escapeHtml(String(item.meter_reading))} ${meterUnit}` : '',
+          `Fuel: ${escapeHtml(fuelTypeLabel(item.fuel_type))}${item.tank_capacity !== null ? ` · tank ${escapeHtml(String(item.tank_capacity))} L` : ''}`,
+          item.service_interval_hours !== null ? `Service every ${escapeHtml(String(item.service_interval_hours))} h` : '',
+          item.service_interval_days !== null ? `Service every ${escapeHtml(String(item.service_interval_days))} days` : '',
+          item.last_service_on ? `Last service ${escapeHtml(item.last_service_on)}${item.last_service_hours !== null ? ` at ${escapeHtml(String(item.last_service_hours))} ${meterUnit}` : ''}` : '',
+          item.next_service_on ? `Next service date ${escapeHtml(item.next_service_on)}` : '',
+          item.next_service_hours !== null ? `Next service at ${escapeHtml(String(item.next_service_hours))} ${meterUnit}` : '',
+          item.assigned_area_id ? `Area: ${escapeHtml(featureById(Number(item.assigned_area_id))?.name || `Area ${item.assigned_area_id}`)}` : '',
+          item.lat !== null && item.lng !== null ? `Map: ${Number(item.lat).toFixed(5)}, ${Number(item.lng).toFixed(5)}` : 'Not placed on the map',
+          `Size: ${escapeHtml(String(item.width_m))} × ${escapeHtml(String(item.height_m))} m · rotation ${escapeHtml(String(item.rotation_deg))}°`,
+          item.purchase_on ? `Bought ${escapeHtml(item.purchase_on)}` : '',
+          item.purchase_price !== null ? `Price ${escapeHtml(String(item.purchase_price))}` : '',
+          item.warranty_until ? `Warranty to ${escapeHtml(item.warranty_until)}` : '',
+          item.insurance_policy ? `Insurance ${escapeHtml(item.insurance_policy)}` : '',
+          item.insurance_until ? `Insurance to ${escapeHtml(item.insurance_until)}` : '',
+        ].filter(Boolean);
+        const serviceRows = itemServices.length ? `<table class="fe-report-table"><thead><tr><th>Date</th><th>Type</th><th>Meter</th><th>Description</th><th>Cost</th><th>Next due</th><th></th></tr></thead><tbody>${itemServices.map((row) => {
+          const costValue = (Number(row.parts_cost) || 0) + (Number(row.labour_cost) || 0);
+          const nextDue = [row.next_due_on ? escapeHtml(row.next_due_on) : '', row.next_due_hours !== null ? `${escapeHtml(String(row.next_due_hours))} ${meterUnit}` : ''].filter(Boolean).join(' · ');
+          return `<tr><td>${escapeHtml(row.service_on)}</td><td>${escapeHtml(row.service_type)}</td><td>${row.meter_reading !== null ? `${escapeHtml(String(row.meter_reading))} ${meterUnit}` : ''}</td><td>${escapeHtml(row.description || row.notes || '')}${row.mechanic ? ` · ${escapeHtml(row.mechanic)}` : ''}</td><td>${costValue ? escapeHtml(costValue.toFixed(2)) : ''}</td><td>${nextDue}</td><td>${canEdit ? `<button type="button" class="fe-btn fe-small fe-ghost" data-edit-equipment-service="${row.id}" data-equipment-id="${row.equipment_id}">Edit</button>` : ''}${canDelete ? ` <button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment-service="${row.id}">Delete</button>` : ''}</td></tr>`;
+        }).join('')}</tbody></table>` : '<p class="fe-block-hint">No service records yet.</p>';
+        const historyRows = itemHistory.length ? `<ul class="fe-equipment-history">${itemHistory.map((row) => `<li><strong>${escapeHtml(row.event_on || humanTime(row.created_at))}</strong> · ${escapeHtml(row.action)}${row.meter_reading !== null ? ` · ${escapeHtml(String(row.meter_reading))} ${meterUnit}` : ''}${row.notes ? ` · ${escapeHtml(row.notes)}` : ''}${canDelete ? ` <button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment-history="${row.id}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="fe-block-hint">No history entries yet.</p>';
+        return `<div class="fe-rule-row fe-equipment-row" data-equipment-row="${id}">
+          <div class="fe-equipment-head">
+            <span><strong>${escapeHtml(item.name)}</strong> <span class="fe-badge">${escapeHtml(equipmentTypeLabel(item.equipment_type))}</span> ${serviceBadge}<br><small>${meta}</small></span>
+            ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-place-equipment="${id}">Place on map</button><button type="button" class="fe-btn fe-small fe-ghost" data-edit-equipment="${id}">Edit</button><button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-service="${id}">Add service</button><button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-history="${id}">Add history</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment="${id}">Delete</button>` : ''}</span>` : ''}
+          </div>
+          <p class="fe-equipment-detail">${details.join(' · ')}${item.notes ? ` · ${escapeHtml(item.notes)}` : ''}</p>
+          <details class="fe-equipment-details"><summary>Service history (${itemServices.length})</summary>${serviceRows}</details>
+          <details class="fe-equipment-details"><summary>History (${itemHistory.length})</summary>${historyRows}</details>
+        </div>`;
+      }).join('') : '<p class="fe-block-hint">No equipment yet. Add a tractor, implement, irrigator or other machine.</p>';
+    }
+    const fuels = Array.isArray(state.fuelStock) ? state.fuelStock : [];
+    const fuelCount = panel.querySelector('[data-fuel-count]');
+    if (fuelCount) fuelCount.textContent = `${fuels.length} ${fuels.length === 1 ? 'item' : 'items'}`;
+    const fuelList = panel.querySelector('[data-fuel-list]');
+    if (fuelList) {
+      fuelList.innerHTML = fuels.length ? fuels.map((row) => {
+        const low = Number(row.low_level) > 0 && Number(row.quantity) <= Number(row.low_level);
+        const unit = escapeHtml(row.unit || 'L');
+        const parts = [
+          `${escapeHtml(String(row.quantity))} ${unit}${row.capacity !== null ? ` of ${escapeHtml(String(row.capacity))} ${unit}` : ''}`,
+          row.supplier ? `Supplier ${escapeHtml(row.supplier)}` : '',
+          row.last_delivery_on ? `Last delivery ${escapeHtml(row.last_delivery_on)}` : '',
+          row.unit_price !== null ? `Price ${escapeHtml(String(row.unit_price))}` : '',
+          row.notes ? escapeHtml(row.notes) : '',
+        ].filter(Boolean);
+        return `<div class="fe-rule-row fe-fuel-row" data-fuel-row="${row.id}">
+          <span><strong>${escapeHtml(row.name)}</strong> <span class="fe-badge">${escapeHtml(fuelStockTypeLabel(row.fuel_type))}</span>${low ? ' <span class="fe-badge fe-badge-warn">Low stock</span>' : ''}<br><small>${parts.join(' · ')}</small></span>
+          ${canEdit ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-edit-fuel="${row.id}">Edit</button>${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-fuel="${row.id}">Delete</button>` : ''}</span>` : ''}
+        </div>`;
+      }).join('') : '<p class="fe-block-hint">No fuel stock yet. Add diesel, petrol, AdBlue, oil or LPG.</p>';
+    }
+  }
+
+  function setFormValues(form, values) {
+    for (const [name, value] of Object.entries(values)) {
+      const input = form.querySelector(`[name="${name}"]`);
+      if (input) input.value = value === null || value === undefined ? '' : String(value);
+    }
+  }
+
+  function openEquipmentDialog(id = 0) {
+    if (!canManageEquipment()) return;
+    const dialog = el['equipment-dialog'];
+    const form = dialog?.querySelector('form[data-form="equipment"]');
+    if (!form) return;
+    const item = id ? (state.equipment || []).find((row) => Number(row.id) === Number(id)) : null;
+    form.reset();
+    form.querySelector('select[name="equipment_type"]').innerHTML = equipmentOptionList(EQUIPMENT_TYPE_OPTIONS, item?.equipment_type || 'tractor');
+    form.querySelector('select[name="status"]').innerHTML = equipmentOptionList(EQUIPMENT_STATUS_OPTIONS, item?.status || 'active');
+    form.querySelector('select[name="ownership"]').innerHTML = equipmentOptionList(EQUIPMENT_OWNERSHIP_OPTIONS, item?.ownership || 'owned');
+    form.querySelector('select[name="fuel_type"]').innerHTML = equipmentOptionList(EQUIPMENT_FUEL_OPTIONS, item?.fuel_type || 'diesel');
+    form.querySelector('select[name="assigned_area_id"]').innerHTML = equipmentAreaOptionsHtml(item?.assigned_area_id || '');
+    const values = {
+      id: item?.id || '', name: item?.name || '', brand: item?.brand || '', model: item?.model || '',
+      serial_number: item?.serial_number || '', registration: item?.registration || '', year: item?.year ?? '',
+      meter_type: item?.meter_type || 'hours', meter_reading: item?.meter_reading ?? '', tank_capacity: item?.tank_capacity ?? '',
+      service_interval_hours: item?.service_interval_hours ?? '', service_interval_days: item?.service_interval_days ?? '',
+      last_service_on: item?.last_service_on || '', last_service_hours: item?.last_service_hours ?? '',
+      next_service_on: item?.next_service_on || '', next_service_hours: item?.next_service_hours ?? '',
+      width_m: item?.width_m ?? 6, height_m: item?.height_m ?? 3, rotation_deg: item?.rotation_deg ?? 0,
+      lat: item?.lat ?? '', lng: item?.lng ?? '', purchase_on: item?.purchase_on || '',
+      purchase_price: item?.purchase_price ?? '', warranty_until: item?.warranty_until || '',
+      insurance_policy: item?.insurance_policy || '', insurance_until: item?.insurance_until || '', notes: item?.notes || '',
+    };
+    setFormValues(form, values);
+    const title = dialog.querySelector('[data-equipment-dialog-title]');
+    if (title) title.textContent = item ? 'Edit equipment' : 'Add equipment';
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.textContent = item ? 'Save equipment' : 'Add equipment';
+    clearFormError(form, form.querySelector('.fe-form-error'));
+    openModal('equipment-dialog');
+    window.setTimeout(() => form.querySelector('input[name="name"]')?.focus(), 0);
+  }
+
+  async function saveEquipment(form) {
+    if (!canManageEquipment()) return;
+    const data = new FormData(form);
+    const text = (key) => String(data.get(key) || '').trim();
+    const num = (key) => { const raw = text(key); return raw === '' ? null : Number(raw); };
+    const body = {
+      name: text('name'), equipment_type: text('equipment_type'), brand: text('brand'), model: text('model'),
+      serial_number: text('serial_number'), registration: text('registration'), year: num('year'),
+      status: text('status'), ownership: text('ownership'), meter_type: text('meter_type'),
+      meter_reading: num('meter_reading'), fuel_type: text('fuel_type'), tank_capacity: num('tank_capacity'),
+      service_interval_hours: num('service_interval_hours'), service_interval_days: num('service_interval_days'),
+      last_service_on: text('last_service_on') || null, last_service_hours: num('last_service_hours'),
+      next_service_on: text('next_service_on') || null, next_service_hours: num('next_service_hours'),
+      purchase_on: text('purchase_on') || null, purchase_price: num('purchase_price'),
+      warranty_until: text('warranty_until') || null, insurance_policy: text('insurance_policy'),
+      insurance_until: text('insurance_until') || null, assigned_area_id: num('assigned_area_id'),
+      lat: num('lat'), lng: num('lng'), width_m: num('width_m') ?? 6, height_m: num('height_m') ?? 3,
+      rotation_deg: num('rotation_deg') ?? 0, notes: text('notes'),
+    };
+    const id = Number(data.get('id') || 0);
+    if (id > 0) {
+      const existing = (state.equipment || []).find((row) => Number(row.id) === id);
+      if (existing) body.base_version = Number(existing.version || 0);
+      const updated = await request('equipment', { method: 'PATCH', id, body });
+      state.equipment = (state.equipment || []).map((row) => Number(row.id) === id ? (updated || { ...row, ...body }) : row);
+      showToast('Equipment updated.');
+    } else {
+      const created = await request('equipment', { method: 'POST', body });
+      if (created) state.equipment = [...(state.equipment || []), created];
+      showToast('Equipment added.');
+    }
+    await refreshEquipmentData();
+    closeModal('equipment-dialog');
+    syncMap();
+    renderLayersExtras();
+    saveDataCache();
+  }
+
+  async function deleteEquipment(id) {
+    if (!state.permissions.delete || state.readOnly) return;
+    try {
+      await request('equipment', { method: 'DELETE', id });
+      state.equipment = (state.equipment || []).filter((row) => Number(row.id) !== Number(id));
+      state.equipmentService = (state.equipmentService || []).filter((row) => Number(row.equipment_id) !== Number(id));
+      state.equipmentHistory = (state.equipmentHistory || []).filter((row) => Number(row.equipment_id) !== Number(id));
+      if (Number(state.selectedEquipmentId) === Number(id)) state.selectedEquipmentId = null;
+      syncMap();
+      renderLayersExtras();
+      saveDataCache();
+      showToast('Equipment removed.');
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  function applyPendingEquipmentPlacement() {
+    const raw = readStore(`${storageKey}-equipment-place`);
+    if (!raw) return;
+    writeStore(`${storageKey}-equipment-place`, '');
+    let pending = null;
+    try { pending = JSON.parse(raw); } catch { pending = null; }
+    const id = Number(pending?.id || 0);
+    if (!id || Number(pending.farmId || 0) !== Number(state.farmId || 0)) return;
+    const item = (state.equipment || []).find((row) => Number(row.id) === id);
+    if (!item) return;
+    if (!canManageEquipment()) return;
+    state.equipmentPlacing = { equipmentId: id };
+    state.selectedEquipmentId = id;
+    syncMap();
+    renderDrawHint();
+    showToast(`Click the map to place ${item.name}.`);
+  }
+
+  function cancelEquipmentPlacement() {
+    if (!state.equipmentPlacing) return;
+    state.equipmentPlacing = null;
+    writeStore(`${storageKey}-equipment-place`, '');
+    syncMap();
+    renderAll();
+    announce('Equipment placing cancelled.');
+  }
+
+  function startEquipmentPlacement(id) {
+    if (!canManageEquipment()) return;
+    writeStore(`${storageKey}-equipment-place`, JSON.stringify({ farmId: state.farmId, id: Number(id) }));
+    window.location.href = './';
+  }
+
+  async function placeEquipmentAt(latLng) {
+    const placing = state.equipmentPlacing;
+    if (!placing || !canManageEquipment()) return;
+    const id = Number(placing.equipmentId);
+    const existing = (state.equipment || []).find((row) => Number(row.id) === id);
+    if (!existing) { state.equipmentPlacing = null; syncMap(); return; }
+    try {
+      const updated = await request('equipment', { method: 'PATCH', id, body: { lat: Number(latLng[0].toFixed(7)), lng: Number(latLng[1].toFixed(7)), base_version: Number(existing.version || 0) } });
+      state.equipment = (state.equipment || []).map((row) => Number(row.id) === id ? (updated || { ...row, lat: latLng[0], lng: latLng[1] }) : row);
+      state.selectedEquipmentId = id;
+      state.equipmentPlacing = null;
+      await refreshEquipmentData();
+      syncMap();
+      renderAll();
+      showToast(`${existing.name} placed on the map.`);
+    } catch (error) {
+      state.equipmentPlacing = null;
+      syncMap();
+      renderDrawHint();
+      showToast(error.message, 'error');
+    }
+  }
+
+  async function updateEquipmentGeometry(id, geometry) {
+    if (!canManageEquipment()) return;
+    const existing = (state.equipment || []).find((row) => Number(row.id) === Number(id));
+    if (!existing) return;
+    try {
+      const body = { ...geometry, base_version: Number(existing.version || 0) };
+      const updated = await request('equipment', { method: 'PATCH', id, body });
+      state.equipment = (state.equipment || []).map((row) => Number(row.id) === Number(id) ? (updated || { ...row, ...geometry }) : row);
+      syncMap();
+      saveDataCache();
+      await refreshEquipmentHistory();
+      renderLayersExtras();
+      saveDataCache();
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  function openEquipmentServiceDialog(equipmentId, serviceId = 0) {
+    if (!canManageEquipment()) return;
+    const dialog = el['equipment-service-dialog'];
+    const form = dialog?.querySelector('form[data-form="equipment-service"]');
+    if (!form) return;
+    const item = (state.equipment || []).find((row) => Number(row.id) === Number(equipmentId));
+    if (!item) return;
+    const service = serviceId ? (state.equipmentService || []).find((row) => Number(row.id) === Number(serviceId)) : null;
+    form.reset();
+    form.querySelector('select[name="service_type"]').innerHTML = equipmentOptionList(EQUIPMENT_SERVICE_TYPE_OPTIONS, service?.service_type || 'service');
+    setFormValues(form, {
+      id: service?.id || '', equipment_id: item.id, service_on: service?.service_on || todayIso(),
+      meter_reading: service?.meter_reading ?? item.meter_reading ?? '', description: service?.description || '',
+      parts_cost: service?.parts_cost ?? '', labour_cost: service?.labour_cost ?? '', mechanic: service?.mechanic || '',
+      next_due_hours: service?.next_due_hours ?? '', next_due_on: service?.next_due_on || '', notes: service?.notes || '',
+    });
+    const title = dialog.querySelector('[data-equipment-service-title]');
+    if (title) title.textContent = `${service ? 'Edit' : 'Add'} service · ${item.name}`;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.textContent = service ? 'Save service' : 'Add service';
+    clearFormError(form, form.querySelector('.fe-form-error'));
+    openModal('equipment-service-dialog');
+    window.setTimeout(() => form.querySelector('input[name="description"]')?.focus(), 0);
+  }
+
+  async function saveEquipmentService(form) {
+    if (!canManageEquipment()) return;
+    const data = new FormData(form);
+    const text = (key) => String(data.get(key) || '').trim();
+    const num = (key) => { const raw = text(key); return raw === '' ? null : Number(raw); };
+    const body = {
+      equipment_id: Number(text('equipment_id')), service_on: text('service_on'), service_type: text('service_type'),
+      meter_reading: num('meter_reading'), description: text('description'), parts_cost: num('parts_cost'),
+      labour_cost: num('labour_cost'), mechanic: text('mechanic'), next_due_hours: num('next_due_hours'),
+      next_due_on: text('next_due_on') || null, notes: text('notes'),
+    };
+    const id = Number(text('id') || 0);
+    if (id > 0) {
+      const updated = await request('equipment-service', { method: 'PATCH', id, body });
+      state.equipmentService = (state.equipmentService || []).map((row) => Number(row.id) === id ? (updated || { ...row, ...body }) : row);
+      showToast('Service record updated.');
+    } else {
+      const created = await request('equipment-service', { method: 'POST', body });
+      if (created) state.equipmentService = [created, ...(state.equipmentService || [])];
+      showToast('Service record added.');
+    }
+    await refreshEquipmentData();
+    closeModal('equipment-service-dialog');
+    syncMap();
+    renderLayersExtras();
+    saveDataCache();
+  }
+
+  async function deleteEquipmentService(id) {
+    if (!state.permissions.delete || state.readOnly) return;
+    try {
+      await request('equipment-service', { method: 'DELETE', id });
+      state.equipmentService = (state.equipmentService || []).filter((row) => Number(row.id) !== Number(id));
+      await refreshEquipmentData();
+      syncMap();
+      renderLayersExtras();
+      saveDataCache();
+      showToast('Service record deleted.');
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  function openEquipmentHistoryDialog(equipmentId) {
+    if (!canManageEquipment()) return;
+    const dialog = el['equipment-history-dialog'];
+    const form = dialog?.querySelector('form[data-form="equipment-history"]');
+    if (!form) return;
+    const item = (state.equipment || []).find((row) => Number(row.id) === Number(equipmentId));
+    if (!item) return;
+    form.reset();
+    form.querySelector('select[name="action"]').innerHTML = equipmentOptionList(EQUIPMENT_HISTORY_ACTION_OPTIONS, 'note');
+    setFormValues(form, { equipment_id: item.id, event_on: todayIso(), meter_reading: item.meter_reading ?? '', notes: '' });
+    const title = dialog.querySelector('[data-equipment-history-title]');
+    if (title) title.textContent = `Add history · ${item.name}`;
+    clearFormError(form, form.querySelector('.fe-form-error'));
+    openModal('equipment-history-dialog');
+    window.setTimeout(() => form.querySelector('textarea[name="notes"]')?.focus(), 0);
+  }
+
+  async function saveEquipmentHistory(form) {
+    if (!canManageEquipment()) return;
+    const data = new FormData(form);
+    const text = (key) => String(data.get(key) || '').trim();
+    const meterRaw = text('meter_reading');
+    const body = {
+      equipment_id: Number(text('equipment_id')), event_on: text('event_on'), action: text('action'),
+      meter_reading: meterRaw === '' ? null : Number(meterRaw), notes: text('notes'),
+    };
+    const created = await request('equipment-history', { method: 'POST', body });
+    if (created) state.equipmentHistory = [created, ...(state.equipmentHistory || [])];
+    closeModal('equipment-history-dialog');
+    renderLayersExtras();
+    saveDataCache();
+    showToast('History entry added.');
+  }
+
+  async function deleteEquipmentHistory(id) {
+    if (!state.permissions.delete || state.readOnly) return;
+    try {
+      await request('equipment-history', { method: 'DELETE', id });
+      state.equipmentHistory = (state.equipmentHistory || []).filter((row) => Number(row.id) !== Number(id));
+      renderLayersExtras();
+      saveDataCache();
+      showToast('History entry deleted.');
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  function openFuelDialog(id = 0) {
+    if (!canManageEquipment()) return;
+    const dialog = el['fuel-dialog'];
+    const form = dialog?.querySelector('form[data-form="fuel-stock"]');
+    if (!form) return;
+    const row = id ? (state.fuelStock || []).find((item) => Number(item.id) === Number(id)) : null;
+    form.reset();
+    form.querySelector('select[name="fuel_type"]').innerHTML = equipmentOptionList(FUEL_STOCK_TYPES, row?.fuel_type || 'diesel');
+    setFormValues(form, {
+      id: row?.id || '', name: row?.name || '', quantity: row?.quantity ?? '', unit: row?.unit || 'L',
+      capacity: row?.capacity ?? '', low_level: row?.low_level ?? '', supplier: row?.supplier || '',
+      last_delivery_on: row?.last_delivery_on || '', unit_price: row?.unit_price ?? '', notes: row?.notes || '',
+    });
+    const title = dialog.querySelector('[data-fuel-dialog-title]');
+    if (title) title.textContent = row ? 'Edit fuel stock' : 'Add fuel stock';
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.textContent = row ? 'Save fuel' : 'Add fuel';
+    clearFormError(form, form.querySelector('.fe-form-error'));
+    openModal('fuel-dialog');
+    window.setTimeout(() => form.querySelector('input[name="name"]')?.focus(), 0);
+  }
+
+  async function saveFuelStock(form) {
+    if (!canManageEquipment()) return;
+    const data = new FormData(form);
+    const text = (key) => String(data.get(key) || '').trim();
+    const num = (key) => { const raw = text(key); return raw === '' ? null : Number(raw); };
+    const body = {
+      name: text('name'), fuel_type: text('fuel_type'), quantity: num('quantity') ?? 0, unit: text('unit') || 'L',
+      capacity: num('capacity'), low_level: num('low_level') ?? 0, supplier: text('supplier'),
+      last_delivery_on: text('last_delivery_on') || null, unit_price: num('unit_price'), notes: text('notes'),
+    };
+    const id = Number(text('id') || 0);
+    if (id > 0) {
+      const existing = (state.fuelStock || []).find((row) => Number(row.id) === id);
+      if (existing) body.base_version = Number(existing.version || 0);
+      const updated = await request('fuel-stock', { method: 'PATCH', id, body });
+      state.fuelStock = (state.fuelStock || []).map((row) => Number(row.id) === id ? (updated || { ...row, ...body }) : row);
+      showToast('Fuel stock updated.');
+    } else {
+      const created = await request('fuel-stock', { method: 'POST', body });
+      if (created) state.fuelStock = [...(state.fuelStock || []), created];
+      showToast('Fuel stock added.');
+    }
+    closeModal('fuel-dialog');
+    renderLayersExtras();
+    saveDataCache();
+  }
+
+  async function deleteFuelStock(id) {
+    if (!state.permissions.delete || state.readOnly) return;
+    try {
+      await request('fuel-stock', { method: 'DELETE', id });
+      state.fuelStock = (state.fuelStock || []).filter((row) => Number(row.id) !== Number(id));
+      renderLayersExtras();
+      saveDataCache();
+      showToast('Fuel stock removed.');
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
   function soilPageHtml() {
     return `<section class="fe-layer-box fe-soil-page" data-soil-box>
       <div class="fe-block-head"><h2>Soil &amp; nutrition</h2><span class="fe-rule-actions"><small>Lab tests, balances and yield</small><button type="button" class="fe-btn fe-small fe-ghost" data-import-soil-tests>Import lab CSV</button><button type="button" class="fe-btn fe-small fe-ghost" data-export-sections-csv>Download sections CSV</button><button type="button" class="fe-btn fe-small fe-ghost" data-export-soil-csv>Download soil CSV</button><button type="button" class="fe-btn fe-small fe-ghost" data-print-soil-report>Print report</button></span></div>
@@ -11756,6 +12445,11 @@ export function createFarmEditor(mount, options = {}) {
       renderLayersExtras();
       return;
     }
+    if (pageView === 'equipment') {
+      panel.innerHTML = pageShellHtml(equipmentPageHtml(), false);
+      renderLayersExtras();
+      return;
+    }
     if (pageView === 'soil') {
       panel.innerHTML = pageShellHtml(soilPageHtml(), false);
       renderLayersExtras();
@@ -11817,7 +12511,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function loadPageViewData() {
-    if (pageView === 'preferences' || pageView === 'rainfall' || pageView === 'chemical-stock' || pageView === 'feed-stock' || pageView === 'soil') void loadLayersExtras();
+    if (pageView === 'preferences' || pageView === 'rainfall' || pageView === 'chemical-stock' || pageView === 'feed-stock' || pageView === 'equipment' || pageView === 'soil') void loadLayersExtras();
     if (pageView === 'plants') renderPlantSettings();
     if (pageView === 'preferences') void loadTrash();
     if (pageView === 'photos') void loadPhotoLibrary();
@@ -13120,6 +13814,17 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function renderDrawHint() {
+    const equipmentId = Number(state.equipmentPlacing?.equipmentId || 0);
+    const equipment = equipmentId ? (state.equipment || []).find((row) => Number(row.id) === equipmentId) : null;
+    if (equipment) {
+      el['draw-hint'].hidden = false;
+      el['draw-hint'].innerHTML = `
+      <span>Click the map to place ${escapeHtml(equipment.name || 'equipment')}. Press Esc to cancel.</span>
+      <span class="fe-hint-actions">
+        <button type="button" class="fe-hint-btn fe-ghost" data-cancel-equipment-place>Cancel</button>
+      </span>`;
+      return;
+    }
     const active = state.tool === 'area' || state.tool === 'rect' || state.tool === 'measure';
     el['draw-hint'].hidden = !active;
     if (!active) {
@@ -22389,6 +23094,7 @@ export function createFarmEditor(mount, options = {}) {
     ['reminders', 'Reminders'], ['animal_records', 'Animal records'], ['animal_movements', 'Movements'],
     ['rainfall', 'Rainfall records'], ['treatment_rules', 'Treatment rules'], ['chemicals', 'Chemicals'], ['feed_stock', 'Feed stock'],
     ['area_sections', 'Monitoring sections'], ['soil_tests', 'Soil lab tests'], ['soil_applications', 'Soil inputs'],
+    ['equipment', 'Equipment'], ['equipment_service', 'Equipment service records'], ['equipment_history', 'Equipment history'], ['fuel_stock', 'Fuel stock'],
     ['saved_views', 'Saved views'], ['history', 'History changes'],
   ];
 
@@ -23846,6 +24552,33 @@ export function createFarmEditor(mount, options = {}) {
       prepareStockDialog(openStockButton.dataset.openStockForm);
       return;
     }
+    if (event.target.closest('[data-open-equipment-form]')) { openEquipmentDialog(); return; }
+    if (event.target.closest('[data-cancel-equipment-place]')) { cancelEquipmentPlacement(); return; }
+    const editEquipmentButton = event.target.closest('[data-edit-equipment]');
+    if (editEquipmentButton) { openEquipmentDialog(Number(editEquipmentButton.dataset.editEquipment)); return; }
+    const placeEquipmentButton = event.target.closest('[data-place-equipment]');
+    if (placeEquipmentButton) { startEquipmentPlacement(Number(placeEquipmentButton.dataset.placeEquipment)); return; }
+    const deleteEquipmentButton = event.target.closest('[data-delete-equipment]');
+    if (deleteEquipmentButton) { void deleteEquipment(Number(deleteEquipmentButton.dataset.deleteEquipment)); return; }
+    if (event.target.closest('[data-cancel-equipment]')) { closeModal('equipment-dialog'); return; }
+    const editServiceButton = event.target.closest('[data-edit-equipment-service]');
+    if (editServiceButton) { openEquipmentServiceDialog(Number(editServiceButton.dataset.equipmentId), Number(editServiceButton.dataset.editEquipmentService)); return; }
+    const addServiceButton = event.target.closest('[data-open-equipment-service]');
+    if (addServiceButton) { openEquipmentServiceDialog(Number(addServiceButton.dataset.openEquipmentService)); return; }
+    const deleteServiceButton = event.target.closest('[data-delete-equipment-service]');
+    if (deleteServiceButton) { void deleteEquipmentService(Number(deleteServiceButton.dataset.deleteEquipmentService)); return; }
+    if (event.target.closest('[data-cancel-equipment-service]')) { closeModal('equipment-service-dialog'); return; }
+    const addHistoryButton = event.target.closest('[data-open-equipment-history]');
+    if (addHistoryButton) { openEquipmentHistoryDialog(Number(addHistoryButton.dataset.openEquipmentHistory)); return; }
+    const deleteHistoryButton = event.target.closest('[data-delete-equipment-history]');
+    if (deleteHistoryButton) { void deleteEquipmentHistory(Number(deleteHistoryButton.dataset.deleteEquipmentHistory)); return; }
+    if (event.target.closest('[data-cancel-equipment-history]')) { closeModal('equipment-history-dialog'); return; }
+    if (event.target.closest('[data-open-fuel-form]')) { openFuelDialog(); return; }
+    const editFuelButton = event.target.closest('[data-edit-fuel]');
+    if (editFuelButton) { openFuelDialog(Number(editFuelButton.dataset.editFuel)); return; }
+    const deleteFuelButton = event.target.closest('[data-delete-fuel]');
+    if (deleteFuelButton) { void deleteFuelStock(Number(deleteFuelButton.dataset.deleteFuel)); return; }
+    if (event.target.closest('[data-cancel-fuel]')) { closeModal('fuel-dialog'); return; }
     const plantApprove = event.target.closest('[data-plant-change-approve]');
     if (plantApprove) {
       void decidePlantChange(Number(plantApprove.dataset.plantChangeApprove), 'approve');
@@ -29205,6 +29938,12 @@ export function createFarmEditor(mount, options = {}) {
       if (panel.querySelector('[data-feed-stock-box]')) {
         stockJobs.push(request('feed-stock').then((rows) => { state.feedStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       }
+      if (panel.querySelector('[data-equipment-box]')) {
+        stockJobs.push(request('equipment').then((rows) => { state.equipment = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+        stockJobs.push(request('equipment-service').then((rows) => { state.equipmentService = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+        stockJobs.push(request('equipment-history').then((rows) => { state.equipmentHistory = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+        stockJobs.push(request('fuel-stock').then((rows) => { state.fuelStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      }
       if (stockJobs.length) {
         await Promise.allSettled(stockJobs);
         renderLayersExtras();
@@ -29239,6 +29978,12 @@ export function createFarmEditor(mount, options = {}) {
     if (panel.querySelector('[data-feed-stock-box]')) {
       jobs.push(request('feed-stock').then((rows) => { state.feedStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
     }
+    if (panel.querySelector('[data-equipment-box]')) {
+      jobs.push(request('equipment').then((rows) => { state.equipment = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      jobs.push(request('equipment-service').then((rows) => { state.equipmentService = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      jobs.push(request('equipment-history').then((rows) => { state.equipmentHistory = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      jobs.push(request('fuel-stock').then((rows) => { state.fuelStock = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+    }
     if (panel.querySelector('[data-soil-box]')) {
       jobs.push(request('soil-tests').then((rows) => { state.soilTests = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       jobs.push(request('soil-applications').then((rows) => { state.soilApplications = Array.isArray(rows) ? rows : []; }).catch(() => {}));
@@ -29261,6 +30006,7 @@ export function createFarmEditor(mount, options = {}) {
     renderWeatherWidget();
     if (panel.querySelector('[data-photo-library-box]')) renderPhotoLibraryList();
     if (panel.querySelector('[data-soil-box]')) renderSoilPage(panel);
+    if (panel.querySelector('[data-equipment-box]')) renderEquipmentPage(panel);
     const activeNode = document.activeElement;
     const focusSelector = activeNode && panel.contains(activeNode)
       ? layersFocusSelector(activeNode, panel) : '';
@@ -30042,6 +30788,30 @@ export function createFarmEditor(mount, options = {}) {
       await importSoilCsv(String(data.get('csv') || ''), soilImportForm);
       return;
     }
+    const equipmentForm = event.target.closest('form[data-form="equipment"]');
+    if (equipmentForm) {
+      event.preventDefault();
+      await submitModalForm(equipmentForm, () => saveEquipment(equipmentForm));
+      return;
+    }
+    const equipmentServiceForm = event.target.closest('form[data-form="equipment-service"]');
+    if (equipmentServiceForm) {
+      event.preventDefault();
+      await submitModalForm(equipmentServiceForm, () => saveEquipmentService(equipmentServiceForm));
+      return;
+    }
+    const equipmentHistoryForm = event.target.closest('form[data-form="equipment-history"]');
+    if (equipmentHistoryForm) {
+      event.preventDefault();
+      await submitModalForm(equipmentHistoryForm, () => saveEquipmentHistory(equipmentHistoryForm));
+      return;
+    }
+    const fuelForm = event.target.closest('form[data-form="fuel-stock"]');
+    if (fuelForm) {
+      event.preventDefault();
+      await submitModalForm(fuelForm, () => saveFuelStock(fuelForm));
+      return;
+    }
     const stockForm = event.target.closest('form[data-form="chemical"], form[data-form="feed-stock"]');
     if (stockForm) {
       event.preventDefault();
@@ -30341,6 +31111,14 @@ export function createFarmEditor(mount, options = {}) {
     state.quickPhotoFile = null;
   });
 
+  for (const name of ['equipment-dialog', 'equipment-service-dialog', 'equipment-history-dialog', 'fuel-dialog']) {
+    const dialog = el[name];
+    if (!dialog) continue;
+    listen(dialog, 'submit', handleModalSubmit);
+    listen(dialog, 'cancel', () => {
+      if (dialog.open) dialog.close();
+    });
+  }
   for (const name of ['soil-test-dialog', 'soil-application-dialog', 'soil-import-dialog']) {
     const dialog = el[name];
     if (!dialog) continue;
@@ -31285,6 +32063,11 @@ export function createFarmEditor(mount, options = {}) {
       if (state.reportOpen) {
         event.preventDefault();
         closeReport();
+        return;
+      }
+      if (state.equipmentPlacing) {
+        event.preventDefault();
+        cancelEquipmentPlacement();
         return;
       }
       if (state.sectionPlacing) {

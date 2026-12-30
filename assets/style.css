@@ -6086,3 +6086,13 @@ dialog.aurorabox[data-fe-modal="plant-card-settings-dialog"] .ab-panel.fe-ab-pan
 .fe-section-meta { color: var(--fe-muted); font-size: 0.75rem; }
 .fe-section-new { margin-bottom: 6px; }
 .fe-section-form { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fe-line); display: grid; gap: 8px; }
+
+/* Equipment inventory */
+.fe-equipment-dialog .fe-dialog-card { max-width: 920px; }
+.fe-equipment-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+.fe-equipment-row { display: block; }
+.fe-equipment-detail { margin: 0.35rem 0; color: var(--muted, #64748b); font-size: 0.86rem; }
+.fe-equipment-details { margin-top: 0.35rem; }
+.fe-equipment-details > summary { cursor: pointer; font-weight: 600; padding: 0.25rem 0; }
+.fe-equipment-history { margin: 0.35rem 0 0; padding-left: 1.1rem; font-size: 0.86rem; }
+.fe-equipment-history li { margin-bottom: 0.25rem; }

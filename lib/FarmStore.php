@@ -6,7 +6,7 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 48;
+    public const SCHEMA_VERSION = 49;
 
     /** Garden detail fields on a garden area. */
     public const GARDEN_FIELDS = [
@@ -86,6 +86,10 @@ final class FarmStore
     private string $soilTests;
     private string $soilDepths;
     private string $soilApplications;
+    private string $equipment;
+    private string $equipmentService;
+    private string $equipmentHistory;
+    private string $fuelStock;
     private string $meta;
     private array $settings;
     private int $farmId = 0;
@@ -136,6 +140,10 @@ final class FarmStore
         $this->soilTests = $prefix . 'soil_tests';
         $this->soilDepths = $prefix . 'soil_test_depths';
         $this->soilApplications = $prefix . 'soil_applications';
+        $this->equipment = $prefix . 'equipment';
+        $this->equipmentService = $prefix . 'equipment_service';
+        $this->equipmentHistory = $prefix . 'equipment_history';
+        $this->fuelStock = $prefix . 'fuel_stock';
         $this->meta = $prefix . 'meta';
         $this->settings = $settings;
         $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -1297,6 +1305,110 @@ SQL);
         if (!$this->columnExists($this->soilApplications, 'section_id')) {
             $this->pdo->exec("ALTER TABLE `{$this->soilApplications}` ADD COLUMN `section_id` INT UNSIGNED NULL DEFAULT NULL AFTER `feature_id`");
         }
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->equipment` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL,
+    `equipment_type` VARCHAR(24) NOT NULL DEFAULT 'tractor',
+    `brand` VARCHAR(80) NOT NULL DEFAULT '',
+    `model` VARCHAR(80) NOT NULL DEFAULT '',
+    `serial_number` VARCHAR(80) NOT NULL DEFAULT '',
+    `registration` VARCHAR(40) NOT NULL DEFAULT '',
+    `year` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `status` VARCHAR(24) NOT NULL DEFAULT 'active',
+    `ownership` VARCHAR(16) NOT NULL DEFAULT 'owned',
+    `meter_type` VARCHAR(8) NOT NULL DEFAULT 'hours',
+    `meter_reading` DOUBLE NULL DEFAULT NULL,
+    `fuel_type` VARCHAR(20) NOT NULL DEFAULT 'diesel',
+    `tank_capacity` DOUBLE NULL DEFAULT NULL,
+    `service_interval_hours` DOUBLE NULL DEFAULT NULL,
+    `service_interval_days` INT UNSIGNED NULL DEFAULT NULL,
+    `last_service_hours` DOUBLE NULL DEFAULT NULL,
+    `last_service_on` DATE NULL DEFAULT NULL,
+    `next_service_hours` DOUBLE NULL DEFAULT NULL,
+    `next_service_on` DATE NULL DEFAULT NULL,
+    `purchase_on` DATE NULL DEFAULT NULL,
+    `purchase_price` DECIMAL(12,2) NULL DEFAULT NULL,
+    `warranty_until` DATE NULL DEFAULT NULL,
+    `insurance_policy` VARCHAR(80) NOT NULL DEFAULT '',
+    `insurance_until` DATE NULL DEFAULT NULL,
+    `assigned_area_id` INT UNSIGNED NULL DEFAULT NULL,
+    `lat` DECIMAL(10,7) NULL DEFAULT NULL,
+    `lng` DECIMAL(10,7) NULL DEFAULT NULL,
+    `width_m` DOUBLE NOT NULL DEFAULT 6,
+    `height_m` DOUBLE NOT NULL DEFAULT 3,
+    `rotation_deg` DOUBLE NOT NULL DEFAULT 0,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `type_idx` (`equipment_type`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->equipmentService` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `equipment_id` INT UNSIGNED NOT NULL,
+    `service_on` DATE NOT NULL,
+    `service_type` VARCHAR(20) NOT NULL DEFAULT 'service',
+    `meter_reading` DOUBLE NULL DEFAULT NULL,
+    `description` VARCHAR(300) NOT NULL DEFAULT '',
+    `parts_cost` DECIMAL(12,2) NULL DEFAULT NULL,
+    `labour_cost` DECIMAL(12,2) NULL DEFAULT NULL,
+    `mechanic` VARCHAR(80) NOT NULL DEFAULT '',
+    `next_due_hours` DOUBLE NULL DEFAULT NULL,
+    `next_due_on` DATE NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `equipment_idx` (`equipment_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->equipmentHistory` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `equipment_id` INT UNSIGNED NOT NULL,
+    `event_on` DATE NULL DEFAULT NULL,
+    `action` VARCHAR(24) NOT NULL DEFAULT 'note',
+    `meter_reading` DOUBLE NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `equipment_idx` (`equipment_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+
+        $this->pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS `$this->fuelStock` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL,
+    `fuel_type` VARCHAR(24) NOT NULL DEFAULT 'diesel',
+    `quantity` DOUBLE NOT NULL DEFAULT 0,
+    `unit` VARCHAR(20) NOT NULL DEFAULT 'L',
+    `capacity` DOUBLE NULL DEFAULT NULL,
+    `low_level` DOUBLE NOT NULL DEFAULT 0,
+    `supplier` VARCHAR(120) NOT NULL DEFAULT '',
+    `last_delivery_on` DATE NULL DEFAULT NULL,
+    `unit_price` DECIMAL(10,3) NULL DEFAULT NULL,
+    `notes` VARCHAR(300) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
         $this->pdo->exec(
             "INSERT IGNORE INTO `{$this->featureFlags}` (`key`, `label`, `description`, `enabled`) VALUES"
             . " ('weather', 'Weather', 'Weather forecast widget, API key settings and weather alerts.', 1),"
@@ -9362,6 +9474,10 @@ SQL);
             'area_sections' => $this->areaSections(),
             'soil_tests' => $this->soilTests(),
             'soil_applications' => $this->soilApplications(),
+            'equipment' => $this->equipment(),
+            'equipment_service' => $this->equipmentService(),
+            'equipment_history' => $this->equipmentHistory(),
+            'fuel_stock' => $this->fuelStock(),
             'irrigation_zones' => $this->irrigationZones(),
             'plant_types' => $this->plantTypes(),
             'plant_groups' => $this->plantGroups(),
@@ -9670,6 +9786,10 @@ SQL);
             'treatment_rules' => $count($this->treatmentRules, false),
             'chemicals' => $count($this->chemicals, false),
             'feed_stock' => $count($this->feedStock, false),
+            'equipment' => $count($this->equipment, false),
+            'equipment_service' => $count($this->equipmentService, false),
+            'equipment_history' => $count($this->equipmentHistory, false),
+            'fuel_stock' => $count($this->fuelStock, false),
             'saved_views' => is_array($savedViews) ? count($savedViews) : 0,
             'history' => $count($this->history, false),
         ];
@@ -9710,6 +9830,10 @@ SQL);
             'treatment_rules' => is_array($payload['treatment_rules'] ?? null) ? count($payload['treatment_rules']) : 0,
             'chemicals' => is_array($payload['chemicals'] ?? null) ? count($payload['chemicals']) : 0,
             'feed_stock' => is_array($payload['feed_stock'] ?? null) ? count($payload['feed_stock']) : 0,
+            'equipment' => is_array($payload['equipment'] ?? null) ? count($payload['equipment']) : 0,
+            'equipment_service' => is_array($payload['equipment_service'] ?? null) ? count($payload['equipment_service']) : 0,
+            'equipment_history' => is_array($payload['equipment_history'] ?? null) ? count($payload['equipment_history']) : 0,
+            'fuel_stock' => is_array($payload['fuel_stock'] ?? null) ? count($payload['fuel_stock']) : 0,
             'saved_views' => is_array($farm['saved_views'] ?? null) ? count($farm['saved_views']) : 0,
             'history' => is_array($payload['history'] ?? null) ? count($payload['history']) : 0,
         ];
@@ -9750,6 +9874,10 @@ SQL);
         $treatmentRules = is_array($payload['treatment_rules'] ?? null) ? $payload['treatment_rules'] : [];
         $chemicals = is_array($payload['chemicals'] ?? null) ? $payload['chemicals'] : [];
         $feedStock = is_array($payload['feed_stock'] ?? null) ? $payload['feed_stock'] : [];
+        $equipmentRows = is_array($payload['equipment'] ?? null) ? $payload['equipment'] : [];
+        $equipmentServiceRows = is_array($payload['equipment_service'] ?? null) ? $payload['equipment_service'] : [];
+        $equipmentHistoryRows = is_array($payload['equipment_history'] ?? null) ? $payload['equipment_history'] : [];
+        $fuelStockRows = is_array($payload['fuel_stock'] ?? null) ? $payload['fuel_stock'] : [];
         $movements = is_array($payload['animal_movements'] ?? null) ? $payload['animal_movements'] : [];
         $rainfall = is_array($payload['rainfall'] ?? null) ? $payload['rainfall'] : [];
         $plantings = is_array($payload['garden_plantings'] ?? null) ? $payload['garden_plantings'] : [];
@@ -9776,7 +9904,7 @@ SQL);
             if ($farmSettings) {
                 $this->updateFarm($this->farmId, $farmSettings);
             }
-            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall, $this->gardenHarvests, $this->plantings, $this->areaSectionHistory, $this->areaSections, $this->soilDepths, $this->soilTests, $this->soilApplications, $this->irrigationZones, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
+            foreach ([$this->animalRecords, $this->treatmentRules, $this->chemicals, $this->feedStock, $this->equipmentService, $this->equipmentHistory, $this->equipment, $this->fuelStock, $this->animalMovements, $this->rainfall, $this->gardenHarvests, $this->plantings, $this->areaSectionHistory, $this->areaSections, $this->soilDepths, $this->soilTests, $this->soilApplications, $this->irrigationZones, $this->plantTypes, $this->plantGroups, $this->plantTypeChanges, $this->notificationDeliveries] as $clearTable) {
                 $clear = $this->pdo->prepare("DELETE FROM `{$clearTable}` WHERE farm_id = ?");
                 $clear->execute([$this->farmId]);
             }
@@ -10270,6 +10398,52 @@ SQL);
                 } catch (Throwable) {
                     continue;
                 }
+            }
+            $equipmentIdByOld = [];
+            foreach ($equipmentRows as $item) {
+                if (!is_array($item)) continue;
+                try {
+                    $input = $item;
+                    unset($input['id'], $input['farm_id'], $input['version'], $input['created_at'], $input['updated_at']);
+                    if (!empty($input['assigned_area_id'])) {
+                        $input['assigned_area_id'] = $featureIdByOld[(int) $input['assigned_area_id']] ?? null;
+                    }
+                    $data = $this->equipmentInput($input);
+                    $newId = $this->insertEquipmentData($data);
+                    $equipmentIdByOld[(int) ($item['id'] ?? 0)] = $newId;
+                } catch (Throwable) { continue; }
+            }
+            foreach ($equipmentServiceRows as $item) {
+                if (!is_array($item)) continue;
+                $newId = $equipmentIdByOld[(int) ($item['equipment_id'] ?? 0)] ?? 0;
+                if ($newId <= 0) continue;
+                try {
+                    $data = $this->equipmentServiceInput($item);
+                    $this->insertEquipmentServiceData($newId, $data);
+                } catch (Throwable) { continue; }
+            }
+            foreach ($equipmentHistoryRows as $item) {
+                if (!is_array($item)) continue;
+                $newId = $equipmentIdByOld[(int) ($item['equipment_id'] ?? 0)] ?? 0;
+                if ($newId <= 0) continue;
+                try {
+                    $action = (string) ($item['action'] ?? 'note');
+                    if (!in_array($action, ['created','service','updated','status','location','note','use','fuel','move','inspection','other'], true)) {
+                        $action = 'note';
+                    }
+                    $eventOn = $this->equipmentDate($item['event_on'] ?? null, 'Use a valid history date.');
+                    $meter = $this->equipmentNumber($item['meter_reading'] ?? null, 'Enter a meter reading of 0 or more.');
+                    $notes = mb_substr(trim((string) ($item['notes'] ?? '')), 0, 500);
+                    $this->insertEquipmentHistoryRow($newId, $eventOn, $action, $meter, $notes);
+                } catch (Throwable) { continue; }
+            }
+            foreach ($fuelStockRows as $item) {
+                if (!is_array($item)) continue;
+                try {
+                    $input = $item;
+                    unset($input['id'], $input['farm_id'], $input['version'], $input['created_at'], $input['updated_at']);
+                    $this->insertFuelStockData($this->fuelStockInput($input));
+                } catch (Throwable) { continue; }
             }
             $rainCount = 0;
             foreach ($rainfall as $rain) {
@@ -13949,7 +14123,7 @@ SQL);
                 $this->features, $this->livestock, $this->records, $this->photos, $this->history,
                 $this->reminders, $this->animalRecords, $this->clientOps, $this->authLog,
                 $this->shareLinks, $this->backupSnapshots, $this->presence,
-                $this->treatmentRules, $this->chemicals, $this->feedStock, $this->animalMovements, $this->rainfall,
+                $this->treatmentRules, $this->chemicals, $this->feedStock, $this->equipmentService, $this->equipmentHistory, $this->equipment, $this->fuelStock, $this->animalMovements, $this->rainfall,
                 $this->areaSections, $this->soilDepths, $this->soilTests, $this->soilApplications,
                 $this->apiTokens, $this->webhooks, $this->notificationDeliveries,
             ];
@@ -16088,6 +16262,511 @@ SQL);
         usort($yieldInputs, static fn (array $a, array $b): int => [$a['feature_name'], $a['year']] <=> [$b['feature_name'], $b['year']]);
         return ['balances' => array_values($balances), 'yield_inputs' => $yieldInputs];
     }
+    /* ------------------------------- equipment ------------------------------- */
+
+    private function equipmentDate(mixed $raw, string $message): ?string
+    {
+        if ($raw === null) return null;
+        if (!is_string($raw)) throw new FarmStoreError(400, $message);
+        $text = trim($raw);
+        if ($text === '') return null;
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $text);
+        if (!$parsed || $parsed->format('Y-m-d') !== $text) {
+            throw new FarmStoreError(400, $message);
+        }
+        return $text;
+    }
+
+    private function equipmentNumber(mixed $raw, string $message, ?float $min = 0): ?float
+    {
+        if ($raw === null) return null;
+        if (is_string($raw) && trim($raw) === '') return null;
+        if (!is_numeric($raw)) {
+            throw new FarmStoreError(400, $message);
+        }
+        $value = (float) $raw;
+        if (!is_finite($value) || ($min !== null && $value < $min)) {
+            throw new FarmStoreError(400, $message);
+        }
+        return round($value, 3);
+    }
+
+    private function equipmentCoordinate(mixed $raw, float $limit, string $message): ?float
+    {
+        if ($raw === null || (is_string($raw) && trim($raw) === '')) return null;
+        if (!is_numeric($raw)) throw new FarmStoreError(400, $message);
+        $value = (float) $raw;
+        if (!is_finite($value) || $value < -$limit || $value > $limit) throw new FarmStoreError(400, $message);
+        return round($value, 7);
+    }
+
+    private function equipmentInput(array $body, ?array $existing = null): array
+    {
+        $get = static fn (string $key, mixed $default = '') => array_key_exists($key, $body)
+            ? $body[$key]
+            : ($existing !== null && array_key_exists($key, $existing) ? $existing[$key] : $default);
+        $name = mb_substr(trim((string) $get('name')), 0, 120);
+        if ($name === '') throw new FarmStoreError(400, 'Add an equipment name.');
+        $types = ['tractor','implement','irrigator','harvester','sprayer','vehicle','atv','trailer','seeder','baler','mower','other'];
+        $type = (string) $get('equipment_type', 'tractor');
+        if (!in_array($type, $types, true)) $type = $existing['equipment_type'] ?? 'tractor';
+        $statuses = ['active','maintenance','out_of_service','sold','retired'];
+        $status = (string) $get('status', 'active');
+        if (!in_array($status, $statuses, true)) $status = $existing['status'] ?? 'active';
+        $ownership = (string) $get('ownership', 'owned');
+        if (!in_array($ownership, ['owned','leased','hired'], true)) $ownership = $existing['ownership'] ?? 'owned';
+        $meterType = (string) $get('meter_type', 'hours');
+        if (!in_array($meterType, ['hours','km'], true)) $meterType = $existing['meter_type'] ?? 'hours';
+        $fuels = ['diesel','petrol','adblue','lpg','electric','manual','none','other'];
+        $fuelType = (string) $get('fuel_type', 'diesel');
+        if (!in_array($fuelType, $fuels, true)) $fuelType = $existing['fuel_type'] ?? 'diesel';
+        $lat = $this->equipmentCoordinate($get('lat', null), 90, 'Latitude must be between -90 and 90.');
+        $lng = $this->equipmentCoordinate($get('lng', null), 180, 'Longitude must be between -180 and 180.');
+        if (($lat === null) !== ($lng === null)) {
+            throw new FarmStoreError(400, 'Enter both latitude and longitude.');
+        }
+        $width = $this->equipmentNumber($get('width_m', 6), 'Enter a size of 0.5 to 500 metres.', null) ?? 6.0;
+        $height = $this->equipmentNumber($get('height_m', 3), 'Enter a size of 0.5 to 500 metres.', null) ?? 3.0;
+        if ($width < 0.5 || $width > 500 || $height < 0.5 || $height > 500) {
+            throw new FarmStoreError(400, 'Enter a size of 0.5 to 500 metres.');
+        }
+        $rotation = $this->equipmentNumber($get('rotation_deg', 0), 'Enter a valid rotation.', null) ?? 0.0;
+        $rotation = fmod($rotation, 360.0);
+        if ($rotation > 180) $rotation -= 360;
+        if ($rotation < -180) $rotation += 360;
+        $year = $this->equipmentNumber($get('year', null), 'Enter a valid year.', null);
+        if ($year !== null && ($year < 1900 || $year > 2200 || (float) (int) $year !== $year)) {
+            throw new FarmStoreError(400, 'Enter a valid year.');
+        }
+        $areaId = null;
+        $areaRaw = $get('assigned_area_id', null);
+        if ($areaRaw !== null && !(is_string($areaRaw) && trim($areaRaw) === '')) {
+            if (!is_numeric($areaRaw) || (float) (int) $areaRaw !== (float) $areaRaw || (int) $areaRaw <= 0) {
+                throw new FarmStoreError(400, 'Choose a valid area.');
+            }
+            $areaId = (int) $areaRaw;
+            $areaCheck = $this->pdo->prepare("SELECT id FROM `{$this->features}` WHERE id = ? AND farm_id = ?");
+            $areaCheck->execute([$areaId, $this->farmId]);
+            if (!$areaCheck->fetchColumn()) throw new FarmStoreError(400, 'Choose a valid area.');
+        }
+        return [
+            'name' => $name,
+            'equipment_type' => $type,
+            'brand' => mb_substr(trim((string) $get('brand')), 0, 80),
+            'model' => mb_substr(trim((string) $get('model')), 0, 80),
+            'serial_number' => mb_substr(trim((string) $get('serial_number')), 0, 80),
+            'registration' => mb_substr(trim((string) $get('registration')), 0, 40),
+            'year' => $year === null ? null : (int) $year,
+            'status' => $status,
+            'ownership' => $ownership,
+            'meter_type' => $meterType,
+            'meter_reading' => $this->equipmentNumber($get('meter_reading', null), 'Enter a meter reading of 0 or more.'),
+            'fuel_type' => $fuelType,
+            'tank_capacity' => $this->equipmentNumber($get('tank_capacity', null), 'Enter a tank capacity of 0 or more.'),
+            'service_interval_hours' => $this->equipmentNumber($get('service_interval_hours', null), 'Enter service hours of 0 or more.'),
+            'service_interval_days' => ($v = $this->equipmentNumber($get('service_interval_days', null), 'Enter service days of 0 or more.')) === null ? null : (int) $v,
+            'last_service_hours' => $this->equipmentNumber($get('last_service_hours', null), 'Enter service hours of 0 or more.'),
+            'last_service_on' => $this->equipmentDate($get('last_service_on', null), 'Use a valid last service date.'),
+            'next_service_hours' => $this->equipmentNumber($get('next_service_hours', null), 'Enter next service hours of 0 or more.'),
+            'next_service_on' => $this->equipmentDate($get('next_service_on', null), 'Use a valid next service date.'),
+            'purchase_on' => $this->equipmentDate($get('purchase_on', null), 'Use a valid purchase date.'),
+            'purchase_price' => $this->equipmentNumber($get('purchase_price', null), 'Enter a price of 0 or more.'),
+            'warranty_until' => $this->equipmentDate($get('warranty_until', null), 'Use a valid warranty date.'),
+            'insurance_policy' => mb_substr(trim((string) $get('insurance_policy')), 0, 80),
+            'insurance_until' => $this->equipmentDate($get('insurance_until', null), 'Use a valid insurance date.'),
+            'assigned_area_id' => $areaId,
+            'lat' => $lat,
+            'lng' => $lng,
+            'width_m' => round($width, 2),
+            'height_m' => round($height, 2),
+            'rotation_deg' => round($rotation, 1),
+            'notes' => mb_substr(trim((string) $get('notes')), 0, 500),
+        ];
+    }
+
+    private function equipmentOut(array $row): array
+    {
+        $num = static fn (string $k): ?float => isset($row[$k]) && $row[$k] !== null ? (float) $row[$k] : null;
+        $int = static fn (string $k): ?int => isset($row[$k]) && $row[$k] !== null ? (int) $row[$k] : null;
+        return [
+            'id' => (int) $row['id'], 'farm_id' => (int) $row['farm_id'],
+            'name' => (string) $row['name'], 'equipment_type' => (string) $row['equipment_type'],
+            'brand' => (string) $row['brand'], 'model' => (string) $row['model'],
+            'serial_number' => (string) $row['serial_number'], 'registration' => (string) $row['registration'],
+            'year' => $int('year'), 'status' => (string) $row['status'], 'ownership' => (string) $row['ownership'],
+            'meter_type' => (string) $row['meter_type'], 'meter_reading' => $num('meter_reading'),
+            'fuel_type' => (string) $row['fuel_type'], 'tank_capacity' => $num('tank_capacity'),
+            'service_interval_hours' => $num('service_interval_hours'), 'service_interval_days' => $int('service_interval_days'),
+            'last_service_hours' => $num('last_service_hours'),
+            'last_service_on' => $row['last_service_on'] === null ? null : (string) $row['last_service_on'],
+            'next_service_hours' => $num('next_service_hours'),
+            'next_service_on' => $row['next_service_on'] === null ? null : (string) $row['next_service_on'],
+            'purchase_on' => $row['purchase_on'] === null ? null : (string) $row['purchase_on'],
+            'purchase_price' => $num('purchase_price'),
+            'warranty_until' => $row['warranty_until'] === null ? null : (string) $row['warranty_until'],
+            'insurance_policy' => (string) $row['insurance_policy'],
+            'insurance_until' => $row['insurance_until'] === null ? null : (string) $row['insurance_until'],
+            'assigned_area_id' => $int('assigned_area_id'),
+            'lat' => $num('lat'), 'lng' => $num('lng'),
+            'width_m' => (float) $row['width_m'], 'height_m' => (float) $row['height_m'],
+            'rotation_deg' => (float) $row['rotation_deg'], 'notes' => (string) $row['notes'],
+            'version' => (int) $row['version'], 'created_at' => $row['created_at'], 'updated_at' => $row['updated_at'],
+        ];
+    }
+
+    public function equipment(): array
+    {
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->equipment}` WHERE farm_id = ? ORDER BY name, id");
+        $stmt->execute([$this->farmId]);
+        return array_map(fn (array $row): array => $this->equipmentOut($row), $stmt->fetchAll());
+    }
+
+    private function equipmentById(int $id): array
+    {
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->equipment}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) throw new FarmStoreError(404, 'Equipment not found.');
+        return $this->equipmentOut($row);
+    }
+
+    private function insertEquipmentData(array $data): int
+    {
+        $cols = array_keys($data);
+        $stmt = $this->pdo->prepare("INSERT INTO `{$this->equipment}` (farm_id, `" . implode('`, `', $cols) . "`) VALUES (?" . str_repeat(', ?', count($cols)) . ")");
+        $stmt->execute([$this->farmId, ...array_values($data)]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function insertEquipmentServiceData(int $equipmentId, array $data): int
+    {
+        $cols = array_keys($data);
+        $stmt = $this->pdo->prepare("INSERT INTO `{$this->equipmentService}` (farm_id, equipment_id, `" . implode('`, `', $cols) . "`) VALUES (?, ?" . str_repeat(', ?', count($cols)) . ")");
+        $stmt->execute([$this->farmId, $equipmentId, ...array_values($data)]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function insertEquipmentHistoryRow(int $equipmentId, ?string $eventOn, string $action, ?float $meterReading, string $notes): int
+    {
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO `{$this->equipmentHistory}` (farm_id, equipment_id, event_on, action, meter_reading, notes) VALUES (?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->execute([
+            $this->farmId, $equipmentId, $eventOn, $action, $meterReading,
+            mb_substr($notes, 0, 500),
+        ]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function addEquipmentHistory(int $equipmentId, string $action, array $extra = []): void
+    {
+        $meter = isset($extra['meter_reading']) && is_numeric($extra['meter_reading']) ? (float) $extra['meter_reading'] : null;
+        $this->insertEquipmentHistoryRow(
+            $equipmentId, (string) ($extra['event_on'] ?? gmdate('Y-m-d')), $action,
+            $meter, (string) ($extra['notes'] ?? '')
+        );
+    }
+
+    /** Keep the machine service fields in line with its newest service record. */
+    private function syncEquipmentFromServices(int $equipmentId): void
+    {
+        $equipment = $this->equipmentById($equipmentId);
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->equipmentService}` WHERE farm_id = ? AND equipment_id = ? ORDER BY service_on DESC, id DESC LIMIT 1");
+        $stmt->execute([$this->farmId, $equipmentId]);
+        $latest = $stmt->fetch();
+        if (is_array($latest)) {
+            $meter = $latest['meter_reading'] !== null ? (float) $latest['meter_reading'] : null;
+            $nextHours = $latest['next_due_hours'] !== null ? (float) $latest['next_due_hours'] : null;
+            if ($nextHours === null && $equipment['service_interval_hours'] !== null && $meter !== null) {
+                $nextHours = $meter + (float) $equipment['service_interval_hours'];
+            }
+            $nextDate = $latest['next_due_on'] !== null ? (string) $latest['next_due_on'] : null;
+            if ($nextDate === null && $equipment['service_interval_days'] !== null) {
+                $nextDate = (new DateTimeImmutable((string) $latest['service_on']))->modify('+' . (int) $equipment['service_interval_days'] . ' days')->format('Y-m-d');
+            }
+            $lastOn = (string) $latest['service_on'];
+            $lastHours = $meter ?? $equipment['last_service_hours'];
+            $meterReading = $meter ?? $equipment['meter_reading'];
+        } else {
+            $lastOn = null;
+            $lastHours = null;
+            $nextDate = null;
+            $nextHours = null;
+            $meterReading = $equipment['meter_reading'];
+        }
+        $same = $equipment['last_service_on'] === $lastOn
+            && ($equipment['last_service_hours'] === null ? $lastHours === null : ($lastHours !== null && (float) $equipment['last_service_hours'] === (float) $lastHours))
+            && $equipment['next_service_on'] === $nextDate
+            && ($equipment['next_service_hours'] === null ? $nextHours === null : ($nextHours !== null && (float) $equipment['next_service_hours'] === (float) $nextHours))
+            && ($equipment['meter_reading'] === null ? $meterReading === null : ($meterReading !== null && (float) $equipment['meter_reading'] === (float) $meterReading));
+        if ($same) return;
+        $upd = $this->pdo->prepare("UPDATE `{$this->equipment}` SET last_service_on = ?, last_service_hours = ?, next_service_on = ?, next_service_hours = ?, meter_reading = ?, version = version + 1 WHERE id = ? AND farm_id = ?");
+        $upd->execute([$lastOn, $lastHours, $nextDate, $nextHours, $meterReading, $equipmentId, $this->farmId]);
+    }
+
+    public function createEquipment(array $body): array
+    {
+        $data = $this->equipmentInput($body);
+        $id = $this->insertEquipmentData($data);
+        $this->addEquipmentHistory($id, 'created', ['notes' => 'Equipment added to inventory.']);
+        $this->log('farm', $this->farmId, 'create', 'Added equipment ' . $data['name'] . '.');
+        return $this->equipmentById($id);
+    }
+
+    public function updateEquipment(int $id, array $body): array
+    {
+        $existing = $this->equipmentById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->equipmentInput($body, $existing);
+        $sets = implode(', ', array_map(static fn (string $col): string => "`{$col}` = ?", array_keys($data)));
+        $stmt = $this->pdo->prepare("UPDATE `{$this->equipment}` SET {$sets}, version = version + 1 WHERE id = ? AND farm_id = ?");
+        $stmt->execute([...array_values($data), $id, $this->farmId]);
+        $changed = [];
+        foreach ($data as $key => $value) {
+            if ((string) ($existing[$key] ?? '') !== (string) ($value ?? '')) $changed[] = $key;
+        }
+        if ($changed) {
+            $action = in_array('lat', $changed, true) || in_array('lng', $changed, true) ? 'location' : (in_array('status', $changed, true) ? 'status' : 'updated');
+            $this->addEquipmentHistory($id, $action, [
+                'meter_reading' => $data['meter_reading'],
+                'notes' => 'Changed ' . implode(', ', array_map(static fn ($k) => str_replace('_', ' ', $k), array_slice($changed, 0, 6))) . '.',
+            ]);
+        }
+        $this->log('farm', $this->farmId, 'update', 'Changed equipment ' . $data['name'] . '.');
+        return $this->equipmentById($id);
+    }
+
+    public function deleteEquipment(int $id): void
+    {
+        $existing = $this->equipmentById($id);
+        foreach ([$this->equipmentService, $this->equipmentHistory] as $table) {
+            $stmt = $this->pdo->prepare("DELETE FROM `{$table}` WHERE farm_id = ? AND equipment_id = ?");
+            $stmt->execute([$this->farmId, $id]);
+        }
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->equipment}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('farm', $this->farmId, 'delete', 'Removed equipment ' . $existing['name'] . '.');
+    }
+
+    private function equipmentServiceOut(array $row): array
+    {
+        $num = static fn (string $k): ?float => isset($row[$k]) && $row[$k] !== null ? (float) $row[$k] : null;
+        return [
+            'id' => (int) $row['id'], 'farm_id' => (int) $row['farm_id'], 'equipment_id' => (int) $row['equipment_id'],
+            'service_on' => (string) $row['service_on'], 'service_type' => (string) $row['service_type'],
+            'meter_reading' => $num('meter_reading'), 'description' => (string) $row['description'],
+            'parts_cost' => $num('parts_cost'), 'labour_cost' => $num('labour_cost'), 'mechanic' => (string) $row['mechanic'],
+            'next_due_hours' => $num('next_due_hours'),
+            'next_due_on' => $row['next_due_on'] === null ? null : (string) $row['next_due_on'],
+            'notes' => (string) $row['notes'], 'created_at' => $row['created_at'],
+        ];
+    }
+
+    public function equipmentService(?int $equipmentId = null): array
+    {
+        $sql = "SELECT * FROM `{$this->equipmentService}` WHERE farm_id = ?";
+        $args = [$this->farmId];
+        if ($equipmentId !== null) { $sql .= ' AND equipment_id = ?'; $args[] = $equipmentId; }
+        $sql .= ' ORDER BY service_on DESC, id DESC';
+        $stmt = $this->pdo->prepare($sql); $stmt->execute($args);
+        return array_map(fn (array $row): array => $this->equipmentServiceOut($row), $stmt->fetchAll());
+    }
+
+    private function equipmentServiceInput(array $body, ?array $existing = null): array
+    {
+        $get = static fn (string $key, mixed $default = '') => array_key_exists($key, $body)
+            ? $body[$key]
+            : ($existing !== null && array_key_exists($key, $existing) ? $existing[$key] : $default);
+        $date = $this->equipmentDate($get('service_on', null), 'Use a valid service date.');
+        if ($date === null) throw new FarmStoreError(400, 'Add a service date.');
+        $type = (string) $get('service_type', 'service');
+        if (!in_array($type, ['service','repair','inspection','fuel','other'], true)) {
+            $type = $existing['service_type'] ?? 'service';
+        }
+        return [
+            'service_on' => $date, 'service_type' => $type,
+            'meter_reading' => $this->equipmentNumber($get('meter_reading', null), 'Enter a meter reading of 0 or more.'),
+            'description' => mb_substr(trim((string) $get('description', '')), 0, 300),
+            'parts_cost' => $this->equipmentNumber($get('parts_cost', null), 'Enter a cost of 0 or more.'),
+            'labour_cost' => $this->equipmentNumber($get('labour_cost', null), 'Enter a cost of 0 or more.'),
+            'mechanic' => mb_substr(trim((string) $get('mechanic', '')), 0, 80),
+            'next_due_hours' => $this->equipmentNumber($get('next_due_hours', null), 'Enter next due hours of 0 or more.'),
+            'next_due_on' => $this->equipmentDate($get('next_due_on', null), 'Use a valid next due date.'),
+            'notes' => mb_substr(trim((string) $get('notes', '')), 0, 500),
+        ];
+    }
+
+    public function createEquipmentService(array $body): array
+    {
+        $equipmentId = (int) ($body['equipment_id'] ?? 0);
+        $equipment = $this->equipmentById($equipmentId);
+        $data = $this->equipmentServiceInput($body);
+        $id = $this->insertEquipmentServiceData($equipmentId, $data);
+        $this->syncEquipmentFromServices($equipmentId);
+        $this->addEquipmentHistory($equipmentId, 'service', ['event_on' => $data['service_on'], 'meter_reading' => $data['meter_reading'], 'notes' => ($data['description'] ?: ucfirst($data['service_type']))]);
+        $this->log('farm', $this->farmId, 'create', 'Added service record for ' . $equipment['name'] . '.');
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->equipmentService}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        return $this->equipmentServiceOut($stmt->fetch());
+    }
+
+    public function updateEquipmentService(int $id, array $body): array
+    {
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->equipmentService}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $existing = $stmt->fetch();
+        if (!is_array($existing)) throw new FarmStoreError(404, 'Service record not found.');
+        $data = $this->equipmentServiceInput($body, $existing);
+        $sets = implode(', ', array_map(static fn (string $col): string => "`{$col}` = ?", array_keys($data)));
+        $stmt = $this->pdo->prepare("UPDATE `{$this->equipmentService}` SET {$sets} WHERE id = ? AND farm_id = ?");
+        $stmt->execute([...array_values($data), $id, $this->farmId]);
+        $this->syncEquipmentFromServices((int) $existing['equipment_id']);
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->equipmentService}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        return $this->equipmentServiceOut($stmt->fetch());
+    }
+
+    public function deleteEquipmentService(int $id): void
+    {
+        $stmt = $this->pdo->prepare("SELECT equipment_id FROM `{$this->equipmentService}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $equipmentId = $stmt->fetchColumn();
+        if ($equipmentId === false) throw new FarmStoreError(404, 'Service record not found.');
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->equipmentService}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->syncEquipmentFromServices((int) $equipmentId);
+    }
+
+    private function equipmentHistoryOut(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'], 'farm_id' => (int) $row['farm_id'], 'equipment_id' => (int) $row['equipment_id'],
+            'event_on' => $row['event_on'] === null ? null : (string) $row['event_on'], 'action' => (string) $row['action'],
+            'meter_reading' => $row['meter_reading'] === null ? null : (float) $row['meter_reading'],
+            'notes' => (string) $row['notes'], 'created_at' => $row['created_at'],
+        ];
+    }
+
+    public function equipmentHistory(?int $equipmentId = null): array
+    {
+        $sql = "SELECT * FROM `{$this->equipmentHistory}` WHERE farm_id = ?";
+        $args = [$this->farmId];
+        if ($equipmentId !== null) { $sql .= ' AND equipment_id = ?'; $args[] = $equipmentId; }
+        $sql .= ' ORDER BY COALESCE(event_on, DATE(created_at)) DESC, id DESC';
+        $stmt = $this->pdo->prepare($sql); $stmt->execute($args);
+        return array_map(fn (array $row): array => $this->equipmentHistoryOut($row), $stmt->fetchAll());
+    }
+
+    public function createEquipmentHistory(array $body): array
+    {
+        $equipmentId = (int) ($body['equipment_id'] ?? 0);
+        $this->equipmentById($equipmentId);
+        $action = (string) ($body['action'] ?? 'note');
+        if (!in_array($action, ['note','use','fuel','move','inspection','other'], true)) $action = 'note';
+        $eventOn = $this->equipmentDate($body['event_on'] ?? gmdate('Y-m-d'), 'Use a valid history date.');
+        $meter = $this->equipmentNumber($body['meter_reading'] ?? null, 'Enter a meter reading of 0 or more.');
+        $notes = mb_substr(trim((string) ($body['notes'] ?? '')), 0, 500);
+        $id = $this->insertEquipmentHistoryRow($equipmentId, $eventOn, $action, $meter, $notes);
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->equipmentHistory}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        return $this->equipmentHistoryOut($stmt->fetch());
+    }
+
+    public function deleteEquipmentHistory(int $id): void
+    {
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->equipmentHistory}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        if ($stmt->rowCount() === 0) throw new FarmStoreError(404, 'History entry not found.');
+    }
+
+    private function fuelStockOut(array $row): array
+    {
+        $num = static fn (string $k): ?float => isset($row[$k]) && $row[$k] !== null ? (float) $row[$k] : null;
+        return [
+            'id' => (int) $row['id'], 'farm_id' => (int) $row['farm_id'], 'name' => (string) $row['name'],
+            'fuel_type' => (string) $row['fuel_type'], 'quantity' => (float) $row['quantity'],
+            'unit' => (string) $row['unit'], 'capacity' => $num('capacity'), 'low_level' => (float) $row['low_level'],
+            'supplier' => (string) $row['supplier'],
+            'last_delivery_on' => $row['last_delivery_on'] === null ? null : (string) $row['last_delivery_on'],
+            'unit_price' => $num('unit_price'), 'notes' => (string) $row['notes'],
+            'version' => (int) $row['version'], 'created_at' => $row['created_at'],
+        ];
+    }
+
+    public function fuelStock(): array
+    {
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->fuelStock}` WHERE farm_id = ? ORDER BY name, id");
+        $stmt->execute([$this->farmId]);
+        return array_map(fn (array $row): array => $this->fuelStockOut($row), $stmt->fetchAll());
+    }
+
+    private function fuelStockById(int $id): array
+    {
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$this->fuelStock}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) throw new FarmStoreError(404, 'Fuel stock not found.');
+        return $this->fuelStockOut($row);
+    }
+
+    private function fuelStockInput(array $body, ?array $existing = null): array
+    {
+        $get = static fn (string $key, mixed $default = '') => array_key_exists($key, $body)
+            ? $body[$key]
+            : ($existing !== null && array_key_exists($key, $existing) ? $existing[$key] : $default);
+        $name = mb_substr(trim((string) $get('name')), 0, 120);
+        if ($name === '') throw new FarmStoreError(400, 'Add a fuel stock name.');
+        $type = (string) $get('fuel_type', 'diesel');
+        if (!in_array($type, ['diesel','petrol','adblue','oil','lpg','other'], true)) $type = 'diesel';
+        $quantity = $this->equipmentNumber($get('quantity', 0), 'Enter a quantity of 0 or more.') ?? 0.0;
+        return [
+            'name' => $name, 'fuel_type' => $type, 'quantity' => $quantity,
+            'unit' => mb_substr(trim((string) $get('unit', 'L')) ?: 'L', 0, 20),
+            'capacity' => $this->equipmentNumber($get('capacity', null), 'Enter a capacity of 0 or more.'),
+            'low_level' => $this->equipmentNumber($get('low_level', 0), 'Enter a low level of 0 or more.') ?? 0.0,
+            'supplier' => mb_substr(trim((string) $get('supplier')), 0, 120),
+            'last_delivery_on' => $this->equipmentDate($get('last_delivery_on', null), 'Use a valid delivery date.'),
+            'unit_price' => $this->equipmentNumber($get('unit_price', null), 'Enter a price of 0 or more.'),
+            'notes' => mb_substr(trim((string) $get('notes')), 0, 300),
+        ];
+    }
+
+    private function insertFuelStockData(array $data): int
+    {
+        $cols = array_keys($data);
+        $stmt = $this->pdo->prepare("INSERT INTO `{$this->fuelStock}` (farm_id, `" . implode('`, `', $cols) . "`) VALUES (?" . str_repeat(', ?', count($cols)) . ")");
+        $stmt->execute([$this->farmId, ...array_values($data)]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    public function createFuelStock(array $body): array
+    {
+        $data = $this->fuelStockInput($body);
+        $id = $this->insertFuelStockData($data);
+        $this->log('farm', $this->farmId, 'create', 'Added fuel stock ' . $data['name'] . '.');
+        return $this->fuelStockById($id);
+    }
+
+    public function updateFuelStock(int $id, array $body): array
+    {
+        $existing = $this->fuelStockById($id);
+        $this->assertFresh($existing, $body);
+        $data = $this->fuelStockInput($body, $existing);
+        $sets = implode(', ', array_map(static fn (string $col): string => "`{$col}` = ?", array_keys($data)));
+        $stmt = $this->pdo->prepare("UPDATE `{$this->fuelStock}` SET {$sets}, version = version + 1 WHERE id = ? AND farm_id = ?");
+        $stmt->execute([...array_values($data), $id, $this->farmId]);
+        $this->log('farm', $this->farmId, 'update', 'Changed fuel stock ' . $data['name'] . '.');
+        return $this->fuelStockById($id);
+    }
+
+    public function deleteFuelStock(int $id): void
+    {
+        $existing = $this->fuelStockById($id);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$this->fuelStock}` WHERE id = ? AND farm_id = ?");
+        $stmt->execute([$id, $this->farmId]);
+        $this->log('farm', $this->farmId, 'delete', 'Removed fuel stock ' . $existing['name'] . '.');
+    }
+
 }
 
 final class FarmStoreError extends RuntimeException

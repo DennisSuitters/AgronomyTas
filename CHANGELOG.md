@@ -124,3 +124,5 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 ### Changed
 - Editor pages were reworked, and sign-in is now required to edit.
 - Photo selection can be removed.
+
+- Equipment inventory page with brand and model, service history, next service due hours and dates, history, fuel stock with fuel type, map equipment icons, size and rotation fields, drag placement, API routes, backup support and browser checks.

@@ -519,6 +519,107 @@ CREATE TABLE IF NOT EXISTS `{{prefix}}soil_applications` (
     KEY `feature_idx` (`feature_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+
+-- Equipment inventory. Map fields place the machine on the farm map.
+CREATE TABLE IF NOT EXISTS `{{prefix}}equipment` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL,
+    `equipment_type` VARCHAR(24) NOT NULL DEFAULT 'tractor',
+    `brand` VARCHAR(80) NOT NULL DEFAULT '',
+    `model` VARCHAR(80) NOT NULL DEFAULT '',
+    `serial_number` VARCHAR(80) NOT NULL DEFAULT '',
+    `registration` VARCHAR(40) NOT NULL DEFAULT '',
+    `year` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `status` VARCHAR(24) NOT NULL DEFAULT 'active',
+    `ownership` VARCHAR(16) NOT NULL DEFAULT 'owned',
+    `meter_type` VARCHAR(8) NOT NULL DEFAULT 'hours',
+    `meter_reading` DOUBLE NULL DEFAULT NULL,
+    `fuel_type` VARCHAR(20) NOT NULL DEFAULT 'diesel',
+    `tank_capacity` DOUBLE NULL DEFAULT NULL,
+    `service_interval_hours` DOUBLE NULL DEFAULT NULL,
+    `service_interval_days` INT UNSIGNED NULL DEFAULT NULL,
+    `last_service_hours` DOUBLE NULL DEFAULT NULL,
+    `last_service_on` DATE NULL DEFAULT NULL,
+    `next_service_hours` DOUBLE NULL DEFAULT NULL,
+    `next_service_on` DATE NULL DEFAULT NULL,
+    `purchase_on` DATE NULL DEFAULT NULL,
+    `purchase_price` DECIMAL(12,2) NULL DEFAULT NULL,
+    `warranty_until` DATE NULL DEFAULT NULL,
+    `insurance_policy` VARCHAR(80) NOT NULL DEFAULT '',
+    `insurance_until` DATE NULL DEFAULT NULL,
+    `assigned_area_id` INT UNSIGNED NULL DEFAULT NULL,
+    `lat` DECIMAL(10,7) NULL DEFAULT NULL,
+    `lng` DECIMAL(10,7) NULL DEFAULT NULL,
+    `width_m` DOUBLE NOT NULL DEFAULT 6,
+    `height_m` DOUBLE NOT NULL DEFAULT 3,
+    `rotation_deg` DOUBLE NOT NULL DEFAULT 0,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `type_idx` (`equipment_type`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Service, repair and inspection records for equipment.
+CREATE TABLE IF NOT EXISTS `{{prefix}}equipment_service` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `equipment_id` INT UNSIGNED NOT NULL,
+    `service_on` DATE NOT NULL,
+    `service_type` VARCHAR(20) NOT NULL DEFAULT 'service',
+    `meter_reading` DOUBLE NULL DEFAULT NULL,
+    `description` VARCHAR(300) NOT NULL DEFAULT '',
+    `parts_cost` DECIMAL(12,2) NULL DEFAULT NULL,
+    `labour_cost` DECIMAL(12,2) NULL DEFAULT NULL,
+    `mechanic` VARCHAR(80) NOT NULL DEFAULT '',
+    `next_due_hours` DOUBLE NULL DEFAULT NULL,
+    `next_due_on` DATE NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `equipment_idx` (`equipment_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- History log for equipment changes, service and use.
+CREATE TABLE IF NOT EXISTS `{{prefix}}equipment_history` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `equipment_id` INT UNSIGNED NOT NULL,
+    `event_on` DATE NULL DEFAULT NULL,
+    `action` VARCHAR(24) NOT NULL DEFAULT 'note',
+    `meter_reading` DOUBLE NULL DEFAULT NULL,
+    `notes` VARCHAR(500) NOT NULL DEFAULT '',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`),
+    KEY `equipment_idx` (`equipment_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Fuel and lubricant stock, with fuel type and tank details.
+CREATE TABLE IF NOT EXISTS `{{prefix}}fuel_stock` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `farm_id` INT UNSIGNED NOT NULL DEFAULT 1,
+    `name` VARCHAR(120) NOT NULL,
+    `fuel_type` VARCHAR(24) NOT NULL DEFAULT 'diesel',
+    `quantity` DOUBLE NOT NULL DEFAULT 0,
+    `unit` VARCHAR(20) NOT NULL DEFAULT 'L',
+    `capacity` DOUBLE NULL DEFAULT NULL,
+    `low_level` DOUBLE NOT NULL DEFAULT 0,
+    `supplier` VARCHAR(120) NOT NULL DEFAULT '',
+    `last_delivery_on` DATE NULL DEFAULT NULL,
+    `unit_price` DECIMAL(10,3) NULL DEFAULT NULL,
+    `notes` VARCHAR(300) NOT NULL DEFAULT '',
+    `version` INT UNSIGNED NOT NULL DEFAULT 1,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `farm_idx` (`farm_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Chemical stock for treatments and spray records.
 CREATE TABLE IF NOT EXISTS `{{prefix}}chemicals` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,

@@ -71,6 +71,200 @@ const LABEL_ACTION = 20;
 const LABEL_ACTION_SPACE = LABEL_ACTION + 8;
 const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
+/* ----------------------------- equipment icons ---------------------------- */
+
+const EQUIPMENT_COLORS = {
+  tractor: '#2f8f46', implement: '#7a6a55', irrigator: '#2a7f9e', harvester: '#d98a1f',
+  sprayer: '#2a7f9e', vehicle: '#64748b', atv: '#b45309', trailer: '#8b5a2b',
+  seeder: '#7b9153', baler: '#ca8a04', mower: '#16a34a', other: '#475569',
+};
+
+function roundRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(Math.abs(w), Math.abs(h), r || 0);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function equipmentWheel(ctx, x, y, w, h) {
+  ctx.save();
+  ctx.fillStyle = '#1f2937';
+  roundRect(ctx, x - w / 2, y - h / 2, w, h, Math.min(w, h) * 0.28);
+  ctx.fill();
+  ctx.fillStyle = '#f2c94c';
+  roundRect(ctx, x - w * 0.22, y - h * 0.28, w * 0.44, h * 0.56, Math.min(w, h) * 0.16);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Draw one top-down farm machine. Local +x is the front of the machine. */
+function drawEquipmentIcon(ctx, type, w, h, color) {
+  const x = -w / 2;
+  const y = -h / 2;
+  const dark = 'rgba(17, 24, 39, 0.82)';
+  const glass = '#bae6fd';
+  const light = '#fde68a';
+  ctx.lineJoin = 'round';
+  const body = (bx, by, bw, bh, r, fill = color) => {
+    ctx.fillStyle = fill; roundRect(ctx, bx, by, bw, bh, r); ctx.fill();
+    ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1, Math.min(w, h) * 0.035); ctx.stroke();
+  };
+  if (type === 'tractor') {
+    // Big rear wheels and smaller front wheels sit outside the body.
+    equipmentWheel(ctx, x + w * 0.74, y + h * 0.25, w * 0.32, h * 0.28);
+    equipmentWheel(ctx, x + w * 0.74, y + h * 0.75, w * 0.32, h * 0.28);
+    equipmentWheel(ctx, x + w * 0.22, y + h * 0.29, w * 0.24, h * 0.22);
+    equipmentWheel(ctx, x + w * 0.22, y + h * 0.71, w * 0.24, h * 0.22);
+    body(x + w * 0.08, y + h * 0.38, w * 0.82, h * 0.24, h * 0.06);
+    body(x + w * 0.08, y + h * 0.30, w * 0.34, h * 0.40, h * 0.06, '#1d5e30');
+    ctx.fillStyle = glass; roundRect(ctx, x + w * 0.12, y + h * 0.35, w * 0.22, h * 0.30, h * 0.04); ctx.fill();
+    ctx.fillStyle = light; roundRect(ctx, x + w * 0.84, y + h * 0.41, w * 0.06, h * 0.18, 2); ctx.fill();
+    ctx.fillStyle = dark; roundRect(ctx, x + w * 0.44, y + h * 0.35, w * 0.05, h * 0.07, 2); ctx.fill();
+    ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1.5, h * 0.05); ctx.beginPath(); ctx.moveTo(x + w * 0.38, y + h * 0.34); ctx.lineTo(x + w * 0.26, y + h * 0.20); ctx.stroke();
+    return;
+  }
+  if (type === 'harvester') {
+    equipmentWheel(ctx, x + w * 0.28, y + h * 0.36, w * 0.24, h * 0.24);
+    equipmentWheel(ctx, x + w * 0.28, y + h * 0.64, w * 0.24, h * 0.24);
+    equipmentWheel(ctx, x + w * 0.68, y + h * 0.38, w * 0.24, h * 0.18);
+    equipmentWheel(ctx, x + w * 0.68, y + h * 0.62, w * 0.24, h * 0.18);
+    body(x + w * 0.06, y + h * 0.28, w * 0.5, h * 0.44, h * 0.08);
+    body(x + w * 0.12, y + h * 0.2, w * 0.3, h * 0.6, h * 0.06, '#9a5b0b');
+    ctx.fillStyle = glass; roundRect(ctx, x + w * 0.24, y + h * 0.27, w * 0.14, h * 0.46, 2); ctx.fill();
+    body(x + w * 0.54, y + h * 0.08, w * 0.18, h * 0.84, h * 0.05, '#f2b705');
+    ctx.strokeStyle = dark; ctx.lineWidth = 1.5;
+    for (let i = 0; i < 6; i += 1) {
+      const bx = x + w * (0.58 + i * 0.022);
+      ctx.beginPath(); ctx.moveTo(bx, y + h * 0.14); ctx.lineTo(bx, y + h * 0.86); ctx.stroke();
+    }
+    ctx.strokeStyle = '#fde68a'; ctx.lineWidth = Math.max(2, w * 0.02);
+    ctx.beginPath(); ctx.moveTo(x + w * 0.61, y - h * 0.04); ctx.lineTo(x + w * 0.61, y + h * 1.04); ctx.stroke();
+    return;
+  }
+  if (type === 'sprayer') {
+    ctx.strokeStyle = '#1f2937'; ctx.lineWidth = Math.max(2, h * 0.07); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + w * 0.08, y + h * 0.06); ctx.lineTo(x + w * 0.08, y + h * 0.94); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + w * 0.08, y - h * 0.16); ctx.lineTo(x + w * 0.08, y + h * 1.16); ctx.stroke();
+    ctx.strokeStyle = '#93c5fd'; ctx.lineWidth = Math.max(1, h * 0.035);
+    ctx.beginPath(); ctx.moveTo(x + w * 0.08, y - h * 0.16); ctx.lineTo(x + w * 0.08, y + h * 1.16); ctx.stroke();
+    ctx.fillStyle = '#60a5fa';
+    for (let i = 0; i <= 6; i += 1) { ctx.beginPath(); ctx.arc(x + w * 0.08, y - h * 0.12 + (h * 1.24 * i) / 6, Math.max(1.4, h * 0.035), 0, Math.PI * 2); ctx.fill(); }
+    equipmentWheel(ctx, x + w * 0.18, y + h * 0.36, w * 0.22, h * 0.18);
+    equipmentWheel(ctx, x + w * 0.18, y + h * 0.64, w * 0.22, h * 0.18);
+    body(x + w * 0.08, y + h * 0.34, w * 0.82, h * 0.32, h * 0.08);
+    body(x + w * 0.24, y + h * 0.26, w * 0.34, h * 0.48, h * 0.08, '#0f5a73');
+    ctx.fillStyle = glass; roundRect(ctx, x + w * 0.28, y + h * 0.32, w * 0.24, h * 0.36, 2); ctx.fill();
+    ctx.fillStyle = light; roundRect(ctx, x + w * 0.84, y + h * 0.37, w * 0.05, h * 0.26, 2); ctx.fill();
+    return;
+  }
+  if (type === 'irrigator') {
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = Math.max(2, h * 0.06); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + w * 0.04, y + h * 0.16); ctx.lineTo(x + w * 0.68, y + h * 0.66); ctx.lineTo(x + w * 0.96, y + h * 0.2); ctx.stroke();
+    ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = Math.max(1, h * 0.025); ctx.stroke();
+    equipmentWheel(ctx, x + w * 0.16, y + h * 0.38, w * 0.16, h * 0.22);
+    equipmentWheel(ctx, x + w * 0.42, y + h * 0.58, w * 0.16, h * 0.22);
+    equipmentWheel(ctx, x + w * 0.76, y + h * 0.32, w * 0.16, h * 0.22);
+    ctx.fillStyle = '#0ea5e9'; roundRect(ctx, x + w * 0.0, y + h * 0.34, w * 0.2, h * 0.3, 3); ctx.fill();
+    ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i += 1) { ctx.beginPath(); ctx.arc(x + w * 0.92, y + h * 0.26, (w * 0.05) * (i + 1), -0.7, 0.9); ctx.stroke(); }
+    ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(x + w * 0.9, y + h * 0.26, Math.max(2, w * 0.035), 0, Math.PI * 2); ctx.fill();
+    return;
+  }
+  if (type === 'trailer') {
+    body(x + w * 0.08, y + h * 0.18, w * 0.76, h * 0.64, h * 0.06, '#9a6b3f');
+    ctx.strokeStyle = 'rgba(17,24,39,.55)'; ctx.lineWidth = 1;
+    for (let i = 1; i < 5; i += 1) { const bx = x + w * (0.08 + i * 0.152); ctx.beginPath(); ctx.moveTo(bx, y + h * 0.2); ctx.lineTo(bx, y + h * 0.8); ctx.stroke(); }
+    equipmentWheel(ctx, x + w * 0.3, y + h * 0.16, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.3, y + h * 0.84, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.58, y + h * 0.16, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.58, y + h * 0.84, w * 0.2, h * 0.16);
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = Math.max(2, h * 0.07);
+    ctx.beginPath(); ctx.moveTo(x + w * 0.84, y + h * 0.5); ctx.lineTo(x + w * 0.98, y + h * 0.5); ctx.stroke();
+    return;
+  }
+  if (type === 'vehicle') {
+    equipmentWheel(ctx, x + w * 0.2, y + h * 0.26, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.2, y + h * 0.74, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.74, y + h * 0.26, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.74, y + h * 0.74, w * 0.2, h * 0.16);
+    body(x + w * 0.08, y + h * 0.36, w * 0.84, h * 0.28, h * 0.08);
+    body(x + w * 0.28, y + h * 0.28, w * 0.36, h * 0.44, h * 0.08, '#475569');
+    ctx.fillStyle = glass; roundRect(ctx, x + w * 0.34, y + h * 0.33, w * 0.24, h * 0.34, 2); ctx.fill();
+    ctx.fillStyle = light; roundRect(ctx, x + w * 0.86, y + h * 0.4, w * 0.05, h * 0.2, 2); ctx.fill();
+    return;
+  }
+  if (type === 'atv') {
+    equipmentWheel(ctx, x + w * 0.2, y + h * 0.26, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.2, y + h * 0.74, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.76, y + h * 0.26, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.76, y + h * 0.74, w * 0.2, h * 0.16);
+    body(x + w * 0.18, y + h * 0.34, w * 0.64, h * 0.32, h * 0.12);
+    body(x + w * 0.42, y + h * 0.3, w * 0.2, h * 0.4, h * 0.1, '#1f2937');
+    ctx.strokeStyle = '#111827'; ctx.lineWidth = Math.max(2, h * 0.05);
+    ctx.beginPath(); ctx.moveTo(x + w * 0.76, y + h * 0.26); ctx.lineTo(x + w * 0.84, y + h * 0.5); ctx.lineTo(x + w * 0.76, y + h * 0.74); ctx.stroke();
+    return;
+  }
+  if (type === 'seeder') {
+    body(x + w * 0.14, y + h * 0.2, w * 0.72, h * 0.6, h * 0.05, '#b08a4f');
+    ctx.fillStyle = '#6b4f2a';
+    for (let i = 0; i < 5; i += 1) { roundRect(ctx, x + w * (0.2 + i * 0.13), y + h * 0.28, w * 0.08, h * 0.44, 2); ctx.fill(); }
+    equipmentWheel(ctx, x + w * 0.2, y + h * 0.14, w * 0.16, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.2, y + h * 0.86, w * 0.16, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.82, y + h * 0.14, w * 0.16, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.82, y + h * 0.86, w * 0.16, h * 0.16);
+    ctx.fillStyle = '#334155';
+    for (let i = 0; i < 5; i += 1) { ctx.beginPath(); ctx.arc(x + w * 0.66, y + h * (0.22 + i * 0.14), Math.max(1.5, h * 0.035), 0, Math.PI * 2); ctx.fill(); }
+    return;
+  }
+  if (type === 'baler') {
+    body(x + w * 0.08, y + h * 0.26, w * 0.62, h * 0.48, h * 0.08, '#ca8a04');
+    ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(x + w * 0.38, y + h * 0.5, Math.min(w, h) * 0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#92400e'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x + w * 0.38, y + h * 0.5, Math.min(w, h) * 0.11, 0, Math.PI * 2); ctx.stroke();
+    body(x + w * 0.66, y + h * 0.22, w * 0.26, h * 0.56, h * 0.06, '#eab308');
+    equipmentWheel(ctx, x + w * 0.36, y + h * 0.2, w * 0.24, h * 0.18);
+    equipmentWheel(ctx, x + w * 0.36, y + h * 0.8, w * 0.24, h * 0.18);
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = Math.max(2, h * 0.07);
+    ctx.beginPath(); ctx.moveTo(x + w * 0.92, y + h * 0.5); ctx.lineTo(x + w * 1.0, y + h * 0.5); ctx.stroke();
+    return;
+  }
+  if (type === 'mower') {
+    body(x + w * 0.1, y + h * 0.2, w * 0.8, h * 0.6, h * 0.12);
+    ctx.fillStyle = 'rgba(240, 253, 244, .75)'; roundRect(ctx, x + w * 0.16, y + h * 0.28, w * 0.68, h * 0.44, h * 0.08); ctx.fill();
+    ctx.fillStyle = '#1f2937';
+    for (const cx of [0.34, 0.66]) { ctx.beginPath(); ctx.arc(x + w * cx, y + h * 0.5, Math.min(w, h) * 0.13, 0, Math.PI * 2); ctx.fill(); }
+    equipmentWheel(ctx, x + w * 0.2, y + h * 0.16, w * 0.14, h * 0.14);
+    equipmentWheel(ctx, x + w * 0.2, y + h * 0.84, w * 0.14, h * 0.14);
+    equipmentWheel(ctx, x + w * 0.8, y + h * 0.16, w * 0.14, h * 0.14);
+    equipmentWheel(ctx, x + w * 0.8, y + h * 0.84, w * 0.14, h * 0.14);
+    return;
+  }
+  if (type === 'implement') {
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = Math.max(2, h * 0.08);
+    ctx.beginPath(); ctx.moveTo(x + w * 0.98, y + h * 0.5); ctx.lineTo(x + w * 0.7, y + h * 0.5); ctx.lineTo(x + w * 0.58, y + h * 0.26); ctx.moveTo(x + w * 0.7, y + h * 0.5); ctx.lineTo(x + w * 0.58, y + h * 0.74); ctx.stroke();
+    body(x + w * 0.06, y + h * 0.14, w * 0.62, h * 0.72, h * 0.05, '#8a765d');
+    ctx.strokeStyle = '#3f3f46'; ctx.lineWidth = Math.max(1.5, h * 0.04);
+    for (let i = 0; i < 4; i += 1) { const px = x + w * (0.16 + i * 0.14); ctx.beginPath(); ctx.arc(px, y + h * 0.5, Math.min(w, h) * 0.14, 0, Math.PI * 2); ctx.stroke(); }
+    equipmentWheel(ctx, x + w * 0.26, y - h * 0.0, w * 0.2, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.26, y + h * 1.0, w * 0.2, h * 0.16);
+    return;
+  }
+  body(x + w * 0.08, y + h * 0.22, w * 0.84, h * 0.56, h * 0.1);
+  ctx.fillStyle = glass; roundRect(ctx, x + w * 0.26, y + h * 0.3, w * 0.36, h * 0.4, h * 0.06); ctx.fill();
+  ctx.fillStyle = light; roundRect(ctx, x + w * 0.86, y + h * 0.38, w * 0.04, h * 0.24, 2); ctx.fill();
+  equipmentWheel(ctx, x + w * 0.24, y + h * 0.18, w * 0.2, h * 0.14);
+  equipmentWheel(ctx, x + w * 0.24, y + h * 0.82, w * 0.2, h * 0.14);
+  equipmentWheel(ctx, x + w * 0.72, y + h * 0.18, w * 0.2, h * 0.14);
+  equipmentWheel(ctx, x + w * 0.72, y + h * 0.82, w * 0.2, h * 0.14);
+}
+
 function hashSeed(value) {
   const text = String(value ?? 'tree');
   let hash = 2166136261;
@@ -258,6 +452,10 @@ export class MapEngine {
       // True when a click on a bed label can add or remove plantings.
       bedPlantsEditable: false,
       areaSections: [],
+      equipment: [],
+      selectedEquipmentId: null,
+      equipmentEditable: false,
+      equipmentPlacing: false,
       soilTests: [],
       selectedSectionId: null,
       sectionPlacing: null,
@@ -284,6 +482,7 @@ export class MapEngine {
     this.longPressShown = false;
     this.liveGeometry = null;
     this.liveSection = null;
+    this.liveEquipment = null;
     this.editFeatureId = null;
     this.snapMark = null;
     this.guide = null;
@@ -486,7 +685,7 @@ export class MapEngine {
   updateCursor() {
     if (this.marquee) this.canvas.style.cursor = 'crosshair';
     else if (this.drag) this.canvas.style.cursor = ['features', 'section-move'].includes(this.drag.type) ? 'move' : 'grabbing';
-    else if (this.placing || this.gatePreview || this.state.sectionPlacing) this.canvas.style.cursor = 'crosshair';
+    else if (this.placing || this.gatePreview || this.state.sectionPlacing || this.state.equipmentPlacing) this.canvas.style.cursor = 'crosshair';
     else if (this.drawMode() || this.rectMode() || this.measureMode() || this.state.shapeEditing) this.canvas.style.cursor = 'crosshair';
     else this.canvas.style.cursor = 'grab';
   }
@@ -2062,6 +2261,7 @@ export class MapEngine {
 
     this.drawAreaSections(ctx);
     this.drawSoilTests(ctx);
+    this.drawEquipment(ctx);
 
     // Markers go over the shapes, then the name labels go over the markers.
     // A label also moves clear of a marker, so the marker stays in view.
@@ -2769,6 +2969,94 @@ export class MapEngine {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+
+  /** Screen rectangle, size and angle of one equipment map icon. */
+  equipmentScreen(item) {
+    if (!item || item.lat === null || item.lng === null || item.lat === undefined || item.lng === undefined) return null;
+    if (!Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) return null;
+    const p = this.toScreen([Number(item.lat), Number(item.lng)]);
+    const mpp = Math.max(this.metresPerPixel(), 0.01);
+    let w = Math.max(0.5, Number(item.width_m) || 6) / mpp;
+    let h = Math.max(0.5, Number(item.height_m) || 3) / mpp;
+    w = Math.max(w, 26);
+    h = Math.max(h, 18);
+    const shrink = Math.min(1, 190 / Math.max(w, h));
+    w *= shrink; h *= shrink;
+    return { x: p.x, y: p.y, w, h, angle: ((Number(item.rotation_deg) || 0) * Math.PI) / 180 };
+  }
+
+  /** The equipment icon under a screen point. */
+  equipmentAtScreen(x, y) {
+    const rows = Array.isArray(this.state.equipment) ? this.state.equipment : [];
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      const item = rows[index];
+      const box = this.equipmentScreen(item);
+      if (!box) continue;
+      const dx = x - box.x;
+      const dy = y - box.y;
+      const cos = Math.cos(-box.angle);
+      const sin = Math.sin(-box.angle);
+      const lx = dx * cos - dy * sin;
+      const ly = dx * sin + dy * cos;
+      if (Math.abs(lx) <= box.w / 2 + 5 && Math.abs(ly) <= box.h / 2 + 5) return item;
+    }
+    return null;
+  }
+
+  drawEquipment(ctx) {
+    const rows = Array.isArray(this.state.equipment) ? this.state.equipment : [];
+    if (!rows.length) return;
+    for (const item of rows) {
+      const source = this.liveEquipment && Number(this.liveEquipment.id) === Number(item.id) ? { ...item, ...this.liveEquipment } : item;
+      const box = this.equipmentScreen(source);
+      if (!box) continue;
+      if (box.x < -220 || box.y < -220 || box.x > this.size.w + 220 || box.y > this.size.h + 220) continue;
+      const selected = Number(item.id) === Number(this.state.selectedEquipmentId);
+      const color = EQUIPMENT_COLORS[item.equipment_type] || EQUIPMENT_COLORS.other;
+      ctx.save();
+      ctx.translate(box.x, box.y);
+      if (selected) {
+        ctx.save();
+        ctx.rotate(box.angle);
+        ctx.strokeStyle = this.palette.halo || 'rgba(255,255,255,.9)';
+        ctx.lineWidth = 6;
+        roundRect(ctx, -box.w / 2 - 3, -box.h / 2 - 3, box.w + 6, box.h + 6, Math.min(box.w, box.h) * 0.16);
+        ctx.stroke();
+        ctx.strokeStyle = this.palette.accent || '#2563eb';
+        ctx.lineWidth = 2.5;
+        roundRect(ctx, -box.w / 2 - 3, -box.h / 2 - 3, box.w + 6, box.h + 6, Math.min(box.w, box.h) * 0.16);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.rotate(box.angle);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1;
+      drawEquipmentIcon(ctx, source.equipment_type, box.w, box.h, color);
+      ctx.restore();
+      ctx.restore();
+      if (selected) {
+        const label = source.name || 'Equipment';
+        ctx.font = `600 ${Math.round(12 * this.fontScale)}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(label).width;
+        const bw = Math.max(44, tw + 14);
+        const bh = Math.max(20, Math.round(20 * this.fontScale));
+        const bx = clamp(box.x - bw / 2, 4, Math.max(4, this.size.w - bw - 4));
+        const by = clamp(box.y - box.h / 2 - bh - 8, 4, Math.max(4, this.size.h - bh - 4));
+        ctx.fillStyle = 'rgba(17, 24, 39, 0.9)';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label, bx + bw / 2, by + bh / 2);
+      }
+    }
   }
 
   /** Draw cross-hatched monitoring sections inside areas, graded from mild to severe. */
@@ -4174,6 +4462,31 @@ export class MapEngine {
       return;
     }
 
+    if (this.state.equipmentPlacing && event.button === 0) {
+      this.cancelLongPress();
+      this.cb.onPlaceEquipment?.(this.latLngAt(x, y));
+      return;
+    }
+
+    if (event.button === 0 && !this.state.shapeEditing && this.state.equipmentEditable) {
+      const equipmentHit = this.equipmentAtScreen(x, y);
+      if (equipmentHit) {
+        this.cancelLongPress();
+        if (Number(this.state.selectedEquipmentId) !== Number(equipmentHit.id)) {
+          this.cb.onSelectEquipment?.(equipmentHit.id);
+        }
+        this.drag = {
+          type: 'equipment-move', equipmentId: Number(equipmentHit.id),
+          origin: { lat: Number(equipmentHit.lat), lng: Number(equipmentHit.lng) },
+          startX: x, startY: y, startLatLng: this.latLngAt(x, y), moved: false,
+        };
+        this.snapMark = null;
+        this.guide = null;
+        this.canvas.style.cursor = 'move';
+        return;
+      }
+    }
+
     if (event.button === 0 && !this.gatePreview && !this.placing
       && !this.state.shapeEditing
       && (this.openBedPlantingsAt(x, y) || this.openLabelPhotoAt(x, y))) {
@@ -4689,6 +5002,20 @@ export class MapEngine {
       return;
     }
 
+    if (this.drag.type === 'equipment-move') {
+      const drag = this.drag;
+      const target = this.latLngAt(x, y);
+      const lat = Number((drag.origin.lat + target[0] - drag.startLatLng[0]).toFixed(7));
+      const lng = Number((drag.origin.lng + target[1] - drag.startLatLng[1]).toFixed(7));
+      this.liveEquipment = { id: drag.equipmentId, lat, lng };
+      if (Math.hypot(x - drag.startX, y - drag.startY) > 1) drag.moved = true;
+      this.snapMark = null;
+      this.guide = null;
+      this.pointer = target;
+      this.requestDraw();
+      return;
+    }
+
     if (this.drag.type === 'section-move') {
       const drag = this.drag;
       const target = this.latLngAt(x, y);
@@ -4899,6 +5226,21 @@ export class MapEngine {
       this.requestDraw();
       if (moved) {
         this.cb.onGateMoved?.({ featureId: drag.featureId, index: drag.index, at: moved.at });
+      }
+      this.refreshHoverAt(x, y);
+      return;
+    }
+
+    if (drag.type === 'equipment-move') {
+      const live = this.liveEquipment && Number(this.liveEquipment.id) === Number(drag.equipmentId)
+        ? { ...this.liveEquipment } : null;
+      this.liveEquipment = null;
+      this.snapMark = null;
+      this.guide = null;
+      this.updateCursor();
+      this.requestDraw();
+      if (drag.moved && live) {
+        this.cb.onEquipmentGeometry?.(drag.equipmentId, { lat: live.lat, lng: live.lng }, 'move');
       }
       this.refreshHoverAt(x, y);
       return;

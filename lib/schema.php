@@ -72,6 +72,10 @@ final class SchemaTools
             'soil_tests' => ['id', 'farm_id', 'feature_id', 'section_id', 'lat', 'lng', 'lab_name', 'sample_ref', 'sampled_on', 'received_on', 'next_due_on', 'notes', 'version', 'created_at', 'updated_at'],
             'soil_test_depths' => ['id', 'farm_id', 'test_id', 'depth_from_cm', 'depth_to_cm', 'ph', 'organic_carbon_pct', 'nitrogen', 'phosphorus', 'potassium', 'sulfur', 'calcium', 'magnesium', 'lime_requirement_t_ha', 'note', 'sort_order', 'created_at'],
             'soil_applications' => ['id', 'farm_id', 'feature_id', 'section_id', 'applied_on', 'kind', 'product', 'quantity', 'unit', 'n_pct', 'p_pct', 'k_pct', 's_pct', 'lime_equivalent_pct', 'notes', 'version', 'created_at', 'updated_at'],
+            'equipment' => ['id', 'farm_id', 'name', 'equipment_type', 'brand', 'model', 'serial_number', 'registration', 'year', 'status', 'ownership', 'meter_type', 'meter_reading', 'fuel_type', 'tank_capacity', 'service_interval_hours', 'service_interval_days', 'last_service_hours', 'last_service_on', 'next_service_hours', 'next_service_on', 'purchase_on', 'purchase_price', 'warranty_until', 'insurance_policy', 'insurance_until', 'assigned_area_id', 'lat', 'lng', 'width_m', 'height_m', 'rotation_deg', 'notes', 'version', 'created_at', 'updated_at'],
+            'equipment_service' => ['id', 'farm_id', 'equipment_id', 'service_on', 'service_type', 'meter_reading', 'description', 'parts_cost', 'labour_cost', 'mechanic', 'next_due_hours', 'next_due_on', 'notes', 'created_at'],
+            'equipment_history' => ['id', 'farm_id', 'equipment_id', 'event_on', 'action', 'meter_reading', 'notes', 'created_at'],
+            'fuel_stock' => ['id', 'farm_id', 'name', 'fuel_type', 'quantity', 'unit', 'capacity', 'low_level', 'supplier', 'last_delivery_on', 'unit_price', 'notes', 'version', 'created_at', 'updated_at'],
         ];
     }
 

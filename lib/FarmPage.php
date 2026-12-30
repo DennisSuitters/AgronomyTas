@@ -105,6 +105,7 @@ final class FarmPage
             <a href="<?= $base ?>photos">Photos</a>
             <a href="<?= $base ?>chemical-stock">Chemical stock</a>
             <a href="<?= $base ?>feed-stock">Feed stock</a>
+            <a href="<?= $base ?>equipment">Equipment</a>
             <a href="<?= $base ?>soil">Soil &amp; nutrition</a>
             <a href="<?= $base ?>account">Settings</a>
             <a href="<?= $base ?>reports">Reports</a>
