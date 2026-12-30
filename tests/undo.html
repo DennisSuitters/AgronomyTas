@@ -495,7 +495,7 @@ async function selectFeature(id) {
     const mergedId = features.find((item) => item.id >= 100 && item.id < 200)?.id;
     await clickUndoToast();
     await until(() => features.some((item) => item.id === 3) && features.some((item) => item.id === 4)
-      && !features.some((item) => item.id === mergedId), 'merge undone');
+      && !features.some((item) => item.id === mergedId) && Boolean(row(3)) && Boolean(row(4)), 'merge undone');
     check(
       'Undo removes the merged area, brings both sources back and returns the animals',
       features.some((item) => item.id === 3) && features.some((item) => item.id === 4)
