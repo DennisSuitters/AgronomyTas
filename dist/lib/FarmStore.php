@@ -6,7 +6,7 @@ require_once __DIR__ . '/FarmMail.php';
 
 final class FarmStore
 {
-    public const SCHEMA_VERSION = 51;
+    public const SCHEMA_VERSION = 52;
 
     /** Garden detail fields on a garden area. */
     public const GARDEN_FIELDS = [
@@ -1473,6 +1473,10 @@ CREATE TABLE IF NOT EXISTS `$this->sensors` (
     `location` VARCHAR(160) NOT NULL DEFAULT '',
     `status` VARCHAR(16) NOT NULL DEFAULT 'active',
     `units_json` TEXT NULL DEFAULT NULL,
+    `lat` DOUBLE NULL DEFAULT NULL,
+    `lng` DOUBLE NULL DEFAULT NULL,
+    `stale_after_minutes` INT UNSIGNED NOT NULL DEFAULT 1440,
+    `calibration_json` TEXT NULL DEFAULT NULL,
     `notes` VARCHAR(500) NOT NULL DEFAULT '',
     `last_seen_at` DATETIME NULL DEFAULT NULL,
     `version` INT UNSIGNED NOT NULL DEFAULT 1,
@@ -1534,6 +1538,10 @@ CREATE TABLE IF NOT EXISTS `$this->sensorAlerts` (
     `message` VARCHAR(300) NOT NULL DEFAULT '',
     `triggered_at` DATETIME NOT NULL,
     `resolved_at` DATETIME NULL DEFAULT NULL,
+    `acknowledged_at` DATETIME NULL DEFAULT NULL,
+    `acknowledged_by` VARCHAR(120) NOT NULL DEFAULT '',
+    `snoozed_until` DATETIME NULL DEFAULT NULL,
+    `note` VARCHAR(240) NOT NULL DEFAULT '',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `farm_idx` (`farm_id`),
@@ -1541,6 +1549,27 @@ CREATE TABLE IF NOT EXISTS `$this->sensorAlerts` (
     KEY `status_idx` (`farm_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
+
+        foreach ([
+            'lat' => "ALTER TABLE `{$this->sensors}` ADD COLUMN `lat` DOUBLE NULL DEFAULT NULL AFTER `units_json`",
+            'lng' => "ALTER TABLE `{$this->sensors}` ADD COLUMN `lng` DOUBLE NULL DEFAULT NULL AFTER `lat`",
+            'stale_after_minutes' => "ALTER TABLE `{$this->sensors}` ADD COLUMN `stale_after_minutes` INT UNSIGNED NOT NULL DEFAULT 1440 AFTER `lng`",
+            'calibration_json' => "ALTER TABLE `{$this->sensors}` ADD COLUMN `calibration_json` TEXT NULL DEFAULT NULL AFTER `stale_after_minutes`",
+        ] as $column => $sql) {
+            if (!$this->columnExists($this->sensors, $column)) {
+                $this->pdo->exec($sql);
+            }
+        }
+        foreach ([
+            'acknowledged_at' => "ALTER TABLE `{$this->sensorAlerts}` ADD COLUMN `acknowledged_at` DATETIME NULL DEFAULT NULL AFTER `resolved_at`",
+            'acknowledged_by' => "ALTER TABLE `{$this->sensorAlerts}` ADD COLUMN `acknowledged_by` VARCHAR(120) NOT NULL DEFAULT '' AFTER `acknowledged_at`",
+            'snoozed_until' => "ALTER TABLE `{$this->sensorAlerts}` ADD COLUMN `snoozed_until` DATETIME NULL DEFAULT NULL AFTER `acknowledged_by`",
+            'note' => "ALTER TABLE `{$this->sensorAlerts}` ADD COLUMN `note` VARCHAR(240) NOT NULL DEFAULT '' AFTER `snoozed_until`",
+        ] as $column => $sql) {
+            if (!$this->columnExists($this->sensorAlerts, $column)) {
+                $this->pdo->exec($sql);
+            }
+        }
 
         $this->pdo->exec(<<<SQL
 CREATE TABLE IF NOT EXISTS `$this->sensorBatches` (
@@ -2358,7 +2387,7 @@ SQL);
         };
         $counts = [
             'auth_log' => 0, 'history' => 0, 'client_ops' => 0,
-            'snapshots' => 0, 'sessions' => 0, 'presence' => 0,
+            'snapshots' => 0, 'sessions' => 0, 'presence' => 0, 'sensor_readings' => 0,
         ];
         $authDays = $days('auth_log_days', 365);
         if ($authDays > 0) {
@@ -2407,6 +2436,14 @@ SQL);
         $stmt = $this->pdo->prepare("DELETE FROM `{$this->presence}` WHERE seen_at > 0 AND seen_at < ?");
         $stmt->execute([time() - 86400]);
         $counts['presence'] = $stmt->rowCount();
+        $sensorDays = $days('sensor_readings_days', 365);
+        if ($sensorDays > 0) {
+            $stmt = $this->pdo->prepare(
+                "DELETE FROM `{$this->sensorReadings}` WHERE recorded_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL {$sensorDays} DAY)"
+            );
+            $stmt->execute();
+            $counts['sensor_readings'] = $stmt->rowCount();
+        }
         $this->metaSet('retention_pruned_at', (string) time());
         return $counts;
     }
@@ -8969,12 +9006,71 @@ SQL);
 
     /* ---------------------------------- csv -------------------------------- */
 
-    /** One CSV export: areas, animals, area records, animal records or reminders. */
-    public function exportCsv(string $type = 'records'): array
+    private function sensorExportId(array $params): ?int
     {
-        $types = ['areas', 'animals', 'records', 'animal-records', 'reminders', 'herd', 'equipment', 'equipment-service', 'fuel-stock', 'fuel-records'];
+        $raw = $params['sensor'] ?? $params['sensor_id'] ?? null;
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (!is_string($raw) && !is_int($raw)) {
+            throw new FarmStoreError(400, 'Sensor id must be a positive number.');
+        }
+        $id = self::sensorPositiveId($raw);
+        if ($id === null) {
+            throw new FarmStoreError(400, 'Sensor id must be a positive number.');
+        }
+        return $id;
+    }
+
+    private function sensorExportText(array $params, string $key): ?string
+    {
+        if (!array_key_exists($key, $params) || $params[$key] === null) {
+            return null;
+        }
+        if (!is_string($params[$key]) && !is_int($params[$key])) {
+            throw new FarmStoreError(400, 'Use a valid ' . $key . ' filter.');
+        }
+        $text = trim((string) $params[$key]);
+        return $text === '' ? null : $text;
+    }
+
+    /** One CSV export: areas, animals, area records, animal records or reminders. */
+    public function exportCsv(string $type = 'records', array $params = []): array
+    {
+        $types = ['areas', 'animals', 'records', 'animal-records', 'reminders', 'herd', 'equipment', 'equipment-service', 'fuel-stock', 'fuel-records', 'sensor-readings', 'sensor-alerts'];
         if (!in_array($type, $types, true)) {
             throw new FarmStoreError(400, 'Unknown CSV export type.');
+        }
+        if ($type === 'sensor-readings') {
+            $sensorId = $this->sensorExportId($params);
+            $from = $this->sensorExportText($params, 'from');
+            $to = $this->sensorExportText($params, 'to');
+            $lines = [$this->csvLine(['id', 'sensor_id', 'sensor_name', 'device_id', 'recorded_at', 'battery_pct', 'signal', 'values_json'])];
+            foreach ($this->sensorReadings($sensorId, null, $from, $to, 0) as $row) {
+                $lines[] = $this->csvLine([
+                    $row['id'], $row['sensor_id'], $row['sensor_name'], $row['device_id'], $row['recorded_at'],
+                    $row['battery_pct'] ?? '', $row['signal'] ?? '',
+                    json_encode($row['values'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                ]);
+            }
+            return ['filename' => 'farm-sensor-readings-' . gmdate('Y-m-d') . '.csv', 'csv' => implode("\r\n", $lines) . "\r\n"];
+        }
+        if ($type === 'sensor-alerts') {
+            $sensorId = $this->sensorExportId($params);
+            $status = strtolower($this->sensorExportText($params, 'status') ?? 'all');
+            if (!in_array($status, ['open', 'resolved', 'all'], true)) {
+                throw new FarmStoreError(400, 'Use status open, resolved or all.');
+            }
+            $lines = [$this->csvLine(['id', 'sensor_id', 'sensor_name', 'device_id', 'metric', 'level', 'value', 'threshold_value', 'status', 'message', 'triggered_at', 'resolved_at', 'acknowledged_at', 'acknowledged_by', 'snoozed_until', 'note'])];
+            foreach ($this->sensorAlerts($sensorId, $status, 0) as $row) {
+                $lines[] = $this->csvLine([
+                    $row['id'], $row['sensor_id'], $row['sensor_name'], $row['device_id'], $row['metric'], $row['level'],
+                    $row['value'], $row['threshold_value'], $row['status'], $row['message'], $row['triggered_at'],
+                    $row['resolved_at'] ?? '', $row['acknowledged_at'] ?? '', $row['acknowledged_by'],
+                    $row['snoozed_until'] ?? '', $row['note'],
+                ]);
+            }
+            return ['filename' => 'farm-sensor-alerts-' . gmdate('Y-m-d') . '.csv', 'csv' => implode("\r\n", $lines) . "\r\n"];
         }
         $lines = [];
         if ($type === 'areas') {
@@ -10809,7 +10905,7 @@ SQL);
                 if (!is_array($item)) continue;
                 try {
                     $input = $item;
-                    unset($input['id'], $input['farm_id'], $input['version'], $input['created_at'], $input['updated_at'], $input['last_seen_at'], $input['last_reading_at'], $input['latest'], $input['open_alerts'], $input['feature_name']);
+                    unset($input['id'], $input['farm_id'], $input['version'], $input['created_at'], $input['updated_at'], $input['last_seen_at'], $input['last_reading_at'], $input['latest'], $input['open_alerts'], $input['feature_name'], $input['health'], $input['health_status']);
                     $oldFeature = (int) ($item['feature_id'] ?? 0);
                     $input['feature_id'] = $oldFeature > 0 ? ($featureIdByOld[$oldFeature] ?? null) : null;
                     $data = $this->sensorInput($input);
@@ -10873,12 +10969,19 @@ SQL);
                     }
                     $oldReading = (int) ($item['reading_id'] ?? 0);
                     $newReadingId = $oldReading > 0 ? ($sensorReadingIdByOld[$oldReading] ?? null) : null;
+                    $acknowledgedAt = !empty($item['acknowledged_at'])
+                        ? $this->sensorTimestamp($item['acknowledged_at'], false, 'Use a valid alert time.') : null;
+                    $acknowledgedBy = mb_substr(trim((string) ($item['acknowledged_by'] ?? '')), 0, 120);
+                    $snoozedUntil = !empty($item['snoozed_until']) && $status === 'open'
+                        ? $this->sensorTimestamp($item['snoozed_until'], false, 'Use a valid alert time.') : null;
+                    $note = mb_substr(trim((string) ($item['note'] ?? '')), 0, 240);
                     $message = mb_substr(trim((string) ($item['message'] ?? '')), 0, 300);
                     $stmt = $this->pdo->prepare(
-                        "INSERT INTO `{$this->sensorAlerts}` (farm_id, sensor_id, metric, reading_id, level, value, threshold_value, status, message, triggered_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                        "INSERT INTO `{$this->sensorAlerts}` (farm_id, sensor_id, metric, reading_id, level, value, threshold_value, status, message, triggered_at, resolved_at, acknowledged_at, acknowledged_by, snoozed_until, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     );
                     $stmt->execute([
                         $this->farmId, $newSensorId, $metric, $newReadingId, $level, $value, $thresholdValue, $status, $message, $triggeredAt, $resolvedAt,
+                        $acknowledgedAt, $acknowledgedBy, $snoozedUntil, $note,
                     ]);
                 } catch (Throwable) { continue; }
             }
@@ -13933,6 +14036,37 @@ SQL);
         return $items;
     }
 
+    /** Open sensor alerts and sensor health warnings for the worklist and digest. */
+    public function sensorDigestItems(?string $today = null): array
+    {
+        $today = $today ?? gmdate('Y-m-d');
+        $items = [];
+        foreach ($this->sensorAlerts(null, 'open', 0) as $alert) {
+            if (!empty($alert['snoozed'])) {
+                continue;
+            }
+            $items[] = [
+                'kind' => 'sensor',
+                'sensor_id' => (int) $alert['sensor_id'],
+                'title' => 'Sensor alert: ' . $alert['sensor_name'] . ' ' . $alert['metric'],
+                'detail' => trim($alert['message'] . ' · ' . $alert['device_id'], ' ·'),
+                'date' => substr((string) ($alert['triggered_at'] ?? $today), 0, 10) ?: $today,
+            ];
+        }
+        foreach ($this->sensors() as $sensor) {
+            foreach (is_array($sensor['health'] ?? null) ? $sensor['health'] : [] as $warning) {
+                $items[] = [
+                    'kind' => 'sensor',
+                    'sensor_id' => (int) $sensor['id'],
+                    'title' => 'Sensor ' . $sensor['name'] . ': ' . $warning['label'],
+                    'detail' => 'Device ' . $sensor['device_id'],
+                    'date' => $today,
+                ];
+            }
+        }
+        return $items;
+    }
+
     /** Due items. $weather is 'none', 'cache' for a fresh saved forecast, or 'fetch'. */
     public function notificationDigest(?string $today = null, string $weather = 'none'): array
     {
@@ -14040,6 +14174,7 @@ SQL);
             $this->stockDigestItems('chemical', $today, $soon),
             $this->stockDigestItems('feed', $today, $soon),
             $this->equipmentAlerts($today),
+            $this->sensorDigestItems($today),
         );
         foreach ($this->weatherNotificationItems($today, $weather) as $item) {
             $items[] = $item;
@@ -17834,13 +17969,50 @@ SQL);
         ];
     }
 
+    private function sensorHealth(array $row, ?array $latestRow): array
+    {
+        $warnings = [];
+        if ((string) ($row['status'] ?? 'active') !== 'active') {
+            return $warnings;
+        }
+        $staleMinutes = (int) ($row['stale_after_minutes'] ?? 1440);
+        if ($staleMinutes > 0) {
+            $reference = null;
+            if ($latestRow !== null && !empty($latestRow['recorded_at'])) {
+                $reference = strtotime((string) $latestRow['recorded_at'] . ' UTC');
+            } elseif (!empty($row['last_seen_at'])) {
+                $reference = strtotime((string) $row['last_seen_at'] . ' UTC');
+            } elseif (!empty($row['created_at'])) {
+                $reference = strtotime((string) $row['created_at'] . ' UTC');
+            }
+            if ($reference !== false && $reference !== null && time() - $reference > $staleMinutes * 60) {
+                $warnings[] = ['code' => 'stale', 'label' => 'No reading for ' . $staleMinutes . ' minutes'];
+            }
+        }
+        if ($latestRow !== null) {
+            if ($latestRow['battery_pct'] !== null && (float) $latestRow['battery_pct'] < 20) {
+                $warnings[] = ['code' => 'low_battery', 'label' => 'Battery low (' . self::sensorNumberText((float) $latestRow['battery_pct']) . '%)'];
+            }
+            if ($latestRow['signal'] !== null && (float) $latestRow['signal'] < -100) {
+                $warnings[] = ['code' => 'weak_signal', 'label' => 'Signal weak (' . self::sensorNumberText((float) $latestRow['signal']) . ')'];
+            }
+        }
+        return $warnings;
+    }
+
     private function sensorOut(array $row, ?array $latestRow, int $openAlerts): array
     {
         $units = json_decode((string) ($row['units_json'] ?? ''), true);
         if (!is_array($units)) {
             $units = [];
         }
+        $conversions = json_decode((string) ($row['calibration_json'] ?? ''), true);
+        if (!is_array($conversions)) {
+            $conversions = [];
+        }
         $latest = $latestRow === null ? null : $this->sensorReadingOut($latestRow);
+        $health = $this->sensorHealth($row, $latestRow);
+        $healthCodes = array_column($health, 'code');
         return [
             'id' => (int) $row['id'],
             'farm_id' => (int) $row['farm_id'],
@@ -17852,11 +18024,17 @@ SQL);
             'location' => (string) $row['location'],
             'status' => (string) $row['status'],
             'units' => $units,
+            'lat' => $row['lat'] === null ? null : (float) $row['lat'],
+            'lng' => $row['lng'] === null ? null : (float) $row['lng'],
+            'stale_after_minutes' => (int) ($row['stale_after_minutes'] ?? 1440),
+            'conversions' => $conversions,
             'notes' => (string) $row['notes'],
             'last_seen_at' => $row['last_seen_at'],
             'last_reading_at' => $latest['recorded_at'] ?? null,
             'latest' => $latest,
             'open_alerts' => $openAlerts,
+            'health' => $health,
+            'health_status' => $health === [] ? 'ok' : (in_array('stale', $healthCodes, true) ? 'stale' : 'warning'),
             'version' => (int) $row['version'],
             'created_at' => $row['created_at'],
             'updated_at' => $row['updated_at'],
@@ -18000,6 +18178,63 @@ SQL);
                 $units[$metric] = $unit;
             }
         }
+        $latRaw = $get('lat', null);
+        $lngRaw = $get('lng', null);
+        $lat = null;
+        $lng = null;
+        if (($latRaw !== null && $latRaw !== '') || ($lngRaw !== null && $lngRaw !== '')) {
+            if (!is_numeric($latRaw) || !is_numeric($lngRaw)) {
+                throw new FarmStoreError(400, 'Enter a valid latitude and longitude.');
+            }
+            $lat = (float) $latRaw;
+            $lng = (float) $lngRaw;
+            if (!is_finite($lat) || !is_finite($lng) || abs($lat) > 90 || abs($lng) > 180) {
+                throw new FarmStoreError(400, 'Enter a valid latitude and longitude.');
+            }
+        }
+        $staleRaw = $get('stale_after_minutes', 1440);
+        if (is_string($staleRaw) && trim($staleRaw) === '') {
+            $staleRaw = 1440;
+        }
+        if (!is_int($staleRaw) && !(is_string($staleRaw) && ctype_digit(trim($staleRaw)))) {
+            throw new FarmStoreError(400, 'Use stale minutes from 0 to 10080.');
+        }
+        $staleMinutes = (int) $staleRaw;
+        if ($staleMinutes < 0 || $staleMinutes > 10080) {
+            throw new FarmStoreError(400, 'Use stale minutes from 0 to 10080.');
+        }
+        $rawConversions = $get('conversions', []);
+        if ($rawConversions === null || $rawConversions === '') {
+            $rawConversions = [];
+        }
+        if (!is_array($rawConversions) || ($rawConversions !== [] && array_is_list($rawConversions))) {
+            throw new FarmStoreError(400, 'Conversions must be an object of metric conversions.');
+        }
+        if (count($rawConversions) > 20) {
+            throw new FarmStoreError(400, 'Add no more than 20 conversions.');
+        }
+        $conversions = [];
+        foreach ($rawConversions as $metric => $conversion) {
+            $metric = $this->sensorMetricName($metric);
+            if (!is_array($conversion) || ($conversion !== [] && array_is_list($conversion))) {
+                throw new FarmStoreError(400, 'Each conversion must be an object.');
+            }
+            $target = array_key_exists('target', $conversion) && $conversion['target'] !== null && $conversion['target'] !== ''
+                ? $this->sensorMetricName($conversion['target']) : $metric;
+            $scale = array_key_exists('scale', $conversion) && $conversion['scale'] !== null && $conversion['scale'] !== '' ? $conversion['scale'] : 1;
+            $offset = array_key_exists('offset', $conversion) && $conversion['offset'] !== null && $conversion['offset'] !== '' ? $conversion['offset'] : 0;
+            if ((!is_int($scale) && !is_float($scale)) || !is_finite((float) $scale)) {
+                throw new FarmStoreError(400, 'Use a number for the conversion scale.');
+            }
+            if ((!is_int($offset) && !is_float($offset)) || !is_finite((float) $offset)) {
+                throw new FarmStoreError(400, 'Use a number for the conversion offset.');
+            }
+            $unit = self::sensorText($conversion['unit'] ?? '', 20, 'Each unit must be text.');
+            if ($unit !== '' && !array_key_exists($target, $units)) {
+                $units[$target] = $unit;
+            }
+            $conversions[$metric] = ['target' => $target, 'scale' => (float) $scale, 'offset' => (float) $offset, 'unit' => $unit];
+        }
         return [
             'device_id' => $deviceId,
             'name' => $name,
@@ -18008,6 +18243,10 @@ SQL);
             'location' => $location,
             'status' => $status,
             'units_json' => $units ? json_encode($units, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null,
+            'lat' => $lat,
+            'lng' => $lng,
+            'stale_after_minutes' => $staleMinutes,
+            'calibration_json' => $conversions ? json_encode($conversions, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null,
             'notes' => $notes,
         ];
     }
@@ -18015,7 +18254,7 @@ SQL);
     private function insertSensorData(array $data): int
     {
         $stmt = $this->pdo->prepare(
-            "INSERT INTO `{$this->sensors}` (`farm_id`, `device_id`, `name`, `sensor_type`, `feature_id`, `location`, `status`, `units_json`, `notes`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO `{$this->sensors}` (`farm_id`, `device_id`, `name`, `sensor_type`, `feature_id`, `location`, `status`, `units_json`, `lat`, `lng`, `stale_after_minutes`, `calibration_json`, `notes`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $stmt->execute([
             $this->farmId,
@@ -18026,6 +18265,10 @@ SQL);
             $data['location'],
             $data['status'],
             $data['units_json'],
+            $data['lat'],
+            $data['lng'],
+            $data['stale_after_minutes'],
+            $data['calibration_json'],
             $data['notes'],
         ]);
         return (int) $this->pdo->lastInsertId();
@@ -18080,11 +18323,12 @@ SQL);
             throw new FarmStoreError(409, 'A sensor with that device ID already exists.', 'device_exists');
         }
         $stmt = $this->pdo->prepare(
-            "UPDATE `{$this->sensors}` SET device_id = ?, name = ?, sensor_type = ?, feature_id = ?, location = ?, status = ?, units_json = ?, notes = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
+            "UPDATE `{$this->sensors}` SET device_id = ?, name = ?, sensor_type = ?, feature_id = ?, location = ?, status = ?, units_json = ?, lat = ?, lng = ?, stale_after_minutes = ?, calibration_json = ?, notes = ?, version = version + 1 WHERE id = ? AND farm_id = ?"
         );
         $stmt->execute([
             $data['device_id'], $data['name'], $data['sensor_type'], $data['feature_id'],
-            $data['location'], $data['status'], $data['units_json'], $data['notes'], $id, $this->farmId,
+            $data['location'], $data['status'], $data['units_json'], $data['lat'], $data['lng'],
+            $data['stale_after_minutes'], $data['calibration_json'], $data['notes'], $id, $this->farmId,
         ]);
         $this->log('farm', $this->farmId, 'update', 'Changed sensor ' . $data['name'] . '.');
         return $this->sensorById($id);
@@ -18264,6 +18508,34 @@ SQL);
         return $created;
     }
 
+    private function sensorDerivedValues(array $values, array $conversions): array
+    {
+        foreach ($conversions as $metric => $conversion) {
+            if (!is_array($conversion) || !array_key_exists($metric, $values)) {
+                continue;
+            }
+            $target = (string) ($conversion['target'] ?? $metric);
+            $scale = (float) ($conversion['scale'] ?? 1);
+            $offset = (float) ($conversion['offset'] ?? 0);
+            $derived = round(((float) $values[$metric]) * $scale + $offset, 6);
+            if (is_finite($derived) && preg_match('/^[A-Za-z][A-Za-z0-9_.-]{0,59}$/', $target)) {
+                $values[$target] = $derived;
+            }
+        }
+        if (isset($values['temperature'], $values['humidity']) && (float) $values['humidity'] > 0) {
+            $temp = (float) $values['temperature'];
+            $humidity = (float) $values['humidity'];
+            if (is_finite($temp) && is_finite($humidity) && $temp > -100 && $temp < 100 && $humidity <= 100) {
+                $gamma = log($humidity / 100) + (17.62 * $temp) / (243.12 + $temp);
+                $dew = (243.12 * $gamma) / (17.62 - $gamma);
+                if (is_finite($dew) && !array_key_exists('dew_point_c', $values)) {
+                    $values['dew_point_c'] = round($dew, 2);
+                }
+            }
+        }
+        return $values;
+    }
+
     public function createSensorReadings(array $body, ?string $idempotencyKey = null): array
     {
         if ($idempotencyKey !== null) {
@@ -18288,6 +18560,20 @@ SQL);
                 throw new FarmStoreError(400, 'Send no more than 500 readings in one batch.');
             }
         }
+        $conversions = is_array($sensor['conversions'] ?? null) ? $sensor['conversions'] : [];
+        $prepared = [];
+        foreach ($readings as $index => $reading) {
+            if (!is_array($reading) || ($reading !== [] && array_is_list($reading))) {
+                throw new FarmStoreError(400, 'Reading ' . ($index + 1) . ' must be an object.');
+            }
+            $data = $this->sensorReadingInput($reading);
+            $data['values'] = $this->sensorDerivedValues($data['values'], $conversions);
+            $data['values_json'] = json_encode($data['values'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $prepared[] = ['order' => $index, 'data' => $data];
+        }
+        usort($prepared, static function (array $a, array $b): int {
+            return strcmp($a['data']['recorded_at'], $b['data']['recorded_at']) ?: $a['order'] <=> $b['order'];
+        });
         $this->pdo->beginTransaction();
         try {
             if ($idempotencyKey !== null) {
@@ -18311,15 +18597,22 @@ SQL);
                     return $cached;
                 }
             }
+            $latestStmt = $this->pdo->prepare(
+                "SELECT MAX(recorded_at) FROM `{$this->sensorReadings}` WHERE farm_id = ? AND sensor_id = ?"
+            );
+            $latestStmt->execute([$this->farmId, $sensorId]);
+            $latestAt = (string) ($latestStmt->fetchColumn() ?? '');
             $readingIds = [];
             $alertsCreated = 0;
-            foreach ($readings as $index => $reading) {
-                if (!is_array($reading) || ($reading !== [] && array_is_list($reading))) {
-                    throw new FarmStoreError(400, 'Reading ' . ($index + 1) . ' must be an object.');
-                }
-                $data = $this->sensorReadingInput($reading);
+            foreach ($prepared as $item) {
+                $data = $item['data'];
                 $readingId = $this->insertSensorReading($sensorId, $data);
-                $alertsCreated += $this->evaluateSensorAlerts($sensorId, $readingId, $data['values'], $data['recorded_at']);
+                if ($latestAt === '' || strcmp($data['recorded_at'], $latestAt) >= 0) {
+                    $alertsCreated += $this->evaluateSensorAlerts($sensorId, $readingId, $data['values'], $data['recorded_at']);
+                    if (strcmp($data['recorded_at'], $latestAt) > 0) {
+                        $latestAt = $data['recorded_at'];
+                    }
+                }
                 $readingIds[] = $readingId;
             }
             $seenStmt = $this->pdo->prepare("UPDATE `{$this->sensors}` SET last_seen_at = ? WHERE id = ? AND farm_id = ?");
@@ -18526,6 +18819,9 @@ SQL);
 
     private function sensorAlertOut(array $row): array
     {
+        $status = (string) $row['status'];
+        $snoozedUntil = isset($row['snoozed_until']) && $row['snoozed_until'] !== null && $row['snoozed_until'] !== ''
+            ? (string) $row['snoozed_until'] : null;
         return [
             'id' => (int) $row['id'],
             'farm_id' => (int) $row['farm_id'],
@@ -18537,12 +18833,73 @@ SQL);
             'level' => (string) $row['level'],
             'value' => (float) $row['value'],
             'threshold_value' => (float) $row['threshold_value'],
-            'status' => (string) $row['status'],
+            'status' => $status,
             'message' => (string) $row['message'],
             'triggered_at' => self::sensorIso((string) $row['triggered_at']),
             'resolved_at' => self::sensorIso($row['resolved_at'] === null ? null : (string) $row['resolved_at']),
+            'acknowledged_at' => self::sensorIso(isset($row['acknowledged_at']) && $row['acknowledged_at'] !== null ? (string) $row['acknowledged_at'] : null),
+            'acknowledged_by' => (string) ($row['acknowledged_by'] ?? ''),
+            'snoozed_until' => self::sensorIso($snoozedUntil),
+            'snoozed' => $status === 'open' && $snoozedUntil !== null && strtotime($snoozedUntil . ' UTC') > time(),
+            'note' => (string) ($row['note'] ?? ''),
             'created_at' => $row['created_at'],
         ];
+    }
+
+    private function sensorAlertById(int $id): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT a.*, s.name AS sensor_name, s.device_id FROM `{$this->sensorAlerts}` a
+             JOIN `{$this->sensors}` s ON s.id = a.sensor_id AND s.farm_id = a.farm_id
+             WHERE a.id = ? AND a.farm_id = ?"
+        );
+        $stmt->execute([$id, $this->farmId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new FarmStoreError(404, 'Sensor alert not found.');
+        }
+        return $this->sensorAlertOut($row);
+    }
+
+    public function updateSensorAlert(int $id, array $body): array
+    {
+        $existing = $this->sensorAlertById($id);
+        $action = strtolower(trim((string) ($body['action'] ?? '')));
+        if (!in_array($action, ['acknowledge', 'snooze', 'resolve'], true)) {
+            throw new FarmStoreError(400, 'Choose acknowledge, snooze or resolve.');
+        }
+        $note = array_key_exists('note', $body)
+            ? self::sensorText($body['note'], 240, 'Use a note up to 240 characters.')
+            : (string) $existing['note'];
+        $actor = $this->actor !== '' ? $this->actor : 'API';
+        $now = gmdate('Y-m-d H:i:s');
+        if ($action === 'acknowledge') {
+            $stmt = $this->pdo->prepare(
+                "UPDATE `{$this->sensorAlerts}` SET acknowledged_at = COALESCE(acknowledged_at, ?), acknowledged_by = ?, note = ? WHERE id = ? AND farm_id = ?"
+            );
+            $stmt->execute([$now, $actor, $note, $id, $this->farmId]);
+        } elseif ($action === 'snooze') {
+            $hoursRaw = $body['hours'] ?? 24;
+            if (!is_int($hoursRaw) && !(is_string($hoursRaw) && ctype_digit(trim($hoursRaw)))) {
+                throw new FarmStoreError(400, 'Use snooze hours from 1 to 720.');
+            }
+            $hours = (int) $hoursRaw;
+            if ($hours < 1 || $hours > 720) {
+                throw new FarmStoreError(400, 'Use snooze hours from 1 to 720.');
+            }
+            $until = gmdate('Y-m-d H:i:s', time() + $hours * 3600);
+            $stmt = $this->pdo->prepare(
+                "UPDATE `{$this->sensorAlerts}` SET acknowledged_at = COALESCE(acknowledged_at, ?), acknowledged_by = ?, snoozed_until = ?, note = ? WHERE id = ? AND farm_id = ?"
+            );
+            $stmt->execute([$now, $actor, $until, $note, $id, $this->farmId]);
+        } else {
+            $stmt = $this->pdo->prepare(
+                "UPDATE `{$this->sensorAlerts}` SET status = 'resolved', resolved_at = ?, snoozed_until = NULL, note = ? WHERE id = ? AND farm_id = ?"
+            );
+            $stmt->execute([$now, $note, $id, $this->farmId]);
+        }
+        $this->log('farm', $this->farmId, 'update', 'Sensor alert ' . $action . ' for ' . $existing['sensor_name'] . ' ' . $existing['metric'] . '.');
+        return $this->sensorAlertById($id);
     }
 
     public function sensorAlerts(?int $sensorId = null, string $status = 'open', int $limit = 200): array
@@ -18581,6 +18938,324 @@ SQL);
         }
         $data = json_decode((string) $raw, true);
         return is_array($data) ? $data : null;
+    }
+
+    /** Saved settings and due state for the scheduled external sensor import. */
+    public function sensorSourceSettings(): array
+    {
+        $defaults = [
+            'enabled' => false,
+            'provider' => 'sensor-community',
+            'country' => 'DE',
+            'limit' => 3,
+            'lat' => null,
+            'lng' => null,
+            'interval_minutes' => 60,
+            'last_run_at' => null,
+            'last_status' => '',
+            'last_message' => '',
+            'last_created' => 0,
+        ];
+        $raw = $this->metaGet('sensor_source:' . $this->farmId);
+        $saved = $raw !== null ? json_decode((string) $raw, true) : null;
+        $settings = array_merge($defaults, is_array($saved) ? $saved : []);
+        $settings['enabled'] = (bool) $settings['enabled'];
+        $settings['limit'] = (int) $settings['limit'];
+        $settings['interval_minutes'] = (int) $settings['interval_minutes'];
+        $settings['last_created'] = (int) $settings['last_created'];
+        $last = $settings['last_run_at'] !== null && $settings['last_run_at'] !== ''
+            ? strtotime((string) $settings['last_run_at'] . ' UTC') : null;
+        $interval = max(1, (int) $settings['interval_minutes']);
+        $settings['due'] = $settings['enabled'] && ($last === false || $last === null || time() - $last >= $interval * 60);
+        return $settings;
+    }
+
+    public function saveSensorSourceSettings(array $body): array
+    {
+        $provider = strtolower(trim((string) ($body['provider'] ?? 'sensor-community')));
+        if (!in_array($provider, ['sensor-community', 'open-meteo'], true)) {
+            throw new FarmStoreError(400, 'Choose Sensor.Community or Open-Meteo as the sensor source.');
+        }
+        $country = strtoupper(trim((string) ($body['country'] ?? 'DE')));
+        if ($country === '') {
+            $country = 'DE';
+        }
+        if (!preg_match('/^[A-Z]{2}$/', $country)) {
+            throw new FarmStoreError(400, 'Use a two-letter country code, such as DE.');
+        }
+        $limitRaw = $body['limit'] ?? 3;
+        if (!is_int($limitRaw) && !(is_string($limitRaw) && ctype_digit(trim($limitRaw)))) {
+            throw new FarmStoreError(400, 'Use a limit from 1 to 20.');
+        }
+        $limit = (int) $limitRaw;
+        if ($limit < 1 || $limit > 20) {
+            throw new FarmStoreError(400, 'Use a limit from 1 to 20.');
+        }
+        $intervalRaw = $body['interval_minutes'] ?? 60;
+        if (!is_int($intervalRaw) && !(is_string($intervalRaw) && ctype_digit(trim($intervalRaw)))) {
+            throw new FarmStoreError(400, 'Use an interval from 15 to 1440 minutes.');
+        }
+        $interval = (int) $intervalRaw;
+        if ($interval < 15 || $interval > 1440) {
+            throw new FarmStoreError(400, 'Use an interval from 15 to 1440 minutes.');
+        }
+        $lat = null;
+        $lng = null;
+        $latRaw = $body['lat'] ?? null;
+        $lngRaw = $body['lng'] ?? null;
+        if (($latRaw !== null && $latRaw !== '') || ($lngRaw !== null && $lngRaw !== '')) {
+            if (!is_numeric($latRaw) || !is_numeric($lngRaw)) {
+                throw new FarmStoreError(400, 'Enter a valid latitude and longitude.');
+            }
+            $lat = (float) $latRaw;
+            $lng = (float) $lngRaw;
+            if (!is_finite($lat) || !is_finite($lng) || abs($lat) > 90 || abs($lng) > 180) {
+                throw new FarmStoreError(400, 'Enter a valid latitude and longitude.');
+            }
+        }
+        if ($provider === 'open-meteo' && ($lat === null || $lng === null)) {
+            throw new FarmStoreError(400, 'Open-Meteo needs a latitude and longitude.');
+        }
+        $enabledRaw = $body['enabled'] ?? false;
+        $enabled = !in_array($enabledRaw, [false, 0, '0', 'false', 'off', '', null], true);
+        $existing = $this->sensorSourceSettings();
+        $saved = array_merge($existing, [
+            'enabled' => $enabled,
+            'provider' => $provider,
+            'country' => $country,
+            'limit' => $limit,
+            'lat' => $lat,
+            'lng' => $lng,
+            'interval_minutes' => $interval,
+        ]);
+        unset($saved['due']);
+        $this->metaSet('sensor_source:' . $this->farmId, (string) json_encode($saved, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $this->log('farm', $this->farmId, 'update', 'Changed sensor import settings.');
+        return $this->sensorSourceSettings();
+    }
+
+    private function sensorFetchJson(string $url): array
+    {
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 15,
+                CURLOPT_USERAGENT => 'AgronomyTas sensor import',
+                CURLOPT_FOLLOWLOCATION => true,
+            ]);
+            $raw = curl_exec($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $error = curl_error($ch);
+            curl_close($ch);
+            if ($raw === false) {
+                throw new FarmStoreError(502, 'Could not reach the sensor source: ' . $error);
+            }
+            if ($status !== 200) {
+                throw new FarmStoreError(502, 'The sensor source returned HTTP ' . $status . '.');
+            }
+        } else {
+            $context = stream_context_create(['http' => [
+                'timeout' => 15,
+                'ignore_errors' => true,
+                'header' => "User-Agent: AgronomyTas sensor import\r\n",
+            ]]);
+            $raw = @file_get_contents($url, false, $context);
+            if ($raw === false) {
+                throw new FarmStoreError(502, 'Could not reach the sensor source.');
+            }
+            $status = 0;
+            foreach ($http_response_header ?? [] as $line) {
+                if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $match)) {
+                    $status = (int) $match[1];
+                    break;
+                }
+            }
+            if ($status !== 0 && $status !== 200) {
+                throw new FarmStoreError(502, 'The sensor source returned HTTP ' . $status . '.');
+            }
+        }
+        $data = json_decode((string) $raw, true);
+        if (!is_array($data)) {
+            throw new FarmStoreError(502, 'The sensor source returned invalid JSON.');
+        }
+        return $data;
+    }
+
+    private function ensureSourceSensor(string $deviceId, string $name, string $location, ?float $lat, ?float $lng, array $units): array
+    {
+        $stmt = $this->pdo->prepare("SELECT id FROM `{$this->sensors}` WHERE farm_id = ? AND device_id = ?");
+        $stmt->execute([$this->farmId, $deviceId]);
+        $id = $stmt->fetchColumn();
+        if ($id !== false) {
+            return $this->sensorById((int) $id);
+        }
+        $data = $this->sensorInput([
+            'device_id' => $deviceId,
+            'name' => $name,
+            'sensor_type' => 'general',
+            'location' => $location,
+            'status' => 'active',
+            'lat' => $lat,
+            'lng' => $lng,
+            'units' => $units,
+            'notes' => 'Imported from an external sensor source.',
+        ]);
+        $newId = $this->insertSensorData($data);
+        return $this->sensorById($newId);
+    }
+
+    /** Pull one live reading per device from the saved source, when enabled and due or forced. */
+    public function importSensorSource(bool $force = false): array
+    {
+        $settings = $this->sensorSourceSettings();
+        if (!$settings['enabled']) {
+            return ['ok' => true, 'skipped' => true, 'created' => 0, 'duplicates' => 0, 'message' => 'Scheduled sensor import is off.'];
+        }
+        if (!$force && !$settings['due']) {
+            return ['ok' => true, 'skipped' => true, 'created' => 0, 'duplicates' => 0, 'message' => 'The sensor import is not due yet.'];
+        }
+        $created = 0;
+        $duplicates = 0;
+        $errors = [];
+        try {
+            if ((string) $settings['provider'] === 'open-meteo') {
+                $lat = (float) $settings['lat'];
+                $lng = (float) $settings['lng'];
+                $url = 'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=' . rawurlencode((string) $lat)
+                    . '&longitude=' . rawurlencode((string) $lng)
+                    . '&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,ozone,sulphur_dioxide&timezone=UTC';
+                $payload = $this->sensorFetchJson($url);
+                $current = is_array($payload['current'] ?? null) ? $payload['current'] : [];
+                $timeText = trim((string) ($current['time'] ?? ''));
+                if ($timeText !== '' && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/', $timeText)) {
+                    try {
+                        $timeText = (new DateTimeImmutable($timeText, new DateTimeZone('UTC')))
+                            ->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
+                    } catch (Throwable) {
+                        $timeText = '';
+                    }
+                } else {
+                    $timeText = '';
+                }
+                if ($timeText !== '') {
+                    $values = [];
+                    foreach (['pm10', 'pm2_5', 'carbon_monoxide', 'nitrogen_dioxide', 'ozone', 'sulphur_dioxide'] as $metric) {
+                        if (isset($current[$metric]) && is_numeric($current[$metric])) {
+                            $values[$metric] = round((float) $current[$metric], 6);
+                        }
+                    }
+                    if ($values !== []) {
+                        $suffix = preg_replace('/[^A-Za-z0-9._:-]/', '_', number_format($lat, 4, '.', '') . '_' . number_format($lng, 4, '.', ''));
+                        $deviceId = 'om-' . $suffix;
+                        $sensor = $this->ensureSourceSensor(
+                            $deviceId,
+                            'Open-Meteo air quality',
+                            'Open-Meteo ' . number_format($lat, 4, '.', '') . ',' . number_format($lng, 4, '.', ''),
+                            $lat,
+                            $lng,
+                            ['pm10' => 'ug/m3', 'pm2_5' => 'ug/m3', 'carbon_monoxide' => 'ug/m3', 'nitrogen_dioxide' => 'ug/m3', 'ozone' => 'ug/m3', 'sulphur_dioxide' => 'ug/m3']
+                        );
+                        $result = $this->createSensorReadings(
+                            ['sensor_id' => (int) $sensor['id'], 'recorded_at' => $timeText, 'values' => $values],
+                            'om-' . sha1($deviceId . '|' . $timeText)
+                        );
+                        if (($result['duplicate'] ?? false) === true) {
+                            $duplicates += 1;
+                        } else {
+                            $created += 1;
+                        }
+                    }
+                }
+            } else {
+                $country = (string) $settings['country'];
+                $items = $this->sensorFetchJson('https://data.sensor.community/airrohr/v1/filter/country=' . rawurlencode($country));
+                $knownUnits = ['P0' => 'ug/m3', 'P1' => 'ug/m3', 'P2' => 'ug/m3', 'temperature' => 'C', 'humidity' => '%'];
+                $handled = 0;
+                $limit = max(1, (int) $settings['limit']);
+                foreach ($items as $item) {
+                    if ($handled >= $limit) {
+                        break;
+                    }
+                    if (!is_array($item) || !is_array($item['sensor'] ?? null) || !is_array($item['sensordatavalues'] ?? null)) {
+                        continue;
+                    }
+                    $sourceSensorId = (int) ($item['sensor']['id'] ?? 0);
+                    $readingId = (int) ($item['id'] ?? 0);
+                    if ($sourceSensorId <= 0 || $readingId <= 0) {
+                        continue;
+                    }
+                    $timestamp = trim((string) ($item['timestamp'] ?? ''));
+                    $time = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $timestamp, new DateTimeZone('UTC'));
+                    if ($time === false || $time->format('Y-m-d H:i:s') !== $timestamp) {
+                        continue;
+                    }
+                    $values = [];
+                    foreach ($item['sensordatavalues'] as $entry) {
+                        if (!is_array($entry)) {
+                            continue;
+                        }
+                        $metric = trim((string) ($entry['value_type'] ?? ''));
+                        $rawValue = $entry['value'] ?? null;
+                        if (!preg_match('/^[A-Za-z][A-Za-z0-9_.-]{0,59}$/', $metric) || !is_numeric($rawValue)) {
+                            continue;
+                        }
+                        $number = (float) $rawValue;
+                        if (is_finite($number)) {
+                            $values[$metric] = round($number, 6);
+                        }
+                    }
+                    if ($values === []) {
+                        continue;
+                    }
+                    $deviceId = 'sc-' . $sourceSensorId;
+                    $location = is_array($item['location'] ?? null) ? $item['location'] : [];
+                    $latRaw = $location['latitude'] ?? null;
+                    $lngRaw = $location['longitude'] ?? null;
+                    $lat = is_numeric($latRaw) && abs((float) $latRaw) <= 90 ? (float) $latRaw : null;
+                    $lng = is_numeric($lngRaw) && abs((float) $lngRaw) <= 180 ? (float) $lngRaw : null;
+                    try {
+                        $sensor = $this->ensureSourceSensor(
+                            $deviceId,
+                            'Sensor.Community ' . $sourceSensorId,
+                            'Sensor.Community ' . $country,
+                            $lat,
+                            $lng,
+                            array_intersect_key($knownUnits, $values)
+                        );
+                        $result = $this->createSensorReadings(
+                            ['sensor_id' => (int) $sensor['id'], 'recorded_at' => $time->format('Y-m-d\TH:i:s\Z'), 'values' => $values],
+                            'sc-' . $sourceSensorId . '-' . $readingId
+                        );
+                        if (($result['duplicate'] ?? false) === true) {
+                            $duplicates += 1;
+                        } else {
+                            $created += 1;
+                        }
+                        $handled += 1;
+                    } catch (Throwable $error) {
+                        $errors[] = $deviceId . ': ' . $error->getMessage();
+                    }
+                }
+            }
+        } catch (Throwable $error) {
+            $errors[] = $error->getMessage();
+        }
+        if ($errors === [] && $created + $duplicates === 0) {
+            $errors[] = 'The sensor source returned no usable readings.';
+        }
+        $ok = $errors === [];
+        $message = $ok
+            ? 'Imported ' . $created . ' new reading(s) and ' . $duplicates . ' duplicate(s).'
+            : mb_substr(implode(' ', $errors), 0, 500);
+        $settings['last_run_at'] = gmdate('Y-m-d H:i:s');
+        $settings['last_status'] = $ok ? 'ok' : 'error';
+        $settings['last_message'] = $message;
+        $settings['last_created'] = $created;
+        unset($settings['due']);
+        $this->metaSet('sensor_source:' . $this->farmId, (string) json_encode($settings, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $this->log('farm', $this->farmId, 'update', 'Ran sensor source import: ' . $message . '.');
+        return ['ok' => $ok, 'skipped' => false, 'created' => $created, 'duplicates' => $duplicates, 'errors' => $errors, 'message' => $message];
     }
 
 }

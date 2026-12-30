@@ -98,6 +98,8 @@ BROWSER_PAGES=(
   soil-offline.html
   equipment.html
   sensors.html
+  sensor-followups.html
+  sensor-settings.html
   soil-sections.html
   ten-followups.html
   toasts.html
@@ -194,6 +196,9 @@ eval "$("$PHP" -r '
   $store = new FarmStore($pdo, (string) $config["prefix"], $config);
   $store->ensureSchema();
   $store->seedIfEmpty();
+  $prefix = (string) ($config["prefix"] ?? "farm_");
+  $stmt = $pdo->prepare("INSERT IGNORE INTO `{$prefix}users` (`username`, `name`, `email`, `password_hash`, `role`, `farms`, `active`) VALUES (?, ?, ?, ?, ?, ?, 1)");
+  $stmt->execute(["check-manager", "Check Manager", "check-manager@example.test", password_hash("check-pass-123", PASSWORD_DEFAULT), "manager", "*"]);
 ') >"$TMP/seed.log" 2>&1 || { cat "$TMP/seed.log" >&2; exit 1; }
 
 PORT="$("$PHP" -r '$s = stream_socket_server("tcp://127.0.0.1:0", $errno, $errstr); echo substr(strrchr(stream_socket_get_name($s, false), ":"), 1); fclose($s);')"

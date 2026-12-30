@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sensor follow-up browser check</title>
+<!--
+  Focused browser check for the sensor dialog, thresholds form, alert actions,
+  reading history chart and sensor map markers.
+  Run: bin/check-all.sh browser:sensor-followups.html
+  The page mocks the API, so it reads no farm data and writes nothing.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../vendor/aurorabox.min.css">
+<style>html,body{height:100%;margin:0}#farm{height:1100px}</style>
+</head>
+<body data-theme="light">
+<div id="farm" data-farm-editor data-api="../api.php" data-icons="../icons" data-farm-name="Sensor farm" data-storage-key="check-sensor-followups"></div>
+<script src="../vendor/aurorabox.min.js"></script>
+<script type="module">
+import { createFarmEditor } from '../assets/editor.js';
+import { MapEngine } from '../assets/map.js';
+import { until, click, json, installFetch, clearKeys, change } from './mock-api.js';
+
+const farms = [{ id: 1, name: 'Sensor farm', area_unit: 'ha', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [], version: 1, created_at: '', feature_count: 1, animal_count: 0 }];
+let nextSensorId = 22;
+let nextThresholdId = 42;
+let nextReadingId = 200;
+let sensors = [{
+  id: 21, farm_id: 1, device_id: 'weather-01', name: 'North weather station', sensor_type: 'weather',
+  feature_id: null, feature_name: null, location: 'North paddock', status: 'active',
+  units: { soil_moisture_pct: '%', soil_temp_c: 'C' }, lat: -37.65, lng: 144.75, stale_after_minutes: 60,
+  conversions: { moist_raw: { target: 'soil_moisture_pct', scale: 1, offset: 0, unit: '%' } },
+  notes: '', last_seen_at: '2026-12-29 04:05:00', last_reading_at: '2026-12-29T04:30:00Z',
+  latest: {
+    id: 201, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01',
+    recorded_at: '2026-12-29T04:30:00Z', values: { soil_moisture_pct: 55, soil_temp_c: 18.6 },
+    battery_pct: 15, signal: -72, created_at: '',
+  },
+  open_alerts: 1, health: [{ code: 'stale', label: 'No reading for 60 minutes' }, { code: 'low_battery', label: 'Battery low (15%)' }],
+  health_status: 'stale', version: 2, created_at: '', updated_at: '',
+}];
+let thresholds = [{
+  id: 41, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01',
+  metric: 'soil_moisture_pct', low_limit: 25, high_limit: 80, enabled: true, version: 1, created_at: '', updated_at: '',
+}];
+let alerts = [{
+  id: 31, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01',
+  metric: 'soil_moisture_pct', reading_id: 201, level: 'low', value: 20.5, threshold_value: 25,
+  status: 'open', message: 'soil_moisture_pct 20.5 is below the low limit 25.',
+  triggered_at: '2026-12-29T04:00:00Z', resolved_at: null, acknowledged_at: null, acknowledged_by: '',
+  snoozed_until: null, snoozed: false, note: '', created_at: '',
+}];
+let readings = [
+  { id: 201, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01', recorded_at: '2026-12-29T04:30:00Z', values: { soil_moisture_pct: 55, soil_temp_c: 18.6 }, battery_pct: 15, signal: -72, created_at: '' },
+  { id: 202, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01', recorded_at: '2026-12-29T04:00:00Z', values: { soil_moisture_pct: 45, soil_temp_c: 18.2 }, battery_pct: 16, signal: -73, created_at: '' },
+  { id: 203, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01', recorded_at: '2026-12-29T03:30:00Z', values: { soil_moisture_pct: 35, soil_temp_c: 17.9 }, battery_pct: 17, signal: -74, created_at: '' },
+  { id: 204, farm_id: 1, sensor_id: 21, sensor_name: 'North weather station', device_id: 'weather-01', recorded_at: '2026-12-29T03:00:00Z', values: { soil_moisture_pct: 50, soil_temp_c: 17.5 }, battery_pct: 18, signal: -75, created_at: '' },
+];
+const calls = [];
+const errors = [];
+window.confirm = () => true;
+
+installFetch(async ({ resource, method, params, body }) => {
+  if (resource === 'auth') return json({ mode: 'login', user: { username: 'check', name: 'Check Manager', role: 'manager', farms: '*', theme: 'light' } });
+  if (resource === 'farms') return json(farms);
+  if (resource === 'features' || resource === 'livestock' || resource === 'reminders' || resource === 'records'
+    || resource === 'animal-records' || resource === 'photos' || resource === 'weather-settings'
+    || resource === 'api-tokens' || resource === 'webhooks' || resource === 'notifications'
+    || resource === 'chemicals' || resource === 'feed-stock' || resource === 'rainfall'
+    || resource === 'area-sections' || resource === 'soil-tests' || resource === 'soil-applications'
+    || resource === 'plant-types' || resource === 'plant-groups' || resource === 'garden-plantings'
+    || resource === 'garden-harvests' || resource === 'irrigation-zones') return json([]);
+  if (resource === 'changes') return json({ revision: 'r1', changed: false, latest_history_id: 0, presence: [] });
+  if (resource === 'history') return json({ items: [], total: 0 });
+  if (resource === 'trash') return json({ features: [], animals: [] });
+  if (resource === 'storage') return json({ photos: { count: 0, bytes: 0, quota_bytes: 1 }, tiles: {} });
+  if (resource === 'weather') return json({ current: null, items: [], alerts: [] });
+  if (resource === 'backup') return json({ snapshots: [], automatic: {}, migration: { schema_version: 52, target_version: 52 } });
+  if (resource === 'sensors') {
+    calls.push({ resource, method, params, body });
+    if (method === 'POST') {
+      const row = {
+        id: nextSensorId++, farm_id: 1, feature_id: body.feature_id ?? null, feature_name: null,
+        units: body.units || {}, conversions: body.conversions || {}, notes: body.notes || '',
+        latest: null, last_seen_at: null, last_reading_at: null, open_alerts: 0, health: [], health_status: 'ok',
+        version: 1, created_at: '', updated_at: '', ...body,
+      };
+      delete row.base_version;
+      sensors.push(row);
+      return json(row, 201);
+    }
+    if (method === 'PATCH') {
+      const row = sensors.find((item) => Number(item.id) === Number(params.id));
+      if (!row) return json({ error: 'Sensor not found.' }, 404);
+      Object.assign(row, body, { version: (row.version || 0) + 1 });
+      delete row.base_version;
+      return json(row);
+    }
+    if (method === 'DELETE') {
+      sensors = sensors.filter((item) => Number(item.id) !== Number(params.id));
+      thresholds = thresholds.filter((item) => Number(item.sensor_id) !== Number(params.id));
+      alerts = alerts.filter((item) => Number(item.sensor_id) !== Number(params.id));
+      readings = readings.filter((item) => Number(item.sensor_id) !== Number(params.id));
+      return json({ ok: true });
+    }
+    return json(sensors);
+  }
+  if (resource === 'sensor-thresholds') {
+    calls.push({ resource, method, params, body });
+    if (method === 'POST') {
+      const sensor = sensors.find((item) => Number(item.id) === Number(body.sensor_id));
+      const existing = thresholds.find((item) => Number(item.sensor_id) === Number(body.sensor_id) && item.metric === body.metric);
+      const payload = {
+        sensor_name: sensor?.name || '', device_id: sensor?.device_id || '',
+        low_limit: body.low_limit ?? null, high_limit: body.high_limit ?? null, enabled: body.enabled !== false,
+      };
+      if (existing) {
+        Object.assign(existing, payload, { version: (existing.version || 0) + 1 });
+        return json(existing);
+      }
+      const row = { id: nextThresholdId++, farm_id: 1, sensor_id: Number(body.sensor_id), metric: body.metric, version: 1, ...payload };
+      thresholds.push(row);
+      return json(row, 201);
+    }
+    if (method === 'DELETE') {
+      thresholds = thresholds.filter((item) => Number(item.id) !== Number(params.id));
+      return json({ ok: true });
+    }
+    const sensorFilter = Number(params.sensor || params.sensor_id || 0);
+    return json(thresholds.filter((item) => !sensorFilter || Number(item.sensor_id) === sensorFilter));
+  }
+  if (resource === 'sensor-alerts') {
+    calls.push({ resource, method, params, body });
+    if (method === 'PATCH') {
+      const row = alerts.find((item) => Number(item.id) === Number(params.id));
+      if (!row) return json({ error: 'Sensor alert not found.' }, 404);
+      const now = '2026-12-30T05:00:00Z';
+      if (body.action === 'acknowledge') {
+        row.acknowledged_at = row.acknowledged_at || now;
+        row.acknowledged_by = 'Check Manager';
+        row.note = body.note || row.note;
+      } else if (body.action === 'snooze') {
+        row.acknowledged_at = row.acknowledged_at || now;
+        row.acknowledged_by = 'Check Manager';
+        row.snoozed_until = '2026-12-31T05:00:00Z';
+        row.snoozed = true;
+        row.note = body.note || row.note;
+      } else if (body.action === 'resolve') {
+        row.status = 'resolved';
+        row.resolved_at = now;
+        row.snoozed = false;
+        row.snoozed_until = null;
+        row.note = body.note || row.note;
+      }
+      return json(row);
+    }
+    const status = params.status || 'open';
+    const sensorFilter = Number(params.sensor || params.sensor_id || 0);
+    return json(alerts.filter((item) => (!sensorFilter || Number(item.sensor_id) === sensorFilter) && (status === 'all' || item.status === status)));
+  }
+  if (resource === 'sensor-readings') {
+    calls.push({ resource, method, params, body });
+    if (method === 'POST') return json({ id: nextReadingId++, ...body }, 201);
+    const sensorFilter = Number(params.sensor || params.sensor_id || 0);
+    const from = params.from || '';
+    const to = params.to || '';
+    return json(readings.filter((item) => (!sensorFilter || Number(item.sensor_id) === sensorFilter)
+      && (!from || item.recorded_at >= from) && (!to || item.recorded_at <= to)));
+  }
+  if (resource === 'export') {
+    calls.push({ resource, method, params, body });
+    return new Response('id,recorded_at\n201,2026-12-29T04:30:00Z\n', { status: 200, headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="farm-sensor-readings.csv"' } });
+  }
+  return json({});
+});
+
+function mapProbe(mapState) {
+  const engine = Object.create(MapEngine.prototype);
+  const realCtx = document.createElement('canvas').getContext('2d');
+  const calls = { text: [], arcs: [], fills: 0, strokes: 0 };
+  const ctx = new Proxy(realCtx, {
+    get(target, prop) {
+      if (prop === 'fillText') return (text, x, y) => calls.text.push({ text: String(text), x, y });
+      if (prop === 'arc') return (x, y, r) => calls.arcs.push({ x, y, r });
+      if (prop === 'fill') return () => { calls.fills += 1; };
+      if (prop === 'stroke') return () => { calls.strokes += 1; };
+      const value = target[prop];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+    set(target, prop, value) { target[prop] = value; return true; },
+  });
+  engine.ctx = ctx;
+  engine.cb = {};
+  engine.theme = 'light';
+  engine.palette = { halo: '#ffffff', accent: '#111111' };
+  engine.size = { w: 900, h: 700, dpr: 1 };
+  engine.view = { lat: -37.65, lng: 144.75, zoom: 16 };
+  engine.fontScale = 1;
+  engine.state = { sensors: [], features: [], ...mapState };
+  return { engine, calls };
+}
+
+const log = [];
+function check(name, ok, detail = '') {
+  log.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok || !detail ? '' : ' :: ' + detail}`);
+}
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+
+async function run() {
+  let editor = null;
+  try {
+    editor = createFarmEditor(document.getElementById('farm'), { storageKey: 'check-sensor-followups', page: 'sensors' });
+    const box = await until(() => {
+      const node = document.querySelector('[data-sensors-box]');
+      return node && /North weather station/.test(node.textContent || '') ? node : null;
+    }, 'sensor page loaded');
+    await until(() => /No reading for 60 minutes/.test(document.querySelector('[data-sensor-row="21"]')?.textContent || ''), 'sensor health shown');
+    check('sensor row shows health warnings, position and conversions',
+      /No reading for 60 minutes/.test(document.querySelector('[data-sensor-row="21"]')?.textContent || '')
+        && /Battery low \(15%\)/.test(document.querySelector('[data-sensor-row="21"]')?.textContent || '')
+        && /-37\.6500, 144\.7500/.test(document.querySelector('[data-sensor-row="21"]')?.textContent || '')
+        && /moist_raw → soil_moisture_pct × 1 \+ 0 %/.test(document.querySelector('[data-sensor-row="21"]')?.textContent || ''),
+      document.querySelector('[data-sensor-row="21"]')?.textContent.slice(0, 700));
+
+    /* Sensor dialog: edit prefill, add and delete. */
+    click(document.querySelector('[data-sensor-row="21"] [data-edit-sensor="21"]'));
+    const editForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="sensor-dialog"] form[data-form="sensor"]'), 'edit sensor form');
+    check('edit sensor dialog fills position, stale minutes, units and conversions',
+      editForm.querySelector('[name="device_id"]').value === 'weather-01'
+        && editForm.querySelector('[name="lat"]').value === '-37.65'
+        && editForm.querySelector('[name="stale_after_minutes"]').value === '60'
+        && /temperature|soil_moisture_pct=%/.test(editForm.querySelector('[name="units"]').value)
+        && /moist_raw=soil_moisture_pct,1,0,%/.test(editForm.querySelector('[name="conversions"]').value),
+      JSON.stringify({ device: editForm.querySelector('[name="device_id"]').value, conversions: editForm.querySelector('[name="conversions"]').value }));
+    click(document.querySelector('dialog.aurorabox[open] [data-cancel-sensor]'));
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="sensor-dialog"]'), 'sensor dialog closed');
+
+    click(box.querySelector('[data-open-sensor-form]'));
+    const form = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="sensor-dialog"] form[data-form="sensor"]'), 'add sensor form');
+    const sensorTypeIsSelect = form.querySelector('[name="sensor_type"]').tagName === 'SELECT'
+      && !!form.querySelector('[name="sensor_type"] option[value="weather"]');
+    form.querySelector('[name="device_id"]').value = 'soil-22';
+    form.querySelector('[name="name"]').value = 'South soil probe';
+    form.querySelector('[name="sensor_type"]').value = 'soil';
+    form.querySelector('[name="location"]').value = 'South block';
+    form.querySelector('[name="feature_id"]').value = '';
+    form.querySelector('[name="lat"]').value = '-37.66';
+    form.querySelector('[name="lng"]').value = '144.76';
+    form.querySelector('[name="stale_after_minutes"]').value = '30';
+    form.querySelector('[name="units"]').value = 'soil_moisture_pct=%, soil_temp_c=C';
+    form.querySelector('[name="conversions"]').value = 'moist_raw=soil_moisture_pct,1,0,%';
+    form.querySelector('[name="notes"]').value = 'South probe';
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const sensorPost = await until(() => calls.find((call) => call.resource === 'sensors' && call.method === 'POST'), 'sensor post');
+    check('add sensor dialog sends device, position, stale minutes, units and conversions',
+      sensorTypeIsSelect && sensorPost.body.device_id === 'soil-22' && sensorPost.body.name === 'South soil probe'
+        && sensorPost.body.sensor_type === 'soil' && sensorPost.body.status === 'active'
+        && Number(sensorPost.body.lat) === -37.66 && Number(sensorPost.body.lng) === 144.76
+        && Number(sensorPost.body.stale_after_minutes) === 30
+        && sensorPost.body.units.soil_moisture_pct === '%' && sensorPost.body.units.soil_temp_c === 'C'
+        && sensorPost.body.conversions.moist_raw?.target === 'soil_moisture_pct'
+        && Number(sensorPost.body.conversions.moist_raw?.scale) === 1
+        && sensorPost.body.conversions.moist_raw?.unit === '%',
+      JSON.stringify(sensorPost.body));
+    const newRow = await until(() => document.querySelector('[data-sensor-row="22"]'), 'new sensor row');
+    check('new sensor row shows the added device and map position',
+      /South soil probe/.test(newRow.textContent) && /Device soil-22/.test(newRow.textContent) && /-37\.6600, 144\.7600/.test(newRow.textContent),
+      newRow.textContent.slice(0, 500));
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="sensor-dialog"]'), 'add sensor dialog closed');
+
+    click(newRow.querySelector('[data-edit-sensor="22"]'));
+    const patchForm = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="sensor-dialog"] form[data-form="sensor"]'), 'edit added sensor form');
+    patchForm.querySelector('[name="name"]').value = 'South probe updated';
+    patchForm.querySelector('[name="lat"]').value = '-37.67';
+    patchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const sensorPatch = await until(() => calls.find((call) => call.resource === 'sensors' && call.method === 'PATCH'), 'sensor patch');
+    check('edit sensor dialog sends a versioned PATCH with changed fields',
+      Number(sensorPatch.params.id) === 22 && Number(sensorPatch.body.base_version) === 1
+        && sensorPatch.body.name === 'South probe updated' && Number(sensorPatch.body.lat) === -37.67,
+      JSON.stringify(sensorPatch));
+    await until(() => /South probe updated/.test(document.querySelector('[data-sensor-row="22"]')?.textContent || ''), 'edited sensor row');
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="sensor-dialog"]'), 'edit sensor dialog closed');
+
+    /* Thresholds form: create, update and delete. */
+    const thresholdForm = document.querySelector('form[data-form="sensor-threshold"]');
+    change(thresholdForm.querySelector('[name="sensor_id"]'), '22');
+    thresholdForm.querySelector('[name="metric"]').value = 'soil_moisture_pct';
+    thresholdForm.querySelector('[name="low_limit"]').value = '20';
+    thresholdForm.querySelector('[name="high_limit"]').value = '70';
+    thresholdForm.querySelector('[name="enabled"]').checked = true;
+    thresholdForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const thresholdPost = await until(() => calls.find((call) => call.resource === 'sensor-thresholds' && call.method === 'POST'), 'threshold post');
+    check('thresholds form sends sensor, metric, low and high limits',
+      Number(thresholdPost.body.sensor_id) === 22 && thresholdPost.body.metric === 'soil_moisture_pct'
+        && Number(thresholdPost.body.low_limit) === 20 && Number(thresholdPost.body.high_limit) === 70
+        && thresholdPost.body.enabled === true,
+      JSON.stringify(thresholdPost.body));
+    const thresholdRow = await until(() => document.querySelector('[data-sensor-threshold-row="42"]'), 'threshold row');
+    check('new threshold row shows the sensor, metric and both limits',
+      /South probe updated/.test(thresholdRow.textContent) && /soil_moisture_pct/.test(thresholdRow.textContent)
+        && /Low: 20/.test(thresholdRow.textContent) && /High: 70/.test(thresholdRow.textContent),
+      thresholdRow.textContent.slice(0, 400));
+    const thresholdFormTwo = document.querySelector('form[data-form="sensor-threshold"]');
+    change(thresholdFormTwo.querySelector('[name="sensor_id"]'), '22');
+    thresholdFormTwo.querySelector('[name="metric"]').value = 'soil_moisture_pct';
+    thresholdFormTwo.querySelector('[name="low_limit"]').value = '25';
+    thresholdFormTwo.querySelector('[name="high_limit"]').value = '75';
+    thresholdFormTwo.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const thresholdUpdates = await until(() => calls.filter((call) => call.resource === 'sensor-thresholds' && call.method === 'POST')[1], 'threshold update');
+    check('saving an existing threshold sends its version and updated limits',
+      Number(thresholdUpdates.body.base_version) === 1 && Number(thresholdUpdates.body.low_limit) === 25 && Number(thresholdUpdates.body.high_limit) === 75,
+      JSON.stringify(thresholdUpdates.body));
+    const updatedRow = await until(() => /Low: 25/.test(document.querySelector('[data-sensor-threshold-row="42"]')?.textContent || '') ? document.querySelector('[data-sensor-threshold-row="42"]') : null, 'updated threshold row');
+    check('updated threshold row shows the new limits', /High: 75/.test(updatedRow.textContent), updatedRow.textContent.slice(0, 300));
+    click(updatedRow.querySelector('[data-delete-sensor-threshold="42"]'));
+    const thresholdDelete = await until(() => calls.find((call) => call.resource === 'sensor-thresholds' && call.method === 'DELETE'), 'threshold delete');
+    await until(() => !document.querySelector('[data-sensor-threshold-row="42"]'), 'threshold row removed');
+    check('delete threshold sends DELETE and removes the row', Number(thresholdDelete.params.id) === 42, JSON.stringify(thresholdDelete));
+
+    /* Sensor delete. */
+    click(document.querySelector('[data-sensor-row="22"] [data-delete-sensor="22"]'));
+    const sensorDelete = await until(() => calls.find((call) => call.resource === 'sensors' && call.method === 'DELETE'), 'sensor delete');
+    await until(() => !document.querySelector('[data-sensor-row="22"]'), 'deleted sensor row removed');
+    check('delete sensor sends DELETE and removes the row', Number(sensorDelete.params.id) === 22, JSON.stringify(sensorDelete));
+
+    /* Alert actions: acknowledge, snooze and resolve. */
+    const alertsBox = await until(() => {
+      const node = document.querySelector('[data-sensor-alerts-box]');
+      return node && node.querySelector('[data-sensor-alert-row="31"]') ? node : null;
+    }, 'projected alert list');
+    click(alertsBox.querySelector('[data-sensor-alert-action="acknowledge"]'));
+    const ackCall = await until(() => calls.find((call) => call.resource === 'sensor-alerts' && call.method === 'PATCH' && call.body?.action === 'acknowledge'), 'alert acknowledge call');
+    await until(() => /Acknowledged/.test(document.querySelector('[data-sensor-alert-row="31"]')?.textContent || ''), 'acknowledged alert shown');
+    check('Acknowledge sends acknowledge and shows the acknowledgement',
+      Number(ackCall.params.id) === 31 && ackCall.body.action === 'acknowledge'
+        && /Acknowledged/.test(document.querySelector('[data-sensor-alert-row="31"]')?.textContent || '')
+        && !document.querySelector('[data-sensor-alert-row="31"] [data-sensor-alert-action="acknowledge"]'),
+      JSON.stringify(ackCall));
+
+    click(document.querySelector('[data-sensor-alert-row="31"] [data-sensor-alert-action="snooze"]'));
+    const snoozeCall = await until(() => calls.find((call) => call.resource === 'sensor-alerts' && call.method === 'PATCH' && call.body?.action === 'snooze'), 'alert snooze call');
+    await until(() => /Snoozed to/.test(document.querySelector('[data-sensor-alert-row="31"]')?.textContent || ''), 'snoozed alert shown');
+    check('Snooze 24 h sends snooze hours and shows the snooze time',
+      Number(snoozeCall.params.id) === 31 && Number(snoozeCall.body.hours) === 24
+        && /Snoozed to/.test(document.querySelector('[data-sensor-alert-row="31"]')?.textContent || ''),
+      JSON.stringify(snoozeCall));
+
+    click(document.querySelector('[data-sensor-alert-row="31"] [data-sensor-alert-action="resolve"]'));
+    const resolveCall = await until(() => calls.find((call) => call.resource === 'sensor-alerts' && call.method === 'PATCH' && call.body?.action === 'resolve'), 'alert resolve call');
+    await until(() => /No open alerts\./.test(alertsBox.textContent || ''), 'alert resolved removed');
+    check('Resolve sends resolve and removes the alert from open alerts',
+      Number(resolveCall.params.id) === 31 && resolveCall.body.action === 'resolve'
+        && /No open alerts\./.test(document.querySelector('[data-sensor-alerts-box]')?.textContent || ''),
+      JSON.stringify(resolveCall));
+
+    /* Reading history filters, chart and table. */
+    const historyBox = document.querySelector('[data-sensor-history-box]');
+    const metricSelect = historyBox.querySelector('[data-sensor-history-metric]');
+    await until(() => [...metricSelect.options].some((option) => option.value === 'soil_moisture_pct'), 'history metrics loaded');
+    change(metricSelect, 'soil_moisture_pct');
+    historyBox.querySelector('[data-sensor-history-from]').value = '2026-12-29';
+    historyBox.querySelector('[data-sensor-history-to]').value = '2026-12-30';
+    click(historyBox.querySelector('[data-load-sensor-history]'));
+    const historyCall = await until(() => calls.find((call) => call.resource === 'sensor-readings' && call.params.sensor === '21' && call.params.from === '2026-12-29T00:00:00Z'), 'history load call');
+    await until(() => document.querySelectorAll('[data-sensor-chart] .fe-sensor-bar').length >= 4, 'history chart bars');
+    const chart = document.querySelector('[data-sensor-chart]');
+    const historyTable = document.querySelector('[data-sensor-history-table]');
+    check('reading history filters send sensor, from and to dates and draw a metric trend chart',
+      Number(historyCall.params.limit) === 500 && historyCall.params.to === '2026-12-30T23:59:59Z'
+        && chart.querySelectorAll('.fe-sensor-bar').length === 4
+        && /min 35 · max 55 · 4 points/.test(chart.textContent || '')
+        && [...chart.querySelectorAll('.fe-sensor-bar')].some((bar) => /soil_moisture_pct/.test(bar.getAttribute('title') || '') || /55/.test(bar.getAttribute('title') || ''))
+        && /2026-12-29 03:00/.test(chart.textContent || '')
+        && historyTable.querySelectorAll('[data-sensor-reading-row]').length === 4
+        && /soil_moisture_pct: 55 %/.test(historyTable.textContent || ''),
+      chart.textContent.slice(0, 300) + ' | ' + historyTable.textContent.slice(0, 300));
+
+    /* Map markers from sensor position and linked-area fallback. */
+    const probe = mapProbe({
+      sensors: [
+        { id: 21, name: 'North weather station', lat: -37.65, lng: 144.75, status: 'active', open_alerts: 1, health_status: 'ok' },
+        { id: 22, name: 'Area probe', lat: null, lng: null, feature_id: 5, status: 'active', open_alerts: 0, health_status: 'warning' },
+        { id: 23, name: 'Unplaced probe', lat: null, lng: null, feature_id: null, status: 'active', open_alerts: 0, health_status: 'ok' },
+      ],
+      features: [{ id: 5, geometry_type: 'polygon', points: [[-37.66, 144.74], [-37.66, 144.76], [-37.64, 144.76], [-37.64, 144.74]] }],
+    });
+    probe.engine.drawSensors(probe.engine.ctx);
+    const sensorPoint = probe.engine.toScreen([-37.65, 144.75]);
+    const markerAtPoint = probe.calls.arcs.some((arc) => Math.abs(arc.x - sensorPoint.x) <= 1 && Math.abs(arc.y - sensorPoint.y) <= 1 && arc.r === 6.5);
+    const labels = probe.calls.text.map((item) => item.text);
+    check('sensor map markers draw at the sensor position and at the linked area centre with alert labels',
+      probe.calls.arcs.filter((arc) => arc.r === 6.5).length === 2
+        && markerAtPoint && labels.includes('North weather station') && labels.includes('Area probe')
+        && !labels.includes('Unplaced probe') && probe.calls.fills >= 4,
+      JSON.stringify({ sensorPoint, arcs: probe.calls.arcs, labels, fills: probe.calls.fills }));
+
+    check('all sensor follow-up browser actions ran without an uncaught error', errors.length === 0, errors.join('; '));
+  } catch (error) {
+    check('browser check ran without an error', false, String(error.stack || error.message).replace(/\n/g, ' | '));
+  } finally {
+    editor?.destroy?.();
+    clearKeys('check-sensor-followups');
+  }
+  const failures = log.filter((line) => line.startsWith('FAIL '));
+  const summary = `SENSOR FOLLOWUPS ${log.length - failures.length}/${log.length} ${failures.length ? 'FAIL' : 'PASS'}`;
+  const pre = document.createElement('pre');
+  pre.id = 'check-output';
+  pre.textContent = [...log, summary].join('\n');
+  document.body.appendChild(pre);
+  document.title = summary;
+  window.__checkDone = true;
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void run(); });
+else void run();
+</script>
+</body>
+</html>

@@ -92,6 +92,7 @@ $config = [
         'history_days' => (int) (getenv('FARM_RETENTION_HISTORY_DAYS') !== false ? getenv('FARM_RETENTION_HISTORY_DAYS') : 730),
         'client_ops_days' => (int) (getenv('FARM_RETENTION_CLIENT_OPS_DAYS') !== false ? getenv('FARM_RETENTION_CLIENT_OPS_DAYS') : 30),
         'snapshot_days' => (int) (getenv('FARM_RETENTION_SNAPSHOT_DAYS') !== false ? getenv('FARM_RETENTION_SNAPSHOT_DAYS') : 90),
+        'sensor_readings_days' => (int) (getenv('FARM_RETENTION_SENSOR_READINGS_DAYS') !== false ? getenv('FARM_RETENTION_SENSOR_READINGS_DAYS') : 365),
     ],
 ];
 

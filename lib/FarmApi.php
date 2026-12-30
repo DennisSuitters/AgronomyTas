@@ -1849,7 +1849,7 @@ final class FarmApi
             $contentType = 'text/csv; charset=utf-8';
             $content = $export['csv'];
         } else {
-            $export = $this->store->exportCsv($type);
+            $export = $this->store->exportCsv($type, $_GET);
             $contentType = 'text/csv; charset=utf-8';
             $content = $export['csv'];
         }
@@ -2220,6 +2220,13 @@ final class FarmApi
 
     private function handleSensorAlerts(string $method, int $id): void
     {
+        if ($method === 'PATCH') {
+            if ($id <= 0) {
+                $this->fail(400, 'Sensor alert id is required.');
+            }
+            $this->respond($this->store->updateSensorAlert($id, $this->body()));
+            return;
+        }
         if ($method !== 'GET') {
             $this->fail(405, 'That method is not allowed.');
         }

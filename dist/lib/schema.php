@@ -77,10 +77,10 @@ final class SchemaTools
             'equipment_history' => ['id', 'farm_id', 'equipment_id', 'event_on', 'action', 'status', 'meter_reading', 'notes', 'created_at'],
             'fuel_stock' => ['id', 'farm_id', 'name', 'fuel_type', 'quantity', 'unit', 'capacity', 'low_level', 'supplier', 'last_delivery_on', 'unit_price', 'notes', 'version', 'created_at', 'updated_at'],
             'fuel_records' => ['id', 'farm_id', 'fuel_stock_id', 'equipment_id', 'record_type', 'occurred_on', 'quantity', 'unit', 'unit_price', 'total_cost', 'meter_reading', 'feature_id', 'reference', 'notes', 'created_at'],
-            'sensors' => ['id', 'farm_id', 'device_id', 'name', 'sensor_type', 'feature_id', 'location', 'status', 'units_json', 'notes', 'last_seen_at', 'version', 'created_at', 'updated_at'],
+            'sensors' => ['id', 'farm_id', 'device_id', 'name', 'sensor_type', 'feature_id', 'location', 'status', 'units_json', 'lat', 'lng', 'stale_after_minutes', 'calibration_json', 'notes', 'last_seen_at', 'version', 'created_at', 'updated_at'],
             'sensor_readings' => ['id', 'farm_id', 'sensor_id', 'recorded_at', 'values_json', 'battery_pct', 'signal', 'created_at'],
             'sensor_thresholds' => ['id', 'farm_id', 'sensor_id', 'metric', 'low_limit', 'high_limit', 'enabled', 'version', 'created_at', 'updated_at'],
-            'sensor_alerts' => ['id', 'farm_id', 'sensor_id', 'metric', 'reading_id', 'level', 'value', 'threshold_value', 'status', 'message', 'triggered_at', 'resolved_at', 'created_at'],
+            'sensor_alerts' => ['id', 'farm_id', 'sensor_id', 'metric', 'reading_id', 'level', 'value', 'threshold_value', 'status', 'message', 'triggered_at', 'resolved_at', 'acknowledged_at', 'acknowledged_by', 'snoozed_until', 'note', 'created_at'],
             'sensor_batches' => ['id', 'farm_id', 'idempotency_key', 'result_json', 'created_at'],
         ];
     }

@@ -453,6 +453,7 @@ export class MapEngine {
       bedPlantsEditable: false,
       areaSections: [],
       equipment: [],
+      sensors: [],
       selectedEquipmentId: null,
       equipmentEditable: false,
       equipmentPlacing: false,
@@ -2262,6 +2263,7 @@ export class MapEngine {
     this.drawAreaSections(ctx);
     this.drawSoilTests(ctx);
     this.drawEquipment(ctx);
+    this.drawSensors(ctx);
 
     // Markers go over the shapes, then the name labels go over the markers.
     // A label also moves clear of a marker, so the marker stays in view.
@@ -3056,6 +3058,62 @@ export class MapEngine {
         ctx.fillStyle = '#ffffff';
         ctx.fillText(label, bx + bw / 2, by + bh / 2);
       }
+    }
+  }
+
+  /** Draw sensor markers at their own position, or at the centre of their linked area. */
+  drawSensors(ctx) {
+    const rows = Array.isArray(this.state.sensors) ? this.state.sensors : [];
+    if (!rows.length) return;
+    for (const sensor of rows) {
+      let lat = Number(sensor.lat);
+      let lng = Number(sensor.lng);
+      if (sensor.lat === null || sensor.lat === undefined || sensor.lng === null || sensor.lng === undefined
+        || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        const feature = (this.state.features || []).find((item) => Number(item.id) === Number(sensor.feature_id));
+        if (!feature || !Array.isArray(feature.points) || !feature.points.length) continue;
+        const centre = feature.geometry_type === 'line' ? lineMidpoint(feature.points) : polygonCentroid(feature.points);
+        lat = Number(centre[0]);
+        lng = Number(centre[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      }
+      const point = this.toScreen([lat, lng]);
+      if (point.x < -30 || point.y < -30 || point.x > this.size.w + 30 || point.y > this.size.h + 30) continue;
+      const open = Number(sensor.open_alerts) > 0;
+      const health = String(sensor.health_status || 'ok');
+      const inactive = String(sensor.status || 'active') !== 'active';
+      const color = open || health === 'stale' ? '#dc2626' : health === 'warning' ? '#d97706' : inactive ? '#64748b' : '#2563eb';
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.halo || 'rgba(255,255,255,.92)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(17, 24, 39, 0.75)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 8px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('S', point.x, point.y + 0.5);
+      if (open || health !== 'ok' || inactive) {
+        const label = sensor.name || sensor.device_id || 'Sensor';
+        ctx.font = `600 ${Math.round(11 * this.fontScale)}px ${FONT}`;
+        const tw = ctx.measureText(label).width;
+        const bw = Math.max(40, tw + 12);
+        const bh = Math.max(18, Math.round(18 * this.fontScale));
+        const bx = clamp(point.x - bw / 2, 4, Math.max(4, this.size.w - bw - 4));
+        const by = clamp(point.y - 24, 4, Math.max(4, this.size.h - bh - 4));
+        ctx.fillStyle = 'rgba(17, 24, 39, 0.9)';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label, bx + bw / 2, by + bh / 2);
+      }
+      ctx.restore();
     }
   }
 

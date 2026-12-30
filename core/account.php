@@ -30,6 +30,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $postSection = '';
     if ($preferenceForm === 'weather' && $isManager) {
         $postSection = 'weather';
+    } elseif ($preferenceForm === 'sensors' && $isManager) {
+        $postSection = 'sensors';
     } elseif (($preferenceForm === 'features' || ($action === '' && isset($_POST['features']))) && $isManager) {
         $postSection = 'features';
     } elseif ($action === 'theme') {
@@ -54,6 +56,30 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 if (!$isManager) {
                     $errorStatus = 403;
                     throw new RuntimeException('Only a manager can change site settings.');
+                }
+                if ($preferenceForm === 'sensors') {
+                    $sensorAction = (string) ($_POST['sensor_action'] ?? 'save');
+                    try {
+                        if ($sensorAction === 'run') {
+                            if (empty($_POST['enabled'])) {
+                                throw new FarmStoreError(400, 'Turn on scheduled sensor import before running it.');
+                            }
+                            $store->saveSensorSourceSettings($_POST);
+                            $result = $store->importSensorSource(true);
+                            if (empty($result['ok'])) {
+                                $detail = trim(implode(' ', is_array($result['errors'] ?? null) ? $result['errors'] : []));
+                                throw new FarmStoreError(502, 'Sensor import failed: ' . ($detail !== '' ? $detail : (string) ($result['message'] ?? 'Unknown error.')));
+                            }
+                            FarmRuntime::flash('ok', (string) ($result['message'] ?? 'Sensor import finished.'), 'sensors');
+                        } else {
+                            $store->saveSensorSourceSettings($_POST);
+                            FarmRuntime::flash('ok', 'Sensor import settings saved.', 'sensors');
+                        }
+                    } catch (Throwable $failure) {
+                        FarmRuntime::flash('error', $failure->getMessage(), 'sensors');
+                    }
+                    header('Location: ' . $base . 'account#sensors-title', true, 303);
+                    exit;
                 }
                 if ($preferenceForm === 'weather') {
                     $weatherAction = (string) ($_POST['weather_action'] ?? '');
@@ -138,7 +164,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                         FarmRuntime::flash('ok', 'No settings changed.', 'features');
                     }
                 }
-                $anchor = $preferenceForm === 'weather' ? 'weather-title' : 'features-title';
+                $anchor = $preferenceForm === 'weather' ? 'weather-title' : ($preferenceForm === 'sensors' ? 'sensors-title' : 'features-title');
                 header('Location: ' . $base . 'account#' . $anchor, true, 303);
                 exit;
             }
@@ -260,6 +286,7 @@ $weatherState = $weather === null ? '' : ($weather['configured']
 $weatherMode = ($weather['mode'] ?? 'forecast') === 'onecall' ? 'onecall' : 'forecast';
 $weatherTest = $weather['last_test'] ?? null;
 $weatherTestTime = $weatherTest ? gmdate('Y-m-d H:i', (int) strtotime($weatherTest['at'])) . ' UTC' : '';
+$sensorSource = $isManager ? $store->sensorSourceSettings() : [];
 
 $renderSectionMessages = static function (string $section) use ($error, $errorSection): void {
     FarmPage::sectionFlashes($section);
@@ -422,6 +449,49 @@ if ($error !== '' && $errorSection === '') {
             <div class="actions">
                 <button type="submit" class="btn" name="weather_action" value="save-location">Save location</button>
                 <button type="submit" class="btn" name="weather_action" value="clear-location" formnovalidate>Use farm centre</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="page-card" aria-labelledby="sensors-title">
+        <h2 id="sensors-title">Scheduled sensor import</h2>
+        <?php $renderSectionMessages('sensors'); ?>
+        <p class="hint">Pull live readings from a public sensor source on a schedule. Run <code>php bin/sync-sensors.php</code> from cron; each farm imports only when its interval has passed. Imported devices get a stable device ID and repeat readings are skipped. <strong>Run import now</strong> saves the form and runs only when <strong>Run scheduled sensor import</strong> is checked.</p>
+        <p><strong>Last run:</strong>
+            <?= $sensorSource['last_run_at'] ? FarmPage::escape(gmdate('Y-m-d H:i', (int) strtotime($sensorSource['last_run_at'] . ' UTC')) . ' UTC') : 'Never' ?>
+            <?= $sensorSource['last_status'] !== '' ? ' · ' . FarmPage::escape($sensorSource['last_status']) : '' ?>
+            <?= $sensorSource['last_message'] !== '' ? ' · ' . FarmPage::escape($sensorSource['last_message']) : '' ?></p>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="preference_form" value="sensors">
+            <label class="checkbox-field">
+                <input type="checkbox" name="enabled" value="1"<?= !empty($sensorSource['enabled']) ? ' checked' : '' ?>>
+                <span>Run scheduled sensor import</span>
+            </label>
+            <label class="field">Source
+                <select name="provider">
+                    <option value="sensor-community"<?= ($sensorSource['provider'] ?? '') === 'sensor-community' ? ' selected' : '' ?>>Sensor.Community (country feed)</option>
+                    <option value="open-meteo"<?= ($sensorSource['provider'] ?? '') === 'open-meteo' ? ' selected' : '' ?>>Open-Meteo air quality (lat, lng)</option>
+                </select>
+            </label>
+            <label class="field">Country code (Sensor.Community)
+                <input name="country" maxlength="2" value="<?= FarmPage::escape((string) ($sensorSource['country'] ?? 'DE')) ?>">
+            </label>
+            <label class="field">Sensor limit (Sensor.Community)
+                <input name="limit" type="number" min="1" max="20" value="<?= (int) ($sensorSource['limit'] ?? 3) ?>">
+            </label>
+            <label class="field">Latitude (Open-Meteo)
+                <input name="lat" type="number" step="any" value="<?= $sensorSource['lat'] !== null ? FarmPage::escape((string) $sensorSource['lat']) : '' ?>">
+            </label>
+            <label class="field">Longitude (Open-Meteo)
+                <input name="lng" type="number" step="any" value="<?= $sensorSource['lng'] !== null ? FarmPage::escape((string) $sensorSource['lng']) : '' ?>">
+            </label>
+            <label class="field">Interval (minutes)
+                <input name="interval_minutes" type="number" min="15" max="1440" value="<?= (int) ($sensorSource['interval_minutes'] ?? 60) ?>">
+            </label>
+            <div class="actions">
+                <button type="submit" class="btn" name="sensor_action" value="save">Save sensor import</button>
+                <button type="submit" class="btn" name="sensor_action" value="run" formnovalidate>Run import now</button>
             </div>
         </form>
     </section>

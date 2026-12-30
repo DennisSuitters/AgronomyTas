@@ -615,6 +615,10 @@ export function createFarmEditor(mount, options = {}) {
   const appVersion = String(options.version || data.version || '').trim();
   const farmName = options.farmName || data.farmName || 'Briar Ridge Farm';
   const storageKey = options.storageKey || data.storageKey || 'farm-editor-theme';
+  const SENSOR_TYPE_OPTIONS = [
+    ['general', 'General'], ['soil', 'Soil'], ['weather', 'Weather'], ['water', 'Water'],
+    ['fuel', 'Fuel'], ['equipment', 'Equipment'], ['tank', 'Tank'], ['other', 'Other'],
+  ];
   const EQUIPMENT_TYPE_OPTIONS = [
     ['tractor', 'Tractor'], ['implement', 'Implement'], ['irrigator', 'Irrigator'], ['harvester', 'Harvester'],
     ['sprayer', 'Sprayer'], ['vehicle', 'Vehicle / ute'], ['atv', 'ATV / quad'], ['trailer', 'Trailer'],
@@ -1697,6 +1701,7 @@ export function createFarmEditor(mount, options = {}) {
       ${fuelDialogHtml()}
       ${fuelRecordDialogHtml()}
       ${equipmentMeterDialogHtml()}
+      ${sensorDialogHtml()}
       ${rainfallDialogHtml()}
       ${reminderDialogHtml()}
       ${plantDialogHtml()}
@@ -6251,6 +6256,7 @@ export function createFarmEditor(mount, options = {}) {
       features: pestIds ? state.features.filter((feature) => pestIds.has(Number(feature.id))) : state.features,
       areaSections: state.areaSections || [],
       equipment: state.equipment || [],
+      sensors: state.sensors || [],
       selectedEquipmentId: state.selectedEquipmentId,
       equipmentEditable: canManageEquipment(),
       equipmentPlacing: Boolean(state.equipmentPlacing),
@@ -11182,13 +11188,26 @@ export function createFarmEditor(mount, options = {}) {
     return Number.isFinite(number) ? String(Number(number.toFixed(3))) : escapeHtml(String(value));
   }
 
+  function canManageSensors() {
+    return Boolean(state.permissions.edit) && state.permissions.structure !== false && !state.readOnly;
+  }
+
+  function canDeleteSensors() {
+    return Boolean(state.permissions.delete) && !state.readOnly;
+  }
+
   function sensorsPageHtml() {
     return `<section class="fe-layer-box" data-sensors-box>
       <div class="fe-block-head">
         <div class="fe-stock-title"><h2>Sensor readings</h2><small data-sensors-count></small></div>
-        <button type="button" class="fe-btn fe-small fe-ghost" data-refresh-sensors>Refresh</button>
+        <span class="fe-rule-actions">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-export-sensor-readings-csv>Readings CSV</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-export-sensor-alerts-csv>Alerts CSV</button>
+          <button type="button" class="fe-btn fe-small fe-primary" data-open-sensor-form aria-label="Add sensor">Add sensor</button>
+          <button type="button" class="fe-btn fe-small fe-ghost" data-refresh-sensors>Refresh</button>
+        </span>
       </div>
-      <p class="fe-block-hint">Latest values from registered sensor devices. Send new readings to the sensor-readings API resource with a write API token.</p>
+      <p class="fe-block-hint">Latest values from registered sensor devices. Use Add sensor for position and status. Set thresholds to open alerts automatically. Send new readings to the sensor-readings API resource with a write API token.</p>
       <div data-sensors-list class="fe-rules-list"><p class="fe-block-hint">Loading sensors…</p></div>
     </section>
     <section class="fe-layer-box" data-sensor-alerts-box>
@@ -11196,22 +11215,327 @@ export function createFarmEditor(mount, options = {}) {
         <div class="fe-stock-title"><h2>Open sensor alerts</h2><small data-sensor-alerts-count></small></div>
       </div>
       <div data-sensor-alerts-list class="fe-rules-list"><p class="fe-block-hint">Loading alerts…</p></div>
+    </section>
+    <section class="fe-layer-box" data-sensor-thresholds-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Alert thresholds</h2><small data-sensor-thresholds-count></small></div>
+      </div>
+      <p class="fe-block-hint">A reading below the low limit or above the high limit opens an alert. Save the same metric again to change its limits.</p>
+      <form class="fe-mini-form" data-form="sensor-threshold">
+        <div class="fe-form-row">
+          <label class="fe-field">Sensor <select name="sensor_id" required></select></label>
+          <label class="fe-field">Metric <input name="metric" maxlength="60" required placeholder="e.g. soil_moisture_pct"></label>
+          <label class="fe-field">Low limit <input name="low_limit" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
+          <label class="fe-field">High limit <input name="high_limit" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
+          <label class="checkbox-field"><input type="checkbox" name="enabled" value="1" checked><span>Enabled</span></label>
+        </div>
+        <p class="fe-form-error" role="alert" hidden></p>
+        <div class="actions"><button type="submit" class="fe-btn fe-small fe-primary">Save threshold</button></div>
+      </form>
+      <div data-sensor-thresholds-list class="fe-rules-list"></div>
+    </section>
+    <section class="fe-layer-box" data-sensor-history-box>
+      <div class="fe-block-head">
+        <div class="fe-stock-title"><h2>Reading history</h2><small data-sensor-history-count></small></div>
+      </div>
+      <div class="fe-form-row">
+        <label class="fe-field">Sensor <select data-sensor-history-sensor></select></label>
+        <label class="fe-field">Metric <select data-sensor-history-metric></select></label>
+        <label class="fe-field">From <input type="date" data-sensor-history-from></label>
+        <label class="fe-field">To <input type="date" data-sensor-history-to></label>
+      </div>
+      <div class="actions">
+        <button type="button" class="fe-btn fe-small fe-primary" data-load-sensor-history>Load history</button>
+        <button type="button" class="fe-btn fe-small fe-ghost" data-export-sensor-history-csv>Download history CSV</button>
+      </div>
+      <div class="fe-sensor-chart" data-sensor-chart></div>
+      <div data-sensor-history-table></div>
     </section>`;
   }
 
+  function sensorDialogHtml() {
+    return `<dialog class="fe-dialog" data-el="sensor-dialog" aria-labelledby="sensor-dialog-title">
+      <div class="fe-dialog-card">
+        <h2 id="sensor-dialog-title" data-sensor-dialog-title>Add sensor</h2>
+        <form class="fe-mini-form" data-form="sensor">
+          <input type="hidden" name="id" value="">
+          <div class="fe-form-row">
+            <label class="fe-field">Device ID <input name="device_id" maxlength="80" required placeholder="e.g. weather-01"></label>
+            <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. North weather station"></label>
+            <label class="fe-field">Type <select name="sensor_type">${equipmentOptionList(SENSOR_TYPE_OPTIONS, 'general')}</select></label>
+            <label class="fe-field">Status <select name="status"><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Area <select name="feature_id">${equipmentAreaOptionsHtml('')}</select></label>
+            <label class="fe-field">Location <input name="location" maxlength="160" placeholder="Optional"></label>
+            <label class="fe-field">Latitude <input name="lat" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Longitude <input name="lng" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
+          </div>
+          <div class="fe-form-row">
+            <label class="fe-field">Stale after (minutes) <input name="stale_after_minutes" type="number" min="0" max="10080" step="1" value="1440"></label>
+            <label class="fe-field">Units <input name="units" maxlength="500" placeholder="temperature=C, humidity=%"></label>
+          </div>
+          <label class="fe-field">Unit conversions <textarea name="conversions" rows="2" placeholder="One per line: metric=target,scale,offset,unit&#10;e.g. temp_raw=C,1,0,C or F to C: temp_f=C,0.5555556,-17.7777778,C"></textarea></label>
+          <label class="fe-field">Notes <textarea name="notes" maxlength="500" rows="2" placeholder="Optional notes"></textarea></label>
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-sensor>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">Add sensor</button>
+          </div>
+        </form>
+      </div>
+    </dialog>`;
+  }
+
+  function parseSensorUnits(raw) {
+    const units = {};
+    for (const part of String(raw || '').split(/[;\n,]+/)) {
+      const match = /^\s*([A-Za-z][A-Za-z0-9_.-]*)\s*[=:]\s*(\S+)\s*$/.exec(part);
+      if (match) units[match[1]] = match[2];
+    }
+    return units;
+  }
+
+  function parseSensorConversions(raw) {
+    const conversions = {};
+    for (const line of String(raw || '').split('\n').map((row) => row.trim()).filter(Boolean)) {
+      const eq = line.indexOf('=');
+      if (eq <= 0) throw new Error('Use one conversion per line: metric=target,scale,offset,unit');
+      const metric = line.slice(0, eq).trim();
+      const parts = line.slice(eq + 1).split(',').map((part) => part.trim());
+      const target = parts[0] || metric;
+      const scale = parts[1] === undefined || parts[1] === '' ? 1 : Number(parts[1]);
+      const offset = parts[2] === undefined || parts[2] === '' ? 0 : Number(parts[2]);
+      if (!/^[A-Za-z][A-Za-z0-9_.-]{0,59}$/.test(metric) || !/^[A-Za-z][A-Za-z0-9_.-]{0,59}$/.test(target)) {
+        throw new Error('Use a letter first in each conversion metric name.');
+      }
+      if (!Number.isFinite(scale) || !Number.isFinite(offset)) throw new Error('Use numbers for conversion scale and offset.');
+      conversions[metric] = { target, scale, offset, unit: parts[3] || '' };
+    }
+    return conversions;
+  }
+
+  function openSensorDialog(id = 0) {
+    if (!canManageSensors()) return;
+    const dialog = el['sensor-dialog'];
+    const form = dialog?.querySelector('form[data-form="sensor"]');
+    if (!form) return;
+    const item = id ? (state.sensors || []).find((row) => Number(row.id) === Number(id)) : null;
+    form.reset();
+    form.querySelector('select[name="feature_id"]').innerHTML = equipmentAreaOptionsHtml(item?.feature_id || '');
+    form.querySelector('select[name="sensor_type"]').innerHTML = equipmentOptionList(SENSOR_TYPE_OPTIONS, item?.sensor_type || 'general');
+    form.querySelector('select[name="status"]').value = item?.status || 'active';
+    const unitsText = item && item.units && typeof item.units === 'object'
+      ? Object.entries(item.units).map(([metric, unit]) => `${metric}=${unit}`).join(', ') : '';
+    const conversionsText = item && item.conversions && typeof item.conversions === 'object'
+      ? Object.entries(item.conversions).map(([metric, row]) => {
+        const parts = [row?.target || metric, row?.scale ?? 1, row?.offset ?? 0];
+        if (row?.unit) parts.push(row.unit);
+        return `${metric}=${parts.join(',')}`;
+      }).join('\n') : '';
+    setFormValues(form, {
+      id: item?.id || '', device_id: item?.device_id || '', name: item?.name || '', sensor_type: item?.sensor_type || '',
+      location: item?.location || '', lat: item?.lat ?? '', lng: item?.lng ?? '',
+      stale_after_minutes: item?.stale_after_minutes ?? 1440, units: unitsText, conversions: conversionsText, notes: item?.notes || '',
+    });
+    const title = dialog.querySelector('[data-sensor-dialog-title]');
+    if (title) title.textContent = item ? 'Edit sensor' : 'Add sensor';
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.textContent = item ? 'Save sensor' : 'Add sensor';
+    clearFormError(form, form.querySelector('.fe-form-error'));
+    openModal('sensor-dialog');
+    window.setTimeout(() => form.querySelector('input[name="name"]')?.focus(), 0);
+  }
+
+  async function saveSensor(form) {
+    if (!canManageSensors()) return;
+    const data = new FormData(form);
+    const text = (key) => String(data.get(key) || '').trim();
+    const num = (key) => { const raw = text(key); return raw === '' ? null : Number(raw); };
+    const existingId = Number(data.get('id') || 0);
+    const body = {
+      device_id: text('device_id'), name: text('name'), sensor_type: text('sensor_type') || 'general',
+      status: text('status') || 'active', feature_id: num('feature_id'), location: text('location'),
+      lat: num('lat'), lng: num('lng'), stale_after_minutes: num('stale_after_minutes') ?? 1440,
+      units: parseSensorUnits(text('units')), conversions: parseSensorConversions(text('conversions')),
+      notes: text('notes'),
+    };
+    if (existingId > 0) {
+      const existing = (state.sensors || []).find((row) => Number(row.id) === existingId);
+      if (existing) body.base_version = Number(existing.version || 0);
+      await request('sensors', { method: 'PATCH', id: existingId, body });
+      showToast('Sensor updated.');
+    } else {
+      await request('sensors', { method: 'POST', body });
+      showToast('Sensor added.');
+    }
+    await refreshSensorsData();
+    closeModal('sensor-dialog');
+    syncMap();
+    renderLayersExtras();
+  }
+
+  async function deleteSensor(id) {
+    if (!canDeleteSensors()) return;
+    if (!window.confirm('Delete this sensor and all its readings, thresholds and alerts?')) return;
+    try {
+      await request('sensors', { method: 'DELETE', id });
+      await refreshSensorsData();
+      syncMap();
+      renderLayersExtras();
+      showToast('Sensor removed.');
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  async function saveSensorThreshold(form) {
+    if (!canManageSensors()) return;
+    const data = new FormData(form);
+    const text = (key) => String(data.get(key) || '').trim();
+    const num = (key) => { const raw = text(key); return raw === '' ? null : Number(raw); };
+    const sensorId = Number(text('sensor_id'));
+    const metric = text('metric');
+    const existing = (state.sensorThresholds || []).find((row) => Number(row.sensor_id) === sensorId && row.metric === metric);
+    const body = { sensor_id: sensorId, metric, low_limit: num('low_limit'), high_limit: num('high_limit'), enabled: data.get('enabled') === '1' };
+    if (existing) body.base_version = Number(existing.version || 0);
+    await request('sensor-thresholds', { method: 'POST', body });
+    await refreshSensorsData();
+    renderLayersExtras();
+    showToast('Threshold saved.');
+  }
+
+  async function deleteSensorThreshold(id) {
+    if (!canDeleteSensors()) return;
+    try {
+      await request('sensor-thresholds', { method: 'DELETE', id });
+      await refreshSensorsData();
+      renderLayersExtras();
+      showToast('Threshold removed.');
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  async function updateSensorAlert(id, action, hours = 24) {
+    if (!canManageSensors() && !canDeleteSensors()) return;
+    try {
+      const body = action === 'snooze' ? { action, hours } : { action };
+      await request('sensor-alerts', { method: 'PATCH', id, body });
+      await refreshSensorsData();
+      renderLayersExtras();
+      showToast(action === 'snooze' ? `Alert snoozed for ${hours} hours.` : action === 'acknowledge' ? 'Alert acknowledged.' : 'Alert resolved.');
+    } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  async function loadSensorReadings() {
+    const info = state.sensorHistory || {};
+    const sensorId = Number(info.sensorId || 0);
+    if (!sensorId) { state.sensorReadings = []; return; }
+    const params = { sensor: sensorId, limit: 500 };
+    if (info.from) params.from = `${info.from}T00:00:00Z`;
+    if (info.to) params.to = `${info.to}T23:59:59Z`;
+    try {
+      const rows = await request('sensor-readings', { params });
+      state.sensorReadings = Array.isArray(rows) ? rows : [];
+    } catch { state.sensorReadings = []; }
+  }
+
   async function refreshSensorsData() {
-    const [sensorsResult, alertsResult] = await Promise.allSettled([request('sensors'), request('sensor-alerts')]);
+    const [sensorsResult, alertsResult, thresholdsResult] = await Promise.allSettled([
+      request('sensors'), request('sensor-alerts'), request('sensor-thresholds'),
+    ]);
     if (sensorsResult.status === 'fulfilled' && Array.isArray(sensorsResult.value)) state.sensors = sensorsResult.value;
     if (alertsResult.status === 'fulfilled' && Array.isArray(alertsResult.value)) state.sensorAlerts = alertsResult.value;
+    if (thresholdsResult.status === 'fulfilled' && Array.isArray(thresholdsResult.value)) state.sensorThresholds = thresholdsResult.value;
+    if (!Array.isArray(state.sensorThresholds)) state.sensorThresholds = [];
+    if (!state.sensorHistory || typeof state.sensorHistory !== 'object') state.sensorHistory = { sensorId: 0, metric: '', from: '', to: '' };
+    const sensors = Array.isArray(state.sensors) ? state.sensors : [];
+    if (!Number(state.sensorHistory.sensorId) && sensors.length) state.sensorHistory.sensorId = Number(sensors[0].id);
+    if (Number(state.sensorHistory.sensorId) && !sensors.some((row) => Number(row.id) === Number(state.sensorHistory.sensorId))) {
+      state.sensorHistory.sensorId = sensors.length ? Number(sensors[0].id) : 0;
+      state.sensorHistory.metric = '';
+    }
+    await loadSensorReadings();
+  }
+
+  function renderSensorHistory(panel) {
+    const sensors = Array.isArray(state.sensors) ? state.sensors : [];
+    const info = state.sensorHistory && typeof state.sensorHistory === 'object' ? state.sensorHistory : { sensorId: 0, metric: '', from: '', to: '' };
+    const sensorSelect = panel.querySelector('[data-sensor-history-sensor]');
+    const metricSelect = panel.querySelector('[data-sensor-history-metric]');
+    const fromInput = panel.querySelector('[data-sensor-history-from]');
+    const toInput = panel.querySelector('[data-sensor-history-to]');
+    if (sensorSelect) {
+      const current = String(info.sensorId || sensors[0]?.id || '');
+      sensorSelect.innerHTML = sensors.length
+        ? sensors.map((row) => `<option value="${row.id}"${String(row.id) === current ? ' selected' : ''}>${escapeHtml(row.name || row.device_id || 'Sensor')}</option>`).join('')
+        : '<option value="">No sensors</option>';
+      sensorSelect.disabled = !sensors.length;
+    }
+    if (fromInput) fromInput.value = info.from || '';
+    if (toInput) toInput.value = info.to || '';
+    const readings = Array.isArray(state.sensorReadings) ? state.sensorReadings : [];
+    const metrics = [...new Set(readings.flatMap((row) => Object.keys(row.values && typeof row.values === 'object' ? row.values : {})))].sort();
+    if (metricSelect) {
+      metricSelect.innerHTML = '<option value="">Choose a metric</option>' + metrics.map((metric) => `<option value="${escapeHtml(metric)}"${metric === info.metric ? ' selected' : ''}>${escapeHtml(metric)}</option>`).join('');
+      if (info.metric && metrics.includes(info.metric)) metricSelect.value = info.metric;
+      metricSelect.disabled = !metrics.length;
+    }
+    const count = panel.querySelector('[data-sensor-history-count]');
+    if (count) count.textContent = readings.length === 1 ? '1 reading' : `${readings.length} readings`;
+    const chart = panel.querySelector('[data-sensor-chart]');
+    const tableBox = panel.querySelector('[data-sensor-history-table]');
+    const metric = metricSelect?.value || '';
+    if (chart) {
+      if (!Number(info.sensorId)) {
+        chart.innerHTML = '<p class="fe-block-hint">Add a sensor to see reading history.</p>';
+      } else if (!readings.length) {
+        chart.innerHTML = '<p class="fe-block-hint">No readings for this sensor and range.</p>';
+      } else if (!metric) {
+        chart.innerHTML = '<p class="fe-block-hint">Choose a metric to see its trend.</p>';
+      } else {
+        const points = readings.slice().reverse()
+          .filter((row) => row.values && typeof row.values === 'object' && row.values[metric] !== null && row.values[metric] !== undefined && Number.isFinite(Number(row.values[metric])))
+          .map((row) => ({ label: String(row.recorded_at || '').slice(0, 16).replace('T', ' '), value: Number(row.values[metric]) }))
+          .slice(-120);
+        if (!points.length) {
+          chart.innerHTML = '<p class="fe-block-hint">No numeric values for this metric.</p>';
+        } else {
+          const values = points.map((point) => point.value);
+          const min = Math.min(...values);
+          const max = Math.max(...values);
+          const span = max - min || 1;
+          chart.innerHTML = `<div class="fe-sensor-chart-meta"><strong>${escapeHtml(metric)}</strong> · min ${escapeHtml(sensorValueText(min))} · max ${escapeHtml(sensorValueText(max))} · ${points.length} points</div>
+            <div class="fe-sensor-chart-bars" role="img" aria-label="${escapeHtml(metric)} trend from ${escapeHtml(points[0].label)} to ${escapeHtml(points[points.length - 1].label)}">${points.map((point) => `<span class="fe-sensor-bar" title="${escapeHtml(point.label)}: ${escapeHtml(sensorValueText(point.value))}" style="height:${Math.max(4, Math.round(((point.value - min) / span) * 100))}%"></span>`).join('')}</div>
+            <div class="fe-sensor-chart-axis"><span>${escapeHtml(points[0].label)}</span><span>${escapeHtml(points[points.length - 1].label)}</span></div>`;
+        }
+      }
+    }
+    if (tableBox) {
+      tableBox.innerHTML = readings.length
+        ? `<table class="fe-report-table"><thead><tr><th>Recorded</th><th>Values</th><th>Battery</th><th>Signal</th></tr></thead><tbody>${readings.slice(0, 100).map((row) => {
+          const units = (sensors.find((sensor) => Number(sensor.id) === Number(row.sensor_id))?.units) || {};
+          const values = row.values && typeof row.values === 'object' ? row.values : {};
+          const text = Object.entries(values).map(([key, value]) => `${key}: ${sensorValueText(value)}${units[key] ? ` ${units[key]}` : ''}`).join(' · ');
+          return `<tr data-sensor-reading-row="${row.id}"><td>${escapeHtml(String(row.recorded_at || '').replace('T', ' ').replace('Z', ' UTC'))}</td><td>${escapeHtml(text)}</td><td>${row.battery_pct !== null && row.battery_pct !== undefined ? escapeHtml(String(row.battery_pct)) + '%' : '—'}</td><td>${row.signal !== null && row.signal !== undefined ? escapeHtml(String(row.signal)) : '—'}</td></tr>`;
+        }).join('')}</tbody></table>`
+        : '';
+    }
   }
 
   function renderSensorsPage(panel) {
     const list = panel.querySelector('[data-sensors-list]');
     if (!list) return;
+    const canEdit = canManageSensors();
+    const canDelete = canDeleteSensors();
     const sensors = Array.isArray(state.sensors) ? state.sensors : [];
     const alerts = Array.isArray(state.sensorAlerts) ? state.sensorAlerts : [];
+    const thresholds = Array.isArray(state.sensorThresholds) ? state.sensorThresholds : [];
     const count = panel.querySelector('[data-sensors-count]');
     if (count) count.textContent = sensors.length === 1 ? '1 sensor' : `${sensors.length} sensors`;
+    const addButton = panel.querySelector('[data-open-sensor-form]');
+    if (addButton) addButton.hidden = !canEdit;
+    const readingsCsv = panel.querySelector('[data-export-sensor-readings-csv]');
+    const alertsCsv = panel.querySelector('[data-export-sensor-alerts-csv]');
+    const historyCsv = panel.querySelector('[data-export-sensor-history-csv]');
+    for (const button of [readingsCsv, alertsCsv, historyCsv]) { if (button) button.disabled = !isManager(); }
     if (!sensors.length) {
       list.innerHTML = '<p class="fe-block-hint">No sensors are registered yet.</p>';
     } else {
@@ -11229,15 +11553,29 @@ export function createFarmEditor(mount, options = {}) {
         const alertHtml = open.length
           ? `<div class="fe-form-error" data-sensor-alert-summary>${open.map((alert) => escapeHtml(alert.message || `${alert.metric} ${alert.level}`)).join(' | ')}</div>`
           : '';
+        const health = Array.isArray(sensor.health) ? sensor.health : [];
+        const healthHtml = health.length
+          ? health.map((warning) => `<span class="fe-badge fe-badge-warn" data-sensor-health="${escapeHtml(String(warning.code || ''))}">${escapeHtml(warning.label || warning.code || 'Warning')}</span>`).join(' ')
+          : '';
+        const conversions = sensor.conversions && typeof sensor.conversions === 'object' ? Object.entries(sensor.conversions) : [];
+        const conversionHtml = conversions.length
+          ? `<div class="fe-block-hint">Conversions: ${conversions.map(([metric, row]) => escapeHtml(`${metric} → ${row?.target || metric} × ${row?.scale ?? 1} + ${row?.offset ?? 0}${row?.unit ? ` ${row.unit}` : ''}`)).join(' · ')}</div>`
+          : '';
         const meta = [
           sensor.device_id ? `Device ${sensor.device_id}` : '',
           sensor.sensor_type || '',
           sensor.feature_name || '',
           sensor.location || '',
           sensor.status === 'inactive' ? 'Inactive' : 'Active',
+          sensor.lat !== null && sensor.lat !== undefined && sensor.lng !== null && sensor.lng !== undefined ? `${Number(sensor.lat).toFixed(4)}, ${Number(sensor.lng).toFixed(4)}` : '',
         ].filter(Boolean).map((part) => escapeHtml(String(part))).join(' · ');
         const seen = latest?.recorded_at ? humanTime(latest.recorded_at) : (sensor.last_seen_at ? humanTime(sensor.last_seen_at) : 'Never');
-        return `<div class="fe-rule-row" data-sensor-row="${escapeHtml(String(sensor.id))}"><div><strong>${escapeHtml(sensor.name || sensor.device_id || 'Sensor')}</strong><div class="fe-block-hint">${meta}</div><div class="fe-rule-meta">${valuesHtml}</div><div class="fe-block-hint">Last reading: ${escapeHtml(seen)}</div>${alertHtml}</div></div>`;
+        const actions = `<span class="fe-rule-actions">
+          <button type="button" class="fe-btn fe-small fe-ghost" data-sensor-history="${sensor.id}">History</button>
+          ${canEdit ? `<button type="button" class="fe-btn fe-small fe-ghost" data-edit-sensor="${sensor.id}">Edit</button>` : ''}
+          ${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-sensor="${sensor.id}">Delete</button>` : ''}
+        </span>`;
+        return `<div class="fe-rule-row" data-sensor-row="${escapeHtml(String(sensor.id))}"><div><div class="fe-equipment-head"><span><strong>${escapeHtml(sensor.name || sensor.device_id || 'Sensor')}</strong> ${healthHtml}</span>${actions}</div><div class="fe-block-hint">${meta}</div><div class="fe-rule-meta">${valuesHtml}</div>${conversionHtml}<div class="fe-block-hint">Last reading: ${escapeHtml(seen)}</div>${alertHtml}</div></div>`;
       }).join('');
     }
     const alertsList = panel.querySelector('[data-sensor-alerts-list]');
@@ -11245,9 +11583,40 @@ export function createFarmEditor(mount, options = {}) {
     if (alertCount) alertCount.textContent = alerts.length === 1 ? '1 open alert' : `${alerts.length} open alerts`;
     if (alertsList) {
       alertsList.innerHTML = alerts.length
-        ? alerts.map((alert) => `<div class="fe-rule-row" data-sensor-alert-row="${escapeHtml(String(alert.id))}"><div><strong>${escapeHtml(alert.sensor_name || ('Sensor ' + alert.sensor_id))}</strong><div class="fe-rule-meta">${escapeHtml(alert.message || '')}</div><div class="fe-block-hint">${escapeHtml(humanTime(alert.triggered_at || alert.created_at || ''))}</div></div></div>`).join('')
+        ? alerts.map((alert) => {
+          const actions = (canEdit || canDelete)
+            ? `<span class="fe-rule-actions">${alert.acknowledged_at ? '' : `<button type="button" class="fe-btn fe-small fe-ghost" data-sensor-alert-action="acknowledge" data-sensor-alert-id="${alert.id}">Acknowledge</button>`}<button type="button" class="fe-btn fe-small fe-ghost" data-sensor-alert-action="snooze" data-sensor-alert-id="${alert.id}">Snooze 24 h</button><button type="button" class="fe-btn fe-small fe-ghost" data-sensor-alert-action="resolve" data-sensor-alert-id="${alert.id}">Resolve</button></span>`
+            : '';
+          const stateText = [
+            alert.snoozed ? `Snoozed to ${humanTime(alert.snoozed_until)}` : '',
+            alert.acknowledged_at ? `Acknowledged ${humanTime(alert.acknowledged_at)}${alert.acknowledged_by ? ` by ${alert.acknowledged_by}` : ''}` : '',
+          ].filter(Boolean).join(' · ');
+          return `<div class="fe-rule-row" data-sensor-alert-row="${escapeHtml(String(alert.id))}"><div><div class="fe-equipment-head"><strong>${escapeHtml(alert.sensor_name || ('Sensor ' + alert.sensor_id))}</strong>${actions}</div><div class="fe-rule-meta">${escapeHtml(alert.message || '')}</div><div class="fe-block-hint">${escapeHtml(humanTime(alert.triggered_at || alert.created_at || ''))}${stateText ? ' · ' + escapeHtml(stateText) : ''}${alert.note ? ' · ' + escapeHtml(alert.note) : ''}</div></div></div>`;
+        }).join('')
         : '<p class="fe-block-hint">No open alerts.</p>';
     }
+    const thresholdForm = panel.querySelector('form[data-form="sensor-threshold"]');
+    if (thresholdForm) {
+      const select = thresholdForm.querySelector('select[name="sensor_id"]');
+      const selected = select?.value || '';
+      if (select) {
+        select.innerHTML = sensors.length
+          ? sensors.map((row) => `<option value="${row.id}"${String(row.id) === String(selected) ? ' selected' : ''}>${escapeHtml(row.name || row.device_id || 'Sensor')}</option>`).join('')
+          : '<option value="">No sensors</option>';
+        select.disabled = !sensors.length;
+      }
+      const submit = thresholdForm.querySelector('button[type="submit"]');
+      if (submit) submit.disabled = !canEdit || !sensors.length;
+    }
+    const thresholdList = panel.querySelector('[data-sensor-thresholds-list]');
+    const thresholdCount = panel.querySelector('[data-sensor-thresholds-count]');
+    if (thresholdCount) thresholdCount.textContent = thresholds.length === 1 ? '1 threshold' : `${thresholds.length} thresholds`;
+    if (thresholdList) {
+      thresholdList.innerHTML = thresholds.length
+        ? thresholds.map((row) => `<div class="fe-rule-row" data-sensor-threshold-row="${row.id}"><span><strong>${escapeHtml(row.sensor_name || ('Sensor ' + row.sensor_id))}</strong> · ${escapeHtml(row.metric)}${row.enabled ? '' : ' <span class="fe-badge">Disabled</span>'}<br><small>Low: ${row.low_limit !== null ? escapeHtml(sensorValueText(row.low_limit)) : '—'} · High: ${row.high_limit !== null ? escapeHtml(sensorValueText(row.high_limit)) : '—'}</small></span>${canDelete ? `<span class="fe-rule-actions"><button type="button" class="fe-btn fe-small fe-ghost" data-delete-sensor-threshold="${row.id}">Delete</button></span>` : ''}</div>`).join('')
+        : '<p class="fe-block-hint">No thresholds yet.</p>';
+    }
+    renderSensorHistory(panel);
     const refresh = panel.querySelector('[data-refresh-sensors]');
     if (refresh) {
       refresh.onclick = () => {
@@ -13485,6 +13854,34 @@ export function createFarmEditor(mount, options = {}) {
       });
     }
     items.push(...localEquipmentAlerts());
+    for (const alert of (state.sensorAlerts || [])) {
+      if (!alert || alert.status !== 'open' || alert.snoozed) continue;
+      items.push({
+        key: `sensor-alert:${alert.id}`,
+        title: `Sensor alert: ${alert.sensor_name || ('Sensor ' + alert.sensor_id)} ${alert.metric || ''}`.trim(),
+        meta: alert.message || '',
+        urgent: true,
+        linkedType: 'sensor',
+        linkedId: Number(alert.sensor_id) || null,
+        reminderId: null,
+        due: '',
+      });
+    }
+    for (const sensor of (state.sensors || [])) {
+      if (!sensor || !Array.isArray(sensor.health)) continue;
+      for (const warning of sensor.health) {
+        items.push({
+          key: `sensor-health:${sensor.id}:${warning.code || 'warning'}`,
+          title: `Sensor ${sensor.name || sensor.device_id || ''}: ${warning.label || warning.code || 'Warning'}`,
+          meta: `Device ${sensor.device_id || ''}`,
+          urgent: true,
+          linkedType: 'sensor',
+          linkedId: Number(sensor.id) || null,
+          reminderId: null,
+          due: '',
+        });
+      }
+    }
     return items.sort((a, b) => Number(b.urgent) - Number(a.urgent) || String(a.due).localeCompare(String(b.due)));
   }
 
@@ -18699,6 +19096,10 @@ export function createFarmEditor(mount, options = {}) {
   /* -------------------------------- actions -------------------------------- */
 
   function openReminderTarget(type, id) {
+    if (type === 'sensor') {
+      window.location.href = './sensors';
+      return;
+    }
     if (type === 'equipment') {
       openEquipmentDialog(Number(id));
       return;
@@ -25120,6 +25521,54 @@ export function createFarmEditor(mount, options = {}) {
       return;
     }
     if (event.target.closest('[data-open-equipment-form]')) { openEquipmentDialog(); return; }
+    if (event.target.closest('[data-open-sensor-form]')) { openSensorDialog(); return; }
+    const editSensorButton = event.target.closest('[data-edit-sensor]');
+    if (editSensorButton) { openSensorDialog(Number(editSensorButton.dataset.editSensor)); return; }
+    const deleteSensorButton = event.target.closest('[data-delete-sensor]');
+    if (deleteSensorButton) { void deleteSensor(Number(deleteSensorButton.dataset.deleteSensor)); return; }
+    if (event.target.closest('[data-cancel-sensor]')) { closeModal('sensor-dialog'); return; }
+    const deleteThresholdButton = event.target.closest('[data-delete-sensor-threshold]');
+    if (deleteThresholdButton) { void deleteSensorThreshold(Number(deleteThresholdButton.dataset.deleteSensorThreshold)); return; }
+    const sensorAlertAction = event.target.closest('[data-sensor-alert-action]');
+    if (sensorAlertAction) { void updateSensorAlert(Number(sensorAlertAction.dataset.sensorAlertId), sensorAlertAction.dataset.sensorAlertAction); return; }
+    const sensorHistoryButton = event.target.closest('[data-sensor-history]');
+    if (sensorHistoryButton) {
+      const sensorId = Number(sensorHistoryButton.dataset.sensorHistory);
+      state.sensorHistory = { ...(state.sensorHistory || {}), sensorId, metric: '' };
+      void loadSensorReadings().then(() => renderLayersExtras());
+      return;
+    }
+    if (event.target.closest('[data-load-sensor-history]')) {
+      const box = event.target.closest('[data-sensor-history-box]');
+      state.sensorHistory = {
+        sensorId: Number(box?.querySelector('[data-sensor-history-sensor]')?.value || 0),
+        metric: box?.querySelector('[data-sensor-history-metric]')?.value || '',
+        from: box?.querySelector('[data-sensor-history-from]')?.value || '',
+        to: box?.querySelector('[data-sensor-history-to]')?.value || '',
+      };
+      void loadSensorReadings().then(() => renderLayersExtras());
+      return;
+    }
+    if (event.target.closest('[data-export-sensor-readings-csv]')) {
+      if (!isManager()) { showToast('Only a manager can export farm data.', 'error'); return; }
+      void downloadCsv('sensor-readings');
+      return;
+    }
+    if (event.target.closest('[data-export-sensor-alerts-csv]')) {
+      if (!isManager()) { showToast('Only a manager can export farm data.', 'error'); return; }
+      void downloadCsv('sensor-alerts');
+      return;
+    }
+    if (event.target.closest('[data-export-sensor-history-csv]')) {
+      if (!isManager()) { showToast('Only a manager can export farm data.', 'error'); return; }
+      const info = state.sensorHistory || {};
+      const params = {};
+      if (Number(info.sensorId)) params.sensor = Number(info.sensorId);
+      if (info.from) params.from = `${info.from}T00:00:00Z`;
+      if (info.to) params.to = `${info.to}T23:59:59Z`;
+      void downloadCsv('sensor-readings', params);
+      return;
+    }
     if (event.target.closest('[data-export-equipment-csv]')) {
       if (!isManager()) { showToast('Only a manager can export farm data.', 'error'); return; }
       void downloadCsv('equipment');
@@ -30540,8 +30989,7 @@ export function createFarmEditor(mount, options = {}) {
         stockJobs.push(request('fuel-records').then((rows) => { state.fuelRecords = Array.isArray(rows) ? rows : []; }).catch(() => {}));
       }
       if (panel.querySelector('[data-sensors-box]')) {
-        stockJobs.push(request('sensors').then((rows) => { state.sensors = Array.isArray(rows) ? rows : []; }).catch(() => {}));
-        stockJobs.push(request('sensor-alerts').then((rows) => { state.sensorAlerts = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+        stockJobs.push(refreshSensorsData().catch(() => {}));
       }
       if (stockJobs.length) {
         await Promise.allSettled(stockJobs);
@@ -30585,8 +31033,7 @@ export function createFarmEditor(mount, options = {}) {
       jobs.push(request('fuel-records').then((rows) => { state.fuelRecords = Array.isArray(rows) ? rows : []; }).catch(() => {}));
     }
     if (panel.querySelector('[data-sensors-box]')) {
-      jobs.push(request('sensors').then((rows) => { state.sensors = Array.isArray(rows) ? rows : []; }).catch(() => {}));
-      jobs.push(request('sensor-alerts').then((rows) => { state.sensorAlerts = Array.isArray(rows) ? rows : []; }).catch(() => {}));
+      jobs.push(refreshSensorsData().catch(() => {}));
     }
     if (panel.querySelector('[data-soil-box]')) {
       jobs.push(request('soil-tests').then((rows) => { state.soilTests = Array.isArray(rows) ? rows : []; }).catch(() => {}));
@@ -31393,6 +31840,12 @@ export function createFarmEditor(mount, options = {}) {
       await importSoilCsv(String(data.get('csv') || ''), soilImportForm);
       return;
     }
+    const sensorForm = event.target.closest('form[data-form="sensor"]');
+    if (sensorForm) {
+      event.preventDefault();
+      await submitModalForm(sensorForm, () => saveSensor(sensorForm));
+      return;
+    }
     const equipmentForm = event.target.closest('form[data-form="equipment"]');
     if (equipmentForm) {
       event.preventDefault();
@@ -31728,7 +32181,7 @@ export function createFarmEditor(mount, options = {}) {
     state.quickPhotoFile = null;
   });
 
-  for (const name of ['equipment-dialog', 'equipment-service-dialog', 'equipment-history-dialog', 'fuel-dialog', 'fuel-record-dialog', 'equipment-meter-dialog']) {
+  for (const name of ['equipment-dialog', 'equipment-service-dialog', 'equipment-history-dialog', 'fuel-dialog', 'fuel-record-dialog', 'equipment-meter-dialog', 'sensor-dialog']) {
     const dialog = el[name];
     if (!dialog) continue;
     listen(dialog, 'submit', handleModalSubmit);
@@ -31790,7 +32243,8 @@ export function createFarmEditor(mount, options = {}) {
     clearFormError(form, errorEl);
     if (submit) submit.disabled = true;
     try {
-      if (form.dataset.form === 'plant-type') await savePlantType(form);
+      if (form.dataset.form === 'sensor-threshold') await saveSensorThreshold(form);
+      else if (form.dataset.form === 'plant-type') await savePlantType(form);
       else if (form.dataset.form === 'plant-group-add') await addPlantGroup(form);
       else if (form.dataset.form === 'treatment-rule') await addTreatmentRule(form);
       else if (form.dataset.form === 'api-token') await createApiToken(form);

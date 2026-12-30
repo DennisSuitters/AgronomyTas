@@ -6096,3 +6096,10 @@ dialog.aurorabox[data-fe-modal="plant-card-settings-dialog"] .ab-panel.fe-ab-pan
 .fe-equipment-details > summary { cursor: pointer; font-weight: 600; padding: 0.25rem 0; }
 .fe-equipment-history { margin: 0.35rem 0 0; padding-left: 1.1rem; font-size: 0.86rem; }
 .fe-equipment-history li { margin-bottom: 0.25rem; }
+
+/* Sensor reading history chart */
+.fe-sensor-chart { margin: 12px 0; }
+.fe-sensor-chart-meta { margin-bottom: 6px; font-size: 0.92rem; }
+.fe-sensor-chart-bars { display: flex; align-items: flex-end; gap: 2px; height: 150px; padding: 8px; border: 1px solid var(--border, #d1d5db); border-radius: 8px; background: var(--surface, #fff); overflow: hidden; }
+.fe-sensor-bar { flex: 1 1 0; min-width: 2px; max-width: 14px; border-radius: 3px 3px 0 0; background: #2563eb; }
+.fe-sensor-chart-axis { display: flex; justify-content: space-between; margin-top: 4px; font-size: 0.8rem; opacity: 0.8; }

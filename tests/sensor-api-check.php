@@ -671,6 +671,10 @@ try {
     );
 
     /* ------------------------------ backup restore -------------------------- */
+    $highAlertId = (int) ($highAlert['id'] ?? 0);
+    [$ackStatus, $ackedBeforeBackup] = $http('manager', 'PATCH', $api . 'sensor-alerts&farm=' . $farm . '&id=' . $highAlertId, [
+        'action' => 'acknowledge', 'note' => 'Checked the pump.',
+    ], $write);
     [$backupStatus, $backupData] = $http('manager', 'GET', $api . 'backup&farm=' . $farm);
     $backupSensors = is_array($backupData['sensors'] ?? null) ? $backupData['sensors'] : [];
     $backupReadings = is_array($backupData['sensor_readings'] ?? null) ? $backupData['sensor_readings'] : [];
@@ -720,6 +724,9 @@ try {
             && (float) ($restoredThreshold['high_limit'] ?? 0) === 85.0
             && is_array($restoredOpenHigh) && (int) ($restoredOpenHigh['sensor_id'] ?? 0) === $restoredSensorId
             && (int) ($restoredOpenHigh['reading_id'] ?? 0) === (int) ($restoredLatest['id'] ?? -1)
+            && $ackStatus === 200 && is_array($ackedBeforeBackup) && ($ackedBeforeBackup['acknowledged_by'] ?? '') !== ''
+            && ($ackedBeforeBackup['note'] ?? '') === 'Checked the pump.'
+            && ($restoredOpenHigh['acknowledged_by'] ?? '') !== '' && ($restoredOpenHigh['note'] ?? '') === 'Checked the pump.'
             && is_array($restoredAllAlerts) && count($restoredAllAlerts) === 2
             && count(is_array($restoredReadings) ? $restoredReadings : []) === 10,
         "backup {$backupStatus} sensors " . count($backupSensors) . " readings " . count($backupReadings) . " thresholds " . count($backupThresholds) . " alerts " . count($backupAlerts)
@@ -728,6 +735,159 @@ try {
             . ', threshold ' . json_encode($restoredThreshold, JSON_UNESCAPED_SLASHES)
             . ', open high ' . json_encode($restoredOpenHigh, JSON_UNESCAPED_SLASHES)
             . ', all alerts ' . count(is_array($restoredAllAlerts) ? $restoredAllAlerts : []),
+    );
+
+    /* ---------------- position, conversions, derived values and health ------ */
+    $derivedDevice = 'derived-01-' . $suffix;
+    [$derivedStatus, $derivedSensor, $rawDerived] = $http('manager', 'POST', $api . 'sensors&farm=' . $farm, [
+        'device_id' => $derivedDevice,
+        'name' => 'Derived sensor ' . $suffix,
+        'sensor_type' => 'weather',
+        'lat' => -37.6543,
+        'lng' => 144.7543,
+        'stale_after_minutes' => 1,
+        'units' => ['temp_raw' => 'C', 'humidity' => '%', 'pressure_kpa' => 'kPa'],
+        'conversions' => [
+            'temp_raw' => ['target' => 'temperature', 'scale' => 1, 'offset' => 0, 'unit' => 'C'],
+            'humidity' => ['target' => 'humidity', 'scale' => 1, 'offset' => 0, 'unit' => '%'],
+            'pressure_kpa' => ['target' => 'pressure_hpa', 'scale' => 10, 'offset' => 0, 'unit' => 'hPa'],
+        ],
+    ], $write);
+    $derivedId = (int) ($derivedSensor['id'] ?? 0);
+    [$derivedThreshStatus] = $http('manager', 'POST', $api . 'sensor-thresholds&farm=' . $farm, [
+        'sensor_id' => $derivedId, 'metric' => 'pressure_hpa', 'high_limit' => 900,
+    ], $write);
+    [$derivedBatchStatus, $derivedBatch, $rawDerivedBatch] = $http('editor', 'POST', $api . 'sensor-readings&farm=' . $farm, [
+        'sensor_id' => $derivedId,
+        'readings' => [
+            ['recorded_at' => '2026-12-29T09:00:00Z', 'values' => ['temp_raw' => 20, 'humidity' => 50, 'pressure_kpa' => 100.5], 'battery_pct' => 10, 'signal' => -110],
+            ['recorded_at' => '2026-12-29T08:00:00Z', 'values' => ['temp_raw' => 10, 'humidity' => 100, 'pressure_kpa' => 99.5]],
+            ['recorded_at' => '2026-12-29T07:00:00Z', 'values' => ['temp_raw' => -243.12, 'humidity' => 50, 'pressure_kpa' => 98]],
+        ],
+    ], $write);
+    [, $derivedReadings] = $http('manager', 'GET', $api . 'sensor-readings&farm=' . $farm . '&sensor=' . $derivedId);
+    [, $derivedList] = $http('manager', 'GET', $api . 'sensors&farm=' . $farm);
+    $derivedListed = null;
+    foreach (is_array($derivedList) ? $derivedList : [] as $row) {
+        if ((int) ($row['id'] ?? 0) === $derivedId) {
+            $derivedListed = $row;
+            break;
+        }
+    }
+    $latestDerived = is_array($derivedReadings) && isset($derivedReadings[0]) ? $derivedReadings[0] : null;
+    $earlierDerived = is_array($derivedReadings) && isset($derivedReadings[1]) ? $derivedReadings[1] : null;
+    $coldDerived = is_array($derivedReadings) && isset($derivedReadings[2]) ? $derivedReadings[2] : null;
+    $derivedHealthCodes = array_column(is_array($derivedListed['health'] ?? null) ? $derivedListed['health'] : [], 'code');
+    $derivedReadingIds = is_array($derivedBatch['reading_ids'] ?? null) ? $derivedBatch['reading_ids'] : [];
+    $check(
+        'sensor position, conversions, derived dew point and stale health are saved and batch readings are applied in time order',
+        $derivedStatus === 201 && $derivedId > 0 && $derivedThreshStatus === 201
+            && (float) ($derivedSensor['lat'] ?? 0) === -37.6543 && (float) ($derivedSensor['lng'] ?? 0) === 144.7543
+            && (int) ($derivedSensor['stale_after_minutes'] ?? 0) === 1
+            && (int) ($derivedSensor['stale_after_minutes'] ?? 0) === 1
+            && ($derivedSensor['conversions']['pressure_kpa']['target'] ?? '') === 'pressure_hpa'
+            && ($derivedSensor['conversions']['pressure_kpa']['unit'] ?? '') === 'hPa'
+            && $derivedBatchStatus === 201 && ($derivedBatch['created'] ?? 0) === 3 && ($derivedBatch['alerts_created'] ?? 0) === 1
+            && count($derivedReadingIds) === 3 && (int) $derivedReadingIds[0] < (int) $derivedReadingIds[1]
+            && is_array($latestDerived) && ($latestDerived['recorded_at'] ?? '') === '2026-12-29T09:00:00Z'
+            && (int) ($latestDerived['id'] ?? 0) === (int) $derivedReadingIds[2]
+            && (float) ($latestDerived['values']['temperature'] ?? 0) === 20.0
+            && (float) ($latestDerived['values']['humidity'] ?? 0) === 50.0
+            && (float) ($latestDerived['values']['pressure_hpa'] ?? 0) === 1005.0
+            && abs((float) ($latestDerived['values']['dew_point_c'] ?? 0) - 9.26) < 0.05
+            && is_array($earlierDerived) && ($earlierDerived['recorded_at'] ?? '') === '2026-12-29T08:00:00Z'
+            && (float) ($earlierDerived['values']['dew_point_c'] ?? 0) === 10.0
+            && is_array($coldDerived) && !array_key_exists('dew_point_c', $coldDerived['values'])
+            && is_array($derivedListed) && in_array('stale', $derivedHealthCodes, true)
+            && in_array('low_battery', $derivedHealthCodes, true) && in_array('weak_signal', $derivedHealthCodes, true)
+            && ($derivedListed['health_status'] ?? '') === 'stale',
+        "create {$derivedStatus} {$rawDerived}, batch {$derivedBatchStatus} {$rawDerivedBatch}, readings " . json_encode($derivedReadings, JSON_UNESCAPED_SLASHES) . ', listed ' . json_encode($derivedListed, JSON_UNESCAPED_SLASHES),
+    );
+
+    /* -------------------- alert actions, snooze and CSV ---------------------- */
+    [, $derivedAlerts] = $http('manager', 'GET', $api . 'sensor-alerts&farm=' . $farm . '&sensor=' . $derivedId);
+    $derivedAlert = is_array($derivedAlerts) && isset($derivedAlerts[0]) ? $derivedAlerts[0] : null;
+    $derivedAlertId = (int) ($derivedAlert['id'] ?? 0);
+    [$viewerAlertPatchStatus] = $http('viewer', 'PATCH', $api . 'sensor-alerts&farm=' . $farm . '&id=' . $derivedAlertId, ['action' => 'resolve'], $write);
+    [$ackActionStatus, $ackAlert] = $http('manager', 'PATCH', $api . 'sensor-alerts&farm=' . $farm . '&id=' . $derivedAlertId, [
+        'action' => 'acknowledge', 'note' => 'Pump check',
+    ], $write);
+    [, $derivedThresholdsForDigest] = $http('manager', 'GET', $api . 'sensor-thresholds&farm=' . $farm . '&sensor=' . $derivedId);
+    $setup->setFarm($farm);
+    $setup->setActor('manager');
+    $digestBeforeSnooze = $setup->notificationDigest();
+    $sensorDigestHasAlert = static function (array $items) use ($derivedId): bool {
+        foreach ($items as $item) {
+            if (is_array($item) && ($item['kind'] ?? '') === 'sensor'
+                && str_starts_with((string) ($item['title'] ?? ''), 'Sensor alert:')
+                && (int) ($item['sensor_id'] ?? 0) === $derivedId) {
+                return true;
+            }
+        }
+        return false;
+    };
+    [$snoozeActionStatus, $snoozedAlert] = $http('manager', 'PATCH', $api . 'sensor-alerts&farm=' . $farm . '&id=' . $derivedAlertId, [
+        'action' => 'snooze', 'hours' => 2, 'note' => 'Pump check',
+    ], $write);
+    $digestAfterSnooze = $setup->notificationDigest();
+    [$resolveActionStatus, $resolvedAlert] = $http('manager', 'PATCH', $api . 'sensor-alerts&farm=' . $farm . '&id=' . $derivedAlertId, [
+        'action' => 'resolve', 'note' => 'Pump check done',
+    ], $write);
+    [$badActionStatus] = $http('manager', 'PATCH', $api . 'sensor-alerts&farm=' . $farm . '&id=' . $derivedAlertId, ['action' => 'weird'], $write);
+    $check(
+        'sensor alerts can be acknowledged, snoozed and resolved, and snoozed alerts leave the digest',
+        is_array($derivedAlert) && $derivedAlertId > 0 && $viewerAlertPatchStatus === 403
+            && $ackActionStatus === 200 && is_array($ackAlert) && ($ackAlert['acknowledged_at'] ?? null) !== null
+            && ($ackAlert['acknowledged_by'] ?? '') !== '' && ($ackAlert['note'] ?? '') === 'Pump check'
+            && ($ackAlert['snoozed'] ?? true) === false && $sensorDigestHasAlert($digestBeforeSnooze)
+            && $snoozeActionStatus === 200 && is_array($snoozedAlert) && ($snoozedAlert['snoozed'] ?? false) === true
+            && ($snoozedAlert['snoozed_until'] ?? null) !== null && !$sensorDigestHasAlert($digestAfterSnooze)
+            && $resolveActionStatus === 200 && ($resolvedAlert['status'] ?? '') === 'resolved'
+            && ($resolvedAlert['resolved_at'] ?? null) !== null && ($resolvedAlert['snoozed'] ?? true) === false
+            && $badActionStatus === 400,
+        "alert " . json_encode($derivedAlert, JSON_UNESCAPED_SLASHES) . ", viewer {$viewerAlertPatchStatus}, ack {$ackActionStatus} " . json_encode($ackAlert, JSON_UNESCAPED_SLASHES)
+            . ", snooze {$snoozeActionStatus} " . json_encode($snoozedAlert, JSON_UNESCAPED_SLASHES) . ', digest before ' . ($sensorDigestHasAlert($digestBeforeSnooze) ? 'yes' : 'no') . ', after ' . ($sensorDigestHasAlert($digestAfterSnooze) ? 'yes' : 'no')
+            . ", resolve {$resolveActionStatus} " . json_encode($resolvedAlert, JSON_UNESCAPED_SLASHES) . ", bad {$badActionStatus},",
+    );
+
+    [$readingsCsvStatus, , $readingsCsv] = $http('manager', 'GET', '/api.php?resource=export&farm=' . $farm . '&type=sensor-readings&sensor=' . $derivedId . '&from=2026-12-29T08:30:00Z');
+    [$alertsCsvStatus, , $alertsCsv] = $http('manager', 'GET', '/api.php?resource=export&farm=' . $farm . '&type=sensor-alerts&sensor=' . $derivedId . '&status=all');
+    [$badExportStatus] = $http('manager', 'GET', '/api.php?resource=export&farm=' . $farm . '&type=sensor-alerts&status=weird');
+    $check(
+        'CSV export covers sensor readings and sensor alerts with derived values, alert notes and working filters',
+        $readingsCsvStatus === 200 && str_contains($readingsCsv, 'sensor_id,sensor_name,device_id,recorded_at')
+            && str_contains($readingsCsv, 'pressure_hpa') && str_contains($readingsCsv, 'dew_point_c') && str_contains($readingsCsv, $derivedDevice)
+            && !str_contains($readingsCsv, $device) && !str_contains($readingsCsv, '2026-12-29T08:00:00Z')
+            && $alertsCsvStatus === 200 && str_contains($alertsCsv, 'acknowledged_at,acknowledged_by,snoozed_until,note')
+            && str_contains($alertsCsv, 'Pump check done') && str_contains($alertsCsv, 'resolved')
+            && !str_contains($alertsCsv, $device) && $badExportStatus === 400,
+        "readings {$readingsCsvStatus} " . substr($readingsCsv, 0, 260) . ", alerts {$alertsCsvStatus} " . substr($alertsCsv, 0, 260) . ", bad {$badExportStatus}",
+    );
+
+    /* -------------------- scheduled sensor source settings ------------------- */
+    $sourceSaved = $setup->saveSensorSourceSettings([
+        'enabled' => false, 'provider' => 'open-meteo', 'country' => 'au', 'limit' => 5,
+        'lat' => -37.65, 'lng' => 144.75, 'interval_minutes' => 30,
+    ]);
+    $sourceSkipped = $setup->importSensorSource(false);
+    $sourceForceSkipped = $setup->importSensorSource(true);
+    $sourceBad = '';
+    try {
+        $setup->saveSensorSourceSettings(['provider' => 'weird']);
+    } catch (Throwable $error) {
+        $sourceBad = $error->getMessage();
+    }
+    $check(
+        'sensor source settings validate, save and skip the scheduled import when off',
+        ($sourceSaved['provider'] ?? '') === 'open-meteo' && ($sourceSaved['country'] ?? '') === 'AU'
+            && (int) ($sourceSaved['limit'] ?? 0) === 5 && (int) ($sourceSaved['interval_minutes'] ?? 0) === 30
+            && (float) ($sourceSaved['lat'] ?? 0) === -37.65 && ($sourceSaved['enabled'] ?? true) === false
+            && ($sourceSaved['due'] ?? true) === false
+            && !empty($sourceSkipped['skipped']) && ($sourceSkipped['created'] ?? -1) === 0
+            && !empty($sourceForceSkipped['skipped']) && ($sourceForceSkipped['created'] ?? -1) === 0
+            && $sourceBad !== '',
+        json_encode($sourceSaved, JSON_UNESCAPED_SLASHES) . ' skipped ' . json_encode($sourceSkipped, JSON_UNESCAPED_SLASHES)
+            . ' force skipped ' . json_encode($sourceForceSkipped, JSON_UNESCAPED_SLASHES) . ' bad ' . $sourceBad,
     );
 } catch (Throwable $error) {
     $check('API check ran without an error', false, get_class($error) . ': ' . $error->getMessage());

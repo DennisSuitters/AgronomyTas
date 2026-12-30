@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings sensor import browser check</title>
+<!--
+  Focused browser check for the Settings Scheduled sensor import form.
+  Run: bin/check-all.sh browser:sensor-settings.html
+  It signs in to the temporary check server as check-manager and saves the
+  form on the temporary database. It does not run a live external import.
+-->
+<link rel="stylesheet" href="../assets/style.css">
+<style>html,body{margin:0;padding:16px;font-family:system-ui,sans-serif}</style>
+</head>
+<body data-theme="light">
+<script type="module">
+const log = [];
+const errors = [];
+function check(name, ok, detail = '') {
+  log.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok || !detail ? '' : ' :: ' + detail}`);
+}
+window.addEventListener('error', (event) => errors.push(event.message));
+window.addEventListener('unhandledrejection', (event) => errors.push(event.reason?.message || String(event.reason)));
+
+async function run() {
+  try {
+    const login = await fetch('/api.php?resource=auth', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Farm-Request': '1' },
+      body: JSON.stringify({ username: 'check-manager', password: 'check-pass-123' }),
+    });
+    check('the temporary manager can sign in for the Settings check', login.status === 200, 'login status ' + login.status);
+    if (login.status !== 200) throw new Error('sign-in failed with ' + login.status);
+
+    const pageResponse = await fetch('/account', { credentials: 'same-origin' });
+    const html = await pageResponse.text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const section = doc.querySelector('section[aria-labelledby="sensors-title"]');
+    const form = section?.querySelector('form');
+    const csrf = form?.querySelector('input[name="csrf_token"]')?.value || '';
+    check('Settings renders the Scheduled sensor import section and form fields',
+      pageResponse.status === 200 && Boolean(section) && Boolean(form)
+        && Boolean(csrf)
+        && /Scheduled sensor import/.test(section.textContent || '')
+        && Boolean(form.querySelector('input[type="checkbox"][name="enabled"]'))
+        && Boolean(form.querySelector('select[name="provider"] option[value="sensor-community"]'))
+        && Boolean(form.querySelector('select[name="provider"] option[value="open-meteo"]'))
+        && Boolean(form.querySelector('input[name="country"]'))
+        && Boolean(form.querySelector('input[name="limit"]'))
+        && Boolean(form.querySelector('input[name="lat"]'))
+        && Boolean(form.querySelector('input[name="lng"]'))
+        && Boolean(form.querySelector('input[name="interval_minutes"]'))
+        && Boolean(form.querySelector('button[name="sensor_action"][value="save"]'))
+        && Boolean(form.querySelector('button[name="sensor_action"][value="run"]'))
+        && Boolean(form.querySelector('input[name="preference_form"][value="sensors"]')),
+      section ? section.textContent.slice(0, 500) : `no sensors section; status ${pageResponse.status}, url ${pageResponse.url}, title ${doc.title}`);
+    if (section && form) document.body.appendChild(section.cloneNode(true));
+    const visibleForm = document.querySelector('section[aria-labelledby="sensors-title"] form');
+
+    async function postAccount(values) {
+      const body = new URLSearchParams();
+      body.set('csrf_token', csrf);
+      body.set('preference_form', 'sensors');
+      body.set('sensor_action', 'save');
+      for (const [key, value] of Object.entries(values)) body.set(key, String(value));
+      const response = await fetch('/account', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+      });
+      return { status: response.status, url: response.url, html: await response.text() };
+    }
+
+    const saved = await postAccount({
+      provider: 'open-meteo', country: 'au', limit: '5', lat: '-37.65', lng: '144.75', interval_minutes: '30',
+    });
+    const savedDoc = new DOMParser().parseFromString(saved.html, 'text/html');
+    const savedSection = savedDoc.querySelector('section[aria-labelledby="sensors-title"]');
+    const savedProvider = savedSection?.querySelector('select[name="provider"] option[selected]')?.getAttribute('value') || '';
+    check('saving the Settings sensor import form stores the provider, coordinates, limit and interval',
+      saved.status === 200 && /\/account/.test(new URL(saved.url, location.href).pathname)
+        && /Sensor import settings saved\./.test(savedSection?.textContent || '')
+        && savedProvider === 'open-meteo'
+        && savedSection?.querySelector('input[name="country"]')?.value === 'AU'
+        && savedSection?.querySelector('input[name="limit"]')?.value === '5'
+        && savedSection?.querySelector('input[name="lat"]')?.value === '-37.65'
+        && savedSection?.querySelector('input[name="lng"]')?.value === '144.75'
+        && savedSection?.querySelector('input[name="interval_minutes"]')?.value === '30'
+        && !savedSection?.querySelector('input[name="enabled"]')?.hasAttribute('checked'),
+      savedSection ? savedSection.textContent.slice(0, 700) : 'no section after save');
+
+    const invalid = await postAccount({
+      provider: 'open-meteo', country: 'AU', limit: '0', lat: '-37.65', lng: '144.75', interval_minutes: '30',
+    });
+    const invalidDoc = new DOMParser().parseFromString(invalid.html, 'text/html');
+    const invalidSection = invalidDoc.querySelector('section[aria-labelledby="sensors-title"]');
+    const invalidProvider = invalidSection?.querySelector('select[name="provider"] option[selected]')?.getAttribute('value') || '';
+    check('a bad sensor import limit shows the error and keeps the saved settings',
+      invalid.status === 200 && /Use a limit from 1 to 20\./.test(invalidSection?.textContent || '')
+        && invalidProvider === 'open-meteo'
+        && invalidSection?.querySelector('input[name="lat"]')?.value === '-37.65',
+      invalidSection ? invalidSection.textContent.slice(0, 700) : 'no section after invalid save');
+
+    const community = await postAccount({
+      provider: 'sensor-community', country: 'DE', limit: '3', interval_minutes: '60',
+    });
+    const communityDoc = new DOMParser().parseFromString(community.html, 'text/html');
+    const communitySection = communityDoc.querySelector('section[aria-labelledby="sensors-title"]');
+    const communityProvider = communitySection?.querySelector('select[name="provider"] option[selected]')?.getAttribute('value') || '';
+    check('switching the sensor source back to Sensor.Community saves and shows its fields',
+      communityProvider === 'sensor-community'
+        && communitySection?.querySelector('input[name="country"]')?.value === 'DE'
+        && communitySection?.querySelector('input[name="limit"]')?.value === '3'
+        && visibleForm?.querySelector('button[name="sensor_action"][value="run"]')?.textContent.includes('Run import now'),
+      communitySection ? communitySection.textContent.slice(0, 500) : 'no section after Community save');
+
+    const runOff = await postAccount({
+      sensor_action: 'run', provider: 'sensor-community', country: 'DE', limit: '3', interval_minutes: '60',
+    });
+    const runOffDoc = new DOMParser().parseFromString(runOff.html, 'text/html');
+    const runOffSection = runOffDoc.querySelector('section[aria-labelledby="sensors-title"]');
+    const runOffProvider = runOffSection?.querySelector('select[name="provider"] option[selected]')?.getAttribute('value') || '';
+    check('Run import now refuses to import when the scheduled import is off',
+      runOff.status === 200 && /Turn on scheduled sensor import before running it\./.test(runOffSection?.textContent || '')
+        && runOffProvider === 'sensor-community',
+      runOffSection ? runOffSection.textContent.slice(0, 500) : 'no section after run-off action');
+
+    check('all Settings sensor import browser actions ran without an uncaught error', errors.length === 0, errors.join('; '));
+  } catch (error) {
+    check('browser check ran without an error', false, String(error.stack || error.message).replace(/\n/g, ' | '));
+  }
+  const failures = log.filter((line) => line.startsWith('FAIL '));
+  const summary = `SENSOR SETTINGS ${log.length - failures.length}/${log.length} ${failures.length ? 'FAIL' : 'PASS'}`;
+  const pre = document.createElement('pre');
+  pre.id = 'check-output';
+  pre.textContent = [...log, summary].join('\n');
+  document.body.appendChild(pre);
+  document.title = summary;
+  window.__checkDone = true;
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void run(); });
+else void run();
+</script>
+</body>
+</html>
