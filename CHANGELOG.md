@@ -9,6 +9,7 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 - Equipment and fuel follow-up: fuel in/out ledger linked to stock, machines and areas; quick meter readings with meter history; service, warranty, insurance, registration, low fuel and over-capacity alerts in the page, Worklist and daily digest; equipment cost and usage report; area record links to machine, operator and hours used; offline queue support for equipment, service, history, fuel stock, fuel records and meter readings; and CSV import and export for equipment, service records, fuel stock and fuel records.
 - Sensor monitoring API with device and sensor registration, single and batch JSON readings, reading history, alert thresholds, open and resolved alerts, idempotency keys and API token access.
 - Sensors page with latest values, units and open alerts, plus sensor tables in backup export and restore.
+- Standalone Equipment page at `/equipment`, Soil & nutrition page at `/soil` and Sensors page at `/sensors`, with `equipment`, `soil` and `sensors` host page views.
 - Monitoring sections link to pest and area records and to soil tests and soil inputs, with section selectors in the record and soil forms and `?resource=records&section=ID` filtering.
 - Section check dates, change history, linked items, check reminders and follow-up tasks from a section.
 - Bulk section actions: apply grade or type, copy to another area, merge same-type sections into one box, delete checked sections, and an overlap warning for sections in the same area.
@@ -40,8 +41,14 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 - Gate history loads into its own section without replacing the gate details panel or losing unsaved gate edits.
 - Bulk gate clears and condition photo previews no longer discard unsaved gate details.
 - A failed gate condition save removes the unused uploaded photo and keeps the photo draft ready.
+- Sensor API checks query and body values before use and returns a clear error for non-scalar or malformed values.
+- Sensor batches save under the idempotency key in one step, so a repeated request returns the stored result with status 200 and does not add readings twice.
+- Section width and height inputs accept two decimal places, and rotation accepts 0.1 degree steps.
 
 ### Changed
+- Monitoring section labels draw above map features, and small sections get a callout that does not overlap other labels.
+- Schema version 52 adds tables and fields for monitoring sections, soil tests and inputs, gates, pest treatments, equipment, fuel and sensors.
+- Updated the README, in-app docs and `EMBEDDING.md` for the new pages, routes, CSV import and export, sensor retention and standalone page views.
 - Bumped the app version to `1.0.3` and updated the generated dist README version example.
 
 ## 1.0.2 - 2026-12-28
@@ -131,5 +138,3 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 ### Changed
 - Editor pages were reworked, and sign-in is now required to edit.
 - Photo selection can be removed.
-
-- Equipment inventory page with brand and model, service history, next service due hours and dates, history, fuel stock with fuel type, map equipment icons, size and rotation fields, drag placement, API routes, backup support and browser checks.
