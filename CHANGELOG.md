@@ -4,6 +4,9 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 
 ## 1.0.3 - 2026-12-30
 
+### Upgrade from 1.0.2
+- To update from 1.0.2 to 1.0.3, copy the files from the 1.0.3 `dist/` folder over the app root folder by hand. Do not replace `core/config.local.php`, and keep your `uploads/`, `backups/` and `updates/` folders. The 1.0.2 release has the old update mechanism, so it cannot download or install 1.0.3 from Settings. After 1.0.3 is installed, later updates work from **Settings → Site settings → Updates**.
+
 ### Added
 - Sensor monitoring follow-up: add, edit and delete sensors with map position and area link; alert thresholds form and list; acknowledge, snooze and resolve alerts; reading history filters, simple trend chart and table; sensor markers on the map; health warnings for stale readings, low battery and weak signal; conversions, derived dew point and time-ordered batch reading handling; backdated readings do not change alert state; CSV export for readings and alerts; sensor alerts and health warnings in the Worklist and daily digest; reading retention; and scheduled Sensor.Community or Open-Meteo import in Settings with `bin/sync-sensors.php`, where **Run import now** saves the form and respects the schedule switch and `--force` skips only the interval check.
 - Equipment and fuel follow-up: fuel in/out ledger linked to stock, machines and areas; quick meter readings with meter history; service, warranty, insurance, registration, low fuel and over-capacity alerts in the page, Worklist and daily digest; equipment cost and usage report; area record links to machine, operator and hours used; offline queue support for equipment, service, history, fuel stock, fuel records and meter readings; and CSV import and export for equipment, service records, fuel stock and fuel records.

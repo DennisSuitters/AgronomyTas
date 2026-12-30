@@ -339,8 +339,11 @@ login at `GET ?resource=calendar&token=...`.
 
 ### Upgrade by hand
 
-To update without the Settings page, copy the contents of `dist/` over the app
-folder on the server. Do not copy or replace `core/config.local.php`. Keep your
+To update from v1.0.2 to v1.0.3, copy the files from the 1.0.3 `dist/` folder
+over the app folder by hand. The v1.0.2 release has the old update mechanism,
+which needs a signing key and cannot download or install v1.0.3 from Settings.
+After v1.0.3 is installed, later updates work from the Settings page. For any
+manual update, copy the contents of `dist/` over the app folder on the server. Do not copy or replace `core/config.local.php`. Keep your
 `uploads/`, `backups/` and `updates/` folders, and keep the same file owner and
 permissions. Reload the page once. The app then makes a pre-upgrade database
 backup when the schema changes and upgrades the tables itself. Manual copies do
