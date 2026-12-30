@@ -2,7 +2,7 @@
 
 All notable changes to AgronomyTas are listed here. Versions follow the `VERSION` file.
 
-## Unreleased
+## 1.0.3 - 2026-12-30
 
 ### Added
 - Sensor monitoring follow-up: add, edit and delete sensors with map position and area link; alert thresholds form and list; acknowledge, snooze and resolve alerts; reading history filters, simple trend chart and table; sensor markers on the map; health warnings for stale readings, low battery and weak signal; conversions, derived dew point and time-ordered batch reading handling; backdated readings do not change alert state; CSV export for readings and alerts; sensor alerts and health warnings in the Worklist and daily digest; reading retention; and scheduled Sensor.Community or Open-Meteo import in Settings with `bin/sync-sensors.php`, where **Run import now** saves the form and respects the schedule switch and `--force` skips only the interval check.
@@ -40,6 +40,9 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 - Gate history loads into its own section without replacing the gate details panel or losing unsaved gate edits.
 - Bulk gate clears and condition photo previews no longer discard unsaved gate details.
 - A failed gate condition save removes the unused uploaded photo and keeps the photo draft ready.
+
+### Changed
+- Bumped the app version to `1.0.3` and updated the generated dist README version example.
 
 ## 1.0.2 - 2026-12-28
 

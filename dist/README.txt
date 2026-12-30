@@ -37,7 +37,7 @@ Files
   bin/                  Command-line tools: load-schema.php, migrate.php, send-reminders.php
   sw.js                 Offline map worker
   version.txt           Build stamp
-  VERSION               App version (1.0.2)
+  VERSION               App version (1.0.3)
   LICENSE               MIT license
 
 To run it
@@ -82,7 +82,7 @@ example farm with areas, fences, gates, animals, records, reminders and
 rainfall when the database is new. The example farm shows every feature area.
 
 The app version
-  VERSION holds the app version, for example 1.0.2. The editor shows it next
+  VERSION holds the app version, for example 1.0.3. The editor shows it next
   to the title at the top of the left panel.
 
 The build stamp
