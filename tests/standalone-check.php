@@ -289,11 +289,130 @@ try {
         $tamperedRefused = str_contains($error->getMessage(), 'signature');
     }
     $check(
-        'unsigned and tampered update archives are refused',
+        'unsigned and tampered update archives are refused when an update public key is set',
         $unsignedRefused && $tamperedRefused
             && file_get_contents($updateApp . '/index.php') === "new index\n"
             && !file_exists($unsignedPackage) && !file_exists($tamperedPackage),
         'unsigned ' . (string) $unsignedRefused . ' tampered ' . (string) $tamperedRefused,
+    );
+    // Without an update public key, a plain GitHub release ZIP updates the app.
+    $plainPackage = $updateApp . '/updates/plain.zip';
+    $zip->open($plainPackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    foreach (array_merge($releaseFiles, ['VERSION' => "1.3.0\n"]) as $path => $content) {
+        $zip->addFromString('AgronomyTas-1.3.0/dist/' . $path, $content);
+    }
+    $zip->close();
+    $plainUpgrade = (new FarmUpdater($updateApp))->installArchive($plainPackage);
+    $check(
+        'an unsigned update archive installs when no update public key is set',
+        $plainUpgrade === ['from' => '1.2.0', 'to' => '1.3.0']
+            && file_get_contents($updateApp . '/VERSION') === "1.3.0\n"
+            && file_get_contents($updateApp . '/index.php') === "new index\n"
+            && file_get_contents($updateApp . '/core/config.local.php') === "local config\n"
+            && !file_exists($plainPackage),
+        json_encode($plainUpgrade),
+    );
+    // The updater downloads the latest GitHub release ZIP and applies it.
+    $fakeGithub = $tempRoot . '/fake-github';
+    if (!mkdir($fakeGithub, 0777, true) && !is_dir($fakeGithub)) {
+        throw new RuntimeException('Could not make the fake GitHub folder.');
+    }
+    $autoZip = $fakeGithub . '/AgronomyTas-v1.4.0.zip';
+    $zip->open($autoZip, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    foreach (array_merge($releaseFiles, ['VERSION' => "1.4.0\n", 'index.php' => "downloaded index\n"]) as $path => $content) {
+        $zip->addFromString('AgronomyTas-1.4.0/dist/' . $path, $content);
+    }
+    $zip->close();
+    $fakeSocket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+    if (!$fakeSocket) {
+        throw new RuntimeException('Could not find a free port for the fake GitHub server: ' . $errstr);
+    }
+    $fakeAddress = (string) stream_socket_get_name($fakeSocket, false);
+    fclose($fakeSocket);
+    $fakePort = (int) substr($fakeAddress, strrpos($fakeAddress, ':') + 1);
+    $fakeRouter = $fakeGithub . '/router.php';
+    file_put_contents($fakeRouter, <<<'PHP'
+<?php
+$path = (string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$port = (int) $_SERVER['SERVER_PORT'];
+if ($path === '/repos/DennisSuitters/AgronomyTas/releases/latest') {
+    header('Content-Type: application/json');
+    $badUrl = is_file(__DIR__ . '/bad-url');
+    echo json_encode([
+        'tag_name' => $badUrl ? 'v1.5.0' : 'v1.4.0',
+        'html_url' => 'https://github.com/DennisSuitters/AgronomyTas/releases/tag/v1.4.0',
+        'assets' => [[
+            'name' => 'AgronomyTas-v1.4.0.zip',
+            'browser_download_url' => $badUrl
+                ? 'https://example.com/AgronomyTas-v1.5.0.zip'
+                : 'http://127.0.0.1:' . $port . '/download/AgronomyTas-v1.4.0.zip',
+        ]],
+    ]);
+    exit;
+}
+if ($path === '/download/AgronomyTas-v1.4.0.zip') {
+    header('Content-Type: application/zip');
+    readfile(__DIR__ . '/AgronomyTas-v1.4.0.zip');
+    exit;
+}
+http_response_code(404);
+PHP);
+    $fakeLog = $fakeGithub . '/server.log';
+    $fakeProc = proc_open(
+        [PHP_BINARY, '-S', '127.0.0.1:' . $fakePort, $fakeRouter],
+        [0 => ['pipe', 'r'], 1 => ['file', $fakeLog, 'a'], 2 => ['file', $fakeLog, 'a']],
+        $fakePipes,
+        $fakeGithub
+    );
+    if (!is_resource($fakeProc)) {
+        throw new RuntimeException('Could not start the fake GitHub server.');
+    }
+    if (isset($fakePipes[0]) && is_resource($fakePipes[0])) {
+        fclose($fakePipes[0]);
+    }
+    $fakeReady = false;
+    for ($attempt = 0; $attempt < 100; $attempt += 1) {
+        $probe = @fsockopen('127.0.0.1', $fakePort, $errno, $errstr, 1);
+        if (is_resource($probe)) {
+            fclose($probe);
+            $fakeReady = true;
+            break;
+        }
+        usleep(100000);
+    }
+    if (!$fakeReady) {
+        @proc_terminate($fakeProc, 15);
+        @proc_close($fakeProc);
+        throw new RuntimeException('The fake GitHub server did not start. ' . @file_get_contents($fakeLog));
+    }
+    $autoUpdater = new FarmUpdater($updateApp, FarmUpdater::REPOSITORY, null, 'http://127.0.0.1:' . $fakePort);
+    $autoUpgrade = $autoUpdater->installLatest();
+    $autoLeftover = array_values(array_filter(scandir($updateApp . '/updates') ?: [], static fn (string $name): bool => !in_array($name, ['.', '..', '.htaccess'], true)));
+    $upToDateMessage = '';
+    try {
+        $autoUpdater->installLatest();
+    } catch (RuntimeException $error) {
+        $upToDateMessage = $error->getMessage();
+    }
+    $badLinkMessage = '';
+    file_put_contents($fakeGithub . '/bad-url', '1');
+    try {
+        $autoUpdater->installLatest();
+    } catch (RuntimeException $error) {
+        $badLinkMessage = $error->getMessage();
+    }
+    @proc_terminate($fakeProc, 15);
+    @proc_close($fakeProc);
+    $check(
+        'the updater downloads and installs the latest release ZIP and reports when up to date',
+        $autoUpgrade === ['from' => '1.3.0', 'to' => '1.4.0']
+            && file_get_contents($updateApp . '/VERSION') === "1.4.0\n"
+            && file_get_contents($updateApp . '/index.php') === "downloaded index\n"
+            && file_get_contents($updateApp . '/core/config.local.php') === "local config\n"
+            && $autoLeftover === []
+            && str_contains($upToDateMessage, 'up to date')
+            && str_contains($badLinkMessage, 'not a GitHub address'),
+        json_encode([$autoUpgrade, $autoLeftover, $upToDateMessage, $badLinkMessage]),
     );
     $unsafePackage = $updateApp . '/updates/unsafe.zip';
     $zip->open($unsafePackage, ZipArchive::CREATE | ZipArchive::OVERWRITE);
@@ -1393,13 +1512,19 @@ try {
         'csrf_token' => $csrfFrom($editorAccount['body']),
         'action' => 'update_check',
     ]);
+    $editorLatestPost = $http('editor', 'POST', '/account', [
+        'csrf_token' => $csrfFrom($editorAccount['body']),
+        'action' => 'update_latest',
+    ]);
     $check(
         'a non-manager settings page hides the updates form and cannot start an update',
         $editorAccount['status'] === 200
             && !str_contains($editorAccount['body'], 'id="updates"')
             && $editorUpdatePost['status'] === 403
-            && str_contains($editorUpdatePost['body'], 'Only a manager can update the app.'),
-        'get ' . $editorAccount['status'] . ' post ' . $editorUpdatePost['status'],
+            && str_contains($editorUpdatePost['body'], 'Only a manager can update the app.')
+            && $editorLatestPost['status'] === 403
+            && str_contains($editorLatestPost['body'], 'Only a manager can update the app.'),
+        'get ' . $editorAccount['status'] . ' check ' . $editorUpdatePost['status'] . ' latest ' . $editorLatestPost['status'],
     );
     $badUploadFile = $tempRoot . '/bad-update.zip';
     file_put_contents($badUploadFile, 'not a zip archive');

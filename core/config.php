@@ -27,7 +27,7 @@ $config = [
         'trim',
         explode(',', (string) (getenv('FARM_ALLOWED_HOSTS') ?: ''))
     ))),
-    // Base64 Ed25519 public key used to check update archive signatures.
+    // Optional base64 Ed25519 public key. When set, update archives must be signed.
     'update_public_key' => getenv('FARM_UPDATE_PUBLIC_KEY') ?: '',
     'auth' => [
         'mode' => getenv('FARM_AUTH_MODE') ?: 'login',

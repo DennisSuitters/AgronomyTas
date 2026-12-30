@@ -15,9 +15,14 @@ final class FarmUpdater
     private string $root;
     private string $repository;
     private ?string $publicKey;
+    private string $apiBase;
 
-    public function __construct(?string $root = null, string $repository = self::REPOSITORY, ?string $publicKey = null)
-    {
+    public function __construct(
+        ?string $root = null,
+        string $repository = self::REPOSITORY,
+        ?string $publicKey = null,
+        ?string $apiBase = null
+    ) {
         $this->root = rtrim($root !== null ? $root : dirname(__DIR__), '/\\');
         $repository = trim($repository);
         $this->repository = preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repository) === 1
@@ -27,6 +32,10 @@ final class FarmUpdater
         $decoded = $key !== '' ? base64_decode($key, true) : false;
         $this->publicKey = $decoded !== false && strlen($decoded) === SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES
             ? $decoded : null;
+        $apiBase = trim((string) ($apiBase ?? ''));
+        $parsed = $apiBase !== '' ? parse_url($apiBase) : false;
+        $this->apiBase = is_array($parsed) && !empty($parsed['scheme']) && !empty($parsed['host'])
+            ? rtrim($apiBase, '/') : 'https://api.github.com';
     }
 
     public function currentVersion(): string
@@ -102,6 +111,147 @@ final class FarmUpdater
         return $this->installArchive($target);
     }
 
+    /** Download the latest GitHub release ZIP and apply it in one step. */
+    public function installLatest(): array
+    {
+        $release = $this->fetchLatestRelease();
+        $status = $this->releaseStatus($release);
+        if (empty($status['update_available'])) {
+            throw new RuntimeException('This copy is up to date: v' . $status['current'] . '.');
+        }
+        $url = $this->releaseArchiveUrl($release);
+        $path = $this->downloadArchive($url);
+        try {
+            return $this->installArchive($path);
+        } catch (Throwable $error) {
+            @unlink($path);
+            throw $error;
+        }
+    }
+
+    /** Pick the release ZIP asset from a GitHub release payload. */
+    private function releaseArchiveUrl(array $release): string
+    {
+        $assets = is_array($release['assets'] ?? null) ? $release['assets'] : [];
+        $zips = [];
+        foreach ($assets as $asset) {
+            if (!is_array($asset)) {
+                continue;
+            }
+            $name = trim((string) ($asset['name'] ?? ''));
+            $url = trim((string) ($asset['browser_download_url'] ?? ''));
+            if ($name === '' && $url !== '') {
+                $name = basename((string) parse_url($url, PHP_URL_PATH));
+            }
+            if ($url === '' || strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== 'zip') {
+                continue;
+            }
+            $zips[] = ['name' => $name, 'url' => $url];
+        }
+        if ($zips === []) {
+            throw new RuntimeException('The GitHub release has no ZIP archive to install.');
+        }
+        foreach ($zips as $zip) {
+            if (preg_match('/^AgronomyTas-.*\.zip$/i', $zip['name']) === 1) {
+                return $zip['url'];
+            }
+        }
+        return $zips[0]['url'];
+    }
+
+    /** Download a release ZIP from GitHub into updates/. */
+    private function downloadArchive(string $url): string
+    {
+        if (!$this->isAllowedDownloadUrl($url)) {
+            throw new RuntimeException('The release download link is not a GitHub address.');
+        }
+        $target = $this->updatesDir() . '/download-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(6)) . '.zip';
+        $max = self::MAX_UNPACKED_BYTES;
+        $size = 0;
+        $ok = false;
+        $tooBig = false;
+        if (function_exists('curl_init')) {
+            $file = @fopen($target, 'wb');
+            if ($file === false) {
+                throw new RuntimeException('Could not save the downloaded archive in the updates folder.');
+            }
+            $curl = curl_init($url);
+            curl_setopt_array($curl, [
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_MAXREDIRS => 5,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+                CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_TIMEOUT => 180,
+                CURLOPT_HTTPHEADER => ['User-Agent: AgronomyTas-Updater'],
+                CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use ($file, &$size, &$tooBig, $max): int {
+                    $size += strlen($chunk);
+                    if ($size > $max) {
+                        $tooBig = true;
+                        return 0;
+                    }
+                    $written = fwrite($file, $chunk);
+                    return $written === false ? 0 : $written;
+                },
+            ]);
+            $result = curl_exec($curl);
+            $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+            curl_close($curl);
+            fclose($file);
+            $ok = $result !== false && $status >= 200 && $status < 300 && $size > 0;
+        } else {
+            $context = stream_context_create([
+                'http' => [
+                    'method' => 'GET',
+                    'header' => "User-Agent: AgronomyTas-Updater\r\n",
+                    'timeout' => 180,
+                    'ignore_errors' => true,
+                ],
+            ]);
+            $result = @file_get_contents($url, false, $context, 0, $max + 1);
+            $status = 0;
+            $responseHeaders = is_array($http_response_header ?? null) ? $http_response_header : [];
+            if (isset($responseHeaders[0]) && preg_match('/\s(\d{3})\s/', (string) $responseHeaders[0], $match)) {
+                $status = (int) $match[1];
+            }
+            if (is_string($result) && strlen($result) > $max) {
+                $tooBig = true;
+            } elseif (is_string($result) && $status >= 200 && $status < 300 && $result !== ''
+                && file_put_contents($target, $result) !== false) {
+                $size = strlen($result);
+                $ok = true;
+            }
+        }
+        if (!$ok) {
+            @unlink($target);
+            if ($tooBig) {
+                throw new RuntimeException('The release archive is too large to download.');
+            }
+            $code = $status > 0 ? ' (HTTP ' . $status . ')' : '';
+            throw new RuntimeException('Could not download the release archive from GitHub' . $code . '. Try again later.');
+        }
+        return $target;
+    }
+
+    /** Only GitHub hosts, or the configured API host, may serve a release ZIP. */
+    private function isAllowedDownloadUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return false;
+        }
+        $scheme = strtolower((string) $parts['scheme']);
+        $host = strtolower((string) $parts['host']);
+        if ($scheme === 'https' && in_array($host, ['github.com', 'api.github.com', 'objects.githubusercontent.com'], true)) {
+            return true;
+        }
+        $base = parse_url($this->apiBase);
+        return is_array($base)
+            && $scheme === strtolower((string) ($base['scheme'] ?? ''))
+            && $host === strtolower((string) ($base['host'] ?? ''))
+            && (int) ($parts['port'] ?? 0) === (int) ($base['port'] ?? 0);
+    }
+
     /** Apply a release ZIP in updates/ and remove it when done. */
     public function installArchive(string $archivePath): array
     {
@@ -157,7 +307,7 @@ final class FarmUpdater
 
     private function fetchLatestRelease(): array
     {
-        $url = 'https://api.github.com/repos/' . $this->repository . '/releases/latest';
+        $url = $this->apiBase . '/repos/' . $this->repository . '/releases/latest';
         $headers = [
             'Accept: application/vnd.github+json',
             'User-Agent: AgronomyTas-Updater',
@@ -255,17 +405,18 @@ final class FarmUpdater
     }
 
     /**
-     * Check the signed file list of a release. Every file in dist/ must be in
-     * SHA256SUMS, its hash must match, and SHA256SUMS.sig must be a valid
-     * Ed25519 signature over SHA256SUMS made with the configured public key.
+     * When an update public key is set, check the signed file list of a release.
+     * Every file in dist/ must be in SHA256SUMS, its hash must match, and
+     * SHA256SUMS.sig must be a valid Ed25519 signature over SHA256SUMS made with
+     * the configured public key. Without a key, the archive is applied as is.
      */
     private function verifySignature(string $distDir): void
     {
+        if ($this->publicKey === null) {
+            return;
+        }
         if (!function_exists('sodium_crypto_sign_verify_detached')) {
             throw new RuntimeException('The PHP Sodium extension is needed to check the update signature.');
-        }
-        if ($this->publicKey === null) {
-            throw new RuntimeException('Updates need a signing key. Set FARM_UPDATE_PUBLIC_KEY or update_public_key in config.local.php.');
         }
         $sumsFile = $distDir . '/SHA256SUMS';
         $sigFile = $distDir . '/SHA256SUMS.sig';

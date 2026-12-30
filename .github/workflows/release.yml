@@ -40,6 +40,7 @@ jobs:
         run: bash bin/build-dist.sh
 
       - name: Sign dist
+        if: ${{ env.FARM_UPDATE_SIGNING_KEY != '' }}
         env:
           FARM_UPDATE_SIGNING_KEY: ${{ secrets.FARM_UPDATE_SIGNING_KEY }}
         run: php bin/sign-release.php dist

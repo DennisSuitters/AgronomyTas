@@ -15,7 +15,7 @@ AgronomyTas is released under the MIT Open Source License. See [LICENSE](LICENSE
 
 - PHP 8.0 or newer with PDO MySQL, sessions, JSON, mbstring, OpenSSL,
   `password_hash`/`password_verify` and `random_bytes`
-- PHP Sodium for signed app updates and release signing
+- PHP Sodium only when you set `update_public_key` to require signed app updates, or when you run `bin/sign-release.php`
 - MySQL 8.0 or MariaDB 10.4
 - A web server that runs PHP
 - `mail()` for password reset links and email two-step sign-in (optional for
@@ -173,7 +173,7 @@ return [
 `FARM_RETENTION_AUTH_LOG_DAYS`, `FARM_RETENTION_HISTORY_DAYS`,
 `FARM_RETENTION_CLIENT_OPS_DAYS`, `FARM_RETENTION_SNAPSHOT_DAYS`,
 `FARM_RETENTION_SENSOR_READINGS_DAYS`,
-`FARM_INSTALL_KEY` and `FARM_UPDATE_PUBLIC_KEY`,
+`FARM_INSTALL_KEY` and the optional `FARM_UPDATE_PUBLIC_KEY`,
 then the values in `core/config.local.php`. The local file wins, and it can set only
 some of the values. Keep `core/config.local.php` out of version control.
 
@@ -227,23 +227,27 @@ to the install page or the sign-in page when needed. The login page has a
   old `/preferences` and `/features` paths redirect to `/account#site-settings`. The API refuses disabled resources with
   `403 feature_disabled` and sends `X-Farm-Features`; the editor hides those
   controls.
-- **App updates:** managers can check the GitHub repository for the latest
-  release in **Settings → Site settings → Updates** (`/account#updates`), download
-  the release archive from GitHub and upload the ZIP there. `lib/FarmUpdater.php`
-  saves the package in `updates/`, copies the archive `dist/` files over the app
-  files while keeping `core/config.local.php`, uploads and backups, then deletes the
-  uploaded package and temporary extract files. The `updates/` folder is blocked
-  from web access. Pushing a tag in the form `v1.2.0` that matches `VERSION` runs
+- **App updates:** only a manager can check or install an update. Managers can
+  check the GitHub repository for the latest release in
+  **Settings → Site settings → Updates** (`/account#updates`). **Update to latest
+  release** downloads the release ZIP from GitHub and installs it. A manager can
+  also download the release archive from GitHub and upload the ZIP by hand. No
+  key or other setting is needed. `lib/FarmUpdater.php` saves the package in
+  `updates/`, copies the archive `dist/` files over the app files while keeping
+  `core/config.local.php`, uploads and backups, then deletes the package and
+  temporary extract files. The `updates/` folder is blocked from web
+  access. Pushing a tag in the form `v1.2.0` that matches `VERSION` runs
   `.github/workflows/release.yml`. The workflow builds `dist/` and publishes a
   GitHub release with `AgronomyTas-v1.2.0.zip`, which holds the `dist/` folder.
-  The updater accepts only a package whose `dist/SHA256SUMS` has a valid Ed25519
-  signature in `dist/SHA256SUMS.sig`. Set `update_public_key` in config or
-  `FARM_UPDATE_PUBLIC_KEY`. Run `php bin/sign-release.php --generate` once for a
-  key pair. Set the secret as `FARM_UPDATE_SIGNING_KEY` in GitHub Actions
-  repository secrets; the release workflow runs `php bin/sign-release.php dist`
-  and signs `dist/` before it makes the ZIP. To sign a local folder, run
-  `FARM_UPDATE_SIGNING_KEY=... php bin/sign-release.php path/to/dist` before you
-  zip it. An unsigned package or a changed file is refused.
+  Optional signed check: set `update_public_key` in config or
+  `FARM_UPDATE_PUBLIC_KEY` to require a valid Ed25519 signature in
+  `dist/SHA256SUMS.sig` and a matching `dist/SHA256SUMS` file list. Run
+  `php bin/sign-release.php --generate` once for a key pair. Set the secret as
+  `FARM_UPDATE_SIGNING_KEY` in GitHub Actions repository secrets to make the
+  release workflow sign `dist/` before it makes the ZIP. To sign a local folder,
+  run `FARM_UPDATE_SIGNING_KEY=... php bin/sign-release.php path/to/dist` before
+  you zip it. With a public key set, an unsigned package or a changed file is
+  refused.
 - **Login page background:** managers can upload or remove a background image
   in **Settings → Site settings** (`/account#site-settings`), and choose its focal point and a light,
   normal or strong dark overlay. The page shows a live crop and overlay preview.
@@ -1276,4 +1280,4 @@ Before a release:
 3. Run `bash bin/build-dist.sh` to rebuild `dist/`.
 4. Run focused checks for the changed parts, then `bash bin/check-all.sh dist:check-dist`. Run the full `bash bin/check-all.sh` when time allows.
 5. Commit the source, test, documentation and rebuilt `dist/` changes.
-6. Make sure the `FARM_UPDATE_SIGNING_KEY` repository secret is set. Tag the release with the matching tag, for example `git tag v1.0.2`, then push the commit and tag. Pushing the tag runs `.github/workflows/release.yml`, which builds and signs `dist/` and publishes the release ZIP.
+6. Tag the release with the matching tag, for example `git tag v1.0.2`, then push the commit and tag. Pushing the tag runs `.github/workflows/release.yml`, which builds `dist/` and publishes the release ZIP. The workflow also signs `dist/` when the optional `FARM_UPDATE_SIGNING_KEY` repository secret is set.

@@ -2,11 +2,13 @@
 declare(strict_types=1);
 
 /*
- * Sign a built dist/ folder for the signed updater.
+ * Sign a built dist/ folder for an app that sets an update public key.
+ * Signing is optional. Updates work without a key, and only managers can update.
  *
  * Make a key pair once:
  *   php bin/sign-release.php --generate
- * Put the public key in config.local.php as update_public_key (or FARM_UPDATE_PUBLIC_KEY).
+ * Put the public key in config.local.php as update_public_key (or FARM_UPDATE_PUBLIC_KEY)
+ * only when you want the updater to require a signed archive.
  * Keep the secret key out of the repository and set it as FARM_UPDATE_SIGNING_KEY.
  *
  * Sign a release folder:

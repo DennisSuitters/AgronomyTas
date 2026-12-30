@@ -38,7 +38,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $postSection = 'theme';
     } elseif (($action === 'login_background' || $action === 'login_background_remove') && $isManager) {
         $postSection = 'login-background';
-    } elseif (($action === 'update_check' || $action === 'update_upload') && $isManager) {
+    } elseif (in_array($action, ['update_check', 'update_upload', 'update_latest'], true) && $isManager) {
         $postSection = 'updates';
     }
     if (!FarmPage::verifyCsrf()) {
@@ -223,7 +223,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 header('Location: ' . $base . 'account#login-background-title', true, 303);
                 exit;
             }
-            if ($action === 'update_check' || $action === 'update_upload') {
+            if (in_array($action, ['update_check', 'update_upload', 'update_latest'], true)) {
                 if (!$isManager) {
                     $errorStatus = 403;
                     throw new RuntimeException('Only a manager can update the app.');
@@ -241,7 +241,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     header('Location: ' . $base . 'account#updates', true, 303);
                     exit;
                 }
-                $result = $updater->installUpload(is_array($_FILES['package'] ?? null) ? $_FILES['package'] : []);
+                $result = $action === 'update_latest'
+                    ? $updater->installLatest()
+                    : $updater->installUpload(is_array($_FILES['package'] ?? null) ? $_FILES['package'] : []);
                 unset($_SESSION['farm_update_check']);
                 $from = (string) ($result['from'] ?? '');
                 $to = (string) ($result['to'] ?? '');
@@ -252,7 +254,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     0,
                     $ip
                 );
-                FarmRuntime::flash('ok', 'Updated from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to . '. The uploaded archive was removed.', 'updates');
+                FarmRuntime::flash('ok', 'Updated from v' . ($from !== '' ? $from : 'unknown') . ' to v' . $to . '. The update archive was removed.', 'updates');
                 header('Location: ' . $base . 'account#updates', true, 303);
                 exit;
             }
@@ -374,7 +376,7 @@ if ($error !== '' && $errorSection === '') {
     <section class="page-card" id="updates" aria-labelledby="updates-title">
         <h2 id="updates-title">Updates</h2>
         <?php $renderSectionMessages('updates'); ?>
-        <p class="hint">Check the GitHub repository for the latest release. Download the full release archive from GitHub and upload it here. The app uses the files in <code>dist/</code> from the archive to update this copy, then removes the uploaded archive from the <code>updates/</code> folder.</p>
+        <p class="hint">Only a manager can check for updates and update the app. Use <strong>Update to latest release</strong> to download and install the latest GitHub release. You can also upload a release archive from GitHub by hand. No key or other setting is needed. The app uses the files in <code>dist/</code> from the archive to update this copy, keeps <code>core/config.local.php</code>, uploads and backups, and removes the archive from the <code>updates/</code> folder.</p>
         <p><strong>Installed version:</strong> v<?= FarmPage::escape($updater->currentVersion()) ?></p>
         <?php if ($updateCheck !== null): ?>
         <p role="status"><strong>GitHub check:</strong> latest release v<?= FarmPage::escape((string) ($updateCheck['latest'] ?? '')) ?> ·
@@ -389,6 +391,14 @@ if ($error !== '' && $errorSection === '') {
                 <a href="<?= FarmPage::escape($updater->releasesUrl()) ?>" target="_blank" rel="noopener noreferrer">Releases on GitHub</a>
             </div>
         </form>
+        <form method="post" action="<?= $base ?>account" class="stack">
+            <?= FarmPage::csrfField() ?>
+            <input type="hidden" name="action" value="update_latest">
+            <div class="actions">
+                <button type="submit" class="btn">Update to latest release</button>
+            </div>
+        </form>
+        <p class="hint">Or upload a release archive by hand:</p>
         <form method="post" action="<?= $base ?>account" enctype="multipart/form-data" class="stack">
             <?= FarmPage::csrfField() ?>
             <input type="hidden" name="action" value="update_upload">

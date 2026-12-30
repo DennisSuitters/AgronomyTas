@@ -46,6 +46,8 @@ All notable changes to AgronomyTas are listed here. Versions follow the `VERSION
 - Section width and height inputs accept two decimal places, and rotation accepts 0.1 degree steps.
 
 ### Changed
+- App updates no longer need an update key: a manager can upload the GitHub release ZIP to update. Only a manager can check for updates or install one. The `update_public_key` check is optional now.
+- Managers can update with **Update to latest release** in Settings, which downloads and installs the latest GitHub release ZIP. Manual upload of a release ZIP still works.
 - Monitoring section labels draw above map features, and small sections get a callout that does not overlap other labels.
 - Schema version 52 adds tables and fields for monitoring sections, soil tests and inputs, gates, pest treatments, equipment, fuel and sensors.
 - Updated the README, in-app docs and `EMBEDDING.md` for the new pages, routes, CSV import and export, sensor retention and standalone page views.
