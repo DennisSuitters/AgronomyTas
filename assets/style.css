@@ -1173,6 +1173,12 @@ body[data-theme="hc"] {
   gap: 8px;
   width: min(420px, calc(100% - 28px));
   max-height: calc(100% - 28px);
+  pointer-events: none;
+}
+
+/* Let clicks pass through the empty part of the style bar box. */
+.fe-map-style-bar > * {
+  pointer-events: auto;
 }
 
 .fe-basemap-switch {
@@ -3804,12 +3810,15 @@ body[data-theme="hc"] .fe-record-kind {
 
 /* ------------------------------- responsive ------------------------------- */
 
-@media (max-width: 1320px) {
+/* Keep the style bar below the map toolbar while the map pane is narrow. */
+@media (max-width: 1599px) {
   .fe-map-style-bar {
     top: 64px;
     max-height: calc(100% - 78px);
   }
+}
 
+@media (max-width: 1320px) {
   .fe-draw-hint {
     top: 112px;
   }
