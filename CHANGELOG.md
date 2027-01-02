@@ -2,6 +2,19 @@
 
 All notable changes to AgronomyTas are listed here. Versions follow the `VERSION` file.
 
+## 1.0.4 - 2027-01-02
+
+### Added
+- Map equipment follow-up: warn before losing unsaved panel edits; group equipment types by farm job; search the equipment picker; distinct color for each equipment type; undo map move, turn and delete with Ctrl+Z; larger touch hit areas; keyboard move, turn and delete for a selected machine; quick meter, service and status actions in the map panel; map equipment filters by type and status; printable filtered equipment map and list; and clear errors for an unsupported equipment type on save and CSV import.
+- Equipment type list: add slasher, Lucas mill, bandsaw mill, traditional saw mill, backhoe, tractor backhoe attachment, front-end loader, telehandler, skid steer, forklift, excavator, dozer, grader, plough, cultivator, disc harrow, rotary hoe, ripper, roller, spreader, post hole digger, post driver, carry-all, bale wrapper, hay rake, feed mixer, water cart, mobile stock yards, grain auger, wood chipper, log splitter and stump grinder, with map icons and server checks.
+- Map editor equipment: drag the round handle on a selected machine to rotate it and save the angle; click empty map space to clear the equipment selection; **Add Equipment** sits with the add buttons and shows the **Equipment** picker in the right panel without a dialog, including **New equipment (empty box)** to place an empty box and edit it in the right panel; selecting or placing a machine opens its form in the right panel; machines can share a name; **Place Garden Bed** moves to the add buttons and shows its preset list when used; and the rotation field accepts decimal values.
+
+### Fixed
+- The map style bar no longer covers the map toolbar.
+
+### Changed
+- Bumped the app version to `1.0.4` and updated the generated dist README version example.
+
 ## 1.0.3 - 2026-12-30
 
 ### Upgrade from 1.0.2

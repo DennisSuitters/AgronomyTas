@@ -398,7 +398,7 @@ existing embed pages.
 - `schema.sql` and `bin/`: database setup and upgrade tools plus the
   `send-reminders.php` cron script, ready to run from `dist/`
 - `index.html`: a small fallback that sends the browser to `index.php`
-- `VERSION`: the app version (currently `1.0.3`), shown next to the title at the top of the left panel
+- `VERSION`: the app version (currently `1.0.4`), shown next to the title at the top of the left panel
 - `version.txt`: the build stamp of this folder
 
 ```bash
