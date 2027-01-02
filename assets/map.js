@@ -77,6 +77,19 @@ const EQUIPMENT_COLORS = {
   tractor: '#2f8f46', implement: '#7a6a55', irrigator: '#2a7f9e', harvester: '#d98a1f',
   sprayer: '#2a7f9e', vehicle: '#64748b', atv: '#b45309', trailer: '#8b5a2b',
   seeder: '#7b9153', baler: '#ca8a04', mower: '#16a34a', other: '#475569',
+  loader: '#475569', telehandler: '#52606d', skid_steer: '#64748b', forklift: '#b7791f',
+  excavator: '#c2410c', dozer: '#ca8a04', grader: '#a16207',
+  backhoe: '#c2410c', backhoe_attachment: '#b45309',
+  slasher: '#3f8f4f', mulcher: '#15803d',
+  lucas_mill: '#8a6d3b', bandsaw_mill: '#7c5c3a', sawmill: '#6f4f2f',
+};
+
+const EQUIPMENT_ICON_ALIASES = {
+  slasher: 'mower', mulcher: 'mower', spreader: 'seeder', bale_wrapper: 'baler',
+  plough: 'implement', cultivator: 'implement', harrow: 'implement', rotary_hoe: 'implement',
+  ripper: 'implement', roller: 'implement', post_hole_digger: 'implement', post_driver: 'implement',
+  hay_rake: 'implement', auger: 'implement', chipper: 'implement', log_splitter: 'implement', stump_grinder: 'implement',
+  carry_all: 'trailer', feed_mixer: 'trailer', water_cart: 'trailer', mobile_yards: 'trailer',
 };
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -112,6 +125,7 @@ function drawEquipmentIcon(ctx, type, w, h, color) {
   const dark = 'rgba(17, 24, 39, 0.82)';
   const glass = '#bae6fd';
   const light = '#fde68a';
+  type = EQUIPMENT_ICON_ALIASES[type] || type;
   ctx.lineJoin = 'round';
   const body = (bx, by, bw, bh, r, fill = color) => {
     ctx.fillStyle = fill; roundRect(ctx, bx, by, bw, bh, r); ctx.fill();
@@ -254,6 +268,92 @@ function drawEquipmentIcon(ctx, type, w, h, color) {
     for (let i = 0; i < 4; i += 1) { const px = x + w * (0.16 + i * 0.14); ctx.beginPath(); ctx.arc(px, y + h * 0.5, Math.min(w, h) * 0.14, 0, Math.PI * 2); ctx.stroke(); }
     equipmentWheel(ctx, x + w * 0.26, y - h * 0.0, w * 0.2, h * 0.16);
     equipmentWheel(ctx, x + w * 0.26, y + h * 1.0, w * 0.2, h * 0.16);
+    return;
+  }
+  if (type === 'sawmill' || type === 'bandsaw_mill' || type === 'lucas_mill') {
+    body(x + w * 0.06, y + h * 0.16, w * 0.88, h * 0.68, h * 0.05, color);
+    ctx.fillStyle = '#c79a62'; ctx.beginPath(); ctx.arc(x + w * 0.3, y + h * 0.5, Math.min(w, h) * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#8b5a2b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x + w * 0.3, y + h * 0.5, Math.min(w, h) * 0.1, 0, Math.PI * 2); ctx.stroke();
+    if (type === 'sawmill') {
+      ctx.fillStyle = '#e5e7eb'; ctx.beginPath(); ctx.arc(x + w * 0.68, y + h * 0.5, Math.min(w, h) * 0.22, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#1f2937'; ctx.lineWidth = Math.max(1.5, h * 0.04); ctx.beginPath(); ctx.arc(x + w * 0.68, y + h * 0.5, Math.min(w, h) * 0.22, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#374151'; ctx.beginPath(); ctx.arc(x + w * 0.68, y + h * 0.5, Math.min(w, h) * 0.06, 0, Math.PI * 2); ctx.fill();
+    } else if (type === 'bandsaw_mill') {
+      ctx.strokeStyle = '#e5e7eb'; ctx.lineWidth = Math.max(2, h * 0.055);
+      ctx.beginPath(); ctx.moveTo(x + w * 0.58, y + h * 0.2); ctx.lineTo(x + w * 0.58, y + h * 0.8); ctx.moveTo(x + w * 0.78, y + h * 0.2); ctx.lineTo(x + w * 0.78, y + h * 0.8); ctx.stroke();
+      ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x + w * 0.58, y + h * 0.2, Math.min(w, h) * 0.07, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x + w * 0.78, y + h * 0.8, Math.min(w, h) * 0.07, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.strokeStyle = '#d1d5db'; ctx.lineWidth = Math.max(1.5, h * 0.04);
+      for (const lineY of [0.34, 0.66]) { ctx.beginPath(); ctx.moveTo(x + w * 0.58, y + h * lineY); ctx.lineTo(x + w * 0.92, y + h * lineY); ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(x + w * 0.7, y + h * 0.3); ctx.lineTo(x + w * 0.7, y + h * 0.7); ctx.stroke();
+      ctx.fillStyle = '#e5e7eb'; ctx.beginPath(); ctx.arc(x + w * 0.72, y + h * 0.5, Math.min(w, h) * 0.12, 0, Math.PI * 2); ctx.fill();
+    }
+    return;
+  }
+  if (type === 'backhoe' || type === 'backhoe_attachment') {
+    equipmentWheel(ctx, x + w * 0.28, y + h * 0.18, w * 0.22, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.28, y + h * 0.82, w * 0.22, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.62, y + h * 0.18, w * 0.22, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.62, y + h * 0.82, w * 0.22, h * 0.16);
+    if (type === 'backhoe') {
+      body(x + w * 0.06, y + h * 0.3, w * 0.46, h * 0.4, h * 0.08, color);
+      ctx.fillStyle = glass; roundRect(ctx, x + w * 0.12, y + h * 0.36, w * 0.3, h * 0.28, h * 0.05); ctx.fill();
+    } else {
+      body(x + w * 0.06, y + h * 0.38, w * 0.28, h * 0.24, h * 0.05, color);
+      ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = Math.max(1.5, h * 0.04);
+      ctx.beginPath(); ctx.moveTo(x + w * 0.08, y + h * 0.3); ctx.lineTo(x + w * 0.08, y + h * 0.7); ctx.stroke();
+    }
+    ctx.strokeStyle = '#d97706'; ctx.lineWidth = Math.max(2.5, h * 0.09); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + w * 0.46, y + h * 0.5); ctx.lineTo(x + w * 0.68, y + h * 0.3); ctx.lineTo(x + w * 0.84, y + h * 0.52); ctx.stroke();
+    body(x + w * 0.76, y + h * 0.46, w * 0.2, h * 0.28, h * 0.05, '#374151');
+    return;
+  }
+  if (type === 'loader' || type === 'telehandler' || type === 'skid_steer' || type === 'forklift') {
+    equipmentWheel(ctx, x + w * 0.24, y + h * 0.2, w * 0.22, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.24, y + h * 0.8, w * 0.22, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.64, y + h * 0.2, w * 0.22, h * 0.16);
+    equipmentWheel(ctx, x + w * 0.64, y + h * 0.8, w * 0.22, h * 0.16);
+    body(x + w * 0.08, y + h * 0.32, w * 0.58, h * 0.36, h * 0.08, color);
+    ctx.fillStyle = glass; roundRect(ctx, x + w * 0.18, y + h * 0.37, w * 0.3, h * 0.26, h * 0.05); ctx.fill();
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = Math.max(2.5, h * 0.08); ctx.lineCap = 'round';
+    const boomEnd = type === 'telehandler' ? 0.94 : 0.86;
+    ctx.beginPath(); ctx.moveTo(x + w * 0.62, y + h * 0.42); ctx.lineTo(x + w * boomEnd, y + h * 0.4); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + w * 0.62, y + h * 0.58); ctx.lineTo(x + w * boomEnd, y + h * 0.6); ctx.stroke();
+    if (type === 'forklift') {
+      ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = Math.max(2, h * 0.07);
+      for (const fy of [0.38, 0.62]) { ctx.beginPath(); ctx.moveTo(x + w * 0.86, y + h * fy); ctx.lineTo(x + w * 0.99, y + h * fy); ctx.stroke(); }
+    } else {
+      body(x + w * 0.8, y + h * 0.28, w * 0.18, h * 0.44, h * 0.05, '#374151');
+    }
+    return;
+  }
+  if (type === 'excavator') {
+    body(x + w * 0.08, y + h * 0.1, w * 0.64, h * 0.16, h * 0.06, '#1f2937');
+    body(x + w * 0.08, y + h * 0.74, w * 0.64, h * 0.16, h * 0.06, '#1f2937');
+    body(x + w * 0.14, y + h * 0.28, w * 0.52, h * 0.44, h * 0.08, color);
+    ctx.fillStyle = glass; roundRect(ctx, x + w * 0.2, y + h * 0.34, w * 0.26, h * 0.32, h * 0.05); ctx.fill();
+    ctx.strokeStyle = '#d97706'; ctx.lineWidth = Math.max(2.5, h * 0.09); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + w * 0.54, y + h * 0.42); ctx.lineTo(x + w * 0.76, y + h * 0.26); ctx.lineTo(x + w * 0.88, y + h * 0.54); ctx.stroke();
+    body(x + w * 0.8, y + h * 0.48, w * 0.18, h * 0.28, h * 0.05, '#374151');
+    return;
+  }
+  if (type === 'dozer' || type === 'grader') {
+    if (type === 'dozer') {
+      body(x + w * 0.08, y + h * 0.1, w * 0.64, h * 0.18, h * 0.06, '#1f2937');
+      body(x + w * 0.08, y + h * 0.72, w * 0.64, h * 0.18, h * 0.06, '#1f2937');
+    } else {
+      equipmentWheel(ctx, x + w * 0.22, y + h * 0.18, w * 0.22, h * 0.16);
+      equipmentWheel(ctx, x + w * 0.22, y + h * 0.82, w * 0.22, h * 0.16);
+      equipmentWheel(ctx, x + w * 0.62, y + h * 0.18, w * 0.22, h * 0.16);
+      equipmentWheel(ctx, x + w * 0.62, y + h * 0.82, w * 0.22, h * 0.16);
+    }
+    body(x + w * 0.14, y + h * 0.32, w * 0.64, h * 0.36, h * 0.08, color);
+    ctx.fillStyle = glass; roundRect(ctx, x + w * 0.22, y + h * 0.37, w * 0.26, h * 0.26, h * 0.05); ctx.fill();
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = Math.max(2.5, h * 0.09); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + w * 0.7, y + h * 0.3); ctx.lineTo(x + w * 0.92, y + h * 0.3); ctx.moveTo(x + w * 0.7, y + h * 0.7); ctx.lineTo(x + w * 0.92, y + h * 0.7); ctx.stroke();
+    body(x + w * 0.86, y + h * 0.18, w * 0.1, h * 0.64, h * 0.04, '#94a3b8');
     return;
   }
   body(x + w * 0.08, y + h * 0.22, w * 0.84, h * 0.56, h * 0.1);

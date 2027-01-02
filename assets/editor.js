@@ -620,9 +620,23 @@ export function createFarmEditor(mount, options = {}) {
     ['fuel', 'Fuel'], ['equipment', 'Equipment'], ['tank', 'Tank'], ['other', 'Other'],
   ];
   const EQUIPMENT_TYPE_OPTIONS = [
-    ['tractor', 'Tractor'], ['implement', 'Implement'], ['irrigator', 'Irrigator'], ['harvester', 'Harvester'],
-    ['sprayer', 'Sprayer'], ['vehicle', 'Vehicle / ute'], ['atv', 'ATV / quad'], ['trailer', 'Trailer'],
-    ['seeder', 'Seeder / planter'], ['baler', 'Baler'], ['mower', 'Mower'], ['other', 'Other'],
+    ['tractor', 'Tractor'], ['implement', 'Implement'], ['loader', 'Front-end loader'],
+    ['telehandler', 'Telehandler'], ['skid_steer', 'Skid steer'], ['forklift', 'Forklift'],
+    ['excavator', 'Excavator'], ['dozer', 'Dozer'], ['grader', 'Grader'],
+    ['backhoe', 'Backhoe'], ['backhoe_attachment', 'Tractor backhoe attachment'],
+    ['vehicle', 'Vehicle / ute'], ['atv', 'ATV / quad'], ['trailer', 'Trailer'],
+    ['slasher', 'Slasher'], ['mower', 'Mower'], ['mulcher', 'Mulcher / flail mower'],
+    ['plough', 'Plough'], ['cultivator', 'Cultivator'], ['harrow', 'Disc harrow'],
+    ['rotary_hoe', 'Rotary hoe / tiller'], ['ripper', 'Ripper / subsoiler'], ['roller', 'Roller'],
+    ['seeder', 'Seeder / planter'], ['spreader', 'Spreader'],
+    ['post_hole_digger', 'Post hole digger / auger'], ['post_driver', 'Post driver'],
+    ['carry_all', 'Carry-all / tray'], ['irrigator', 'Irrigator'], ['sprayer', 'Sprayer'],
+    ['harvester', 'Harvester'], ['baler', 'Baler'], ['bale_wrapper', 'Bale wrapper'],
+    ['hay_rake', 'Hay rake / tedder'], ['feed_mixer', 'Feed mixer'], ['water_cart', 'Water cart'],
+    ['mobile_yards', 'Mobile stock yards'], ['auger', 'Grain auger'],
+    ['chipper', 'Wood chipper'], ['log_splitter', 'Log splitter'], ['stump_grinder', 'Stump grinder'],
+    ['lucas_mill', 'Lucas mill'], ['bandsaw_mill', 'Bandsaw mill'], ['sawmill', 'Traditional saw mill'],
+    ['other', 'Other'],
   ];
   const EQUIPMENT_STATUS_OPTIONS = [
     ['active', 'Active'], ['maintenance', 'In maintenance'], ['out_of_service', 'Out of service'],
@@ -6560,7 +6574,19 @@ export function createFarmEditor(mount, options = {}) {
         void placeEquipmentAt(latLng);
       },
       onSelectEquipment(id) {
-        state.selectedEquipmentId = Number(id) || null;
+        const equipmentId = Number(id) || null;
+        if (equipmentId) {
+          state.newGeometry = null;
+          state.newAnimal = false;
+          state.shapeEditing = false;
+          state.tool = 'edit';
+          state.selectedFeatureId = null;
+          state.selectedAnimalIds = [];
+          state.selectedSectionId = null;
+          state.addOptions = '';
+        }
+        state.selectedEquipmentId = equipmentId;
+        renderInspector();
         syncMap();
       },
       onEquipmentGeometry(id, geometry) {
@@ -11189,6 +11215,24 @@ export function createFarmEditor(mount, options = {}) {
     return `<option value="">No area</option>${rows}`;
   }
 
+  /** Options for the map equipment picker. Duplicate names show their id. */
+  function equipmentPickerOptionsHtml() {
+    const rows = (state.equipment || []).slice().sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || '')) || Number(a.id) - Number(b.id));
+    const counts = new Map();
+    for (const row of rows) {
+      const key = String(row.name || '').trim().toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return rows.map((item) => {
+      const id = Number(item.id);
+      const name = item.name || `Equipment ${id}`;
+      const duplicate = (counts.get(String(item.name || '').trim().toLowerCase()) || 0) > 1;
+      const label = `${name}${duplicate ? ` #${id}` : ''} · ${equipmentTypeLabel(item.equipment_type)}`;
+      return `<option value="${id}">${escapeHtml(label)}</option>`;
+    }).join('');
+  }
+
   function sensorValueText(value) {
     const number = Number(value);
     return Number.isFinite(number) ? String(Number(number.toFixed(3))) : escapeHtml(String(value));
@@ -11681,66 +11725,92 @@ export function createFarmEditor(mount, options = {}) {
     </section>`;
   }
 
-  function equipmentDialogHtml() {
-    return `<dialog class="fe-dialog fe-equipment-dialog" data-el="equipment-dialog" aria-labelledby="equipment-dialog-title">
-      <div class="fe-dialog-card">
-        <h2 id="equipment-dialog-title" data-equipment-dialog-title>Add equipment</h2>
-        <form class="fe-mini-form" data-form="equipment">
-          <input type="hidden" name="id" value="">
+  /** The equipment form fields, shared by the dialog and the map panel. */
+  function equipmentFieldsHtml(item = null) {
+    const fieldValue = (key, fallback = '') => {
+      const value = item && item[key] !== null && item[key] !== undefined ? item[key] : fallback;
+      return escapeHtml(String(value));
+    };
+    const meterType = item?.meter_type === 'km' ? 'km' : 'hours';
+    return `<input type="hidden" name="id" value="${item?.id ? Number(item.id) : ''}">
           <div class="fe-form-row">
-            <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Green tractor"></label>
-            <label class="fe-field">Type <select name="equipment_type">${equipmentOptionList(EQUIPMENT_TYPE_OPTIONS, 'tractor')}</select></label>
-            <label class="fe-field">Brand <input name="brand" maxlength="80" placeholder="e.g. John Deere"></label>
-            <label class="fe-field">Model number <input name="model" maxlength="80" placeholder="e.g. 6120M"></label>
+            <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Green tractor" value="${fieldValue('name')}"></label>
+            <label class="fe-field">Type <select name="equipment_type">${equipmentOptionList(EQUIPMENT_TYPE_OPTIONS, item?.equipment_type || 'tractor')}</select></label>
+            <label class="fe-field">Brand <input name="brand" maxlength="80" placeholder="e.g. John Deere" value="${fieldValue('brand')}"></label>
+            <label class="fe-field">Model number <input name="model" maxlength="80" placeholder="e.g. 6120M" value="${fieldValue('model')}"></label>
           </div>
           <div class="fe-form-row">
-            <label class="fe-field">Serial number <input name="serial_number" maxlength="80" placeholder="Optional"></label>
-            <label class="fe-field">Registration <input name="registration" maxlength="40" placeholder="Optional"></label>
-            <label class="fe-field">Year <input name="year" type="number" min="1900" max="2200" step="1" inputmode="numeric" placeholder="Optional"></label>
-            <label class="fe-field">Status <select name="status">${equipmentOptionList(EQUIPMENT_STATUS_OPTIONS, 'active')}</select></label>
+            <label class="fe-field">Serial number <input name="serial_number" maxlength="80" placeholder="Optional" value="${fieldValue('serial_number')}"></label>
+            <label class="fe-field">Registration <input name="registration" maxlength="40" placeholder="Optional" value="${fieldValue('registration')}"></label>
+            <label class="fe-field">Year <input name="year" type="number" min="1900" max="2200" step="1" inputmode="numeric" placeholder="Optional" value="${fieldValue('year')}"></label>
+            <label class="fe-field">Status <select name="status">${equipmentOptionList(EQUIPMENT_STATUS_OPTIONS, item?.status || 'active')}</select></label>
           </div>
           <div class="fe-form-row">
-            <label class="fe-field">Ownership <select name="ownership">${equipmentOptionList(EQUIPMENT_OWNERSHIP_OPTIONS, 'owned')}</select></label>
-            <label class="fe-field">Meter unit <select name="meter_type"><option value="hours">Hours</option><option value="km">Kilometres</option></select></label>
-            <label class="fe-field">Meter reading <input name="meter_reading" type="number" min="0" step="0.1" inputmode="decimal" placeholder="e.g. 1250"></label>
-            <label class="fe-field">Fuel type <select name="fuel_type">${equipmentOptionList(EQUIPMENT_FUEL_OPTIONS, 'diesel')}</select></label>
+            <label class="fe-field">Ownership <select name="ownership">${equipmentOptionList(EQUIPMENT_OWNERSHIP_OPTIONS, item?.ownership || 'owned')}</select></label>
+            <label class="fe-field">Meter unit <select name="meter_type"><option value="hours"${meterType === 'hours' ? ' selected' : ''}>Hours</option><option value="km"${meterType === 'km' ? ' selected' : ''}>Kilometres</option></select></label>
+            <label class="fe-field">Meter reading <input name="meter_reading" type="number" min="0" step="0.1" inputmode="decimal" placeholder="e.g. 1250" value="${fieldValue('meter_reading')}"></label>
+            <label class="fe-field">Fuel type <select name="fuel_type">${equipmentOptionList(EQUIPMENT_FUEL_OPTIONS, item?.fuel_type || 'diesel')}</select></label>
           </div>
           <div class="fe-form-row">
-            <label class="fe-field">Tank capacity <input name="tank_capacity" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Litres"></label>
-            <label class="fe-field">Assigned area <select name="assigned_area_id">${equipmentAreaOptionsHtml('')}</select></label>
-            <label class="fe-field">Service interval hours <input name="service_interval_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="e.g. 500"></label>
-            <label class="fe-field">Service interval days <input name="service_interval_days" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 365"></label>
+            <label class="fe-field">Tank capacity <input name="tank_capacity" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Litres" value="${fieldValue('tank_capacity')}"></label>
+            <label class="fe-field">Assigned area <select name="assigned_area_id">${equipmentAreaOptionsHtml(item?.assigned_area_id || '')}</select></label>
+            <label class="fe-field">Service interval hours <input name="service_interval_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="e.g. 500" value="${fieldValue('service_interval_hours')}"></label>
+            <label class="fe-field">Service interval days <input name="service_interval_days" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 365" value="${fieldValue('service_interval_days')}"></label>
           </div>
           <div class="fe-form-row">
-            <label class="fe-field">Last service date <input name="last_service_on" type="date"></label>
-            <label class="fe-field">Last service hours <input name="last_service_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional"></label>
-            <label class="fe-field">Next service due date <input name="next_service_on" type="date"></label>
-            <label class="fe-field">Next service due hours <input name="next_service_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Last service date <input name="last_service_on" type="date" value="${fieldValue('last_service_on')}"></label>
+            <label class="fe-field">Last service hours <input name="last_service_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional" value="${fieldValue('last_service_hours')}"></label>
+            <label class="fe-field">Next service due date <input name="next_service_on" type="date" value="${fieldValue('next_service_on')}"></label>
+            <label class="fe-field">Next service due hours <input name="next_service_hours" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Optional" value="${fieldValue('next_service_hours')}"></label>
           </div>
           <div class="fe-block-head"><h3>Map size, rotation and place</h3></div>
           <p class="fe-block-hint">Width and height are in metres. Rotation is degrees from east. Negative turns left. You can also drag the icon on the map.</p>
           <div class="fe-form-row">
-            <label class="fe-field">Width (m) <input name="width_m" type="number" min="0.5" max="500" step="0.1" inputmode="decimal" value="6"></label>
-            <label class="fe-field">Height (m) <input name="height_m" type="number" min="0.5" max="500" step="0.1" inputmode="decimal" value="3"></label>
-            <label class="fe-field">Rotation (deg) <input name="rotation_deg" type="number" min="-180" max="180" step="1" inputmode="decimal" value="0"></label>
-            <label class="fe-field">Latitude <input name="lat" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
-            <label class="fe-field">Longitude <input name="lng" type="number" step="any" inputmode="decimal" placeholder="Optional"></label>
+            <label class="fe-field">Width (m) <input name="width_m" type="number" min="0.5" max="500" step="0.1" inputmode="decimal" value="${fieldValue('width_m', 6)}"></label>
+            <label class="fe-field">Height (m) <input name="height_m" type="number" min="0.5" max="500" step="0.1" inputmode="decimal" value="${fieldValue('height_m', 3)}"></label>
+            <label class="fe-field">Rotation (deg) <input name="rotation_deg" type="number" min="-180" max="180" step="1" inputmode="decimal" value="${fieldValue('rotation_deg', 0)}"></label>
+            <label class="fe-field">Latitude <input name="lat" type="number" step="any" inputmode="decimal" placeholder="Optional" value="${fieldValue('lat')}"></label>
+            <label class="fe-field">Longitude <input name="lng" type="number" step="any" inputmode="decimal" placeholder="Optional" value="${fieldValue('lng')}"></label>
           </div>
           <div class="fe-form-row">
-            <label class="fe-field">Purchase date <input name="purchase_on" type="date"></label>
-            <label class="fe-field">Purchase price <input name="purchase_price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Optional"></label>
-            <label class="fe-field">Warranty until <input name="warranty_until" type="date"></label>
-            <label class="fe-field">Insurance policy <input name="insurance_policy" maxlength="80" placeholder="Optional"></label>
-            <label class="fe-field">Insurance until <input name="insurance_until" type="date"></label>
-            <label class="fe-field">Registration until <input name="registration_until" type="date"></label>
+            <label class="fe-field">Purchase date <input name="purchase_on" type="date" value="${fieldValue('purchase_on')}"></label>
+            <label class="fe-field">Purchase price <input name="purchase_price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Optional" value="${fieldValue('purchase_price')}"></label>
+            <label class="fe-field">Warranty until <input name="warranty_until" type="date" value="${fieldValue('warranty_until')}"></label>
+            <label class="fe-field">Insurance policy <input name="insurance_policy" maxlength="80" placeholder="Optional" value="${fieldValue('insurance_policy')}"></label>
+            <label class="fe-field">Insurance until <input name="insurance_until" type="date" value="${fieldValue('insurance_until')}"></label>
+            <label class="fe-field">Registration until <input name="registration_until" type="date" value="${fieldValue('registration_until')}"></label>
           </div>
-          <label class="fe-field">Notes <textarea name="notes" maxlength="500" rows="2" placeholder="Optional notes"></textarea></label>
-          <p class="fe-form-error" role="alert" hidden></p>
-          <div class="fe-dialog-actions">
-            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-equipment>Cancel</button>
-            <button type="submit" class="fe-btn fe-small fe-primary">Add equipment</button>
-          </div>
-        </form>
+          <label class="fe-field">Notes <textarea name="notes" maxlength="500" rows="2" placeholder="Optional notes">${escapeHtml(String(item?.notes ?? ''))}</textarea></label>`;
+  }
+
+  function equipmentInspectorView(item) {
+    const id = Number(item.id);
+    const canEdit = canManageEquipment();
+    const canDelete = canEdit && Boolean(state.permissions.delete) && !state.readOnly;
+    const placed = item.lat !== null && item.lat !== undefined && item.lng !== null && item.lng !== undefined;
+    return `<div class="fe-inspector fe-equipment-inspector">
+      <span class="fe-eyebrow">Equipment</span>
+      <h2>${escapeHtml(item.name || 'Equipment')}</h2>
+      <p class="fe-block-hint">${placed ? 'Drag the icon on the map to move it. Use the round handle to turn it.' : 'Use Place on map to put this machine on the map.'}</p>
+      <form class="fe-mini-form fe-equipment-panel-form" data-form="equipment">
+        ${equipmentFieldsHtml(item)}
+        <p class="fe-form-error" role="alert" hidden></p>
+        <div class="fe-form-actions">
+          ${canEdit ? '<button type="submit" class="fe-btn fe-small fe-primary">Save equipment</button>' : ''}
+          ${canEdit ? `<button type="button" class="fe-btn fe-small fe-ghost" data-begin-equipment-place="${id}">Place on map</button>` : ''}
+          <button type="button" class="fe-btn fe-small fe-ghost" data-clear-equipment-selection>Close</button>
+          ${canDelete ? `<button type="button" class="fe-btn fe-small fe-ghost" data-delete-equipment="${id}">Delete</button>` : ''}
+        </div>
+        <p class="fe-block-hint">Save changes to update the machine icon and details on the map.</p>
+      </form>
+    </div>`;
+  }
+
+  function equipmentDialogHtml() {
+    return `<dialog class="fe-dialog fe-equipment-dialog" data-el="equipment-dialog" aria-labelledby="equipment-dialog-title">
+      <div class="fe-dialog-card">
+        <h2 id="equipment-dialog-title" data-equipment-dialog-title>Add equipment</h2>
+        <form class="fe-mini-form" data-form="equipment"></form>
       </div>
     </dialog>`;
   }
@@ -12056,29 +12126,14 @@ export function createFarmEditor(mount, options = {}) {
     const form = dialog?.querySelector('form[data-form="equipment"]');
     if (!form) return;
     const item = id ? (state.equipment || []).find((row) => Number(row.id) === Number(id)) : null;
-    form.reset();
-    form.querySelector('select[name="equipment_type"]').innerHTML = equipmentOptionList(EQUIPMENT_TYPE_OPTIONS, item?.equipment_type || 'tractor');
-    form.querySelector('select[name="status"]').innerHTML = equipmentOptionList(EQUIPMENT_STATUS_OPTIONS, item?.status || 'active');
-    form.querySelector('select[name="ownership"]').innerHTML = equipmentOptionList(EQUIPMENT_OWNERSHIP_OPTIONS, item?.ownership || 'owned');
-    form.querySelector('select[name="fuel_type"]').innerHTML = equipmentOptionList(EQUIPMENT_FUEL_OPTIONS, item?.fuel_type || 'diesel');
-    form.querySelector('select[name="assigned_area_id"]').innerHTML = equipmentAreaOptionsHtml(item?.assigned_area_id || '');
-    const values = {
-      id: item?.id || '', name: item?.name || '', brand: item?.brand || '', model: item?.model || '',
-      serial_number: item?.serial_number || '', registration: item?.registration || '', year: item?.year ?? '',
-      meter_type: item?.meter_type || 'hours', meter_reading: item?.meter_reading ?? '', tank_capacity: item?.tank_capacity ?? '',
-      service_interval_hours: item?.service_interval_hours ?? '', service_interval_days: item?.service_interval_days ?? '',
-      last_service_on: item?.last_service_on || '', last_service_hours: item?.last_service_hours ?? '',
-      next_service_on: item?.next_service_on || '', next_service_hours: item?.next_service_hours ?? '',
-      width_m: item?.width_m ?? 6, height_m: item?.height_m ?? 3, rotation_deg: item?.rotation_deg ?? 0,
-      lat: item?.lat ?? '', lng: item?.lng ?? '', purchase_on: item?.purchase_on || '',
-      purchase_price: item?.purchase_price ?? '', warranty_until: item?.warranty_until || '',
-      insurance_policy: item?.insurance_policy || '', insurance_until: item?.insurance_until || '', registration_until: item?.registration_until || '', notes: item?.notes || '',
-    };
-    setFormValues(form, values);
+    form.innerHTML = `${equipmentFieldsHtml(item)}
+          <p class="fe-form-error" role="alert" hidden></p>
+          <div class="fe-dialog-actions">
+            <button type="button" class="fe-btn fe-small fe-ghost" data-cancel-equipment>Cancel</button>
+            <button type="submit" class="fe-btn fe-small fe-primary">${item ? 'Save equipment' : 'Add equipment'}</button>
+          </div>`;
     const title = dialog.querySelector('[data-equipment-dialog-title]');
     if (title) title.textContent = item ? 'Edit equipment' : 'Add equipment';
-    const submit = form.querySelector('button[type="submit"]');
-    if (submit) submit.textContent = item ? 'Save equipment' : 'Add equipment';
     clearFormError(form, form.querySelector('.fe-form-error'));
     openModal('equipment-dialog');
     window.setTimeout(() => form.querySelector('input[name="name"]')?.focus(), 0);
@@ -12112,13 +12167,18 @@ export function createFarmEditor(mount, options = {}) {
       showToast('Equipment updated.');
     } else {
       const created = await request('equipment', { method: 'POST', body });
-      if (created) state.equipment = [...(state.equipment || []), created];
+      if (created) {
+        state.equipment = [...(state.equipment || []), created];
+      }
       showToast('Equipment added.');
     }
     await refreshEquipmentData();
-    closeModal('equipment-dialog');
+    const inDialog = Boolean(form.closest('dialog'));
+    if (inDialog) closeModal('equipment-dialog');
     syncMap();
-    renderLayersExtras();
+    if (inDialog) renderLayersExtras();
+    else renderAll();
+    renderDrawHint();
     saveDataCache();
   }
 
@@ -12131,8 +12191,11 @@ export function createFarmEditor(mount, options = {}) {
       state.equipmentHistory = (state.equipmentHistory || []).filter((row) => Number(row.equipment_id) !== Number(id));
       state.fuelRecords = (state.fuelRecords || []).filter((row) => Number(row.equipment_id) !== Number(id));
       if (Number(state.selectedEquipmentId) === Number(id)) state.selectedEquipmentId = null;
+      if (Number(state.equipmentPlacing?.equipmentId) === Number(id)) state.equipmentPlacing = null;
       syncMap();
+      renderInspector();
       renderLayersExtras();
+      renderDrawHint();
       saveDataCache();
       showToast('Equipment removed.');
     } catch (error) { showToast(error.message, 'error'); }
@@ -12171,29 +12234,67 @@ export function createFarmEditor(mount, options = {}) {
     window.location.href = './';
   }
 
-  /** Start placing an equipment item from the map panel, without a page reload. */
-  function beginEquipmentPlacement(id) {
+  /** Start placing an equipment item from the map panel, without a page reload. Id 0 places an empty box. */
+  function beginEquipmentPlacement(id = 0) {
     if (!canManageEquipment()) return;
-    const item = (state.equipment || []).find((row) => Number(row.id) === Number(id));
-    if (!item) return;
+    const equipmentId = Number(id) || 0;
+    const item = equipmentId ? (state.equipment || []).find((row) => Number(row.id) === equipmentId) : null;
+    if (equipmentId && !item) return;
     state.addOptions = '';
-    state.equipmentPlacing = { equipmentId: Number(id) };
-    state.selectedEquipmentId = Number(id);
+    state.equipmentPlacing = { equipmentId };
+    state.selectedEquipmentId = null;
+    state.selectedFeatureId = null;
+    state.selectedAnimalIds = [];
+    state.selectedSectionId = null;
+    state.newGeometry = null;
+    state.newAnimal = false;
+    state.tool = 'edit';
     renderInspector();
     syncMap();
     renderDrawHint();
-    showToast(`Click the map to place ${item.name || 'equipment'}.`);
+    showToast(item
+      ? `Click the map to place ${item.name || 'equipment'}.`
+      : 'Click the map to place an empty equipment box.');
   }
 
   async function placeEquipmentAt(latLng) {
     const placing = state.equipmentPlacing;
     if (!placing || !canManageEquipment()) return;
-    const id = Number(placing.equipmentId);
+    const id = Number(placing.equipmentId || 0);
+    const lat = Number(latLng[0].toFixed(7));
+    const lng = Number(latLng[1].toFixed(7));
+    if (!id) {
+      try {
+        const created = await request('equipment', {
+          method: 'POST',
+          body: {
+            name: freshName('New equipment'), equipment_type: 'other', width_m: 6, height_m: 3,
+            rotation_deg: 0, lat, lng,
+          },
+        });
+        const newId = Number(created?.id || 0);
+        if (created) state.equipment = [...(state.equipment || []), created];
+        state.equipmentPlacing = null;
+        if (newId) state.selectedEquipmentId = newId;
+        await refreshEquipmentData();
+        syncMap();
+        renderAll();
+        renderDrawHint();
+        showToast('Empty equipment box placed. Edit its details in the panel.');
+      } catch (error) {
+        state.equipmentPlacing = null;
+        syncMap();
+        renderAll();
+        renderDrawHint();
+        showToast(error.message, 'error');
+      }
+      return;
+    }
     const existing = (state.equipment || []).find((row) => Number(row.id) === id);
-    if (!existing) { state.equipmentPlacing = null; syncMap(); return; }
+    if (!existing) { state.equipmentPlacing = null; syncMap(); renderDrawHint(); return; }
     try {
-      const updated = await request('equipment', { method: 'PATCH', id, body: { lat: Number(latLng[0].toFixed(7)), lng: Number(latLng[1].toFixed(7)), base_version: Number(existing.version || 0) } });
-      state.equipment = (state.equipment || []).map((row) => Number(row.id) === id ? (updated || { ...row, lat: latLng[0], lng: latLng[1] }) : row);
+      const updated = await request('equipment', { method: 'PATCH', id, body: { lat, lng, base_version: Number(existing.version || 0) } });
+      state.equipment = (state.equipment || []).map((row) => Number(row.id) === id ? (updated || { ...row, lat, lng }) : row);
       state.selectedEquipmentId = id;
       state.equipmentPlacing = null;
       await refreshEquipmentData();
@@ -12204,8 +12305,21 @@ export function createFarmEditor(mount, options = {}) {
     } catch (error) {
       state.equipmentPlacing = null;
       syncMap();
+      renderAll();
       renderDrawHint();
       showToast(error.message, 'error');
+    }
+  }
+
+  /** Keep the panel geometry fields in step after a map drag or turn. */
+  function syncEquipmentPanelGeometry(id, geometry) {
+    if (Number(state.selectedEquipmentId) !== Number(id)) return;
+    const form = el.inspector.querySelector('form[data-form="equipment"]');
+    if (!form) return;
+    for (const key of ['lat', 'lng', 'rotation_deg']) {
+      if (geometry[key] === undefined) continue;
+      const input = form.querySelector(`[name="${key}"]`);
+      if (input) input.value = String(geometry[key]);
     }
   }
 
@@ -12217,6 +12331,7 @@ export function createFarmEditor(mount, options = {}) {
       const body = { ...geometry, base_version: Number(existing.version || 0) };
       const updated = await request('equipment', { method: 'PATCH', id, body });
       state.equipment = (state.equipment || []).map((row) => Number(row.id) === Number(id) ? (updated || { ...row, ...geometry }) : row);
+      syncEquipmentPanelGeometry(id, geometry);
       syncMap();
       saveDataCache();
       await refreshEquipmentHistory();
@@ -14737,12 +14852,13 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function renderDrawHint() {
-    const equipmentId = Number(state.equipmentPlacing?.equipmentId || 0);
-    const equipment = equipmentId ? (state.equipment || []).find((row) => Number(row.id) === equipmentId) : null;
-    if (equipment) {
+    if (state.equipmentPlacing) {
+      const equipmentId = Number(state.equipmentPlacing.equipmentId || 0);
+      const equipment = equipmentId ? (state.equipment || []).find((row) => Number(row.id) === equipmentId) : null;
+      const label = equipment ? (equipment.name || 'equipment') : 'an empty equipment box';
       el['draw-hint'].hidden = false;
       el['draw-hint'].innerHTML = `
-      <span>Click the map to place ${escapeHtml(equipment.name || 'equipment')}. Press Esc to cancel.</span>
+      <span>Click the map to place ${escapeHtml(label)}. Press Esc to cancel.</span>
       <span class="fe-hint-actions">
         <button type="button" class="fe-hint-btn fe-ghost" data-cancel-equipment-place>Cancel</button>
       </span>`;
@@ -14821,6 +14937,13 @@ export function createFarmEditor(mount, options = {}) {
       const feature = featureById(state.selectedFeatureId);
       if (feature) {
         el.inspector.innerHTML = featureFormView(feature);
+        return;
+      }
+    }
+    if (state.selectedEquipmentId !== null) {
+      const equipment = (state.equipment || []).find((row) => Number(row.id) === Number(state.selectedEquipmentId));
+      if (equipment) {
+        el.inspector.innerHTML = equipmentInspectorView(equipment);
         return;
       }
     }
@@ -19114,11 +19237,12 @@ export function createFarmEditor(mount, options = {}) {
       ${state.addOptions === 'equipment' && canManageEquipment() ? `<div class="fe-garden-presets" data-equipment-options>
         <label class="fe-field">Equipment
           <select data-equipment-picker aria-label="Equipment to place on the map">
-            <option value="">Choose equipment</option>
-            ${(state.equipment || []).map((item) => `<option value="${Number(item.id)}">${escapeHtml(item.name || `Equipment ${Number(item.id)}`)}</option>`).join('')}
+            <option value="__choose" selected>Choose equipment or a new box</option>
+            <option value="">New equipment (empty box)</option>
+            ${equipmentPickerOptionsHtml()}
           </select>
         </label>
-        <p class="fe-block-hint">Pick a machine, then click the map to place it. Use the round handle on a selected machine to turn it.</p>
+        <p class="fe-block-hint">Pick a machine or an empty box, then click the map to place it. Edit the machine in the panel after it is placed.</p>
       </div>` : ''}
       <div class="fe-tip"><h3>Pastures, crops and gardens</h3><p>Draw any size. Add a crop or garden type for vegetables, fodder crops and small house beds. Place a tree or shrub for a round canopy that you can resize with its handle.</p></div>
       <div class="fe-tip"><h3>Buildings and roads</h3><p>Draw a polygon, then set its type to Building or Road area. Each one is stored separately.</p></div>
@@ -26371,9 +26495,20 @@ export function createFarmEditor(mount, options = {}) {
       return;
     }
     if (event.target.closest('[data-add-equipment]')) {
-      state.addOptions = 'equipment';
+      state.addOptions = state.addOptions === 'equipment' ? '' : 'equipment';
       renderInspector();
-      openEquipmentDialog();
+      el.inspector.querySelector('[data-equipment-picker]')?.focus();
+      return;
+    }
+    const beginEquipmentButton = event.target.closest('[data-begin-equipment-place]');
+    if (beginEquipmentButton) {
+      beginEquipmentPlacement(Number(beginEquipmentButton.dataset.beginEquipmentPlace));
+      return;
+    }
+    if (event.target.closest('[data-clear-equipment-selection]')) {
+      state.selectedEquipmentId = null;
+      renderInspector();
+      syncMap();
       return;
     }
     if (event.target.closest('[data-save-shape]')) {
@@ -27750,8 +27885,9 @@ export function createFarmEditor(mount, options = {}) {
     }
     const equipmentPicker = event.target.closest('[data-equipment-picker]');
     if (equipmentPicker) {
-      const id = Number(equipmentPicker.value) || 0;
-      if (id) beginEquipmentPlacement(id);
+      if (equipmentPicker.value === '__choose') return;
+      state.addOptions = '';
+      beginEquipmentPlacement(equipmentPicker.value === '' ? 0 : Number(equipmentPicker.value));
       return;
     }
     const photoSelect = event.target.closest('[data-photo-select]');
@@ -32598,6 +32734,11 @@ export function createFarmEditor(mount, options = {}) {
     try {
       const formData = new FormData(form);
       const id = form.dataset.id ? Number(form.dataset.id) : null;
+
+      if (form.dataset.form === 'equipment') {
+        await saveEquipment(form);
+        return;
+      }
 
       if (form.dataset.form === 'section') {
         await saveSection(form);

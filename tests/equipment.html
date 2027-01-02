@@ -271,6 +271,15 @@ function mapProbe(mapState) {
 
     click(box.querySelector('[data-open-equipment-form]'));
     const form = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="equipment-dialog"] form[data-form="equipment"]'), 'equipment form');
+    const typeLabels = [...form.querySelectorAll('[name="equipment_type"] option')].map((option) => option.textContent.trim());
+    check('equipment type list includes requested and common farm machines',
+      ['Trailer', 'Slasher', 'Lucas mill', 'Bandsaw mill', 'Traditional saw mill', 'Backhoe', 'Tractor backhoe attachment',
+        'Front-end loader', 'Telehandler', 'Skid steer', 'Forklift', 'Excavator', 'Dozer', 'Grader', 'Plough',
+        'Cultivator', 'Disc harrow', 'Rotary hoe / tiller', 'Ripper / subsoiler', 'Roller', 'Spreader',
+        'Post hole digger / auger', 'Post driver', 'Carry-all / tray', 'Bale wrapper', 'Hay rake / tedder',
+        'Feed mixer', 'Water cart', 'Mobile stock yards', 'Grain auger', 'Wood chipper', 'Log splitter', 'Stump grinder']
+        .every((label) => typeLabels.includes(label)),
+      typeLabels.join(', '));
     form.querySelector('[name="name"]').value = 'Round baler';
     form.querySelector('[name="equipment_type"]').value = 'baler';
     form.querySelector('[name="brand"]').value = 'New Holland';
@@ -442,6 +451,13 @@ function mapProbe(mapState) {
         && nameLabel.y < boxForIcon.y && nameLabel.y > boxForIcon.y - 80
         && Number(hit?.id) === 11,
       JSON.stringify({ boxForIcon, label: nameLabel, fills: probe.calls.fills, strokes: probe.calls.strokes, text: probe.calls.text, hit: hit?.id }));
+    const iconTypes = ['slasher', 'lucas_mill', 'bandsaw_mill', 'sawmill', 'backhoe', 'backhoe_attachment', 'loader', 'telehandler', 'skid_steer', 'forklift', 'excavator', 'dozer', 'grader', 'chipper', 'log_splitter', 'stump_grinder'];
+    const iconFailures = iconTypes.filter((type) => {
+      const typeProbe = mapProbe({ equipment: [{ ...equipment[0], id: 99, name: 'Type ' + type, equipment_type: type, width_m: 6, height_m: 3 }] });
+      typeProbe.engine.drawEquipment(typeProbe.engine.ctx);
+      return typeProbe.calls.fills < 2 || typeProbe.calls.strokes < 1;
+    });
+    check('new equipment types draw machine shapes on the map', iconFailures.length === 0, iconFailures.join(', '));
     const rotatedProbe = mapProbe({ equipment: [{ ...equipment[0], width_m: 20, height_m: 4, rotation_deg: 90 }] });
     const rotatedBox = rotatedProbe.engine.equipmentScreen({ ...equipment[0], width_m: 20, height_m: 4, rotation_deg: 90 });
     check('equipment rotation turns the icon box on the map', Math.abs(rotatedBox.angle - Math.PI / 2) < 0.001 && rotatedBox.w > rotatedBox.h, JSON.stringify(rotatedBox));
@@ -479,15 +495,16 @@ function mapProbe(mapState) {
     await until(() => mapMount.querySelector('canvas').style.cursor !== 'crosshair', 'garden bed placing cancelled');
 
     mapMount.querySelector('.fe-quick-actions [data-add-equipment]').click();
-    await until(() => document.querySelector('dialog.aurorabox[open] form[data-form="equipment"]'), 'map add equipment dialog');
-    check('Add Equipment opens the equipment form and shows only the equipment option',
-      Boolean(document.querySelector('dialog.aurorabox[open] form[data-form="equipment"]'))
-        && Boolean(mapMount.querySelector('[data-equipment-picker]')) && !mapMount.querySelector('[data-garden-preset]'),
+    await until(() => mapMount.querySelector('[data-equipment-picker]'), 'equipment options');
+    check('Add Equipment shows only the equipment option and no dialog',
+      Boolean(mapMount.querySelector('[data-equipment-picker]')) && !mapMount.querySelector('[data-garden-preset]')
+        && !document.querySelector('dialog.aurorabox[open]'),
       mapMount.querySelector('.fe-inspector')?.textContent || 'no inspector');
-    document.querySelector('dialog.aurorabox[open] [data-cancel-equipment]')?.click();
-    await until(() => !document.querySelector('dialog.aurorabox[open]'), 'map equipment dialog closed');
-
     const equipPicker = mapMount.querySelector('[data-equipment-picker]');
+    check('equipment picker lists an empty box and the machines',
+      (equipPicker.querySelector('option[value=""]')?.textContent || '').includes('empty box')
+        && Boolean(equipPicker.querySelector('option[value="11"]')),
+      equipPicker.textContent);
     equipPicker.value = '11';
     equipPicker.dispatchEvent(new Event('change', { bubbles: true }));
     await until(() => {
@@ -504,13 +521,16 @@ function mapProbe(mapState) {
       pointerId: 77, button: 0, pointerType: 'mouse',
     }));
     const patches = () => calls.filter((call) => call.resource === 'equipment' && call.method === 'PATCH');
+    const posts = () => calls.filter((call) => call.resource === 'equipment' && call.method === 'POST');
     const beforePlace = patches().length;
     fire('pointerdown', canvas, cx, cy);
     fire('pointerup', window, cx, cy);
     await until(() => patches().length > beforePlace, 'equipment placed on map');
     await until(() => mapMount.querySelector('[data-el="draw-hint"]').hidden, 'equipment placement hint cleared');
-    check('the equipment selector starts placement and a map click places the machine',
-      patches().length > beforePlace && mapMount.querySelector('[data-el="draw-hint"]').hidden, 'no placement PATCH');
+    await until(() => mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="name"]')?.value === 'Green tractor', 'equipment panel form');
+    check('placing equipment opens its form in the right panel',
+      patches().length > beforePlace && mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="name"]')?.value === 'Green tractor',
+      mapMount.querySelector('.fe-inspector')?.textContent || 'no inspector');
 
     const view = mapEditor.getState().view;
     const mpp = (156543.03392 * Math.cos((view.lat * Math.PI) / 180)) / 2 ** view.zoom;
@@ -524,14 +544,28 @@ function mapProbe(mapState) {
     fire('pointermove', window, cx, cy + 80);
     fire('pointerup', window, cx, cy + 80);
     await until(() => patches().length > beforeRotate, 'equipment rotated on map');
+    await until(() => Number(mapMount.querySelector('.fe-inspector form[data-form="equipment"] [name="rotation_deg"]')?.value) !== 0, 'rotation field updated');
     const rotateCall = patches()[patches().length - 1];
     check('dragging the equipment rotate handle saves a new rotation angle',
       rotateCall && Number.isFinite(Number(rotateCall.body.rotation_deg)) && Math.abs(Number(rotateCall.body.rotation_deg)) > 30,
       JSON.stringify(rotateCall?.body));
 
+    const panelForm = mapMount.querySelector('.fe-inspector form[data-form="equipment"]');
+    panelForm.querySelector('[name="name"]').value = 'Green tractor edited';
+    panelForm.querySelector('[name="equipment_type"]').value = 'sprayer';
+    const beforeSave = patches().length;
+    panelForm.querySelector('button[type="submit"]').click();
+    await until(() => patches().length > beforeSave, 'equipment panel save');
+    await until(() => mapMount.querySelector('.fe-equipment-inspector h2')?.textContent === 'Green tractor edited', 'panel rerendered');
+    await until(() => equipment.find((row) => row.id === 11)?.equipment_type === 'sprayer', 'equipment type saved');
+    check('saving panel options updates the machine name and type',
+      equipment.find((row) => row.id === 11)?.name === 'Green tractor edited'
+        && equipment.find((row) => row.id === 11)?.equipment_type === 'sprayer',
+      JSON.stringify(equipment.find((row) => row.id === 11)));
+
     fire('pointerdown', canvas, 20, canvasBox.height - 20);
     fire('pointerup', window, 20, canvasBox.height - 20);
-    await wait(200);
+    await until(() => !mapMount.querySelector('.fe-inspector form[data-form="equipment"]'), 'empty map click clears panel');
     const beforeClear = patches().length;
     fire('pointerdown', canvas, handleX, cy);
     fire('pointermove', window, cx, cy + 80);
@@ -539,6 +573,47 @@ function mapProbe(mapState) {
     await wait(300);
     check('clicking empty map clears the selected equipment so its handle is inactive',
       patches().length === beforeClear, `rotated while unselected: ${JSON.stringify(patches().slice(beforeClear))}`);
+
+    mapMount.querySelector('.fe-quick-actions [data-add-equipment]').click();
+    await until(() => mapMount.querySelector('[data-equipment-picker]'), 'equipment options again');
+    const newPicker = mapMount.querySelector('[data-equipment-picker]');
+    newPicker.value = '';
+    newPicker.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => {
+      const hint = mapMount.querySelector('[data-el="draw-hint"]');
+      return hint && !hint.hidden && /Click the map to place an empty equipment box/.test(hint.textContent || '');
+    }, 'empty equipment placing hint');
+    const beforeNew = posts().length;
+    fire('pointerdown', canvas, cx, cy);
+    fire('pointerup', window, cx, cy);
+    await until(() => posts().length > beforeNew, 'empty equipment box placed');
+    await until(() => /^New equipment/.test(mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="name"]')?.value || ''), 'new equipment panel form');
+    const newMachine = equipment[equipment.length - 1];
+    check('placing an empty box creates a new machine and opens its form',
+      posts().length > beforeNew && newMachine.equipment_type === 'other'
+        && mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="id"]')?.value === String(newMachine.id),
+      JSON.stringify(newMachine));
+    const newForm = mapMount.querySelector('.fe-inspector form[data-form="equipment"]');
+    newForm.querySelector('[name="name"]').value = 'Green tractor edited';
+    newForm.querySelector('[name="equipment_type"]').value = 'tractor';
+    const beforeNewSave = patches().length;
+    newForm.querySelector('button[type="submit"]').click();
+    await until(() => patches().length > beforeNewSave, 'new equipment saved');
+    await until(() => mapMount.querySelector('.fe-equipment-inspector h2')?.textContent === 'Green tractor edited', 'new equipment panel rerendered');
+    await until(() => equipment.filter((row) => row.name === 'Green tractor edited').length >= 2, 'duplicate machine names kept');
+    check('editing the empty box keeps the original machine and allows duplicate names',
+      equipment.some((row) => row.id === 11)
+        && equipment.some((row) => row.id === newMachine.id && row.equipment_type === 'tractor'),
+      JSON.stringify(equipment.filter((row) => row.name === 'Green tractor edited')));
+
+    mapMount.querySelector('[data-clear-equipment-selection]').click();
+    await until(() => mapMount.querySelector('.fe-quick-actions [data-add-equipment]'), 'overview after close');
+    mapMount.querySelector('.fe-quick-actions [data-add-equipment]').click();
+    await until(() => mapMount.querySelector('[data-equipment-picker]'), 'equipment options after close');
+    const pickerOptions = [...mapMount.querySelectorAll('[data-equipment-picker] option')].map((option) => option.textContent);
+    check('equipment picker distinguishes machines with the same name',
+      pickerOptions.some((label) => label.includes(`Green tractor edited #${newMachine.id}`)),
+      pickerOptions.join(' | '));
 
     check('all browser actions ran without an uncaught error', errors.length === 0, errors.join('; '));
   } catch (error) {
