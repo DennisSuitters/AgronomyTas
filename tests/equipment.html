@@ -19,7 +19,7 @@
 <script type="module">
 import { createFarmEditor } from '../assets/editor.js';
 import { MapEngine } from '../assets/map.js';
-import { until, click, json, installFetch, clearKeys } from './mock-api.js';
+import { until, wait, click, json, installFetch, clearKeys } from './mock-api.js';
 
 const farms = [{ id: 1, name: 'Equipment farm', area_unit: 'ha', distance_unit: 'm', label_mode: 'hover', label_names_only: false, layer_labels: {}, saved_views: [], version: 1, created_at: '', feature_count: 0, animal_count: 0 }];
 let nextEquipmentId = 30;
@@ -253,6 +253,7 @@ function mapProbe(mapState) {
 
 (async () => {
   let editor = null;
+  let mapEditor = null;
   try {
     editor = createFarmEditor(document.getElementById('farm'), { storageKey: 'check-equipment', page: 'equipment' });
     const box = await until(() => {
@@ -445,12 +446,109 @@ function mapProbe(mapState) {
     const rotatedBox = rotatedProbe.engine.equipmentScreen({ ...equipment[0], width_m: 20, height_m: 4, rotation_deg: 90 });
     check('equipment rotation turns the icon box on the map', Math.abs(rotatedBox.angle - Math.PI / 2) < 0.001 && rotatedBox.w > rotatedBox.h, JSON.stringify(rotatedBox));
 
+    /* Map page panel, placing, rotating and clearing equipment. */
+    const mapMount = document.createElement('div');
+    mapMount.id = 'equipment-map-test';
+    mapMount.style.cssText = 'position: fixed; left: -12000px; top: 0; width: 1000px; height: 700px;';
+    document.body.appendChild(mapMount);
+    mapEditor = createFarmEditor(mapMount, { storageKey: 'check-equipment-map' });
+    await until(() => mapMount.querySelector('.fe-quick-actions [data-add-equipment]'), 'map quick actions');
+    const quickActions = mapMount.querySelector('.fe-quick-actions');
+    const gardenButton = quickActions.querySelector('[data-add-garden-preset]');
+    const addEquipButton = quickActions.querySelector('[data-add-equipment]');
+    check('map add buttons include Place Garden Bed and Add Equipment',
+      Boolean(gardenButton) && Boolean(addEquipButton)
+        && gardenButton.textContent.trim() === 'Place Garden Bed' && addEquipButton.textContent.trim() === 'Add Equipment',
+      quickActions.textContent);
+    check('map shows no add option dropdowns until a button is used',
+      !mapMount.querySelector('[data-garden-preset]') && !mapMount.querySelector('[data-equipment-picker]'),
+      mapMount.querySelector('.fe-inspector')?.textContent || 'no inspector');
+
+    gardenButton.click();
+    await until(() => mapMount.querySelector('[data-garden-preset]'), 'garden preset options');
+    check('Place Garden Bed shows only the garden preset option',
+      Boolean(mapMount.querySelector('[data-garden-preset]')) && !mapMount.querySelector('[data-equipment-picker]'),
+      mapMount.querySelector('.fe-inspector')?.textContent || 'no inspector');
+    const gardenSelect = mapMount.querySelector('[data-garden-preset]');
+    gardenSelect.value = '0';
+    gardenSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => mapMount.querySelector('canvas').style.cursor === 'crosshair', 'garden bed placing starts');
+    check('choosing a garden bed preset starts placement and hides the option',
+      !mapMount.querySelector('[data-garden-preset]'), mapMount.querySelector('.fe-inspector')?.textContent || 'no inspector');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => mapMount.querySelector('canvas').style.cursor !== 'crosshair', 'garden bed placing cancelled');
+
+    mapMount.querySelector('.fe-quick-actions [data-add-equipment]').click();
+    await until(() => document.querySelector('dialog.aurorabox[open] form[data-form="equipment"]'), 'map add equipment dialog');
+    check('Add Equipment opens the equipment form and shows only the equipment option',
+      Boolean(document.querySelector('dialog.aurorabox[open] form[data-form="equipment"]'))
+        && Boolean(mapMount.querySelector('[data-equipment-picker]')) && !mapMount.querySelector('[data-garden-preset]'),
+      mapMount.querySelector('.fe-inspector')?.textContent || 'no inspector');
+    document.querySelector('dialog.aurorabox[open] [data-cancel-equipment]')?.click();
+    await until(() => !document.querySelector('dialog.aurorabox[open]'), 'map equipment dialog closed');
+
+    const equipPicker = mapMount.querySelector('[data-equipment-picker]');
+    equipPicker.value = '11';
+    equipPicker.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => {
+      const hint = mapMount.querySelector('[data-el="draw-hint"]');
+      return hint && !hint.hidden && /Click the map to place Green tractor/.test(hint.textContent || '');
+    }, 'equipment placing hint');
+    const canvas = mapMount.querySelector('canvas');
+    await until(() => canvas.getBoundingClientRect().width > 100, 'equipment map canvas size');
+    const canvasBox = canvas.getBoundingClientRect();
+    const cx = canvasBox.width / 2;
+    const cy = canvasBox.height / 2;
+    const fire = (type, target, x, y) => target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, clientX: canvasBox.left + x, clientY: canvasBox.top + y,
+      pointerId: 77, button: 0, pointerType: 'mouse',
+    }));
+    const patches = () => calls.filter((call) => call.resource === 'equipment' && call.method === 'PATCH');
+    const beforePlace = patches().length;
+    fire('pointerdown', canvas, cx, cy);
+    fire('pointerup', window, cx, cy);
+    await until(() => patches().length > beforePlace, 'equipment placed on map');
+    await until(() => mapMount.querySelector('[data-el="draw-hint"]').hidden, 'equipment placement hint cleared');
+    check('the equipment selector starts placement and a map click places the machine',
+      patches().length > beforePlace && mapMount.querySelector('[data-el="draw-hint"]').hidden, 'no placement PATCH');
+
+    const view = mapEditor.getState().view;
+    const mpp = (156543.03392 * Math.cos((view.lat * Math.PI) / 180)) / 2 ** view.zoom;
+    const rawW = Math.max(6 / mpp, 26);
+    const rawH = Math.max(3 / mpp, 18);
+    const shrink = Math.min(1, 190 / Math.max(rawW, rawH));
+    const iconW = rawW * shrink;
+    const handleX = cx + iconW / 2 + 22;
+    const beforeRotate = patches().length;
+    fire('pointerdown', canvas, handleX, cy);
+    fire('pointermove', window, cx, cy + 80);
+    fire('pointerup', window, cx, cy + 80);
+    await until(() => patches().length > beforeRotate, 'equipment rotated on map');
+    const rotateCall = patches()[patches().length - 1];
+    check('dragging the equipment rotate handle saves a new rotation angle',
+      rotateCall && Number.isFinite(Number(rotateCall.body.rotation_deg)) && Math.abs(Number(rotateCall.body.rotation_deg)) > 30,
+      JSON.stringify(rotateCall?.body));
+
+    fire('pointerdown', canvas, 20, canvasBox.height - 20);
+    fire('pointerup', window, 20, canvasBox.height - 20);
+    await wait(200);
+    const beforeClear = patches().length;
+    fire('pointerdown', canvas, handleX, cy);
+    fire('pointermove', window, cx, cy + 80);
+    fire('pointerup', window, cx, cy + 80);
+    await wait(300);
+    check('clicking empty map clears the selected equipment so its handle is inactive',
+      patches().length === beforeClear, `rotated while unselected: ${JSON.stringify(patches().slice(beforeClear))}`);
+
     check('all browser actions ran without an uncaught error', errors.length === 0, errors.join('; '));
   } catch (error) {
     check('browser check ran without an error', false, String(error.stack || error.message).replace(/\n/g, ' | '));
   } finally {
+    mapEditor?.destroy?.();
     editor?.destroy?.();
+    document.getElementById('equipment-map-test')?.remove();
     clearKeys('check-equipment');
+    clearKeys('check-equipment-map');
   }
   const failures = log.filter((line) => line.startsWith('FAIL '));
   const summary = `EQUIPMENT ${log.length - failures.length}/${log.length} ${failures.length ? 'FAIL' : 'PASS'}`;

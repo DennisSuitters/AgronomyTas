@@ -897,6 +897,7 @@ export function createFarmEditor(mount, options = {}) {
     sensorAlerts: [],
     selectedEquipmentId: null,
     equipmentPlacing: null,
+    addOptions: '',
     chemicalEditId: 0,
     feedEditId: 0,
     rainfall: [],
@@ -2424,6 +2425,7 @@ export function createFarmEditor(mount, options = {}) {
     state.selectedSectionId = null;
     state.sectionPlacing = null;
     state.equipmentPlacing = null;
+    state.addOptions = '';
     state.soilTests = [];
     state.soilApplications = [];
     state.soilSummary = { balances: [], yield_inputs: [] };
@@ -6447,6 +6449,7 @@ export function createFarmEditor(mount, options = {}) {
         state.selectedFeatureId = id;
         state.selectedAnimalIds = [];
         state.selectedSectionId = null;
+        state.selectedEquipmentId = null;
         state.sectionPlacing = null;
         state.tool = 'edit';
         state.remoteShapeNotice = null;
@@ -6482,6 +6485,8 @@ export function createFarmEditor(mount, options = {}) {
         state.linkShared = false;
         state.remoteShapeNotice = null;
         state.selectedFeatureId = null;
+        state.selectedEquipmentId = null;
+        state.addOptions = '';
         if (additive) {
           state.selectedAnimalIds = state.selectedAnimalIds.includes(id)
             ? state.selectedAnimalIds.filter((animalId) => animalId !== id)
@@ -7762,6 +7767,7 @@ export function createFarmEditor(mount, options = {}) {
   /** Show a shape under the pointer, ready for one click to place it. */
   function startPlacing(body, points, closed, message, extra = null) {
     if (state.placing) cancelPlacing();
+    state.addOptions = '';
     state.placing = { body, points, closed, ...(extra || {}) };
     state.shapeEditing = false;
     engine.setPlacing({ points, closed, category: body.category, color: body.color, seed: body.name });
@@ -12165,6 +12171,20 @@ export function createFarmEditor(mount, options = {}) {
     window.location.href = './';
   }
 
+  /** Start placing an equipment item from the map panel, without a page reload. */
+  function beginEquipmentPlacement(id) {
+    if (!canManageEquipment()) return;
+    const item = (state.equipment || []).find((row) => Number(row.id) === Number(id));
+    if (!item) return;
+    state.addOptions = '';
+    state.equipmentPlacing = { equipmentId: Number(id) };
+    state.selectedEquipmentId = Number(id);
+    renderInspector();
+    syncMap();
+    renderDrawHint();
+    showToast(`Click the map to place ${item.name || 'equipment'}.`);
+  }
+
   async function placeEquipmentAt(latLng) {
     const placing = state.equipmentPlacing;
     if (!placing || !canManageEquipment()) return;
@@ -12179,6 +12199,7 @@ export function createFarmEditor(mount, options = {}) {
       await refreshEquipmentData();
       syncMap();
       renderAll();
+      renderDrawHint();
       showToast(`${existing.name} placed on the map.`);
     } catch (error) {
       state.equipmentPlacing = null;
@@ -19073,17 +19094,31 @@ export function createFarmEditor(mount, options = {}) {
         <button class="fe-btn fe-primary" type="button" data-quick-draw="area">Add Area</button>
         <button class="fe-btn fe-ghost" type="button" data-add-tree>Add Plant/Tree</button>
         <button class="fe-btn fe-ghost" type="button" data-quick-animal>Add animal</button>
+        ${state.permissions.edit ? `<button class="fe-btn fe-ghost" type="button" data-add-garden-preset aria-expanded="${state.addOptions === 'garden'}">Place Garden Bed</button>` : ''}
+        ${canManageEquipment() ? `<button class="fe-btn fe-ghost" type="button" data-add-equipment aria-expanded="${state.addOptions === 'equipment'}">Add Equipment</button>` : ''}
         <button class="fe-btn fe-ghost" type="button" data-action="locate">My location</button>
         <button class="fe-btn fe-ghost" type="button" data-action="offline">Save offline</button>
         <button class="fe-btn fe-ghost" type="button" data-action="summary">Farm summary</button>
         <button class="fe-btn fe-ghost" type="button" data-action="share">Share view</button>
         <button class="fe-btn fe-ghost" type="button" data-action="print">Print map</button>
       </div>
-      ${state.permissions.edit ? `<div class="fe-garden-presets" data-garden-presets>
+      ${state.addOptions === 'garden' && state.permissions.edit ? `<div class="fe-garden-presets" data-garden-presets>
         <label class="fe-field">Garden bed preset
-          <select data-garden-preset>${GARDEN_BED_PRESETS.map((preset, index) => `<option value="${index}">${escapeHtml(preset.label)}</option>`).join('')}</select>
+          <select data-garden-preset>
+            <option value="">Choose a garden bed preset</option>
+            ${GARDEN_BED_PRESETS.map((preset, index) => `<option value="${index}">${escapeHtml(preset.label)}</option>`).join('')}
+          </select>
         </label>
-        <button class="fe-btn fe-ghost" type="button" data-add-garden-preset>Place garden bed</button>
+        <p class="fe-block-hint">Pick a preset, then click the map to place the bed. Press Esc to cancel.</p>
+      </div>` : ''}
+      ${state.addOptions === 'equipment' && canManageEquipment() ? `<div class="fe-garden-presets" data-equipment-options>
+        <label class="fe-field">Equipment
+          <select data-equipment-picker aria-label="Equipment to place on the map">
+            <option value="">Choose equipment</option>
+            ${(state.equipment || []).map((item) => `<option value="${Number(item.id)}">${escapeHtml(item.name || `Equipment ${Number(item.id)}`)}</option>`).join('')}
+          </select>
+        </label>
+        <p class="fe-block-hint">Pick a machine, then click the map to place it. Use the round handle on a selected machine to turn it.</p>
       </div>` : ''}
       <div class="fe-tip"><h3>Pastures, crops and gardens</h3><p>Draw any size. Add a crop or garden type for vegetables, fodder crops and small house beds. Place a tree or shrub for a round canopy that you can resize with its handle.</p></div>
       <div class="fe-tip"><h3>Buildings and roads</h3><p>Draw a polygon, then set its type to Building or Road area. Each one is stored separately.</p></div>
@@ -19137,6 +19172,8 @@ export function createFarmEditor(mount, options = {}) {
     state.newGeometry = null;
     state.newAnimal = false;
     state.selectedSectionId = null;
+    state.selectedEquipmentId = null;
+    state.addOptions = '';
     state.selectedFeatureId = id;
     state.selectedAnimalIds = [];
     state.tool = 'edit';
@@ -19412,6 +19449,7 @@ export function createFarmEditor(mount, options = {}) {
 
   /** Leave draw and shape modes, so a selection action starts clean. */
   function stopDrawModes() {
+    state.addOptions = '';
     state.newGeometry = null;
     state.newAnimal = false;
     state.shapeEditing = false;
@@ -20165,6 +20203,7 @@ export function createFarmEditor(mount, options = {}) {
 
   function openNewAnimal() {
     if (!state.permissions.edit) return;
+    state.addOptions = '';
     state.newGeometry = null;
     state.newAnimal = true;
     state.shapeEditing = false;
@@ -20178,6 +20217,7 @@ export function createFarmEditor(mount, options = {}) {
     if (!state.permissions.edit) return;
     if (tool === state.tool) return;
     if (state.placing) cancelPlacing();
+    state.addOptions = '';
     state.shapeEditing = false;
     engine.cancelRect();
     if (tool === 'edit') {
@@ -26321,13 +26361,19 @@ export function createFarmEditor(mount, options = {}) {
       return;
     }
     if (event.target.closest('[data-add-garden-preset]')) {
-      const select = document.querySelector('[data-garden-preset]');
-      const index = Math.max(0, Math.min(GARDEN_BED_PRESETS.length - 1, Number(select?.value) || 0));
-      startGardenBedPreset(GARDEN_BED_PRESETS[index]);
+      state.addOptions = state.addOptions === 'garden' ? '' : 'garden';
+      renderInspector();
+      el.inspector.querySelector('[data-garden-preset]')?.focus();
       return;
     }
     if (event.target.closest('[data-add-tree]')) {
       startTreePlacement();
+      return;
+    }
+    if (event.target.closest('[data-add-equipment]')) {
+      state.addOptions = 'equipment';
+      renderInspector();
+      openEquipmentDialog();
       return;
     }
     if (event.target.closest('[data-save-shape]')) {
@@ -27423,6 +27469,8 @@ export function createFarmEditor(mount, options = {}) {
     state.newGeometry = null;
     state.newAnimal = false;
     state.selectedFeatureId = null;
+    state.selectedEquipmentId = null;
+    state.addOptions = '';
     state.selectedAnimalIds = [Number(row.dataset.animalRow)];
     state.tool = 'edit';
     renderAll();
@@ -27435,6 +27483,8 @@ export function createFarmEditor(mount, options = {}) {
     state.newGeometry = null;
     state.newAnimal = false;
     state.selectedFeatureId = null;
+    state.selectedEquipmentId = null;
+    state.addOptions = '';
     state.selectedAnimalIds = state.selectedAnimalIds.includes(id)
       ? state.selectedAnimalIds.filter((animalId) => animalId !== id)
       : [...state.selectedAnimalIds, id];
@@ -27455,6 +27505,8 @@ export function createFarmEditor(mount, options = {}) {
     state.newGeometry = null;
     state.newAnimal = false;
     state.selectedFeatureId = null;
+    state.selectedEquipmentId = null;
+    state.addOptions = '';
     state.selectedAnimalIds = [id];
     renderAll();
     const nextRow = el['animal-list'].querySelector(`[data-animal-row="${id}"]`);
@@ -27686,6 +27738,22 @@ export function createFarmEditor(mount, options = {}) {
   });
 
   listen(el.inspector, 'change', (event) => {
+    const gardenPreset = event.target.closest('[data-garden-preset]');
+    if (gardenPreset) {
+      const index = Number(gardenPreset.value);
+      if (gardenPreset.value !== '' && Number.isInteger(index)) {
+        const preset = GARDEN_BED_PRESETS[Math.max(0, Math.min(GARDEN_BED_PRESETS.length - 1, index))];
+        state.addOptions = '';
+        startGardenBedPreset(preset);
+      }
+      return;
+    }
+    const equipmentPicker = event.target.closest('[data-equipment-picker]');
+    if (equipmentPicker) {
+      const id = Number(equipmentPicker.value) || 0;
+      if (id) beginEquipmentPlacement(id);
+      return;
+    }
     const photoSelect = event.target.closest('[data-photo-select]');
     if (photoSelect) {
       updatePhotoSelection(photoSelect.closest('[data-photo-drop]'));

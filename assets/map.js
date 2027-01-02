@@ -650,6 +650,9 @@ export class MapEngine {
     if (('selectedSectionId' in patch && Number(patch.selectedSectionId) !== Number(previous.selectedSectionId)) && !this.drag) {
       this.liveSection = null;
     }
+    if (('selectedEquipmentId' in patch && Number(patch.selectedEquipmentId) !== Number(previous.selectedEquipmentId)) && !this.drag) {
+      this.liveEquipment = null;
+    }
     if (selectionChanged || featuresChanged) this.syncLiveGeometry();
     this.state.selectedVertices = this.state.selectedVertices.filter((index) => this.liveGeometry
       && index >= 0 && index < this.liveGeometry.length);
@@ -3007,6 +3010,32 @@ export class MapEngine {
     return null;
   }
 
+  /** The rotate handle on the side of a selected equipment icon. */
+  equipmentRotateHandle(item) {
+    const box = this.equipmentScreen(item);
+    if (!box) return null;
+    const distance = box.w / 2 + 22;
+    return {
+      x: box.x + Math.cos(box.angle) * distance,
+      y: box.y + Math.sin(box.angle) * distance,
+      box,
+    };
+  }
+
+  /** The rotate handle under a screen point, for the selected equipment. */
+  equipmentRotateAt(x, y, touch = false) {
+    if (!this.state.equipmentEditable) return null;
+    const id = Number(this.state.selectedEquipmentId) || 0;
+    if (!id) return null;
+    const item = (Array.isArray(this.state.equipment) ? this.state.equipment : [])
+      .find((row) => Number(row.id) === id);
+    if (!item) return null;
+    const handle = this.equipmentRotateHandle(item);
+    if (!handle) return null;
+    if (Math.hypot(handle.x - x, handle.y - y) > (touch ? 26 : 16)) return null;
+    return { ...handle, item };
+  }
+
   drawEquipment(ctx) {
     const rows = Array.isArray(this.state.equipment) ? this.state.equipment : [];
     if (!rows.length) return;
@@ -3057,6 +3086,30 @@ export class MapEngine {
         ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
         ctx.fillStyle = '#ffffff';
         ctx.fillText(label, bx + bw / 2, by + bh / 2);
+      }
+      if (selected && this.state.equipmentEditable) {
+        const handle = this.equipmentRotateHandle(source);
+        if (handle) {
+          const edgeX = box.x + Math.cos(box.angle) * (box.w / 2);
+          const edgeY = box.y + Math.sin(box.angle) * (box.h / 2);
+          ctx.strokeStyle = this.palette.accent || '#2563eb';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(edgeX, edgeY);
+          ctx.lineTo(handle.x, handle.y);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(handle.x, handle.y, 7, 0, Math.PI * 2);
+          ctx.fillStyle = this.palette.accent || '#2563eb';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = this.palette.halo || '#ffffff';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(handle.x, handle.y, 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+        }
       }
     }
   }
@@ -4527,6 +4580,25 @@ export class MapEngine {
     }
 
     if (event.button === 0 && !this.state.shapeEditing && this.state.equipmentEditable) {
+      const equipmentRotateHit = this.equipmentRotateAt(x, y, event.pointerType === 'touch');
+      if (equipmentRotateHit) {
+        this.cancelLongPress();
+        const item = equipmentRotateHit.item;
+        this.drag = {
+          type: 'equipment-rotate', equipmentId: Number(item.id),
+          origin: {
+            lat: Number(item.lat), lng: Number(item.lng),
+            rotation_deg: Number(item.rotation_deg) || 0,
+          },
+          startAngle: Math.atan2(y - equipmentRotateHit.box.y, x - equipmentRotateHit.box.x),
+          startX: x, startY: y, moved: false,
+        };
+        this.snapMark = null;
+        this.guide = null;
+        this.canvas.style.cursor = 'grabbing';
+        this.requestDraw();
+        return;
+      }
       const equipmentHit = this.equipmentAtScreen(x, y);
       if (equipmentHit) {
         this.cancelLongPress();
@@ -5074,6 +5146,23 @@ export class MapEngine {
       return;
     }
 
+    if (this.drag.type === 'equipment-rotate') {
+      const drag = this.drag;
+      const box = this.equipmentScreen(drag.origin);
+      if (!box) return;
+      const angle = Math.atan2(y - box.y, x - box.x);
+      let rotation = drag.origin.rotation_deg + ((angle - drag.startAngle) * 180) / Math.PI;
+      rotation = Number((((rotation + 180) % 360 + 360) % 360 - 180).toFixed(1));
+      this.liveEquipment = {
+        id: drag.equipmentId, lat: drag.origin.lat, lng: drag.origin.lng, rotation_deg: rotation,
+      };
+      if (Math.hypot(x - drag.startX, y - drag.startY) > 1) drag.moved = true;
+      this.snapMark = null;
+      this.guide = null;
+      this.requestDraw();
+      return;
+    }
+
     if (this.drag.type === 'section-move') {
       const drag = this.drag;
       const target = this.latLngAt(x, y);
@@ -5289,7 +5378,7 @@ export class MapEngine {
       return;
     }
 
-    if (drag.type === 'equipment-move') {
+    if (drag.type === 'equipment-move' || drag.type === 'equipment-rotate') {
       const live = this.liveEquipment && Number(this.liveEquipment.id) === Number(drag.equipmentId)
         ? { ...this.liveEquipment } : null;
       this.liveEquipment = null;
@@ -5298,7 +5387,10 @@ export class MapEngine {
       this.updateCursor();
       this.requestDraw();
       if (drag.moved && live) {
-        this.cb.onEquipmentGeometry?.(drag.equipmentId, { lat: live.lat, lng: live.lng }, 'move');
+        const geometry = drag.type === 'equipment-rotate'
+          ? { rotation_deg: live.rotation_deg }
+          : { lat: live.lat, lng: live.lng };
+        this.cb.onEquipmentGeometry?.(drag.equipmentId, geometry, drag.type === 'equipment-rotate' ? 'rotate' : 'move');
       }
       this.refreshHoverAt(x, y);
       return;
