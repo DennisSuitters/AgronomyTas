@@ -11768,7 +11768,7 @@ export function createFarmEditor(mount, options = {}) {
           <div class="fe-form-row">
             <label class="fe-field">Width (m) <input name="width_m" type="number" min="0.5" max="500" step="0.1" inputmode="decimal" value="${fieldValue('width_m', 6)}"></label>
             <label class="fe-field">Height (m) <input name="height_m" type="number" min="0.5" max="500" step="0.1" inputmode="decimal" value="${fieldValue('height_m', 3)}"></label>
-            <label class="fe-field">Rotation (deg) <input name="rotation_deg" type="number" min="-180" max="180" step="1" inputmode="decimal" value="${fieldValue('rotation_deg', 0)}"></label>
+            <label class="fe-field">Rotation (deg) <input name="rotation_deg" type="number" min="-180" max="180" step="any" inputmode="decimal" value="${fieldValue('rotation_deg', 0)}"></label>
             <label class="fe-field">Latitude <input name="lat" type="number" step="any" inputmode="decimal" placeholder="Optional" value="${fieldValue('lat')}"></label>
             <label class="fe-field">Longitude <input name="lng" type="number" step="any" inputmode="decimal" placeholder="Optional" value="${fieldValue('lng')}"></label>
           </div>

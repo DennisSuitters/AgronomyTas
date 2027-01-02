@@ -311,15 +311,18 @@ function mapProbe(mapState) {
         && editForm.querySelector('[name="rotation_deg"]').value === '30' && editForm.querySelector('[name="model"]').value === 'BR6090',
       JSON.stringify({ w: editForm.querySelector('[name="width_m"]').value, r: editForm.querySelector('[name="rotation_deg"]').value }));
     editForm.querySelector('[name="width_m"]').value = '10';
-    editForm.querySelector('[name="rotation_deg"]').value = '-45';
+    editForm.querySelector('[name="rotation_deg"]').value = '-45.5';
+    check('equipment form accepts decimal rotation values',
+      editForm.querySelector('[name="rotation_deg"]').checkValidity(),
+      editForm.querySelector('[name="rotation_deg"]').validationMessage);
     editForm.querySelector('[name="next_service_on"]').value = '2026-12-01';
     editForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     const equipmentPatch = await until(() => calls.find((call) => call.resource === 'equipment' && call.method === 'PATCH'), 'equipment patch');
     check('editing equipment changes size, rotation and next service date',
-      Number(equipmentPatch.body.width_m) === 10 && Number(equipmentPatch.body.rotation_deg) === -45
+      Number(equipmentPatch.body.width_m) === 10 && Number(equipmentPatch.body.rotation_deg) === -45.5
         && equipmentPatch.body.next_service_on === '2026-12-01' && Number(equipmentPatch.params.id) === newId,
       JSON.stringify(equipmentPatch.body));
-    await until(() => /10 × 4 m · rotation -45°/.test(document.querySelector(`[data-equipment-row="${newId}"]`)?.textContent || ''), 'updated size and rotation');
+    await until(() => /10 × 4 m · rotation -45\.5°/.test(document.querySelector(`[data-equipment-row="${newId}"]`)?.textContent || ''), 'updated size and rotation');
 
     await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="equipment-dialog"]'), 'edit dialog closed');
     click(document.querySelector(`[data-equipment-row="${newId}"] [data-open-equipment-service="${newId}"]`));
