@@ -6105,6 +6105,11 @@ dialog.aurorabox[data-fe-modal="plant-card-settings-dialog"] .ab-panel.fe-ab-pan
 .fe-equipment-details > summary { cursor: pointer; font-weight: 600; padding: 0.25rem 0; }
 .fe-equipment-history { margin: 0.35rem 0 0; padding-left: 1.1rem; font-size: 0.86rem; }
 .fe-equipment-history li { margin-bottom: 0.25rem; }
+.fe-equipment-quick-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0 12px; }
+.fe-equipment-quick-actions .fe-quick-status { margin: 0; min-width: 170px; }
+.fe-equipment-filters { display: grid; gap: 8px; margin: 10px 0; padding-top: 10px; border-top: 1px solid var(--fe-line, #d1d5db); }
+.fe-equipment-filters .fe-field { margin: 0; }
+.fe-equipment-filters .fe-block-head { margin: 0; }
 
 /* Sensor reading history chart */
 .fe-sensor-chart { margin: 12px 0; }

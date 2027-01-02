@@ -74,13 +74,18 @@ const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-
 /* ----------------------------- equipment icons ---------------------------- */
 
 const EQUIPMENT_COLORS = {
-  tractor: '#2f8f46', implement: '#7a6a55', irrigator: '#2a7f9e', harvester: '#d98a1f',
-  sprayer: '#2a7f9e', vehicle: '#64748b', atv: '#b45309', trailer: '#8b5a2b',
-  seeder: '#7b9153', baler: '#ca8a04', mower: '#16a34a', other: '#475569',
+  tractor: '#2f8f46', implement: '#8a765d', irrigator: '#2a7f9e', harvester: '#d98a1f',
+  sprayer: '#2a7f9e', vehicle: '#64748b', atv: '#b45309', trailer: '#9a6b3f',
+  seeder: '#b08a4f', baler: '#ca8a04', mower: '#16a34a', other: '#475569',
   loader: '#475569', telehandler: '#52606d', skid_steer: '#64748b', forklift: '#b7791f',
   excavator: '#c2410c', dozer: '#ca8a04', grader: '#a16207',
   backhoe: '#c2410c', backhoe_attachment: '#b45309',
-  slasher: '#3f8f4f', mulcher: '#15803d',
+  slasher: '#3f8f4f', mulcher: '#15803d', plough: '#7c6f5a', cultivator: '#8b7b63',
+  harrow: '#7f8c5a', rotary_hoe: '#6b8e23', ripper: '#6d5a44', roller: '#64748b',
+  spreader: '#0f766e', post_hole_digger: '#78644a', post_driver: '#6b5b45',
+  carry_all: '#8b5a2b', bale_wrapper: '#a16207', hay_rake: '#84a748',
+  feed_mixer: '#9a6b3f', water_cart: '#2a7f9e', mobile_yards: '#64748b', auger: '#8a765d',
+  chipper: '#15803d', log_splitter: '#166534', stump_grinder: '#4d7c0f',
   lucas_mill: '#8a6d3b', bandsaw_mill: '#7c5c3a', sawmill: '#6f4f2f',
 };
 
@@ -193,7 +198,7 @@ function drawEquipmentIcon(ctx, type, w, h, color) {
     return;
   }
   if (type === 'trailer') {
-    body(x + w * 0.08, y + h * 0.18, w * 0.76, h * 0.64, h * 0.06, '#9a6b3f');
+    body(x + w * 0.08, y + h * 0.18, w * 0.76, h * 0.64, h * 0.06, color);
     ctx.strokeStyle = 'rgba(17,24,39,.55)'; ctx.lineWidth = 1;
     for (let i = 1; i < 5; i += 1) { const bx = x + w * (0.08 + i * 0.152); ctx.beginPath(); ctx.moveTo(bx, y + h * 0.2); ctx.lineTo(bx, y + h * 0.8); ctx.stroke(); }
     equipmentWheel(ctx, x + w * 0.3, y + h * 0.16, w * 0.2, h * 0.16);
@@ -227,7 +232,7 @@ function drawEquipmentIcon(ctx, type, w, h, color) {
     return;
   }
   if (type === 'seeder') {
-    body(x + w * 0.14, y + h * 0.2, w * 0.72, h * 0.6, h * 0.05, '#b08a4f');
+    body(x + w * 0.14, y + h * 0.2, w * 0.72, h * 0.6, h * 0.05, color);
     ctx.fillStyle = '#6b4f2a';
     for (let i = 0; i < 5; i += 1) { roundRect(ctx, x + w * (0.2 + i * 0.13), y + h * 0.28, w * 0.08, h * 0.44, 2); ctx.fill(); }
     equipmentWheel(ctx, x + w * 0.2, y + h * 0.14, w * 0.16, h * 0.16);
@@ -239,7 +244,7 @@ function drawEquipmentIcon(ctx, type, w, h, color) {
     return;
   }
   if (type === 'baler') {
-    body(x + w * 0.08, y + h * 0.26, w * 0.62, h * 0.48, h * 0.08, '#ca8a04');
+    body(x + w * 0.08, y + h * 0.26, w * 0.62, h * 0.48, h * 0.08, color);
     ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(x + w * 0.38, y + h * 0.5, Math.min(w, h) * 0.2, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#92400e'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x + w * 0.38, y + h * 0.5, Math.min(w, h) * 0.11, 0, Math.PI * 2); ctx.stroke();
     body(x + w * 0.66, y + h * 0.22, w * 0.26, h * 0.56, h * 0.06, '#eab308');
@@ -263,7 +268,7 @@ function drawEquipmentIcon(ctx, type, w, h, color) {
   if (type === 'implement') {
     ctx.strokeStyle = '#334155'; ctx.lineWidth = Math.max(2, h * 0.08);
     ctx.beginPath(); ctx.moveTo(x + w * 0.98, y + h * 0.5); ctx.lineTo(x + w * 0.7, y + h * 0.5); ctx.lineTo(x + w * 0.58, y + h * 0.26); ctx.moveTo(x + w * 0.7, y + h * 0.5); ctx.lineTo(x + w * 0.58, y + h * 0.74); ctx.stroke();
-    body(x + w * 0.06, y + h * 0.14, w * 0.62, h * 0.72, h * 0.05, '#8a765d');
+    body(x + w * 0.06, y + h * 0.14, w * 0.62, h * 0.72, h * 0.05, color);
     ctx.strokeStyle = '#3f3f46'; ctx.lineWidth = Math.max(1.5, h * 0.04);
     for (let i = 0; i < 4; i += 1) { const px = x + w * (0.16 + i * 0.14); ctx.beginPath(); ctx.arc(px, y + h * 0.5, Math.min(w, h) * 0.14, 0, Math.PI * 2); ctx.stroke(); }
     equipmentWheel(ctx, x + w * 0.26, y - h * 0.0, w * 0.2, h * 0.16);
@@ -3092,8 +3097,9 @@ export class MapEngine {
     return { x: p.x, y: p.y, w, h, angle: ((Number(item.rotation_deg) || 0) * Math.PI) / 180 };
   }
 
-  /** The equipment icon under a screen point. */
-  equipmentAtScreen(x, y) {
+  /** The equipment icon under a screen point. Touch screens get a larger hit area. */
+  equipmentAtScreen(x, y, touch = false) {
+    const padding = touch ? 18 : 5;
     const rows = Array.isArray(this.state.equipment) ? this.state.equipment : [];
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const item = rows[index];
@@ -3105,7 +3111,7 @@ export class MapEngine {
       const sin = Math.sin(-box.angle);
       const lx = dx * cos - dy * sin;
       const ly = dx * sin + dy * cos;
-      if (Math.abs(lx) <= box.w / 2 + 5 && Math.abs(ly) <= box.h / 2 + 5) return item;
+      if (Math.abs(lx) <= box.w / 2 + padding && Math.abs(ly) <= box.h / 2 + padding) return item;
     }
     return null;
   }
@@ -3132,7 +3138,7 @@ export class MapEngine {
     if (!item) return null;
     const handle = this.equipmentRotateHandle(item);
     if (!handle) return null;
-    if (Math.hypot(handle.x - x, handle.y - y) > (touch ? 26 : 16)) return null;
+    if (Math.hypot(handle.x - x, handle.y - y) > (touch ? 34 : 18)) return null;
     return { ...handle, item };
   }
 
@@ -4699,7 +4705,7 @@ export class MapEngine {
         this.requestDraw();
         return;
       }
-      const equipmentHit = this.equipmentAtScreen(x, y);
+      const equipmentHit = this.equipmentAtScreen(x, y, event.pointerType === 'touch');
       if (equipmentHit) {
         this.cancelLongPress();
         if (Number(this.state.selectedEquipmentId) !== Number(equipmentHit.id)) {
@@ -5718,6 +5724,39 @@ export class MapEngine {
       return;
     }
     if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const selectedEquipment = this.state.equipmentEditable && this.state.selectedEquipmentId
+      ? (Array.isArray(this.state.equipment) ? this.state.equipment : [])
+        .find((item) => Number(item.id) === Number(this.state.selectedEquipmentId))
+      : null;
+    const equipmentKey = selectedEquipment && !this.state.shapeEditing;
+    if (equipmentKey && event.key.startsWith('Arrow')) {
+      const metres = event.shiftKey ? 0.1 : 1;
+      const dx = event.key === 'ArrowLeft' ? -metres : event.key === 'ArrowRight' ? metres : 0;
+      const dy = event.key === 'ArrowUp' ? metres : event.key === 'ArrowDown' ? -metres : 0;
+      if (dx || dy) {
+        const mpp = Math.max(this.metresPerPixel(), 0.01);
+        const [dLat, dLng] = this.latLngDelta(dx / mpp, -dy / mpp);
+        this.cb.onEquipmentGeometry?.(selectedEquipment.id, {
+          lat: Number((Number(selectedEquipment.lat) + dLat).toFixed(7)),
+          lng: Number((Number(selectedEquipment.lng) + dLng).toFixed(7)),
+        }, 'nudge');
+      }
+      event.preventDefault();
+      return;
+    }
+    if (equipmentKey && ['q', 'Q', 'e', 'E'].includes(event.key)) {
+      const delta = event.key.toLowerCase() === 'q' ? -5 : 5;
+      let rotation = (Number(selectedEquipment.rotation_deg) || 0) + delta;
+      rotation = ((rotation + 180) % 360 + 360) % 360 - 180;
+      this.cb.onEquipmentGeometry?.(selectedEquipment.id, { rotation_deg: Math.round(rotation * 10) / 10 }, 'rotate');
+      event.preventDefault();
+      return;
+    }
+    if (equipmentKey && (event.key === 'Delete' || event.key === 'Backspace')) {
+      this.cb.onDeleteEquipment?.(selectedEquipment.id);
+      event.preventDefault();
+      return;
+    }
     const step = 80;
     // With a selection the arrow keys walk the items; with none they pan the map.
     const hasSelection = (this.state.selectedFeatureIds || []).length > 0

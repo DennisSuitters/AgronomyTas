@@ -619,25 +619,37 @@ export function createFarmEditor(mount, options = {}) {
     ['general', 'General'], ['soil', 'Soil'], ['weather', 'Weather'], ['water', 'Water'],
     ['fuel', 'Fuel'], ['equipment', 'Equipment'], ['tank', 'Tank'], ['other', 'Other'],
   ];
-  const EQUIPMENT_TYPE_OPTIONS = [
-    ['tractor', 'Tractor'], ['implement', 'Implement'], ['loader', 'Front-end loader'],
-    ['telehandler', 'Telehandler'], ['skid_steer', 'Skid steer'], ['forklift', 'Forklift'],
-    ['excavator', 'Excavator'], ['dozer', 'Dozer'], ['grader', 'Grader'],
-    ['backhoe', 'Backhoe'], ['backhoe_attachment', 'Tractor backhoe attachment'],
-    ['vehicle', 'Vehicle / ute'], ['atv', 'ATV / quad'], ['trailer', 'Trailer'],
-    ['slasher', 'Slasher'], ['mower', 'Mower'], ['mulcher', 'Mulcher / flail mower'],
-    ['plough', 'Plough'], ['cultivator', 'Cultivator'], ['harrow', 'Disc harrow'],
-    ['rotary_hoe', 'Rotary hoe / tiller'], ['ripper', 'Ripper / subsoiler'], ['roller', 'Roller'],
-    ['seeder', 'Seeder / planter'], ['spreader', 'Spreader'],
-    ['post_hole_digger', 'Post hole digger / auger'], ['post_driver', 'Post driver'],
-    ['carry_all', 'Carry-all / tray'], ['irrigator', 'Irrigator'], ['sprayer', 'Sprayer'],
-    ['harvester', 'Harvester'], ['baler', 'Baler'], ['bale_wrapper', 'Bale wrapper'],
-    ['hay_rake', 'Hay rake / tedder'], ['feed_mixer', 'Feed mixer'], ['water_cart', 'Water cart'],
-    ['mobile_yards', 'Mobile stock yards'], ['auger', 'Grain auger'],
-    ['chipper', 'Wood chipper'], ['log_splitter', 'Log splitter'], ['stump_grinder', 'Stump grinder'],
-    ['lucas_mill', 'Lucas mill'], ['bandsaw_mill', 'Bandsaw mill'], ['sawmill', 'Traditional saw mill'],
-    ['other', 'Other'],
+  const EQUIPMENT_TYPE_GROUPS = [
+    ['Tractors and vehicles', [
+      ['tractor', 'Tractor'], ['vehicle', 'Vehicle / ute'], ['atv', 'ATV / quad'], ['trailer', 'Trailer'],
+    ]],
+    ['Earthmoving and lifting', [
+      ['loader', 'Front-end loader'], ['telehandler', 'Telehandler'], ['skid_steer', 'Skid steer'],
+      ['forklift', 'Forklift'], ['excavator', 'Excavator'], ['dozer', 'Dozer'], ['grader', 'Grader'],
+      ['backhoe', 'Backhoe'], ['backhoe_attachment', 'Tractor backhoe attachment'],
+    ]],
+    ['Mowing and cultivation', [
+      ['slasher', 'Slasher'], ['mower', 'Mower'], ['mulcher', 'Mulcher / flail mower'],
+      ['plough', 'Plough'], ['cultivator', 'Cultivator'], ['harrow', 'Disc harrow'],
+      ['rotary_hoe', 'Rotary hoe / tiller'], ['ripper', 'Ripper / subsoiler'], ['roller', 'Roller'],
+    ]],
+    ['Planting and spreading', [['seeder', 'Seeder / planter'], ['spreader', 'Spreader']]],
+    ['Water and spraying', [['irrigator', 'Irrigator'], ['sprayer', 'Sprayer']]],
+    ['Harvest and hay', [
+      ['harvester', 'Harvester'], ['baler', 'Baler'], ['bale_wrapper', 'Bale wrapper'], ['hay_rake', 'Hay rake / tedder'],
+    ]],
+    ['Livestock and hauling', [
+      ['feed_mixer', 'Feed mixer'], ['water_cart', 'Water cart'], ['mobile_yards', 'Mobile stock yards'],
+      ['carry_all', 'Carry-all / tray'], ['auger', 'Grain auger'],
+    ]],
+    ['Fencing and property', [
+      ['post_hole_digger', 'Post hole digger / auger'], ['post_driver', 'Post driver'],
+      ['chipper', 'Wood chipper'], ['log_splitter', 'Log splitter'], ['stump_grinder', 'Stump grinder'],
+    ]],
+    ['Sawmills', [['lucas_mill', 'Lucas mill'], ['bandsaw_mill', 'Bandsaw mill'], ['sawmill', 'Traditional saw mill']]],
+    ['Other', [['implement', 'Implement'], ['other', 'Other']]],
   ];
+  const EQUIPMENT_TYPE_OPTIONS = EQUIPMENT_TYPE_GROUPS.flatMap(([, options]) => options);
   const EQUIPMENT_STATUS_OPTIONS = [
     ['active', 'Active'], ['maintenance', 'In maintenance'], ['out_of_service', 'Out of service'],
     ['sold', 'Sold'], ['retired', 'Retired'],
@@ -911,6 +923,9 @@ export function createFarmEditor(mount, options = {}) {
     sensorAlerts: [],
     selectedEquipmentId: null,
     equipmentPlacing: null,
+    equipmentPickerSearch: '',
+    equipmentFilterType: 'all',
+    equipmentFilterStatus: 'all',
     addOptions: '',
     chemicalEditId: 0,
     feedEditId: 0,
@@ -998,6 +1013,7 @@ export function createFarmEditor(mount, options = {}) {
     searchPhotos: [],
     photosLibrary: { items: [], loading: false, error: '', query: '', type: '', item: '', selected: [] },
   };
+  let equipmentPanelDirty = false;
 
   // The list is the only stored selection. Reading selectedFeatureId gives the id
   // when exactly one feature is selected. Writing it selects that one feature and
@@ -1174,7 +1190,7 @@ export function createFarmEditor(mount, options = {}) {
         <section class="fe-map-pane" id="fe-map-pane" aria-label="Farm map">
           <button type="button" class="fe-panel-handle fe-panel-handle-left" data-action="toggle-left-panel" aria-controls="fe-left-panel" aria-expanded="true" aria-keyshortcuts="[" aria-label="Hide the areas and livestock list" data-tooltip="right"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
           <button type="button" class="fe-panel-handle fe-panel-handle-right" data-action="toggle-right-panel" aria-controls="fe-right-panel" aria-expanded="true" aria-keyshortcuts="]" aria-label="Hide the details panel" data-tooltip="left"><span class="fe-handle-chevron" aria-hidden="true"></span></button>
-          <div class="fe-canvas-wrap"><canvas data-el="canvas" tabindex="0" role="application" aria-label="Farm map. Arrow keys move the map, plus and minus zoom, and 0 fits the farm. N and Shift+N step through the nearest items. Press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin. Hold Shift and drag a box to select several items, hold Ctrl or Cmd and click an area to add or remove it, then drag a selected area to move the group. Press L to change the map labels. In the area tool, press P to add a point at the map centre and Enter to finish. In gate placing, Enter places the gate at the map centre."></canvas></div>
+          <div class="fe-canvas-wrap"><canvas data-el="canvas" tabindex="0" role="application" aria-label="Farm map. Arrow keys move the map, plus and minus zoom, and 0 fits the farm. With a machine selected, arrow keys move it, Q or E turn it, and Delete removes it. N and Shift+N step through the nearest items. Press A to add the nearest item, Shift+A for every item in view, or Ctrl+A for the whole farm. Press Delete to move the selection to the bin. Hold Shift and drag a box to select several items, hold Ctrl or Cmd and click an area to add or remove it, then drag a selected area to move the group. Press L to change the map labels. In the area tool, press P to add a point at the map centre and Enter to finish. In gate placing, Enter places the gate at the map centre."></canvas></div>
           <div class="fe-readonly-banner" data-el="readonly-banner" hidden><strong>Read-only view</strong><span>You can look at the map and print it. Changes are off.</span><button type="button" class="fe-btn fe-small fe-ghost" data-action="print">Print map</button></div>
           <div class="fe-readonly-banner fe-worker-banner" data-el="worker-banner" hidden><strong>Worker access</strong><span>You can add records, weights, photos and reminders. Changes to areas, settings and exports are off.</span></div>
 
@@ -1976,6 +1992,11 @@ export function createFarmEditor(mount, options = {}) {
     if (panelDrag && event.pointerId === panelDrag.pointerId) endPanelDrag(event);
   }, { capture: true });
   listen(window, 'resize', syncPanelLayout);
+  listen(window, 'beforeunload', (event) => {
+    if (!equipmentPanelDirty) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
   listen(root, 'keydown', (event) => {
     const handle = event.target.closest?.('.fe-panel-handle');
     if (!handle || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -5753,6 +5774,10 @@ export function createFarmEditor(mount, options = {}) {
       await undoGates(record);
     } else if (record.kind === 'recreate') {
       await undoRecreate(record);
+    } else if (record.kind === 'equipment-geometry') {
+      await undoEquipmentGeometry(record, redo);
+    } else if (record.kind === 'equipment-delete') {
+      await undoEquipmentDelete(record);
     } else {
       await restoreDeletedItems(record.items);
     }
@@ -6271,7 +6296,7 @@ export function createFarmEditor(mount, options = {}) {
     engine.setState({
       features: pestIds ? state.features.filter((feature) => pestIds.has(Number(feature.id))) : state.features,
       areaSections: state.areaSections || [],
-      equipment: state.equipment || [],
+      equipment: equipmentForMap(),
       sensors: state.sensors || [],
       selectedEquipmentId: state.selectedEquipmentId,
       equipmentEditable: canManageEquipment(),
@@ -6452,6 +6477,7 @@ export function createFarmEditor(mount, options = {}) {
       },
       onSelectFeature(id) {
         if (id === null && state.newGeometry) return;
+        if (state.selectedEquipmentId !== null && !confirmLeaveEquipmentPanel()) return;
         cancelGatePlacing();
         state.gatePlacing = null;
         state.newGeometry = null;
@@ -6491,6 +6517,7 @@ export function createFarmEditor(mount, options = {}) {
         el.inspector?.querySelector(`[data-edit-form="record"][data-id="${Number(issue.id)}"]`)?.scrollIntoView({ block: 'nearest' });
       },
       onSelectAnimal(id, additive) {
+        if (state.selectedEquipmentId !== null && !confirmLeaveEquipmentPanel()) return;
         state.newGeometry = null;
         state.newAnimal = false;
         state.shapeEditing = false;
@@ -6575,6 +6602,7 @@ export function createFarmEditor(mount, options = {}) {
       },
       onSelectEquipment(id) {
         const equipmentId = Number(id) || null;
+        if (equipmentId !== Number(state.selectedEquipmentId || 0) && !confirmLeaveEquipmentPanel()) return;
         if (equipmentId) {
           state.newGeometry = null;
           state.newAnimal = false;
@@ -6589,9 +6617,12 @@ export function createFarmEditor(mount, options = {}) {
         renderInspector();
         syncMap();
       },
-      onEquipmentGeometry(id, geometry) {
+      onEquipmentGeometry(id, geometry, source) {
         if (!canManageEquipment()) return;
-        void updateEquipmentGeometry(Number(id), geometry);
+        void updateEquipmentGeometry(Number(id), geometry, source || 'move');
+      },
+      onDeleteEquipment(id) {
+        void deleteEquipment(Number(id));
       },
       onSectionGeometry(id, geometry, source) {
         if (!state.permissions.edit || state.readOnly) return;
@@ -11217,6 +11248,7 @@ export function createFarmEditor(mount, options = {}) {
 
   /** Options for the map equipment picker. Duplicate names show their id. */
   function equipmentPickerOptionsHtml() {
+    const query = String(state.equipmentPickerSearch || '').trim().toLowerCase();
     const rows = (state.equipment || []).slice().sort((a, b) =>
       String(a.name || '').localeCompare(String(b.name || '')) || Number(a.id) - Number(b.id));
     const counts = new Map();
@@ -11224,13 +11256,82 @@ export function createFarmEditor(mount, options = {}) {
       const key = String(row.name || '').trim().toLowerCase();
       counts.set(key, (counts.get(key) || 0) + 1);
     }
-    return rows.map((item) => {
+    const visible = rows.filter((item) => !query || [
+      item.name, item.id, equipmentTypeLabel(item.equipment_type), item.brand, item.registration,
+    ].some((value) => String(value ?? '').toLowerCase().includes(query)));
+    if (!visible.length) return '<option value="__none" disabled>No equipment matches this search</option>';
+    return visible.map((item) => {
       const id = Number(item.id);
       const name = item.name || `Equipment ${id}`;
       const duplicate = (counts.get(String(item.name || '').trim().toLowerCase()) || 0) > 1;
       const label = `${name}${duplicate ? ` #${id}` : ''} · ${equipmentTypeLabel(item.equipment_type)}`;
       return `<option value="${id}">${escapeHtml(label)}</option>`;
     }).join('');
+  }
+
+  function equipmentPickerOptionsMarkup() {
+    return `<option value="__choose" selected>Choose equipment or a new box</option>
+            <option value="">New equipment (empty box)</option>
+            ${equipmentPickerOptionsHtml()}`;
+  }
+
+  /** Options for the equipment type dropdown, grouped by farm job. */
+  function equipmentTypeOptionsHtml(selected) {
+    const value = selected === undefined ? 'tractor' : String(selected || '');
+    const groups = EQUIPMENT_TYPE_GROUPS.map(([label, options]) =>
+      `<optgroup label="${escapeHtml(label)}">${equipmentOptionList(options, value)}</optgroup>`).join('');
+    const known = EQUIPMENT_TYPE_OPTIONS.some(([key]) => key === value);
+    return !value || known ? groups : `${groups}<option value="${escapeHtml(value)}" selected>${escapeHtml(value)}</option>`;
+  }
+
+  /** Apply the map equipment filters and clear a machine that the filter hides. */
+  function applyEquipmentMapFilter(previous) {
+    const visible = new Set(equipmentForMap().map((row) => Number(row.id)));
+    if (state.selectedEquipmentId !== null && !visible.has(Number(state.selectedEquipmentId))) {
+      if (!confirmLeaveEquipmentPanel()) {
+        state.equipmentFilterType = previous.type;
+        state.equipmentFilterStatus = previous.status;
+        syncEquipmentFilterUi();
+        return;
+      }
+      state.selectedEquipmentId = null;
+      renderInspector();
+    }
+    syncEquipmentFilterUi();
+    syncMap();
+  }
+
+  /** Machines on the map after the map equipment filters. */
+  function equipmentForMap() {
+    const rows = Array.isArray(state.equipment) ? state.equipment : [];
+    return rows.filter((row) =>
+      (state.equipmentFilterType === 'all' || row.equipment_type === state.equipmentFilterType)
+      && (state.equipmentFilterStatus === 'all' || (row.status || 'active') === state.equipmentFilterStatus));
+  }
+
+  function equipmentFilterCountText() {
+    const total = (state.equipment || []).length;
+    const shown = equipmentForMap().length;
+    return `${shown} of ${total} ${total === 1 ? 'machine' : 'machines'} shown`;
+  }
+
+  function syncEquipmentFilterUi() {
+    const panel = el['layers-panel'];
+    if (!panel) return;
+    const typeSelect = panel.querySelector('[data-equipment-filter-type]');
+    if (typeSelect) typeSelect.value = state.equipmentFilterType;
+    const statusSelect = panel.querySelector('[data-equipment-filter-status]');
+    if (statusSelect) statusSelect.value = state.equipmentFilterStatus;
+    const count = panel.querySelector('[data-equipment-filter-count]');
+    if (count) count.textContent = equipmentFilterCountText();
+  }
+
+  /** Warn before a map panel edit is replaced or closed. */
+  function confirmLeaveEquipmentPanel() {
+    if (!equipmentPanelDirty) return true;
+    if (!window.confirm('Discard unsaved equipment changes?')) return false;
+    equipmentPanelDirty = false;
+    return true;
   }
 
   function sensorValueText(value) {
@@ -11735,7 +11836,7 @@ export function createFarmEditor(mount, options = {}) {
     return `<input type="hidden" name="id" value="${item?.id ? Number(item.id) : ''}">
           <div class="fe-form-row">
             <label class="fe-field">Name <input name="name" maxlength="120" required placeholder="e.g. Green tractor" value="${fieldValue('name')}"></label>
-            <label class="fe-field">Type <select name="equipment_type">${equipmentOptionList(EQUIPMENT_TYPE_OPTIONS, item?.equipment_type || 'tractor')}</select></label>
+            <label class="fe-field">Type <select name="equipment_type">${equipmentTypeOptionsHtml(item?.equipment_type || 'tractor')}</select></label>
             <label class="fe-field">Brand <input name="brand" maxlength="80" placeholder="e.g. John Deere" value="${fieldValue('brand')}"></label>
             <label class="fe-field">Model number <input name="model" maxlength="80" placeholder="e.g. 6120M" value="${fieldValue('model')}"></label>
           </div>
@@ -11791,7 +11892,12 @@ export function createFarmEditor(mount, options = {}) {
     return `<div class="fe-inspector fe-equipment-inspector">
       <span class="fe-eyebrow">Equipment</span>
       <h2>${escapeHtml(item.name || 'Equipment')}</h2>
-      <p class="fe-block-hint">${placed ? 'Drag the icon on the map to move it. Use the round handle to turn it.' : 'Use Place on map to put this machine on the map.'}</p>
+      <p class="fe-block-hint">${placed ? 'Drag the icon on the map to move it. Use the round handle to turn it. Arrow keys move it and Q or E turn it.' : 'Use Place on map to put this machine on the map.'}</p>
+      ${canEdit ? `<div class="fe-equipment-quick-actions">
+        <button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-meter="${id}">Log meter</button>
+        <button type="button" class="fe-btn fe-small fe-ghost" data-open-equipment-service="${id}">Add service</button>
+        <label class="fe-field fe-quick-status">Quick status <select data-equipment-quick-status="${id}" aria-label="Quick status for ${escapeHtml(item.name || 'equipment')}">${equipmentOptionList(EQUIPMENT_STATUS_OPTIONS, item.status || 'active')}</select></label>
+      </div>` : ''}
       <form class="fe-mini-form fe-equipment-panel-form" data-form="equipment">
         ${equipmentFieldsHtml(item)}
         <p class="fe-form-error" role="alert" hidden></p>
@@ -12172,6 +12278,7 @@ export function createFarmEditor(mount, options = {}) {
       }
       showToast('Equipment added.');
     }
+    equipmentPanelDirty = false;
     await refreshEquipmentData();
     const inDialog = Boolean(form.closest('dialog'));
     if (inDialog) closeModal('equipment-dialog');
@@ -12182,9 +12289,35 @@ export function createFarmEditor(mount, options = {}) {
     saveDataCache();
   }
 
+  /** Change just the status from the map panel quick action. */
+  async function updateEquipmentQuickStatus(id, status) {
+    if (!canManageEquipment()) return;
+    const existing = (state.equipment || []).find((row) => Number(row.id) === Number(id));
+    if (!existing || !EQUIPMENT_STATUS_OPTIONS.some(([key]) => key === status)) return;
+    try {
+      const updated = await request('equipment', { method: 'PATCH', id, body: { status, base_version: Number(existing.version || 0) } });
+      state.equipment = (state.equipment || []).map((row) => Number(row.id) === Number(id) ? (updated || { ...row, status }) : row);
+      syncMap();
+      renderInspector();
+      renderLayersExtras();
+      saveDataCache();
+      showToast(`Status changed to ${equipmentStatusLabel(status)}.`);
+    } catch (error) {
+      showToast(error.message, 'error');
+      renderInspector();
+    }
+  }
+
   async function deleteEquipment(id) {
     if (!state.permissions.delete || state.readOnly) return;
     try {
+      const item = (state.equipment || []).find((row) => Number(row.id) === Number(id));
+      const record = item ? {
+        kind: 'equipment-delete', id: Number(id),
+        item: JSON.parse(JSON.stringify(item)),
+        services: JSON.parse(JSON.stringify((state.equipmentService || []).filter((row) => Number(row.equipment_id) === Number(id)))),
+        history: JSON.parse(JSON.stringify((state.equipmentHistory || []).filter((row) => Number(row.equipment_id) === Number(id)))),
+      } : null;
       await request('equipment', { method: 'DELETE', id });
       state.equipment = (state.equipment || []).filter((row) => Number(row.id) !== Number(id));
       state.equipmentService = (state.equipmentService || []).filter((row) => Number(row.equipment_id) !== Number(id));
@@ -12192,12 +12325,14 @@ export function createFarmEditor(mount, options = {}) {
       state.fuelRecords = (state.fuelRecords || []).filter((row) => Number(row.equipment_id) !== Number(id));
       if (Number(state.selectedEquipmentId) === Number(id)) state.selectedEquipmentId = null;
       if (Number(state.equipmentPlacing?.equipmentId) === Number(id)) state.equipmentPlacing = null;
+      equipmentPanelDirty = false;
+      if (record) addUndo(record);
       syncMap();
       renderInspector();
       renderLayersExtras();
       renderDrawHint();
       saveDataCache();
-      showToast('Equipment removed.');
+      showToast('Equipment removed.', 'ok', null, record ? { label: 'Undo', onClick: () => { void undoLast(); } } : null);
     } catch (error) { showToast(error.message, 'error'); }
   }
 
@@ -12243,6 +12378,10 @@ export function createFarmEditor(mount, options = {}) {
     state.addOptions = '';
     state.equipmentPlacing = { equipmentId };
     state.selectedEquipmentId = null;
+    equipmentPanelDirty = false;
+    state.equipmentFilterType = 'all';
+    state.equipmentFilterStatus = 'all';
+    syncEquipmentFilterUi();
     state.selectedFeatureId = null;
     state.selectedAnimalIds = [];
     state.selectedSectionId = null;
@@ -12323,14 +12462,29 @@ export function createFarmEditor(mount, options = {}) {
     }
   }
 
-  async function updateEquipmentGeometry(id, geometry) {
+  async function updateEquipmentGeometry(id, geometry, source = 'move') {
     if (!canManageEquipment()) return;
     const existing = (state.equipment || []).find((row) => Number(row.id) === Number(id));
     if (!existing) return;
+    const before = {};
+    const after = {};
+    for (const key of ['lat', 'lng', 'width_m', 'height_m', 'rotation_deg']) {
+      if (geometry[key] === undefined) continue;
+      before[key] = existing[key] ?? null;
+      after[key] = geometry[key];
+    }
     try {
       const body = { ...geometry, base_version: Number(existing.version || 0) };
       const updated = await request('equipment', { method: 'PATCH', id, body });
       state.equipment = (state.equipment || []).map((row) => Number(row.id) === Number(id) ? (updated || { ...row, ...geometry }) : row);
+      if (Object.keys(before).length) {
+        const record = { kind: 'equipment-geometry', id: Number(id), label: source === 'rotate' ? 'Turned machine' : 'Moved machine', before, after };
+        addUndo(record);
+        if (source !== 'nudge') {
+          const verb = source === 'rotate' ? 'turned' : 'moved';
+          showToast(`${existing.name || 'Equipment'} ${verb}.`, 'ok', null, { label: 'Undo', onClick: () => { void undoLast(); } });
+        }
+      }
       syncEquipmentPanelGeometry(id, geometry);
       syncMap();
       saveDataCache();
@@ -12338,6 +12492,56 @@ export function createFarmEditor(mount, options = {}) {
       renderLayersExtras();
       saveDataCache();
     } catch (error) { showToast(error.message, 'error'); }
+  }
+
+  /** Put the location or angle of a machine back after a map move, turn or nudge. */
+  async function undoEquipmentGeometry(record, redo = false) {
+    const id = Number(record.id);
+    const existing = (state.equipment || []).find((row) => Number(row.id) === id);
+    if (!existing) throw new Error('The machine is gone. The map change was kept.');
+    const values = redo ? record.after : record.before;
+    const updated = await request('equipment', { method: 'PATCH', id, body: { ...values, base_version: Number(existing.version || 0) } });
+    state.equipment = (state.equipment || []).map((row) => Number(row.id) === id ? (updated || { ...row, ...values }) : row);
+    if (redo) pushShapeUndo(record);
+    else {
+      state.redoHistory.unshift(record);
+      state.redoHistory = state.redoHistory.slice(0, 12);
+      saveRedoHistory();
+    }
+    equipmentPanelDirty = false;
+    syncMap();
+    renderLayersExtras();
+    saveDataCache();
+    showToast(redo ? 'Map change redone.' : 'Map change undone.');
+  }
+
+  /** Recreate a deleted machine under a new id, with its service and history rows. */
+  async function undoEquipmentDelete(record) {
+    const source = record.item || {};
+    const body = { ...source };
+    for (const key of ['id', 'farm_id', 'version', 'created_at', 'updated_at']) delete body[key];
+    const created = await request('equipment', { method: 'POST', body });
+    if (!created || !Number(created.id)) throw new Error('The machine could not be restored.');
+    state.equipment = [...(state.equipment || []), created];
+    for (const service of record.services || []) {
+      const row = { ...service, equipment_id: created.id };
+      for (const key of ['id', 'farm_id', 'created_at']) delete row[key];
+      const saved = await request('equipment-service', { method: 'POST', body: row });
+      if (saved) state.equipmentService = [saved, ...(state.equipmentService || [])];
+    }
+    for (const entry of record.history || []) {
+      const row = { ...entry, equipment_id: created.id };
+      for (const key of ['id', 'farm_id', 'created_at']) delete row[key];
+      const saved = await request('equipment-history', { method: 'POST', body: row });
+      if (saved) state.equipmentHistory = [saved, ...(state.equipmentHistory || [])];
+    }
+    await refreshEquipmentData();
+    state.selectedEquipmentId = Number(created.id);
+    equipmentPanelDirty = false;
+    syncMap();
+    renderAll();
+    saveDataCache();
+    showToast('Equipment restored.');
   }
 
   function openEquipmentServiceDialog(equipmentId, serviceId = 0) {
@@ -12389,6 +12593,7 @@ export function createFarmEditor(mount, options = {}) {
     await refreshEquipmentData();
     closeModal('equipment-service-dialog');
     syncMap();
+    if (state.selectedEquipmentId !== null) renderInspector();
     renderLayersExtras();
     saveDataCache();
   }
@@ -12623,6 +12828,8 @@ export function createFarmEditor(mount, options = {}) {
     }
     if (result?.history) state.equipmentHistory = [result.history, ...(state.equipmentHistory || [])];
     closeModal('equipment-meter-dialog');
+    syncMap();
+    if (state.selectedEquipmentId !== null) renderInspector();
     renderLayersExtras();
     saveDataCache();
     showToast('Meter reading saved.');
@@ -13536,6 +13743,21 @@ export function createFarmEditor(mount, options = {}) {
         <label><input type="checkbox" data-layer-toggle="animals"${state.showAnimals ? ' checked' : ''}>Animals</label>
         <label><input type="checkbox" data-layer-toggle="patterns"${state.mapPatterns ? ' checked' : ''}><span>Patterns (print safe)</span></label>
         <label><input type="checkbox" data-layer-toggle="pests"${state.mapPestOnly ? ' checked' : ''}><span>Only areas with open pests</span></label>
+      </div>
+      <div class="fe-equipment-filters" data-equipment-filters>
+        <div class="fe-block-head"><strong>Equipment filters</strong><small data-equipment-filter-count>${escapeHtml(equipmentFilterCountText())}</small></div>
+        <label class="fe-field">Equipment type
+          <select data-equipment-filter-type aria-label="Filter equipment on the map by type">
+            <option value="all"${state.equipmentFilterType === 'all' ? ' selected' : ''}>All equipment types</option>
+            ${equipmentTypeOptionsHtml(state.equipmentFilterType === 'all' ? '' : state.equipmentFilterType)}
+          </select>
+        </label>
+        <label class="fe-field">Status
+          <select data-equipment-filter-status aria-label="Filter equipment on the map by status">
+            <option value="all"${state.equipmentFilterStatus === 'all' ? ' selected' : ''}>All statuses</option>
+            ${equipmentOptionList(EQUIPMENT_STATUS_OPTIONS, state.equipmentFilterStatus === 'all' ? '' : state.equipmentFilterStatus)}
+          </select>
+        </label>
       </div>
       <div class="fe-layer-tools">
         <button type="button" class="fe-btn fe-small fe-ghost" data-action="locate">${icon('target')}My location</button>
@@ -19224,6 +19446,7 @@ export function createFarmEditor(mount, options = {}) {
         <button class="fe-btn fe-ghost" type="button" data-action="summary">Farm summary</button>
         <button class="fe-btn fe-ghost" type="button" data-action="share">Share view</button>
         <button class="fe-btn fe-ghost" type="button" data-action="print">Print map</button>
+        <button class="fe-btn fe-ghost" type="button" data-print-equipment-map>Print equipment map</button>
       </div>
       ${state.addOptions === 'garden' && state.permissions.edit ? `<div class="fe-garden-presets" data-garden-presets>
         <label class="fe-field">Garden bed preset
@@ -19235,11 +19458,12 @@ export function createFarmEditor(mount, options = {}) {
         <p class="fe-block-hint">Pick a preset, then click the map to place the bed. Press Esc to cancel.</p>
       </div>` : ''}
       ${state.addOptions === 'equipment' && canManageEquipment() ? `<div class="fe-garden-presets" data-equipment-options>
+        <label class="fe-field">Search equipment
+          <input type="search" data-equipment-search value="${escapeHtml(state.equipmentPickerSearch)}" placeholder="Name, type, brand or registration" aria-label="Search equipment to place on the map">
+        </label>
         <label class="fe-field">Equipment
           <select data-equipment-picker aria-label="Equipment to place on the map">
-            <option value="__choose" selected>Choose equipment or a new box</option>
-            <option value="">New equipment (empty box)</option>
-            ${equipmentPickerOptionsHtml()}
+            ${equipmentPickerOptionsMarkup()}
           </select>
         </label>
         <p class="fe-block-hint">Pick a machine or an empty box, then click the map to place it. Edit the machine in the panel after it is placed.</p>
@@ -19291,6 +19515,7 @@ export function createFarmEditor(mount, options = {}) {
   }
 
   function selectFeature(id) {
+    if (state.selectedEquipmentId !== null && !confirmLeaveEquipmentPanel()) return;
     clearMergePreview();
     state.leftOpen = false;
     state.newGeometry = null;
@@ -23737,6 +23962,62 @@ export function createFarmEditor(mount, options = {}) {
     }
   }
 
+  /** Open a printable equipment map view with the current map filters. */
+  function printEquipmentMap() {
+    const rows = equipmentForMap().slice().sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || '')) || Number(a.id) - Number(b.id));
+    const filters = [];
+    if (state.equipmentFilterType !== 'all') filters.push(equipmentTypeLabel(state.equipmentFilterType));
+    if (state.equipmentFilterStatus !== 'all') filters.push(equipmentStatusLabel(state.equipmentFilterStatus));
+    const filterText = filters.length ? filters.join(' · ') : 'All machines';
+    const rowsHtml = rows.length
+      ? rows.map((row) => `<tr>
+          <td>${escapeHtml(row.name || 'Equipment')}</td>
+          <td>${escapeHtml(equipmentTypeLabel(row.equipment_type))}</td>
+          <td>${escapeHtml(equipmentStatusLabel(row.status || 'active'))}</td>
+          <td>${row.assigned_area_id ? escapeHtml(areaName(Number(row.assigned_area_id))) : '—'}</td>
+          <td>${row.lat !== null && row.lat !== undefined ? escapeHtml(String(row.lat)) : '—'}</td>
+          <td>${row.lng !== null && row.lng !== undefined ? escapeHtml(String(row.lng)) : '—'}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="6">No equipment matches these filters.</td></tr>';
+    const snapshot = engine.snapshot ? engine.snapshot() : '';
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(currentFarmName())} — Equipment map</title><style>
+      body{font:14px/1.5 system-ui,sans-serif;margin:28px;color:#111}
+      h1{font-size:20px;margin:0 0 4px} p{margin:4px 0 14px;color:#444}
+      img{max-width:100%;height:auto;border:1px solid #bbb;margin-bottom:14px}
+      table{width:100%;border-collapse:collapse} th,td{border-bottom:1px solid #999;padding:6px 8px;text-align:left;vertical-align:top}
+      @media print{body{margin:12mm}}
+    </style></head><body>
+      <h1>${escapeHtml(currentFarmName())} — Equipment map</h1>
+      <p>${escapeHtml(todayIso())} · ${escapeHtml(filterText)} · ${rows.length} ${rows.length === 1 ? 'machine' : 'machines'}</p>
+      ${snapshot ? `<img src="${snapshot}" alt="Map with equipment">` : ''}
+      <table><thead><tr><th>Machine</th><th>Type</th><th>Status</th><th>Area</th><th>Latitude</th><th>Longitude</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+    </body></html>`;
+    let popup = null;
+    try { popup = window.open('', '_blank'); } catch { popup = null; }
+    if (popup && popup.document) {
+      popup.document.open();
+      popup.document.write(html);
+      popup.document.close();
+      popup.focus?.();
+      return;
+    }
+    try {
+      const blob = new Blob([html], { type: 'text/html' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'equipment-map.html';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Printing is not available. Downloaded the equipment map instead.');
+    } catch {
+      showToast('Printing is not available in this browser.', 'error');
+    }
+  }
+
   function printMap() {
     try {
       if (typeof window.print === 'function') {
@@ -24054,10 +24335,12 @@ export function createFarmEditor(mount, options = {}) {
       });
     } else if (type === 'equipment') {
       body.equipment = objects.map((row, index) => {
+        const equipmentType = String(row.equipment_type || '').trim().toLowerCase();
         if (!row.name) problems.push(`Row ${index + 2}: needs an equipment name.`);
+        else if (equipmentType && !EQUIPMENT_TYPE_OPTIONS.some(([key]) => key === equipmentType)) problems.push(`Row ${index + 2}: equipment type "${row.equipment_type}" is not supported.`);
         else validCount += 1;
-        if (sample.length < 5 && row.name) sample.push(`${row.name}${row.equipment_type ? ` · ${row.equipment_type}` : ''}`);
-        return { ...row };
+        if (sample.length < 5 && row.name) sample.push(`${row.name}${equipmentType ? ` · ${equipmentType}` : ''}`);
+        return { ...row, equipment_type: equipmentType || 'tractor' };
       });
     } else if (type === 'equipment-service') {
       body.equipment_service = objects.map((row, index) => {
@@ -26496,16 +26779,23 @@ export function createFarmEditor(mount, options = {}) {
     }
     if (event.target.closest('[data-add-equipment]')) {
       state.addOptions = state.addOptions === 'equipment' ? '' : 'equipment';
+      state.equipmentPickerSearch = '';
       renderInspector();
       el.inspector.querySelector('[data-equipment-picker]')?.focus();
       return;
     }
     const beginEquipmentButton = event.target.closest('[data-begin-equipment-place]');
     if (beginEquipmentButton) {
+      if (!confirmLeaveEquipmentPanel()) return;
       beginEquipmentPlacement(Number(beginEquipmentButton.dataset.beginEquipmentPlace));
       return;
     }
+    if (event.target.closest('[data-print-equipment-map]')) {
+      printEquipmentMap();
+      return;
+    }
     if (event.target.closest('[data-clear-equipment-selection]')) {
+      if (!confirmLeaveEquipmentPanel()) return;
       state.selectedEquipmentId = null;
       renderInspector();
       syncMap();
@@ -27382,6 +27672,14 @@ export function createFarmEditor(mount, options = {}) {
 
   listen(root, 'click', handleAppClick);
   listen(el.inspector, 'input', (event) => {
+    const equipmentSearch = event.target.closest('[data-equipment-search]');
+    if (equipmentSearch) {
+      state.equipmentPickerSearch = equipmentSearch.value;
+      const select = el.inspector.querySelector('[data-equipment-picker]');
+      if (select) select.innerHTML = equipmentPickerOptionsMarkup();
+      return;
+    }
+    if (event.target.closest('form.fe-equipment-panel-form')) equipmentPanelDirty = true;
     if (event.target.closest('[data-calc-fence-cost], [data-calc-spacing], [data-calc-row-spacing], [data-calc-water-mm], [data-calc-flow]')) {
       updateCalculatorBlock();
     }
@@ -27797,6 +28095,20 @@ export function createFarmEditor(mount, options = {}) {
       applyLabelNamesOnly(namesOnly.checked);
       return;
     }
+    const filterType = event.target.closest('[data-equipment-filter-type]');
+    if (filterType) {
+      const previous = { type: state.equipmentFilterType, status: state.equipmentFilterStatus };
+      state.equipmentFilterType = filterType.value;
+      applyEquipmentMapFilter(previous);
+      return;
+    }
+    const filterStatus = event.target.closest('[data-equipment-filter-status]');
+    if (filterStatus) {
+      const previous = { type: state.equipmentFilterType, status: state.equipmentFilterStatus };
+      state.equipmentFilterStatus = filterStatus.value;
+      applyEquipmentMapFilter(previous);
+      return;
+    }
     const toggle = event.target.closest('[data-layer-toggle]');
     if (!toggle) return;
     if (toggle.dataset.layerToggle === 'patterns') {
@@ -27873,6 +28185,12 @@ export function createFarmEditor(mount, options = {}) {
   });
 
   listen(el.inspector, 'change', (event) => {
+    const quickStatus = event.target.closest('[data-equipment-quick-status]');
+    if (quickStatus) {
+      void updateEquipmentQuickStatus(Number(quickStatus.dataset.equipmentQuickStatus), quickStatus.value);
+      return;
+    }
+    if (event.target.closest('form.fe-equipment-panel-form')) equipmentPanelDirty = true;
     const gardenPreset = event.target.closest('[data-garden-preset]');
     if (gardenPreset) {
       const index = Number(gardenPreset.value);
@@ -31259,6 +31577,7 @@ export function createFarmEditor(mount, options = {}) {
     const panel = el['layers-panel'];
     if (!panel) return;
     renderWeatherWidget();
+    syncEquipmentFilterUi();
     if (panel.querySelector('[data-photo-library-box]')) renderPhotoLibraryList();
     if (panel.querySelector('[data-soil-box]')) renderSoilPage(panel);
     if (panel.querySelector('[data-equipment-box]')) renderEquipmentPage(panel);

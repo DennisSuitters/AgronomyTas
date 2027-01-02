@@ -258,6 +258,7 @@ try {
     $badEquipmentErrors = [];
     foreach ([
         'name' => ['equipment_type' => 'tractor'],
+        'type' => ['name' => 'Bad type ' . $suffix, 'equipment_type' => 'spaceship'],
         'lat' => ['name' => 'Bad lat ' . $suffix, 'lat' => 91, 'lng' => 144.75],
         'lat_text' => ['name' => 'Bad lat text ' . $suffix, 'lat' => 'north', 'lng' => 144.75],
         'lng' => ['name' => 'Bad lng ' . $suffix, 'lat' => -37.65, 'lng' => 181],
@@ -274,11 +275,12 @@ try {
     $check(
         'equipment validation rejects a missing name, bad coordinates, meter, year, date and missing ids',
         $badEquipmentStatuses === [
-            'name' => 400, 'lat' => 400, 'lat_text' => 400, 'lng' => 400,
+            'name' => 400, 'type' => 400, 'lat' => 400, 'lat_text' => 400, 'lng' => 400,
             'meter_reading' => 400, 'year' => 400, 'next_service_on' => 400,
             'date_type' => 400, 'size' => 400, 'rotation' => 400, 'area' => 400,
         ]
             && ($badEquipmentErrors['name']['error'] ?? '') === 'Add an equipment name.'
+            && ($badEquipmentErrors['type']['error'] ?? '') === 'Choose a valid equipment type.'
             && ($badEquipmentErrors['lat']['error'] ?? '') === 'Latitude must be between -90 and 90.'
             && ($badEquipmentErrors['lat_text']['error'] ?? '') === 'Latitude must be between -90 and 90.'
             && ($badEquipmentErrors['lng']['error'] ?? '') === 'Longitude must be between -180 and 180.'

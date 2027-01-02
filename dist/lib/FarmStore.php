@@ -16882,7 +16882,9 @@ SQL);
         if ($name === '') throw new FarmStoreError(400, 'Add an equipment name.');
         $types = ['tractor','implement','loader','telehandler','skid_steer','forklift','excavator','dozer','grader','backhoe','backhoe_attachment','vehicle','atv','trailer','slasher','mower','mulcher','plough','cultivator','harrow','rotary_hoe','ripper','roller','seeder','spreader','post_hole_digger','post_driver','carry_all','irrigator','sprayer','harvester','baler','bale_wrapper','hay_rake','feed_mixer','water_cart','mobile_yards','auger','chipper','log_splitter','stump_grinder','lucas_mill','bandsaw_mill','sawmill','other'];
         $type = (string) $get('equipment_type', 'tractor');
-        if (!in_array($type, $types, true)) $type = $existing['equipment_type'] ?? 'tractor';
+        if (!in_array($type, $types, true)) {
+            throw new FarmStoreError(400, 'Choose a valid equipment type.');
+        }
         $statuses = ['active','maintenance','out_of_service','sold','retired'];
         $status = (string) $get('status', 'active');
         if (!in_array($status, $statuses, true)) $status = $existing['status'] ?? 'active';

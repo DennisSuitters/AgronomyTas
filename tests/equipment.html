@@ -280,6 +280,21 @@ function mapProbe(mapState) {
         'Feed mixer', 'Water cart', 'Mobile stock yards', 'Grain auger', 'Wood chipper', 'Log splitter', 'Stump grinder']
         .every((label) => typeLabels.includes(label)),
       typeLabels.join(', '));
+    const typeGroups = [...form.querySelectorAll('[name="equipment_type"] optgroup')].map((group) => group.label);
+    check('equipment type list is grouped by farm job',
+      typeGroups.length >= 8 && typeGroups.includes('Sawmills') && typeGroups.includes('Earthmoving and lifting'),
+      typeGroups.join(', '));
+    const importInput = document.querySelector('[data-el="import-input"]');
+    const csvFile = new File(['name,equipment_type\nBad machine,spaceship\nGood machine,slasher\n'], 'bad-type.csv', { type: 'text/csv' });
+    Object.defineProperty(importInput, 'files', { value: [csvFile], configurable: true });
+    importInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => /not supported/.test(document.querySelector('[data-el="import-preview"]')?.textContent || ''), 'csv bad type preview');
+    const importText = document.querySelector('[data-el="import-preview"]')?.textContent || '';
+    check('CSV import preview skips an unsupported equipment type',
+      /Row 2: equipment type "spaceship" is not supported/.test(importText) && /1 ready to import/.test(importText),
+      importText.slice(0, 400));
+    click(document.querySelector('[data-action="cancel-import"]'));
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="import-dialog"]'), 'import dialog closed');
     form.querySelector('[name="name"]').value = 'Round baler';
     form.querySelector('[name="equipment_type"]').value = 'baler';
     form.querySelector('[name="brand"]').value = 'New Holland';
@@ -617,6 +632,180 @@ function mapProbe(mapState) {
     check('equipment picker distinguishes machines with the same name',
       pickerOptions.some((label) => label.includes(`Green tractor edited #${newMachine.id}`)),
       pickerOptions.join(' | '));
+
+    const searchInput = mapMount.querySelector('[data-equipment-search]');
+    const pickerValues = () => [...mapMount.querySelectorAll('[data-equipment-picker] option')].map((option) => option.value);
+    searchInput.value = 'irrigator';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const searchByType = pickerValues().includes('12') && !pickerValues().includes('11') && !pickerValues().includes(String(newMachine.id));
+    searchInput.value = 'John Deere';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    check('equipment picker searches by type and brand',
+      searchByType && pickerValues().includes('11') && !pickerValues().includes('12'),
+      mapMount.querySelector('[data-equipment-picker]')?.textContent || '');
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const placePicker = mapMount.querySelector('[data-equipment-picker]');
+    placePicker.value = '11';
+    placePicker.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => {
+      const hint = mapMount.querySelector('[data-el="draw-hint"]');
+      return hint && !hint.hidden && /Click the map to place Green tractor edited/.test(hint.textContent || '');
+    }, 'saved machine placing hint');
+    const beforeRepick = patches().length;
+    fire('pointerdown', canvas, canvasBox.width * 0.3, canvasBox.height * 0.4);
+    fire('pointerup', window, canvasBox.width * 0.3, canvasBox.height * 0.4);
+    await until(() => patches().length > beforeRepick, 'saved machine placed again');
+    await until(() => mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="id"]')?.value === '11', 'equipment 11 panel');
+
+    const meterAction = mapMount.querySelector('.fe-inspector [data-open-equipment-meter="11"]');
+    const serviceAction = mapMount.querySelector('.fe-inspector [data-open-equipment-service="11"]');
+    check('map equipment panel has quick meter, service and status actions',
+      Boolean(meterAction && serviceAction && mapMount.querySelector('[data-equipment-quick-status="11"]')),
+      mapMount.querySelector('.fe-inspector')?.textContent?.slice(0, 240));
+    click(meterAction);
+    const meterDialog = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="equipment-meter-dialog"]'), 'map meter dialog');
+    const meterDialogText = meterDialog.textContent || '';
+    click(meterDialog.querySelector('[data-cancel-equipment-meter]'));
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="equipment-meter-dialog"]'), 'meter dialog closed');
+    click(serviceAction);
+    const serviceDialog = await until(() => document.querySelector('dialog.aurorabox[open][data-fe-modal="equipment-service-dialog"]'), 'map service dialog');
+    const serviceDialogText = serviceDialog.textContent || '';
+    click(serviceDialog.querySelector('[data-cancel-equipment-service]'));
+    await until(() => !document.querySelector('dialog.aurorabox[open][data-fe-modal="equipment-service-dialog"]'), 'service dialog closed');
+    check('map quick actions open meter and service dialogs for the selected machine',
+      /Green tractor edited/.test(meterDialogText) && /Green tractor edited/.test(serviceDialogText),
+      `${meterDialogText.slice(0, 100)} | ${serviceDialogText.slice(0, 100)}`);
+    const statusQuick = mapMount.querySelector('[data-equipment-quick-status="11"]');
+    statusQuick.value = 'maintenance';
+    statusQuick.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => equipment.find((row) => row.id === 11)?.status === 'maintenance', 'quick status saved');
+    await until(() => mapMount.querySelector('[data-equipment-quick-status="11"]')?.value === 'maintenance', 'quick status panel updated');
+    check('quick status action saves the machine status from the map panel',
+      equipment.find((row) => row.id === 11)?.status === 'maintenance',
+      JSON.stringify(equipment.find((row) => row.id === 11)));
+
+    const originalConfirm = window.confirm;
+    let confirmMessage = '';
+    window.confirm = (message) => { confirmMessage = String(message); return false; };
+    const draftInput = mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="name"]');
+    draftInput.value = 'Draft name';
+    draftInput.dispatchEvent(new Event('input', { bubbles: true }));
+    click(mapMount.querySelector('[data-clear-equipment-selection]'));
+    check('leaving with unsaved map panel edits asks first',
+      /Discard unsaved equipment changes/.test(confirmMessage)
+        && mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="name"]')?.value === 'Draft name',
+      confirmMessage + ' | ' + (mapMount.querySelector('.fe-inspector')?.textContent || '').slice(0, 200));
+    window.confirm = () => true;
+    click(mapMount.querySelector('[data-clear-equipment-selection]'));
+    await until(() => !mapMount.querySelector('.fe-inspector form[data-form="equipment"]'), 'panel closed after discard');
+    window.confirm = originalConfirm;
+
+    click(mapMount.querySelector('.fe-quick-actions [data-add-equipment]'));
+    await until(() => mapMount.querySelector('[data-equipment-picker]'), 'picker for keyboard test');
+    const keyboardPicker = mapMount.querySelector('[data-equipment-picker]');
+    keyboardPicker.value = '11';
+    keyboardPicker.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => {
+      const hint = mapMount.querySelector('[data-el="draw-hint"]');
+      return hint && !hint.hidden && /Click the map to place Green tractor edited/.test(hint.textContent || '');
+    }, 'keyboard test placing hint');
+    const beforeKeyboardPlace = patches().length;
+    fire('pointerdown', canvas, canvasBox.width * 0.3, canvasBox.height * 0.55);
+    fire('pointerup', window, canvasBox.width * 0.3, canvasBox.height * 0.55);
+    await until(() => patches().length > beforeKeyboardPlace, 'machine placed for keyboard');
+    await until(() => mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="id"]')?.value === '11', 'equipment 11 panel again');
+
+    const targetRot = Number(equipment.find((row) => row.id === 11)?.rotation_deg) || 0;
+    const beforeKeyRotate = patches().length;
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true, cancelable: true }));
+    await until(() => patches().length > beforeKeyRotate, 'keyboard rotate patch');
+    await until(() => Number(equipment.find((row) => row.id === 11)?.rotation_deg) !== targetRot, 'keyboard rotation saved');
+    await until(() => {
+      const row = equipment.find((item) => item.id === 11);
+      const input = mapMount.querySelector('.fe-inspector form[data-form="equipment"] [name="rotation_deg"]');
+      return row && input && Math.abs(Number(input.value) - Number(row.rotation_deg)) < 0.01;
+    }, 'keyboard rotation panel synced');
+    const expectedRotate = ((targetRot + 5 + 180) % 360 + 360) % 360 - 180;
+    check('keyboard turns the selected machine',
+      Math.abs(Number(equipment.find((row) => row.id === 11)?.rotation_deg) - expectedRotate) < 0.01,
+      `${targetRot} -> ${equipment.find((row) => row.id === 11)?.rotation_deg}`);
+    const lngBefore = Number(equipment.find((row) => row.id === 11)?.lng);
+    const beforeKeyMove = patches().length;
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await until(() => patches().length > beforeKeyMove, 'keyboard move patch');
+    await until(() => Number(equipment.find((row) => row.id === 11)?.lng) !== lngBefore, 'keyboard move saved');
+    await until(() => {
+      const row = equipment.find((item) => item.id === 11);
+      const input = mapMount.querySelector('.fe-inspector form[data-form="equipment"] [name="lng"]');
+      return row && input && Math.abs(Number(input.value) - Number(row.lng)) < 0.000001;
+    }, 'keyboard move panel synced');
+    const movedLng = Number(equipment.find((row) => row.id === 11)?.lng);
+    const beforeUndoKey = patches().length;
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    await until(() => patches().length > beforeUndoKey, 'keyboard undo patch');
+    await until(() => Math.abs(Number(equipment.find((row) => row.id === 11)?.lng) - lngBefore) < 0.000001, 'keyboard undo restored position');
+    await until(() => {
+      const input = mapMount.querySelector('.fe-inspector form[data-form="equipment"] [name="lng"]');
+      return input && Math.abs(Number(input.value) - lngBefore) < 0.000001;
+    }, 'keyboard undo panel synced');
+    check('arrow keys move the selected machine and Ctrl+Z puts it back',
+      movedLng > lngBefore && Math.abs(Number(equipment.find((row) => row.id === 11)?.lng) - lngBefore) < 0.000001,
+      `${lngBefore} -> ${movedLng} -> ${equipment.find((row) => row.id === 11)?.lng}`);
+
+    const deleteCalls = () => calls.filter((call) => call.resource === 'equipment' && call.method === 'DELETE').length;
+    const beforeDelete = deleteCalls();
+    const idsBeforeDelete = new Set(equipment.map((row) => row.id));
+    click(mapMount.querySelector('.fe-inspector [data-delete-equipment="11"]'));
+    await until(() => !equipment.some((row) => row.id === 11), 'equipment deleted from map panel');
+    await until(() => !mapMount.querySelector('.fe-inspector form[data-form="equipment"]'), 'deleted machine panel closed');
+    check('map delete removes the machine', deleteCalls() > beforeDelete, String(deleteCalls()));
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    await until(() => equipment.some((row) => row.name === 'Green tractor edited' && !idsBeforeDelete.has(row.id)), 'deleted machine restored');
+    const restored = equipment.find((row) => row.name === 'Green tractor edited' && !idsBeforeDelete.has(row.id));
+    await until(() => mapMount.querySelector('.fe-inspector form[data-form="equipment"] input[name="id"]')?.value === String(restored?.id), 'restored machine panel');
+    check('Ctrl+Z restores a deleted map machine with its status', Boolean(restored) && restored.status === 'maintenance', JSON.stringify(restored));
+
+    click(mapMount.querySelector('[data-clear-equipment-selection]'));
+    await until(() => mapMount.querySelector('.fe-quick-actions [data-add-equipment]'), 'overview for filters');
+    click(mapMount.querySelector('[data-action="toggle-layers"]'));
+    await until(() => {
+      const panel = mapMount.querySelector('[data-el="layers-panel"]');
+      return panel && !panel.hidden && panel.querySelector('[data-equipment-filter-type]');
+    }, 'equipment filters shown');
+    const countText = () => mapMount.querySelector('[data-equipment-filter-count]')?.textContent || '';
+    check('equipment map filters show the machine count', countText() === '4 of 4 machines shown', countText());
+    const filterType = mapMount.querySelector('[data-equipment-filter-type]');
+    filterType.value = 'irrigator';
+    filterType.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => countText() === '1 of 4 machines shown', 'filter type count');
+    check('map equipment filter shows only the chosen type',
+      countText() === '1 of 4 machines shown' && !mapMount.querySelector('.fe-inspector form[data-form="equipment"]'), countText());
+    filterType.value = 'all';
+    filterType.dispatchEvent(new Event('change', { bubbles: true }));
+    const filterStatus = mapMount.querySelector('[data-equipment-filter-status]');
+    filterStatus.value = 'maintenance';
+    filterStatus.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => countText() === '2 of 4 machines shown', 'filter status count');
+    check('map equipment filter shows only the chosen status', countText() === '2 of 4 machines shown', countText());
+    filterType.value = 'irrigator';
+    filterType.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => countText() === '1 of 4 machines shown', 'filter type and status count');
+
+    let printedHtml = '';
+    const originalOpen = window.open;
+    window.open = () => ({ document: { open() {}, write(html) { printedHtml = html; }, close() {} }, focus() {} });
+    click(mapMount.querySelector('[data-print-equipment-map]'));
+    window.open = originalOpen;
+    check('print equipment map uses the current filter and machine list',
+      /Equipment map/.test(printedHtml) && /Pivot irrigator/.test(printedHtml) && /Irrigator/.test(printedHtml)
+        && /1 machine/.test(printedHtml) && !/Green tractor edited/.test(printedHtml) && /<table>/.test(printedHtml),
+      printedHtml.slice(0, 500));
+    filterType.value = 'all';
+    filterType.dispatchEvent(new Event('change', { bubbles: true }));
+    filterStatus.value = 'all';
+    filterStatus.dispatchEvent(new Event('change', { bubbles: true }));
 
     check('all browser actions ran without an uncaught error', errors.length === 0, errors.join('; '));
   } catch (error) {
